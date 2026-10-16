@@ -1,0 +1,89 @@
+# Archive Lens contributor guidance
+
+## Project shape
+
+Archive Lens is split into a Go control plane and Python processing workers.
+
+- `apps/server` is the Go API, authentication layer, job store, Asynq dispatcher, PostgreSQL client, RustFS client, and public API.
+- `apps/web` is the Svelte frontend.
+- `workers/python` contains stateless workers. Workers communicate with the Go API through authenticated internal HTTP endpoints and use pre-signed object-storage URLs. They must not connect directly to PostgreSQL, Valkey, or RustFS with service credentials.
+- `deploy/compose.dev.yaml` runs the development stack: PostgreSQL/VectorChord, Valkey, RustFS, Adminer, Valkey Admin, the API, the Python worker, and the frontend.
+- `docs` is the architecture and protocol source of truth. Read `docs/overview.md`, `docs/document-processing.md`, `docs/worker-protocol.md`, and `docs/data-model.md` before changing processing behavior.
+
+## Current processing slice
+
+The implemented visual path supports ordered images, PDFs, and typed documents:
+
+```text
+upload → artifacts → transcription → normalization → segmentation
+```
+
+Artifact processing creates a thumbnail plus per-page previews and transcription sources. Typed
+documents are converted with headless LibreOffice to an attempt-scoped normalized PDF. The
+backend then creates a durable transcription job. The Python worker uses PDFium embedded text
+and geometry when available and otherwise uses PaddleOCR with the English model on CPU.
+Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
+
+Normalization uses an externally managed Ollama endpoint configured with `OLLAMA_ENDPOINT`; Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping, whole-span windows from normalized text. The public transcription and suggestion endpoints are `GET /api/v1/documents/{document_id}/transcription` and `GET /api/v1/documents/{document_id}/suggestions`. Enrichment and audio remain future work.
+
+## Database migrations
+
+Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
+`000014_normalized_pdf_artifact.up.sql`.
+
+Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
+
+## Worker and PaddleOCR rules
+
+- Keep worker jobs idempotent. A stable job ID may receive multiple attempt IDs, and transcription batches may be resent.
+- Preserve typed originals and keep converted normalized PDFs attempt-scoped.
+- Set PaddleX cache variables before importing `paddleocr`. The worker uses writable `/tmp` paths through `PADDLE_PDX_CACHE_HOME`, `PADDLEX_CACHE_DIR`, `PADDLE_HUB_HOME`, and related environment variables.
+- The worker image must include the OpenCV runtime libraries installed in `workers/python/Dockerfile` (`libgl1`, `libglib2.0-0`, `libsm6`, `libxext6`, `libxrender1`, and `libgomp1`).
+- Workers validate source content before accepting an attempt, heartbeat long-running work, report structured results through `/internal/v1`, and never expose a database connection.
+- Background processing failures are recorded against the attempt. Retryable failures create a new durable attempt, up to five automatic attempts, and enqueue it through the appropriate queue. An administrator may create a later numbered attempt manually on the same stable job after correcting the failure.
+
+## Useful commands
+
+Run from the repository root:
+
+```bash
+make server-test
+make web-check
+make dev-app
+# For an existing database, apply migrations not yet applied:
+make migrate-document-types
+make migrate-document-type-enum
+make migrate-transcription-attempts
+make migrate-persons
+make migrate-person-portrait-webp
+make migrate-optional-person-portraits
+make migrate-user-management
+make migrate-person-gender-relationships
+make migrate-remove-nonbinary-person-gender
+make migrate-normalization-segmentation
+make migrate-multi-page-documents
+make migrate-normalized-pdf-artifact
+# Or apply the full ordered migration set to an empty database:
+make migrate-up
+```
+
+For Python worker syntax checks:
+
+```bash
+cd workers/python
+python -m compileall -q archive_worker
+```
+
+When Docker is available, rebuild the worker after changing its dependencies, Dockerfile, or cache configuration:
+
+```bash
+docker compose -f deploy/compose.dev.yaml up -d --build python-worker
+```
+
+## Change conventions
+
+- Preserve user edits and prior transcription versions. A new model or configuration creates a new version; it must not overwrite earlier machine output or user-owned span content.
+- Keep public API authentication and authorization in the Go API. Worker endpoints use service credentials and are not a second public API.
+- Keep object keys deterministic where the processing contract specifies them.
+- Add or update a migration for schema changes; do not edit an already-applied migration as a substitute.
+- Do not commit secrets, model credentials, or generated caches.

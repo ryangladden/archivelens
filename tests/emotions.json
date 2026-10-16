@@ -1,0 +1,39 @@
+{
+  "document_emotion": {
+    "type": "choice",
+    "instructions": "Which options describe the author's tone when writing this document?",
+    "criteria": {
+      "excited": "The author's tone positively reflects anticipation, enthusiasm, or eagerness about the future.",
+      "nervous": "The author's tone reflects anxiety, apprehension, or unease about what may happen.",
+      "angry": "The author's tone expresses anger, irritation, resentment, or hostility about a situation or person.",
+      "sad": "The author's tone expresses sadness, sorrow, unhappiness, or emotional pain.",
+      "happy": "The author's tone expresses happiness, pleasure, delight, or general positive feeling.",
+      "hopeful": "The author's tone expresses optimism or belief that circumstances will improve.",
+      "fearful": "The author's tone expresses fear, alarm, or a sense of danger or threat.",
+      "worried": "The author's tone expresses ongoing concern about a person, situation, or possible outcome.",
+      "frustrated": "The author's tone expresses dissatisfaction or exasperation with difficulties, obstacles, or circumstances.",
+      "disappointed": "The author's tone expresses dissatisfaction or sadness because expectations or hopes were not met.",
+      "lonely": "The author's tone expresses isolation, separation, abandonment, or a desire for companionship.",
+      "grieving": "The author's tone expresses grief or mourning associated with death, loss, or separation.",
+      "affectionate": "The author's tone expresses love, fondness, tenderness, or emotional attachment toward another person.",
+      "grateful": "The author's tone expresses gratitude, thankfulness, or appreciation.",
+      "proud": "The author's tone expresses pride, satisfaction, or admiration regarding the author or another person's accomplishments or qualities.",
+      "relieved": "The author's tone expresses relief following the resolution, avoidance, or reduction of a difficulty or concern.",
+      "content": "The author's tone expresses satisfaction, comfort, peacefulness, or acceptance of present circumstances.",
+      "nostalgic": "The author's tone reflects sentimental affection, longing, or bittersweet feelings about the past.",
+      "regretful": "The author's tone expresses regret, remorse, or a wish that past events or decisions had been different.",
+      "guilty": "The author's tone expresses guilt or a sense of personal responsibility for wrongdoing or harm.",
+      "embarrassed": "The author's tone expresses embarrassment, shame, or self-conscious discomfort.",
+      "surprised": "The author's tone expresses surprise, astonishment, or an unexpected reaction to events.",
+      "confused": "The author's tone expresses uncertainty, bewilderment, or difficulty understanding a situation.",
+      "curious": "The author's tone expresses interest, inquisitiveness, or a desire to know or understand more.",
+      "determined": "The author's tone expresses resolve, persistence, or commitment to achieving something despite difficulties.",
+      "discouraged": "The author's tone expresses diminished confidence, motivation, or hope because of difficulties or setbacks.",
+      "sympathetic": "The author's tone expresses concern, compassion, or understanding regarding another person's difficulties or suffering.",
+      "humorous": "The author's tone is playful, joking, amused, or intended to convey humor.",
+      "reflective": "The author's tone is contemplative or introspective, considering experiences, decisions, relationships, or their meaning.",
+      "neutral": "The document is primarily factual, descriptive, or informational and does not convey a substantial emotional tone.",
+      "mixed": "The document contains multiple substantial emotional tones without one clearly characterizing the document overall."
+    }
+  }
+}

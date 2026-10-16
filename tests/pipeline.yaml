@@ -1,0 +1,20 @@
+steps:
+- step: Segmentation
+  settings:
+    model: yolo
+    model_settings:
+      model: Riksarkivet/yolov9-lines-within-regions-1
+- step: TextRecognition
+  settings:
+    model: TrOCR
+    model_settings:
+      model: microsoft/trocr-large-handwritten
+- step: OrderLines
+- step: Export
+  settings:
+    format: txt
+    dest: outputs
+- step: Export
+  settings:
+    format: json
+    dest: outputs

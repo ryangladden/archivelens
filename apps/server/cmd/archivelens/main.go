@@ -1,0 +1,108 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/auth"
+	"github.com/ryangladden/archivelens/apps/server/internal/documents"
+	"github.com/ryangladden/archivelens/apps/server/internal/httpapi"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+	"github.com/ryangladden/archivelens/apps/server/internal/persons"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/config"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/database"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/queue"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
+)
+
+func main() {
+	zerolog.TimeFieldFormat = time.RFC3339Nano
+	log.Logger = zerolog.New(os.Stdout).With().Timestamp().Logger()
+
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid configuration")
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	db, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatal().Err(err).Msg("database startup failed")
+	}
+	defer db.Close()
+
+	objectStorage := storage.New(
+		cfg.S3Endpoint, cfg.S3PublicEndpoint, cfg.S3Region, cfg.S3Bucket, cfg.S3AccessKeyID,
+		cfg.S3SecretAccessKey, cfg.S3UsePathStyle, cfg.PresignLifetime,
+	)
+	jobQueue := queue.New(cfg.RedisAddress)
+	defer jobQueue.Close()
+
+	authService := auth.NewService(auth.NewPostgresStore(db), cfg.SessionLifetime)
+	documentService := documents.NewService(
+		documents.NewPostgresStore(db), objectStorage, jobQueue, cfg.MaximumUploadBytes,
+	)
+	personService := persons.NewService(
+		persons.NewPostgresStore(db), objectStorage,
+		persons.NewWorkerValidator(cfg.WorkerURL, cfg.WorkerServiceToken), cfg.MaximumUploadBytes,
+	)
+	jobService := jobs.NewService(jobs.NewPostgresStore(db), objectStorage, jobQueue)
+	go reconcileJobs(ctx, jobService, cfg.JobReconcileInterval)
+	dispatcher := queue.NewDispatcher(cfg.RedisAddress, cfg.WorkerURL, cfg.WorkerServiceToken)
+	if err := dispatcher.Start(); err != nil {
+		log.Fatal().Err(err).Msg("job dispatcher startup failed")
+	}
+	defer dispatcher.Shutdown()
+
+	router := httpapi.NewRouter(
+		db,
+		authService,
+		httpapi.NewAuthHandler(authService, cfg.CookieSecure),
+		httpapi.NewDocumentHandler(documentService),
+		httpapi.NewPersonHandler(personService),
+		httpapi.NewAdminJobHandler(jobService),
+		httpapi.NewInternalJobHandler(jobService),
+		cfg.InternalServiceToken,
+	)
+	server := &http.Server{
+		Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
+	}
+
+	go func() {
+		log.Info().Str("configuration", cfg.String()).Msg("Archive Lens API listening")
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal().Err(err).Msg("HTTP server stopped unexpectedly")
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer shutdownCancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Error().Err(err).Msg("graceful shutdown failed")
+	}
+}
+
+func reconcileJobs(ctx context.Context, service *jobs.Service, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if err := service.Reconcile(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			log.Error().Err(err).Msg("job reconciliation failed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

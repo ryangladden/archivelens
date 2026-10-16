@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from .models import TranscriptionSpan
+
+
+def _result_payload(result: Any) -> dict[str, Any]:
+    payload = getattr(result, "json", result)
+    if callable(payload):
+        payload = payload()
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    if not isinstance(payload, dict):
+        raise ValueError("PaddleOCR returned an invalid result")
+    return payload.get("res", payload)
+
+
+def parse_paddle_result(result: Any) -> list[TranscriptionSpan]:
+    payload = _result_payload(result)
+    texts = payload.get("rec_texts", [])
+    scores = payload.get("rec_scores", [])
+    polygons = payload.get("dt_polys", payload.get("rec_polys", []))
+    spans: list[TranscriptionSpan] = []
+    for ordinal, text in enumerate(texts):
+        normalized = str(text).strip()
+        if not normalized:
+            continue
+        confidence = float(scores[ordinal]) if ordinal < len(scores) else None
+        geometry = polygons[ordinal] if ordinal < len(polygons) else None
+        if hasattr(geometry, "tolist"):
+            geometry = geometry.tolist()
+        spans.append(
+            TranscriptionSpan(
+                ordinal=len(spans),
+                original_transcription=normalized,
+                confidence=confidence,
+                source_geometry=geometry,
+            )
+        )
+    return spans
+
+
+class ImageTranscriber:
+    def __init__(self, language: str = "en", device: str = "cpu") -> None:
+        # PaddleX reads these at import time. Keep its model and temporary
+        # files in paths writable by the non-root worker user.
+        os.environ.setdefault("PADDLEX_HOME", "/tmp/paddlex")
+        os.environ.setdefault("PADDLEX_CACHE_DIR", "/tmp/paddlex/temp")
+        os.environ.setdefault("PADDLE_PDX_CACHE_HOME", "/tmp/paddlex")
+        os.environ.setdefault("PADDLE_HUB_HOME", "/tmp/paddlex/official_models")
+        os.environ.setdefault("HUB_HOME", "/tmp/paddlex/official_models")
+        os.environ.setdefault("TMPDIR", "/tmp")
+        from paddleocr import PaddleOCR
+
+        self.engine = PaddleOCR(
+            lang=language,
+            device=device,
+            enable_mkldnn=False,
+            use_doc_orientation_classify=False,
+            use_doc_unwarping=False,
+            use_textline_orientation=False,
+        )
+
+    def transcribe(self, source: Path) -> list[TranscriptionSpan]:
+        results = self.engine.predict(input=str(source))
+        spans: list[TranscriptionSpan] = []
+        for result in results:
+            for span in parse_paddle_result(result):
+                span.ordinal = len(spans)
+                spans.append(span)
+        if not spans:
+            raise ValueError("OCR returned no readable text")
+        return spans

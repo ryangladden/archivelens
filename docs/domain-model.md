@@ -1,0 +1,163 @@
+# Domain model
+
+This document defines the concepts that should remain stable across the API, database, workers, and UI.
+
+## Resources
+
+### Users and authentication
+
+A user profile is separate from authentication credentials. Password authentication and
+cookie-backed sessions are currently implemented. The first account is an administrator;
+accounts created by an administrator must change their temporary password at the next login.
+Passkeys and OIDC are planned authentication methods.
+
+### Documents
+
+A document has a stable UUID, source metadata, an owner, and one or more derived artifacts. It may have:
+
+- zero or more authors;
+- zero or more mentioned Persons;
+- zero or more collections;
+- zero or more tags and user-created annotations.
+
+The current image workflow derives thumbnails, previews, transcription sources, pages,
+visual-line spans, normalized spans, suggestions, and overlapping segments. Full-text views,
+summaries, embeddings, and classification results are planned.
+
+### Transcription versions
+
+Transcriptions are versioned and the original output of each processing run is retained. A transcription version records the source artifact, transcription method and model version, configuration or prompt version, creation time, and processing status. New models create new versions rather than overwriting previous output.
+
+Spans belong to a transcription version. The document identifies which version is active for processing and display. Existing spans and their edits are never overwritten when a new machine-generated version is created; promoting that version requires an explicit decision about reconciling edits onto its spans.
+
+### Persons and relationships
+
+Persons are separate from user accounts. A Person may be represented in the archive without having an account. Relationships connect arbitrary Persons and should be first-class resources rather than columns embedded in a Person record.
+
+Document associations use one of two roles: `author` or `mention`. A document may have
+multiple authors and multiple mentioned Persons, but a Person can have only one role on a
+given document. A recipient, coauthor, or other contextual association is represented as a
+mention for now; the person-to-person relationship model remains available for describing
+that context.
+
+### Suggestions
+
+Suggestions are proposed changes or associations generated during processing. A suggestion should have a stable ID, document and source span reference, type, offset/length when it refers to text, proposed value, provenance, and review state (`proposed`, `accepted`, or `rejected`). Rejected suggestions remain available for restoration and do not necessarily remove normalized text used for search.
+
+User edits are stored on the span record as the current editable text or edit value. Machine-produced transcription remains available through its versioned transcription record. An edit does not mutate the original transcription output.
+
+## Authorization and sharing
+
+Access is currently granted directly per Document and Person. A reference to a related
+resource does not grant access to that resource. Collection permissions are planned.
+
+Permissions are cumulative:
+
+```text
+own ⟹ share, edit, read
+share ⟹ edit, read
+edit ⟹ read
+```
+
+Current creation assigns one owner grant to each Document or Person. Public sharing and
+ownership-transfer APIs are planned. When transfer is implemented, it must preserve exactly one
+effective owner and authorize the operation from the current owner.
+
+### Document permissions
+
+The schema currently supports `read`, `edit`, `share`, and `own`; API authorization checks are
+performed against the protected resource. The following capability semantics guide the planned
+sharing, editing, and suggestion-mutation APIs:
+
+- **Read** allows viewing the document and metadata the user is permitted to see, and allows submitting change suggestions for the document or its transcription.
+- **Edit** allows updating the document, editing its transcription, and accepting or rejecting suggestions.
+- **Share** allows adding collaborators and granting permissions up to the sharer's own effective permissions.
+- **Own** includes all permissions and ownership operations.
+
+Document edit does not automatically grant edit access to associated Persons. A user who can view a document may see a limited reference to an associated Person, such as the Person's ID and name, without access to that Person's metadata or other documents.
+
+User-submitted suggestions and suggestion review are planned. They must not change document
+content directly, and acceptance or rejection will require edit permission.
+
+### Person permissions
+
+The current Person permission values are `read`, `edit`, `share`, and `own`. These permissions
+control the Person record itself. Document access remains independently authorized even when
+the Person is associated with a document.
+
+The following role-scoped Person/document capabilities are planned and are not yet present in
+the schema or API:
+
+The planned Person permission capabilities are:
+
+- `own_person` — all person permissions and ownership operations.
+- `read_person_metadata` — read the person's metadata.
+- `write_person_metadata` — update the person's metadata.
+- `read_person_documents_author` — read document metadata for documents where the person is an author.
+- `read_person_documents_mentioned` — read document metadata for documents where the person is mentioned.
+- `read_person_documents_either` — read document metadata for documents where the person is an author or mentioned.
+- `write_person_read_documents_author` — write the person metadata and read author documents.
+- `write_person_read_documents_mentioned` — write the person metadata and read mentioned documents.
+- `write_person_read_documents_either` — write the person metadata and read author or mentioned documents.
+- `write_person_write_documents_author` — write the person metadata and write documents where the person is an author.
+- `write_person_write_documents_mentioned` — write the person metadata and write documents where the person is mentioned.
+- `write_person_write_documents_either` — write the person metadata and write documents where the person is an author or mentioned.
+
+When implemented, the combined capabilities will include the implied lower-level capabilities.
+Person document access will remain limited to documents matching the permitted role; it must
+not expose unrelated documents associated with the Person.
+
+Planned Person metadata suggestions will not modify the Person directly; write permission will
+be required to accept, reject, or apply them.
+
+### Collection permissions
+
+**Planned.** Collections and collection-derived permissions are not implemented yet.
+
+Collections are dynamic. Sharing a collection grants access to documents through the collection, and changes to membership or permissions take effect for all collaborators immediately.
+
+The collection permission scopes are:
+
+- **Collection read** — view the collection and its documents; this implies document read.
+- **Collection write** — add or remove documents from the collection, without editing document contents.
+- **Document write** — edit documents reached through the collection, without changing collection membership.
+- **Document suggestion** — submit change suggestions for documents reached through the collection; this is included by document read.
+- **Document-collection write** — edit documents and add or remove documents from the collection.
+- **Collection share** — share the collection and grant permissions up to the sharer's own effective permissions.
+
+Collection read and document read are inherited by documents in the collection. Direct document grants and collection-derived grants are combined. Removing a document from a collection removes only the access inherited from that collection; direct access and access inherited from other collections remain.
+
+Collection sharing does not grant access to Persons associated with its documents. It follows the same limited-reference rule as direct document sharing.
+
+The underlying authorization model should represent collection and document capabilities independently. `document-collection write` is the combined behavior of document write and collection write, rather than a separate privilege that cannot be decomposed.
+
+The complete relational schema is described in [data-model.md](data-model.md).
+
+## Text hierarchy
+
+- **Page** represents a user-facing page or visual unit. Pages are for representation and navigation, not processing boundaries.
+- **Span** is the smallest transcribed unit. A span may be a visual line or an audio section and contains content, user edits, optional normalized text, source location, confidence, and optional span-level audio timestamps.
+- **Window segment** is an overlapping group of complete lines, used for embeddings, tagging, and summaries.
+- **Full text** is a planned user-facing aggregate representation.
+
+Spans should have stable IDs. Segments should reference their first and last span IDs rather than relying only on document-relative positions. Audio navigation initially uses span-level start and end timestamps rather than word-level timestamps.
+
+Window segments are generated from normalized transcription. Their embeddings, summaries, and classifications must identify the normalized transcription revision from which they were produced.
+
+Emotion classification is single-choice per classification target. Theme classification is multi-label, so a segment may have several active themes. Both results should retain model, prompt, taxonomy, confidence, and source-revision metadata.
+
+## Lifecycle
+
+The current schema exposes upload state and independent stage summaries for artifacts,
+transcription, normalization, segmentation, and embeddings. Implemented stages use
+`not_started`, `queued`, `processing`, `succeeded`, and `failed` as applicable. Detailed queue
+and attempt states remain in `jobs` and `job_attempts`.
+
+The following aggregate lifecycle is a planned user-facing projection rather than a persisted
+current enum:
+
+`created → uploaded → artifacts_ready → transcribed → normalized → segmented → enriched → indexed`
+
+Implemented stage summaries may enter `failed`; durable jobs may also be `cancelled` or
+`timed_out`. Individual derived operations are retryable without replacing the source document
+or earlier attempt-scoped output.

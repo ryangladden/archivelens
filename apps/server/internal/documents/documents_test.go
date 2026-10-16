@@ -1,0 +1,160 @@
+package documents
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
+)
+
+func TestValidImageRequiresExtensionAndBothMIMETypesToAgree(t *testing.T) {
+	tests := []struct {
+		name, filename, declared, stored, detected string
+		valid                                      bool
+	}{
+		{"jpeg", "scan.jpg", "image/jpeg", "image/jpeg", "image/jpeg", true},
+		{"png", "scan.png", "image/png", "image/png", "image/png", true},
+		{"generic storage content type", "scan.png", "image/png", "application/octet-stream", "image/png", true},
+		{"renamed executable", "scan.png", "image/png", "image/png", "application/x-msdownload", false},
+		{"extension mismatch", "scan.jpg", "image/png", "image/png", "image/png", false},
+		{"stored metadata mismatch", "scan.png", "image/png", "image/jpeg", "image/png", false},
+		{"plain text", "notes.txt", "text/plain", "text/plain", "text/plain", true},
+		{"markdown detected as text", "notes.md", "text/markdown", "text/markdown", "text/plain", true},
+		{"docx zip container", "letter.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/zip", true},
+		{"odt zip container", "letter.odt", "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.text", "application/zip", true},
+		{"zip cannot pose as text", "notes.txt", "text/plain", "text/plain", "application/zip", false},
+		{"unsupported extension", "scan.gif", "image/gif", "image/gif", "image/gif", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := validSource(test.filename, test.declared, test.stored, test.detected); got != test.valid {
+				t.Fatalf("validImage() = %v, want %v", got, test.valid)
+			}
+		})
+	}
+}
+
+func TestAllowedDocumentTypesAreExplicit(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  bool
+	}{{"letter", true}, {"journal", true}, {"email", false}, {"", false}} {
+		if got := allowedDocumentType(test.value); got != test.want {
+			t.Fatalf("allowedDocumentType(%q) = %v, want %v", test.value, got, test.want)
+		}
+	}
+}
+
+type paginationStore struct {
+	limit     int
+	offset    int
+	created   *CreateInput
+	pagesUser uuid.UUID
+	pagesErr  error
+}
+
+func (s *paginationStore) Create(_ context.Context, _ uuid.UUID, input CreateInput) (Document, error) {
+	s.created = &input
+	return Document{}, nil
+}
+func (s *paginationStore) List(_ context.Context, _ uuid.UUID, limit, offset int) ([]Document, int, error) {
+	s.limit, s.offset = limit, offset
+	return []Document{}, 41, nil
+}
+func (s *paginationStore) Get(context.Context, uuid.UUID, uuid.UUID) (Document, error) {
+	return Document{}, nil
+}
+func (s *paginationStore) CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, nil
+}
+func (s *paginationStore) PrepareOriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error) {
+	return nil, nil
+}
+func (s *paginationStore) OriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error) {
+	return nil, nil
+}
+func (s *paginationStore) ArtifactJob(context.Context, uuid.UUID) (Job, error) { return Job{}, nil }
+func (s *paginationStore) CompleteUploadAndCreateJob(context.Context, uuid.UUID, []platformstorage.ObjectInfo, []string) (Job, error) {
+	return Job{}, nil
+}
+func (s *paginationStore) Processing(context.Context, uuid.UUID, uuid.UUID) ([]Job, error) {
+	return nil, nil
+}
+func (s *paginationStore) AvailableArtifact(context.Context, uuid.UUID, uuid.UUID, string) (Artifact, error) {
+	return Artifact{}, nil
+}
+func (s *paginationStore) AvailablePages(_ context.Context, userID uuid.UUID, _ uuid.UUID) ([]Artifact, error) {
+	s.pagesUser = userID
+	return nil, s.pagesErr
+}
+func (s *paginationStore) Transcription(context.Context, uuid.UUID, uuid.UUID) (Transcription, error) {
+	return Transcription{}, nil
+}
+func (s *paginationStore) Suggestions(context.Context, uuid.UUID, uuid.UUID) ([]Suggestion, error) {
+	return nil, nil
+}
+
+func TestListUsesAllowedPaginationAndReturnsMetadata(t *testing.T) {
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 1)
+	result, err := service.List(context.Background(), uuid.New(), 2, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.limit != 20 || store.offset != 20 || result.TotalPages != 3 || result.Total != 41 {
+		t.Fatalf("unexpected pagination: store=%+v result=%+v", store, result)
+	}
+
+	result, err = service.List(context.Background(), uuid.New(), -1, 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.limit != 20 || store.offset != 0 || result.Page != 1 || result.Limit != 20 {
+		t.Fatalf("invalid pagination was not normalized: store=%+v result=%+v", store, result)
+	}
+}
+
+func TestCreateAcceptsOrderedImagesAndRejectsMixedPDF(t *testing.T) {
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 250<<20)
+	input := CreateInput{Title: "Album", DocumentType: "journal", Medium: "visual", Sources: []SourceInput{{Filename: "trip/IMG_2.HEIC", DeclaredMIMEType: "image/heic"}, {Filename: "trip/IMG_10.jpg", DeclaredMIMEType: "image/jpeg"}}}
+	if _, err := service.Create(context.Background(), uuid.New(), input); err != nil {
+		t.Fatal(err)
+	}
+	if store.created == nil || store.created.Sources[0].Filename != "trip/IMG_2.HEIC" {
+		t.Fatalf("source ordering was not preserved: %#v", store.created)
+	}
+	input.Sources = []SourceInput{{Filename: "scan.pdf", DeclaredMIMEType: "application/pdf"}, {Filename: "page.jpg", DeclaredMIMEType: "image/jpeg"}}
+	if _, err := service.Create(context.Background(), uuid.New(), input); err != ErrInvalidUpload {
+		t.Fatalf("mixed PDF upload should fail, got %v", err)
+	}
+	input.Sources = []SourceInput{{Filename: "letter.docx", DeclaredMIMEType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}}
+	if _, err := service.Create(context.Background(), uuid.New(), input); err != nil {
+		t.Fatalf("single typed document should be accepted, got %v", err)
+	}
+	input.Sources = append(input.Sources, SourceInput{Filename: "page.jpg", DeclaredMIMEType: "image/jpeg"})
+	if _, err := service.Create(context.Background(), uuid.New(), input); err != ErrInvalidUpload {
+		t.Fatalf("typed documents cannot be mixed with image pages, got %v", err)
+	}
+}
+
+func TestCreateRejectsUnsafeRelativeSourceName(t *testing.T) {
+	service := NewService(&paginationStore{}, nil, nil, 250<<20)
+	_, err := service.Create(context.Background(), uuid.New(), CreateInput{Title: "Unsafe", DocumentType: "letter", Medium: "visual", Sources: []SourceInput{{Filename: "../secret.jpg", DeclaredMIMEType: "image/jpeg"}}})
+	if err != ErrInvalidUpload {
+		t.Fatalf("unsafe filename should fail, got %v", err)
+	}
+}
+
+func TestPagesPreservesAuthorizationBoundary(t *testing.T) {
+	store := &paginationStore{pagesErr: ErrNotFound}
+	service := NewService(store, nil, nil, 1)
+	userID := uuid.New()
+	if _, err := service.Pages(context.Background(), userID, uuid.New()); err != ErrNotFound {
+		t.Fatalf("unauthorized page lookup should remain hidden, got %v", err)
+	}
+	if store.pagesUser != userID {
+		t.Fatal("page lookup did not enforce the requesting user")
+	}
+}

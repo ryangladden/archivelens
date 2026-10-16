@@ -1,0 +1,284 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+)
+
+type InternalJobHandler struct{ service *jobs.Service }
+
+func NewInternalJobHandler(service *jobs.Service) *InternalJobHandler {
+	return &InternalJobHandler{service: service}
+}
+
+func (h *InternalJobHandler) Get(c *gin.Context) {
+	jobID, ok := pathUUID(c, "job_id")
+	if !ok {
+		return
+	}
+	attemptID, err := uuid.Parse(c.Query("attempt_id"))
+	if err != nil {
+		writeValidationError(c, map[string]string{"attempt_id": "A current attempt UUID is required."})
+		return
+	}
+	details, err := h.service.DispatchDetails(c.Request.Context(), jobID, attemptID)
+	if err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, details)
+}
+
+func (h *InternalJobHandler) UpdateState(c *gin.Context) {
+	jobID, ok := pathUUID(c, "job_id")
+	if !ok {
+		return
+	}
+	var update jobs.StateUpdate
+	if err := c.ShouldBindJSON(&update); err != nil || update.AttemptID == uuid.Nil {
+		writeValidationError(c, map[string]string{"body": "attempt_id and state are required."})
+		return
+	}
+	if err := h.service.UpdateState(c.Request.Context(), jobID, update); err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) Heartbeat(c *gin.Context) {
+	jobID, ok := pathUUID(c, "job_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		AttemptID uuid.UUID `json:"attempt_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"attempt_id": "A current attempt UUID is required."})
+		return
+	}
+	if err := h.service.Heartbeat(c.Request.Context(), jobID, input.AttemptID); err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) PrepareArtifactOutputs(c *gin.Context) {
+	jobID, ok := pathUUID(c, "job_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		AttemptID uuid.UUID                  `json:"attempt_id" binding:"required"`
+		Outputs   []jobs.ArtifactOutputInput `json:"outputs" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "attempt_id and outputs are required."})
+		return
+	}
+	outputs, err := h.service.PrepareArtifactOutputs(c.Request.Context(), jobID, input.AttemptID, input.Outputs)
+	if err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": outputs})
+}
+
+func (h *InternalJobHandler) RecordArtifacts(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		JobID     uuid.UUID            `json:"job_id" binding:"required"`
+		AttemptID uuid.UUID            `json:"attempt_id" binding:"required"`
+		Artifacts []jobs.ArtifactInput `json:"artifacts" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "job_id, attempt_id, and artifacts are required."})
+		return
+	}
+	if err := h.service.RecordArtifacts(c.Request.Context(), documentID, input.JobID, input.AttemptID, input.Artifacts); err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) CompleteArtifacts(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		JobID     uuid.UUID `json:"job_id" binding:"required"`
+		AttemptID uuid.UUID `json:"attempt_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "job_id and attempt_id are required."})
+		return
+	}
+	queued, err := h.service.CompleteArtifactJob(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+	if errors.Is(err, jobs.ErrQueueUnavailable) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"job":   queued,
+			"error": apiError{Code: "queue_unavailable", Message: "Artifacts are complete and the durable transcription job will be dispatched when the queue is available."},
+		})
+		return
+	}
+	if err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		JobID     uuid.UUID `json:"job_id" binding:"required"`
+		AttemptID uuid.UUID `json:"attempt_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "job_id and attempt_id are required."})
+		return
+	}
+	jobType, err := h.service.JobType(c.Request.Context(), input.JobID, input.AttemptID)
+	if err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	var queued jobs.QueuedJob
+	switch jobType {
+	case "artifacts":
+		queued, err = h.service.CompleteArtifactJob(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+	case "transcription":
+		queued, err = h.service.CompleteTranscription(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+	case "normalization":
+		queued, err = h.service.CompleteNormalization(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+	case "segmentation":
+		err = h.service.CompleteSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+	default:
+		err = jobs.ErrInvalidState
+	}
+	if errors.Is(err, jobs.ErrQueueUnavailable) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": apiError{Code: "queue_unavailable", Message: "Processing is complete and the next durable job will be dispatched when the queue is available."}})
+		return
+	}
+	if err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) RecordTranscription(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.TranscriptionInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "The transcription result is invalid."})
+		return
+	}
+	if err := h.service.RecordTranscription(c.Request.Context(), documentID, input.JobID, input.AttemptID, input); err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) CompleteTranscription(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		JobID     uuid.UUID `json:"job_id" binding:"required"`
+		AttemptID uuid.UUID `json:"attempt_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "job_id and attempt_id are required."})
+		return
+	}
+	if _, err := h.service.CompleteTranscription(c.Request.Context(), documentID, input.JobID, input.AttemptID); err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) ProcessingInput(c *gin.Context) {
+	jobID, ok := pathUUID(c, "job_id")
+	if !ok {
+		return
+	}
+	attemptID, err := uuid.Parse(c.Query("attempt_id"))
+	if err != nil {
+		writeValidationError(c, map[string]string{"attempt_id": "A current attempt UUID is required."})
+		return
+	}
+	input, err := h.service.ProcessingInput(c.Request.Context(), jobID, attemptID)
+	if err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, input)
+}
+
+func (h *InternalJobHandler) RecordNormalization(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.NormalizationInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "The normalization result is invalid."})
+		return
+	}
+	if err := h.service.RecordNormalization(c.Request.Context(), documentID, input.JobID, input.AttemptID, input); err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) RecordSegmentation(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.SegmentationInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "The segmentation result is invalid."})
+		return
+	}
+	if err := h.service.RecordSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID, input); err != nil {
+		h.writeJobError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) writeJobError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, jobs.ErrStaleAttempt):
+		writeError(c, http.StatusConflict, "stale_attempt", "This attempt is no longer current.")
+	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrInvalidArtifact):
+		writeError(c, http.StatusUnprocessableEntity, "invalid_worker_result", err.Error())
+	case errors.Is(err, jobs.ErrNotFound):
+		writeError(c, http.StatusNotFound, "not_found", "Job not found.")
+	default:
+		writeError(c, http.StatusInternalServerError, "internal_error", "The worker result could not be recorded.")
+	}
+}

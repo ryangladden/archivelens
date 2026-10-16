@@ -1,0 +1,120 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+type Config struct {
+	Address              string
+	DatabaseURL          string
+	RedisAddress         string
+	S3Endpoint           string
+	S3PublicEndpoint     string
+	S3Region             string
+	S3Bucket             string
+	S3AccessKeyID        string
+	S3SecretAccessKey    string
+	S3UsePathStyle       bool
+	CookieSecure         bool
+	SessionLifetime      time.Duration
+	PresignLifetime      time.Duration
+	MaximumUploadBytes   int64
+	InternalServiceToken string
+	WorkerURL            string
+	WorkerServiceToken   string
+	JobReconcileInterval time.Duration
+}
+
+func Load() (Config, error) {
+	cfg := Config{
+		Address:              env("ARCHIVELENS_ADDRESS", ":8080"),
+		DatabaseURL:          os.Getenv("DATABASE_URL"),
+		RedisAddress:         os.Getenv("VALKEY_ADDRESS"),
+		S3Endpoint:           os.Getenv("S3_ENDPOINT"),
+		S3PublicEndpoint:     os.Getenv("S3_PUBLIC_ENDPOINT"),
+		S3Region:             env("S3_REGION", "us-east-1"),
+		S3Bucket:             os.Getenv("S3_BUCKET"),
+		S3AccessKeyID:        os.Getenv("S3_ACCESS_KEY_ID"),
+		S3SecretAccessKey:    os.Getenv("S3_SECRET_ACCESS_KEY"),
+		S3UsePathStyle:       envBool("S3_USE_PATH_STYLE", true),
+		CookieSecure:         envBool("COOKIE_SECURE", true),
+		SessionLifetime:      envDuration("SESSION_LIFETIME", 30*24*time.Hour),
+		PresignLifetime:      envDuration("PRESIGN_LIFETIME", 15*time.Minute),
+		MaximumUploadBytes:   envInt64("MAXIMUM_UPLOAD_BYTES", 250<<20),
+		InternalServiceToken: os.Getenv("INTERNAL_SERVICE_TOKEN"),
+		WorkerURL:            env("WORKER_URL", "http://localhost:8000"),
+		WorkerServiceToken:   os.Getenv("WORKER_SERVICE_TOKEN"),
+		JobReconcileInterval: envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
+	}
+
+	if cfg.DatabaseURL == "" || cfg.RedisAddress == "" || cfg.S3Endpoint == "" || cfg.S3Bucket == "" {
+		return Config{}, errors.New("DATABASE_URL, VALKEY_ADDRESS, S3_ENDPOINT, and S3_BUCKET are required")
+	}
+	if cfg.S3AccessKeyID == "" || cfg.S3SecretAccessKey == "" {
+		return Config{}, errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required")
+	}
+	if cfg.S3PublicEndpoint == "" {
+		cfg.S3PublicEndpoint = cfg.S3Endpoint
+	}
+	if cfg.InternalServiceToken == "" {
+		return Config{}, errors.New("INTERNAL_SERVICE_TOKEN is required")
+	}
+	if cfg.WorkerServiceToken == "" {
+		cfg.WorkerServiceToken = cfg.InternalServiceToken
+	}
+	if cfg.JobReconcileInterval <= 0 {
+		return Config{}, errors.New("JOB_RECONCILE_INTERVAL must be positive")
+	}
+	return cfg, nil
+}
+
+func env(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envBool(name string, fallback bool) bool {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envDuration(name string, fallback time.Duration) time.Duration {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envInt64(name string, fallback int64) int64 {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func (c Config) String() string {
+	return fmt.Sprintf("address=%s bucket=%s region=%s", c.Address, c.S3Bucket, c.S3Region)
+}

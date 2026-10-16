@@ -1,0 +1,208 @@
+package persons
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+type testStore struct {
+	allowedUser  uuid.UUID
+	limit        int
+	offset       int
+	query        string
+	role         string
+	relationship string
+}
+
+func (s *testStore) Create(_ context.Context, userID uuid.UUID, _ Input) (Person, error) {
+	if userID != s.allowedUser {
+		return Person{}, ErrForbidden
+	}
+	return Person{ID: uuid.New()}, nil
+}
+func (s *testStore) List(_ context.Context, userID uuid.UUID, query string, limit, offset int) ([]Person, int, error) {
+	if userID != s.allowedUser {
+		return nil, 0, ErrForbidden
+	}
+	s.query, s.limit, s.offset = query, limit, offset
+	return []Person{}, 41, nil
+}
+
+func TestListNormalizesSearchQuery(t *testing.T) {
+	owner := uuid.New()
+	store := &testStore{allowedUser: owner}
+	service := NewService(store, nil, nil, 1)
+	if _, err := service.List(context.Background(), owner, "  Ada Lovelace  ", 1, 20); err != nil {
+		t.Fatal(err)
+	}
+	if store.query != "Ada Lovelace" {
+		t.Fatalf("query = %q, want normalized name", store.query)
+	}
+}
+func (s *testStore) Get(_ context.Context, userID, _ uuid.UUID) (Person, error) {
+	if userID != s.allowedUser {
+		return Person{}, ErrNotFound
+	}
+	return Person{}, nil
+}
+func (s *testStore) Update(_ context.Context, userID, _ uuid.UUID, _ Input) (Person, error) {
+	if userID != s.allowedUser {
+		return Person{}, ErrNotFound
+	}
+	return Person{}, nil
+}
+func (s *testStore) Delete(_ context.Context, userID, _ uuid.UUID) error {
+	if userID != s.allowedUser {
+		return ErrNotFound
+	}
+	return nil
+}
+func (s *testStore) PreparePortrait(_ context.Context, userID, _ uuid.UUID, _ string) error {
+	if userID != s.allowedUser {
+		return ErrNotFound
+	}
+	return nil
+}
+func (s *testStore) PortraitObjectKey(_ context.Context, userID, _ uuid.UUID, _ bool) (string, error) {
+	if userID != s.allowedUser {
+		return "", ErrNotFound
+	}
+	return "portrait", nil
+}
+func (s *testStore) CompletePortrait(_ context.Context, userID, _ uuid.UUID) error {
+	if userID != s.allowedUser {
+		return ErrNotFound
+	}
+	return nil
+}
+func (s *testStore) AssociateDocument(_ context.Context, userID, _, _ uuid.UUID, role string) error {
+	if userID != s.allowedUser {
+		return ErrForbidden
+	}
+	s.role = role
+	return nil
+}
+func (s *testStore) RemoveDocument(_ context.Context, userID, _, _ uuid.UUID) error {
+	if userID != s.allowedUser {
+		return ErrForbidden
+	}
+	return nil
+}
+func (s *testStore) ListDocuments(_ context.Context, userID, _ uuid.UUID) ([]DocumentAssociation, error) {
+	if userID != s.allowedUser {
+		return nil, ErrNotFound
+	}
+	return []DocumentAssociation{}, nil
+}
+func (s *testStore) ListRelationships(_ context.Context, userID, _ uuid.UUID) ([]Relationship, error) {
+	if userID != s.allowedUser {
+		return nil, ErrNotFound
+	}
+	return []Relationship{}, nil
+}
+func (s *testStore) CreateRelationship(_ context.Context, userID, _, _ uuid.UUID, relationship, _ string) error {
+	if userID != s.allowedUser {
+		return ErrForbidden
+	}
+	s.relationship = relationship
+	return nil
+}
+func (s *testStore) DeleteRelationship(_ context.Context, userID, _, _ uuid.UUID) error {
+	if userID != s.allowedUser {
+		return ErrForbidden
+	}
+	return nil
+}
+
+func TestCreateValidatesPersonAndPortrait(t *testing.T) {
+	owner := uuid.New()
+	service := NewService(&testStore{allowedUser: owner}, nil, nil, 1)
+	valid := Input{FirstName: " Ada ", LastName: " Lovelace ", PortraitFilename: "portrait.webp", PortraitMIMEType: "image/webp"}
+	if _, err := service.Create(context.Background(), owner, valid); err != nil {
+		t.Fatalf("valid Person rejected: %v", err)
+	}
+	if _, err := service.Create(context.Background(), owner, Input{FirstName: "Grace"}); err != nil {
+		t.Fatalf("Person without portrait rejected: %v", err)
+	}
+	for _, invalid := range []Input{
+		{FirstName: "", PortraitFilename: "portrait.webp", PortraitMIMEType: "image/webp"},
+		{FirstName: "Ada", PortraitFilename: "portrait.gif", PortraitMIMEType: "image/gif"},
+		{FirstName: "Ada", PortraitFilename: "portrait.webp", PortraitMIMEType: "image/jpeg"},
+	} {
+		if _, err := service.Create(context.Background(), owner, invalid); err != ErrInvalid {
+			t.Fatalf("invalid Person returned %v", err)
+		}
+	}
+}
+
+func TestListNormalizesPagination(t *testing.T) {
+	owner := uuid.New()
+	store := &testStore{allowedUser: owner}
+	service := NewService(store, nil, nil, 1)
+	page, err := service.List(context.Background(), owner, "", 2, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.limit != 20 || store.offset != 20 || page.TotalPages != 3 {
+		t.Fatalf("unexpected pagination: store=%+v page=%+v", store, page)
+	}
+	if _, err = service.List(context.Background(), owner, "", -1, 25); err != nil {
+		t.Fatal(err)
+	}
+	if store.limit != 20 || store.offset != 0 {
+		t.Fatalf("invalid pagination not normalized: %+v", store)
+	}
+}
+
+func TestDocumentRoleIsExclusiveAndValidated(t *testing.T) {
+	owner := uuid.New()
+	store := &testStore{allowedUser: owner}
+	service := NewService(store, nil, nil, 1)
+	for _, role := range []string{"author", "mention"} {
+		if err := service.AssociateDocument(context.Background(), owner, uuid.New(), uuid.New(), role); err != nil {
+			t.Fatalf("role %q rejected: %v", role, err)
+		}
+		if store.role != role {
+			t.Fatalf("role not passed to store: %q", store.role)
+		}
+	}
+	if err := service.AssociateDocument(context.Background(), owner, uuid.New(), uuid.New(), "both"); err != ErrInvalid {
+		t.Fatalf("invalid role returned %v", err)
+	}
+}
+
+func TestUnauthorizedUserCannotReadOrModifyPerson(t *testing.T) {
+	owner := uuid.New()
+	outsider := uuid.New()
+	service := NewService(&testStore{allowedUser: owner}, nil, nil, 1)
+	personID := uuid.New()
+	if _, err := service.Get(context.Background(), outsider, personID); err != ErrNotFound {
+		t.Fatalf("unauthorized read returned %v", err)
+	}
+	if _, err := service.Update(context.Background(), outsider, personID, Input{FirstName: "Ada"}); err != ErrNotFound {
+		t.Fatalf("unauthorized update returned %v", err)
+	}
+	if err := service.AssociateDocument(context.Background(), outsider, personID, uuid.New(), "author"); err != ErrForbidden {
+		t.Fatalf("unauthorized association returned %v", err)
+	}
+	if err := service.CreateRelationship(context.Background(), outsider, personID, uuid.New(), "mother"); err != ErrNotFound {
+		t.Fatalf("unauthorized relationship creation returned %v", err)
+	}
+}
+
+func TestRelationshipUsesGenderedOrNeutralInverse(t *testing.T) {
+	if got := inverseRelationship("mother", "female"); got != "daughter" {
+		t.Fatalf("female child inverse = %q", got)
+	}
+	if got := inverseRelationship("mother", "male"); got != "son" {
+		t.Fatalf("male child inverse = %q", got)
+	}
+	if got := inverseRelationship("mother", "unspecified"); got != "child" {
+		t.Fatalf("unspecified child inverse = %q", got)
+	}
+	if got := inverseRelationship("brother", "female"); got != "sister" {
+		t.Fatalf("gendered sibling inverse = %q", got)
+	}
+}

@@ -1,0 +1,89 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/auth"
+)
+
+func NewRouter(
+	db *pgxpool.Pool,
+	authService *auth.Service,
+	authHandler *AuthHandler,
+	documentHandler *DocumentHandler,
+	personHandler *PersonHandler,
+	adminJobHandler *AdminJobHandler,
+	internalJobHandler *InternalJobHandler,
+	internalToken string,
+) *gin.Engine {
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.GET("/health/live", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+	router.GET("/health/ready", func(c *gin.Context) {
+		if err := db.Ping(c.Request.Context()); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ready"})
+	})
+
+	api := router.Group("/api/v1")
+	api.GET("/auth/setup", authHandler.Setup)
+	api.POST("/auth/register", authHandler.Register)
+	api.POST("/auth/login", authHandler.Login)
+	api.DELETE("/auth/logout", authHandler.Logout)
+	authenticated := api.Group("")
+	authenticated.Use(Authentication(authService))
+	authenticated.GET("/users/me", authHandler.Me)
+	authenticated.POST("/users/me/password", authHandler.ChangePassword)
+	protected := authenticated.Group("")
+	protected.Use(RequirePasswordResetCompleted())
+	admin := protected.Group("/admin")
+	admin.Use(RequireAdmin())
+	admin.GET("/users", authHandler.ListUsers)
+	admin.POST("/users", authHandler.CreateUser)
+	admin.DELETE("/users/:user_id", authHandler.DeleteUser)
+	admin.GET("/jobs", adminJobHandler.List)
+	admin.POST("/jobs/retry", adminJobHandler.RetryAll)
+	admin.POST("/jobs/:job_id/retry", adminJobHandler.Retry)
+	protected.GET("/documents", documentHandler.List)
+	protected.POST("/documents", documentHandler.Create)
+	protected.GET("/documents/:document_id", documentHandler.Get)
+	protected.POST("/documents/:document_id/upload", documentHandler.PrepareUpload)
+	protected.POST("/documents/:document_id/upload-complete", documentHandler.CompleteUpload)
+	protected.GET("/documents/:document_id/processing", documentHandler.Processing)
+	protected.GET("/documents/:document_id/transcription", documentHandler.Transcription)
+	protected.GET("/documents/:document_id/suggestions", documentHandler.Suggestions)
+	protected.GET("/documents/:document_id/pages", documentHandler.Pages)
+	protected.GET("/documents/:document_id/:kind", documentHandler.Artifact)
+	protected.GET("/persons", personHandler.List)
+	protected.POST("/persons", personHandler.Create)
+	protected.GET("/persons/:person_id", personHandler.Get)
+	protected.PATCH("/persons/:person_id", personHandler.Update)
+	protected.DELETE("/persons/:person_id", personHandler.Delete)
+	protected.POST("/persons/:person_id/portrait-upload", personHandler.PreparePortrait)
+	protected.POST("/persons/:person_id/portrait-upload-complete", personHandler.CompletePortrait)
+	protected.GET("/persons/:person_id/portrait", personHandler.Portrait)
+	protected.GET("/persons/:person_id/documents", personHandler.ListDocuments)
+	protected.GET("/persons/:person_id/relationships", personHandler.ListRelationships)
+	protected.POST("/persons/:person_id/relationships", personHandler.CreateRelationship)
+	protected.DELETE("/persons/:person_id/relationships/:relationship_id", personHandler.DeleteRelationship)
+	protected.PUT("/persons/:person_id/documents/:document_id", personHandler.AssociateDocument)
+	protected.DELETE("/persons/:person_id/documents/:document_id", personHandler.RemoveDocument)
+
+	internal := router.Group("/internal/v1")
+	internal.Use(InternalAuthentication(internalToken))
+	internal.GET("/jobs/:job_id", internalJobHandler.Get)
+	internal.GET("/jobs/:job_id/input", internalJobHandler.ProcessingInput)
+	internal.PATCH("/jobs/:job_id", internalJobHandler.UpdateState)
+	internal.POST("/jobs/:job_id/heartbeat", internalJobHandler.Heartbeat)
+	internal.POST("/jobs/:job_id/artifact-outputs", internalJobHandler.PrepareArtifactOutputs)
+	internal.POST("/documents/:document_id/artifacts", internalJobHandler.RecordArtifacts)
+	internal.POST("/documents/:document_id/processing-complete", internalJobHandler.CompleteProcessing)
+	internal.POST("/documents/:document_id/transcription", internalJobHandler.RecordTranscription)
+	internal.POST("/documents/:document_id/normalization", internalJobHandler.RecordNormalization)
+	internal.POST("/documents/:document_id/segmentation", internalJobHandler.RecordSegmentation)
+	return router
+}

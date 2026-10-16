@@ -1,0 +1,78 @@
+.PHONY: server-test server-run web-check web-run migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-up create-user dev-up dev-api dev-app dev-down dev-logs
+
+COMPOSE ?= docker compose
+DATABASE_URL ?= postgres://archivelens:archivelens-dev-password@localhost:5432/archivelens
+
+server-test:
+	cd apps/server && go test ./...
+
+server-run:
+	cd apps/server && go run ./cmd/archivelens
+
+web-check:
+	cd apps/web && npm run check && npm run build
+
+web-run:
+	cd apps/web && npm run dev
+
+migrate-initial:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000001_initial_slice.up.sql
+
+migrate-transcription:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000002_transcription.up.sql
+
+migrate-document-types:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000003_document_types.up.sql
+
+migrate-document-type-enum:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000004_document_type_enum.up.sql
+
+migrate-transcription-attempts:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000005_transcription_attempts.up.sql
+
+migrate-persons:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000006_persons.up.sql
+
+migrate-person-portrait-webp:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000007_person_portrait_webp.up.sql
+
+migrate-optional-person-portraits:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000008_optional_person_portraits.up.sql
+
+migrate-user-management:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000009_user_management.up.sql
+
+migrate-person-gender-relationships:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000010_person_gender_relationships.up.sql
+
+migrate-remove-nonbinary-person-gender:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000011_remove_nonbinary_person_gender.up.sql
+
+migrate-normalization-segmentation:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000012_normalization_segmentation.up.sql
+
+migrate-multi-page-documents:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000013_multi_page_documents.up.sql
+
+migrate-normalized-pdf-artifact:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000014_normalized_pdf_artifact.up.sql
+
+migrate-up: migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact
+
+create-user:
+	cd apps/server && go run ./cmd/archivelens-user $(ARGS)
+
+dev-up:
+	$(COMPOSE) -f deploy/compose.dev.yaml up -d
+
+dev-api:
+	$(COMPOSE) -f deploy/compose.dev.yaml --profile app up -d --build
+
+dev-app:
+	$(COMPOSE) -f deploy/compose.dev.yaml --profile web up -d --build
+
+dev-down:
+	$(COMPOSE) -f deploy/compose.dev.yaml down
+
+dev-logs:
+	$(COMPOSE) -f deploy/compose.dev.yaml logs -f

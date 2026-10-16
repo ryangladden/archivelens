@@ -1,0 +1,425 @@
+# Data model
+
+This document separates the current relational schema from planned tables. UUIDs identify
+user-facing resources. The ordered SQL migrations in `apps/server/migrations` remain the
+executable schema source of truth.
+
+## Users
+
+Users have an `admin` or `user` role. The bootstrap account is an administrator. Accounts created by an administrator receive a temporary password and retain `password_reset_required = true` until the user replaces it. Sessions for users awaiting reset can access only their account and password-reset endpoints.
+
+Account deletion is blocked for the current administrator, the final administrator, and users who still own Documents or Persons.
+
+## Permissions
+
+Current permissions are stored in resource-specific join tables with a unique
+`(resource_id, user_id)` pair.
+
+```text
+document_permissions
+- document_id → documents.id
+- user_id → users.id
+- permission
+
+person_permissions
+- person_id → persons.id
+- user_id → users.id
+- permission
+```
+
+Both current permission columns accept `read`, `edit`, `share`, or `own`. Role-scoped Person
+permissions and collection-derived permissions described in [domain-model.md](domain-model.md)
+are planned and are not present in the current schema.
+
+## Persons and documents
+
+```text
+persons
+- id (uuid)
+- first_name
+- last_name
+- gender (unspecified | female | male | other)
+- date_of_birth
+- date_of_death
+- portrait_filename (nullable)
+- portrait_mime_type (nullable; image/jpeg | image/png | image/webp)
+- portrait_object_key (nullable, unique)
+- portrait_state (created | pending | available | rejected)
+- created_at
+- updated_at
+
+documents
+- id (uuid)
+- title
+- document_type (letter | journal; PostgreSQL enum)
+- medium (audio | visual)
+- date
+- location
+- original_filename
+- declared_mime_type
+- upload_state (created | pending | uploaded | rejected)
+- artifact_processing_state
+- transcription_processing_state
+- normalization_processing_state
+- segmentation_processing_state
+- embedding_processing_state
+- created_at
+- updated_at
+```
+
+Document processing state is the current stage summary. Detailed job attempts, retry state, heartbeats, errors, and model versions belong in the job and processing-run records.
+
+Ordered originals and generated pages are stored in `artifacts`. Each row has a positive
+`page_number`; original rows retain their relative source filename and declared MIME type.
+Generated normalized-PDF, thumbnail, preview, and transcription-source rows also carry
+`attempt_id`. Their
+uniqueness includes document, kind, page, and attempt so retries cannot overwrite or promote
+another attempt's partial files.
+
+## Jobs and processing attempts
+
+Jobs are durable records even though Asynq/Valkey manages queue delivery and retry scheduling.
+
+```text
+jobs
+- id (uuid)
+- document_id → documents.id
+- job_type
+- state (queued | dispatching | accepted | running | succeeded | failed | cancelled | timed_out)
+- current_attempt_id
+- created_at
+- updated_at
+
+job_attempts
+- id (uuid)
+- job_id → jobs.id
+- attempt_number
+- worker_id
+- state
+- dispatched_at
+- accepted_at
+- started_at
+- last_heartbeat_at
+- heartbeat_expires_at
+- completed_at
+- retryable
+- error_code
+- error_message
+- provider_type
+- model
+- model_version
+```
+
+The job ID remains stable across retries. Each retry receives a new attempt ID. Completion and heartbeat requests must identify the current attempt so late requests from an earlier attempt cannot change the state of a newer attempt.
+
+## Transcriptions and spans
+
+Original transcriptions are versioned. A new model run creates a new transcription version and does not overwrite earlier output.
+
+```text
+transcription_versions
+- id
+- document_id
+- source_artifact_id
+- job_id
+- attempt_id (unique)
+- method
+- provider_type
+- model
+- model_version
+- configuration_version
+- expected_span_count
+- status
+- created_at
+- updated_at
+
+document_spans
+- id
+- transcription_version_id
+- ordinal
+- span_type (visual_line | audio_section)
+- original_transcription
+- content
+- normalized_content
+- confidence
+- audio_start
+- audio_end
+- source_geometry
+- created_at
+- updated_at
+```
+
+`content` is the user-editable value. `original_transcription` remains the machine-produced value for that transcription version. Visual spans may have geometry and page membership; audio spans use span-level timestamps.
+
+## Pages
+
+Pages are representation and navigation records, not processing boundaries.
+
+```text
+pages
+- id
+- document_id
+- page_number
+
+page_spans
+- page_id → pages.id
+- span_id → document_spans.id
+- ordinal_on_page
+```
+
+The page-to-span join table avoids relying on mutable line-number ranges.
+
+## Suggestions
+
+Each suggestion has its own ID because a span may contain multiple suggestions at overlapping or adjacent offsets. Machine suggestions from a normalization run share a versioned table so they can be replaced idempotently when an attempt is resent while reviewed suggestions remain intact.
+
+```text
+document_suggestions
+- id
+- document_id
+- normalization_version_id
+- span_id
+- suggestion_type (transcription_correction | person | relationship | location)
+- source_offset
+- source_length
+- original_text
+- suggested_text
+- confidence
+- state (proposed | accepted | rejected)
+- created_at
+- reviewed_by
+- reviewed_at
+```
+
+```text
+person_metadata_suggestions
+- id
+- person_id → persons.id
+- field
+- proposed_value
+- state (proposed | accepted | rejected)
+- source (machine | user)
+- submitted_by
+- model
+- model_version
+- prompt_version
+- confidence
+- created_at
+- reviewed_by
+- reviewed_at
+```
+
+`person_metadata_suggestions` is planned and is not present in the current schema.
+
+The current public API exposes machine suggestions read-only. User-submitted suggestions and
+accept/reject operations are planned. When implemented, read access will be sufficient to
+submit a suggestion and edit access will be required to accept or reject it.
+
+```text
+transcription_reconciliation_conflicts
+- id
+- document_id → documents.id
+- previous_transcription_version_id
+- new_transcription_version_id
+- previous_span_id
+- new_span_id
+- conflict_type
+- previous_content
+- new_content
+- resolution (unresolved | applied | dismissed)
+- created_at
+- resolved_by
+- resolved_at
+```
+
+`transcription_reconciliation_conflicts` is planned. When reconciliation is implemented, a
+new transcription that cannot confidently receive a prior user edit or accepted suggestion
+will retain a conflict for review instead of silently discarding the change.
+
+## Document associations and relationships
+
+```text
+persons_documents
+- document_id → documents.id
+- person_id → persons.id
+- role (author | mention)
+```
+
+The relationship is unique on `(document_id, person_id)`, so a document may
+have zero or more authors and zero or more mentioned Persons. The same Person
+cannot be both an author and a mention on one document.
+
+```text
+person_person_relationships
+- id
+- relationship_group_id
+- from_person_id → persons.id
+- to_person_id → persons.id
+- relationship
+- inverse_relationship
+```
+
+Person-to-person relationships are directional. When the relationship is symmetric or has a meaningful inverse, the reverse row is stored as part of the same transaction and linked by `relationship_group_id`. For example, a `parent` row is paired with a `child` row whose person columns are reversed.
+
+The relationship value is constrained by the `person_relationship_type` PostgreSQL enum and
+mirrored by the controlled list in the application and `query-prompt.md`. Gendered reciprocal
+values are selected from the related Person's gender where available; otherwise the paired row
+uses an explicit gender-neutral value such as `child`, `sibling`, or `spouse`.
+
+User-to-Person relationships are planned and are not present in the current schema.
+
+## Normalization and segmentation
+
+Normalization and segmentation are attempt-scoped, versioned derived data.
+
+```text
+normalization_versions
+- id
+- document_id → documents.id
+- transcription_version_id → transcription_versions.id
+- job_id → jobs.id
+- attempt_id → job_attempts.id (unique)
+- provider_type
+- model
+- model_version
+- configuration_version
+- prompt_version
+- expected_span_count
+- status (processing | succeeded | failed)
+- created_at
+- updated_at
+
+span_normalizations
+- normalization_version_id → normalization_versions.id
+- span_id → document_spans.id
+- normalized_content
+- created_at
+- updated_at
+
+segmentation_runs
+- id
+- document_id → documents.id
+- normalization_version_id → normalization_versions.id
+- job_id → jobs.id
+- attempt_id → job_attempts.id (unique)
+- configuration_version
+- target_token_count
+- overlap_token_count
+- expected_segment_count
+- status (processing | succeeded | failed)
+- created_at
+- updated_at
+
+document_segments
+- id
+- segmentation_run_id → segmentation_runs.id
+- ordinal
+- first_span_id → document_spans.id
+- last_span_id → document_spans.id
+- content
+- estimated_token_count
+- created_at
+```
+
+Successful normalization also copies the active normalized value to
+`document_spans.normalized_content` for the current transcription response. Segmentation always
+reads the successful versioned `span_normalizations`, not an unversioned mixture of spans.
+
+## Collections
+
+**Planned.** The following tables are not implemented yet.
+
+```text
+collections
+- id (uuid)
+- name
+- created_at
+- updated_at
+
+collection_membership
+- collection_id → collections.id
+- document_id → documents.id
+```
+
+Membership should be unique per collection and document. Collection permissions dynamically grant document access according to the collection permission scope; membership changes therefore change inherited access immediately.
+
+## Embeddings and summaries
+
+**Planned.** `document_segments` is implemented as described above. The embedding and summary
+tables below are not implemented yet.
+
+Segments are generated from normalized transcription and reference stable span IDs rather than only numeric line positions.
+
+```text
+segment_embeddings
+- id
+- segment_id
+- model
+- model_version
+- dimensions
+- embedding
+- source_revision
+- confidence
+- created_at
+
+segment_summaries
+- id
+- segment_id
+- summary_text
+- model
+- model_version
+- prompt_version
+- source_revision
+- confidence
+- created_at
+
+summary_embeddings
+- id
+- summary_id
+- model
+- model_version
+- dimensions
+- embedding
+- source_revision
+- created_at
+```
+
+Embeddings and summaries are versioned derived data. If normalized transcription changes, dependent records become stale and are regenerated rather than silently reused.
+
+## Emotions and themes
+
+**Planned.** These tables are not implemented yet.
+
+```text
+emotions
+- id
+- name
+
+themes
+- id
+- name
+
+segment_emotions
+- segment_id → segments.id
+- emotion_id → emotions.id
+- model
+- model_version
+- prompt_version
+- taxonomy_version
+- confidence
+- source_revision
+- created_at
+
+segment_themes
+- segment_id → segments.id
+- theme_id → themes.id
+- model
+- model_version
+- prompt_version
+- taxonomy_version
+- confidence
+- source_revision
+- created_at
+```
+
+There is at most one active emotion for a segment. A segment may have multiple active themes. Classification provenance is retained so taxonomy or model changes do not make older results ambiguous.

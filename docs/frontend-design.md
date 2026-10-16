@@ -1,0 +1,54 @@
+# Frontend design
+
+The frontend is a TypeScript, Svelte 5, and SvelteKit application using Tailwind CSS v4,
+project-specific components/CSS, and dark mode.
+
+## Primary areas
+
+- **Documents** — browse paginated documents in card or list view and open documents.
+- **Persons** — browse Persons and relationships visible to the user.
+- **Document viewer** — show source media, transcription, metadata, and machine suggestions.
+- **Account** — change the current user's password.
+- **Admin** — manage users and inspect queued, running, succeeded, and failed jobs.
+
+Collections, Discover/search, collaborator management, and suggestion review are planned areas.
+
+## Lists and creation
+
+Document and Person lists default to 20 items per page and allow 10, 20, 30, 50, 75, or
+100. Each list remembers its selected page size in browser local storage. The document list
+also remembers card/list presentation. Person lists support server-side name filtering for
+selection controls.
+
+Document creation supports searchable multi-selects for authors and mentions, including
+quick-creation of a Person. The same Person cannot be assigned both roles on one document.
+Person creation accepts an optional portrait. The browser crops and converts the portrait to a
+512×512 WEBP and also creates a 48×48 WEBP thumbnail before direct pre-signed upload.
+
+## Document viewer
+
+The current visual viewer keeps the page heading and pane headings fixed while the preview and
+transcription panes scroll. It supports original-only, transcription-only, and side-by-side
+views; synchronized or independent scrolling; preview magnification; and transcription font
+size controls with line wrapping. Viewer preferences are retained in browser local storage.
+
+The original preview uses the OCR source geometry for source highlights. The transcription
+preserves text placement but uses tighter rendered-text hover targets rather than reusing the
+source boxes. When both panes are visible, hovering either representation highlights its
+counterpart. Document metadata appears in a right-hand panel that users can close and reopen
+without leaving the viewer. A document preview remains available after artifact processing even
+when transcription is pending or failed.
+
+Audio navigation and interactive suggestion acceptance/rejection are planned.
+
+## Persons and administration
+
+A Person page shows the portrait, name, life dates, authored documents, mentions, and a
+Related Persons sidebar. Related Persons use a controlled relationship list; adding one creates
+the inverse relationship automatically, using the related Person's gender when choosing a
+gendered reciprocal term.
+
+The admin job panel presents four summary cards: Queued, Running, Succeeded, and Failed.
+Internal durable states are grouped for display: queued/dispatching, accepted/running,
+succeeded, and failed/cancelled/timed-out. Clicking a card toggles only that state's job list.
+Failed jobs may be retried individually or all at once.

@@ -1,0 +1,510 @@
+{
+    "file_name": "IMG_4783.jpeg",
+    "image_path": "/home/ryangladden/archivelens/IMG_4783.jpeg",
+    "image_name": "IMG_4783",
+    "label": "IMG_4783",
+    "contains": [
+        {
+            "text_result": {
+                "texts": [
+                    "00 # YYYY"
+                ],
+                "scores": [
+                    0.6897598945161499
+                ]
+            },
+            "label": "IMG_4783_textline0",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.545833170413971,
+            "bbox": {
+                "xmin": 1735,
+                "ymin": 16,
+                "xmax": 2279,
+                "ymax": 139
+            },
+            "polygon": "1735,16 1735,105 1879,100 1963,116 2107,116 2157,133 2257,139 2279,127 2279,50 2246,22"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "05 ( 05/2021"
+                ],
+                "scores": [
+                    0.6134632450270643
+                ]
+            },
+            "label": "IMG_4783_textline1",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8260334730148315,
+            "bbox": {
+                "xmin": 1707,
+                "ymin": 100,
+                "xmax": 2285,
+                "ymax": 239
+            },
+            "polygon": "1707,100 1712,216 1796,211 1857,227 2001,216 2068,239 2285,239 2279,144 1946,122 1907,100"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "Its currently about 9,30 AM in"
+                ],
+                "scores": [
+                    0.8328352164537792
+                ]
+            },
+            "label": "IMG_4783_textline2",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.874194324016571,
+            "bbox": {
+                "xmin": 250,
+                "ymin": 189,
+                "xmax": 2146,
+                "ymax": 478
+            },
+            "polygon": "250,189 250,378 817,405 1056,478 1267,450 2118,467 2146,439 2124,372 1951,344 1089,322 795,283 611,211"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "Kingwood , TX , and about 20 minutes"
+                ],
+                "scores": [
+                    0.995668645590174
+                ]
+            },
+            "label": "IMG_4783_textline3",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8625694513320923,
+            "bbox": {
+                "xmin": 133,
+                "ymin": 378,
+                "xmax": 2413,
+                "ymax": 606
+            },
+            "polygon": "133,383 133,528 455,561 2413,606 2413,528 2335,500 1078,494 889,428 378,439 222,378"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "ago , I received a call from President"
+                ],
+                "scores": [
+                    0.9599497507947796
+                ]
+            },
+            "label": "IMG_4783_textline4",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8615850210189819,
+            "bbox": {
+                "xmin": 122,
+                "ymin": 556,
+                "xmax": 2185,
+                "ymax": 745
+            },
+            "polygon": "122,556 122,661 255,683 750,678 1379,745 2185,734 2163,617 1879,639 1746,606 1584,633 1256,606 1084,633 939,583"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "Tarkin that I am taking a trip"
+                ],
+                "scores": [
+                    0.8517296912000077
+                ]
+            },
+            "label": "IMG_4783_textline5",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.856023907661438,
+            "bbox": {
+                "xmin": 133,
+                "ymin": 667,
+                "xmax": 2213,
+                "ymax": 889
+            },
+            "polygon": "133,667 133,800 1779,889 1974,856 2213,878 2191,767 1095,756 900,706 544,722"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "to my original assignment on 20 May ,"
+                ],
+                "scores": [
+                    0.9619537579569011
+                ]
+            },
+            "label": "IMG_4783_textline6",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8717699646949768,
+            "bbox": {
+                "xmin": 122,
+                "ymin": 823,
+                "xmax": 2313,
+                "ymax": 1028
+            },
+            "polygon": "122,823 122,928 633,950 789,995 1095,967 1384,1028 1579,978 2313,1017 2307,911 2018,867 1412,900 1062,850 483,861"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "I am # overwhelmed with gratitude"
+                ],
+                "scores": [
+                    0.8681180158512026
+                ]
+            },
+            "label": "IMG_4783_textline7",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8693883419036865,
+            "bbox": {
+                "xmin": 127,
+                "ymin": 934,
+                "xmax": 2224,
+                "ymax": 1151
+            },
+            "polygon": "127,934 127,1073 1384,1106 1768,1151 2224,1117 2224,1028 2168,1000 1768,1028 1590,989 1384,1034 1062,978 795,1006 400,989"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "and excitement and sadness . I have"
+                ],
+                "scores": [
+                    0.9962425442307956
+                ]
+            },
+            "label": "IMG_4783_textline8",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8575860261917114,
+            "bbox": {
+                "xmin": 116,
+                "ymin": 1078,
+                "xmax": 2135,
+                "ymax": 1256
+            },
+            "polygon": "116,1101 116,1217 2135,1256 2124,1134 1712,1167 1312,1123 817,1145 661,1095 483,1112 339,1078"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "whooped and hollered and screamed ,"
+                ],
+                "scores": [
+                    0.8963299121716457
+                ]
+            },
+            "label": "IMG_4783_textline9",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8491573333740234,
+            "bbox": {
+                "xmin": 139,
+                "ymin": 1228,
+                "xmax": 2191,
+                "ymax": 1384
+            },
+            "polygon": "139,1251 139,1345 500,1384 2191,1379 2191,1295 2152,1273 1523,1284 1418,1256 394,1256 305,1228"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "but I always remember that in order ,"
+                ],
+                "scores": [
+                    0.9421887469363431
+                ]
+            },
+            "label": "IMG_4783_textline10",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8539684414863586,
+            "bbox": {
+                "xmin": 133,
+                "ymin": 1356,
+                "xmax": 2279,
+                "ymax": 1523
+            },
+            "polygon": "133,1356 133,1490 856,1523 2279,1507 2268,1406 1106,1418"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "to go , you have to leave . The thought"
+                ],
+                "scores": [
+                    0.921358383553455
+                ]
+            },
+            "label": "IMG_4783_textline11",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8264997601509094,
+            "bbox": {
+                "xmin": 139,
+                "ymin": 1507,
+                "xmax": 2324,
+                "ymax": 1673
+            },
+            "polygon": "139,1507 139,1629 583,1673 739,1634 2324,1640 2307,1523 528,1540"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "of going to Brazil is innumerable ."
+                ],
+                "scores": [
+                    0.733317148791726
+                ]
+            },
+            "label": "IMG_4783_textline12",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8465471863746643,
+            "bbox": {
+                "xmin": 127,
+                "ymin": 1651,
+                "xmax": 2257,
+                "ymax": 1812
+            },
+            "polygon": "127,1651 127,1790 873,1762 1151,1812 1390,1773 2257,1768 2252,1696 2168,1668 889,1651 550,1690"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "and # 20 May is not very far"
+                ],
+                "scores": [
+                    0.8997864568980114
+                ]
+            },
+            "label": "IMG_4783_textline13",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8604783415794373,
+            "bbox": {
+                "xmin": 122,
+                "ymin": 1768,
+                "xmax": 2102,
+                "ymax": 1946
+            },
+            "polygon": "122,1807 122,1907 1646,1912 1790,1946 2102,1907 2102,1807 1456,1785 1106,1823 861,1779 595,1812 433,1768"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "away . It's interesting that the timing"
+                ],
+                "scores": [
+                    0.962507297994184
+                ]
+            },
+            "label": "IMG_4783_textline14",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8267792463302612,
+            "bbox": {
+                "xmin": 122,
+                "ymin": 1901,
+                "xmax": 2341,
+                "ymax": 2079
+            },
+            "polygon": "122,1940 139,2046 1812,2029 2341,2079 2341,1951 867,1940 711,1901"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "has fallen very soon after I have"
+                ],
+                "scores": [
+                    0.9924593905349411
+                ]
+            },
+            "label": "IMG_4783_textline15",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8655009865760803,
+            "bbox": {
+                "xmin": 100,
+                "ymin": 2035,
+                "xmax": 1957,
+                "ymax": 2207
+            },
+            "polygon": "1957,2074 1696,2040 1468,2063 1429,2035 1262,2074 767,2085 100,2057 100,2185 372,2207 506,2179 1935,2174"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "accepted the fact that I will go to"
+                ],
+                "scores": [
+                    0.9496468697025753
+                ]
+            },
+            "label": "IMG_4783_textline16",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8759521245956421,
+            "bbox": {
+                "xmin": 122,
+                "ymin": 2185,
+                "xmax": 2152,
+                "ymax": 2346
+            },
+            "polygon": "2152,2185 1039,2213 550,2185 122,2218 122,2313 973,2330 1718,2302 1907,2346 2152,2302"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "Brasit when the Lord needs me to go ,"
+                ],
+                "scores": [
+                    0.9197592416083804
+                ]
+            },
+            "label": "IMG_4783_textline17",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8523344993591309,
+            "bbox": {
+                "xmin": 111,
+                "ymin": 2307,
+                "xmax": 2229,
+                "ymax": 2480
+            },
+            "polygon": "2229,2335 1862,2352 1329,2307 544,2352 111,2318 111,2457 1879,2424 2174,2480 2229,2457"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "not when I become curious of others"
+                ],
+                "scores": [
+                    0.8504283542544614
+                ]
+            },
+            "label": "IMG_4783_textline18",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8275362253189087,
+            "bbox": {
+                "xmin": 111,
+                "ymin": 2435,
+                "xmax": 2140,
+                "ymax": 2591
+            },
+            "polygon": "2140,2496 1901,2435 1173,2485 806,2457 111,2480 111,2591 2124,2591"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "who get to return ."
+                ],
+                "scores": [
+                    0.9645834823863606
+                ]
+            },
+            "label": "IMG_4783_textline19",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8467507362365723,
+            "bbox": {
+                "xmin": 133,
+                "ymin": 2596,
+                "xmax": 1234,
+                "ymax": 2763
+            },
+            "polygon": "133,2608 133,2735 344,2730 461,2763 789,2719 1234,2719 1228,2624 1112,2596 906,2596 772,2641 561,2608 439,2630 283,2596"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "God is good ."
+                ],
+                "scores": [
+                    0.9579556083749512
+                ]
+            },
+            "label": "IMG_4783_textline20",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8159294128417969,
+            "bbox": {
+                "xmin": 300,
+                "ymin": 2724,
+                "xmax": 1017,
+                "ymax": 2880
+            },
+            "polygon": "1017,2758 989,2730 850,2724 767,2730 678,2769 500,2774 355,2735 300,2735 300,2880 728,2875 884,2836 945,2841 1017,2819"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "Riberia Preto , here I come . His very"
+                ],
+                "scores": [
+                    0.715025119770422
+                ]
+            },
+            "label": "IMG_4783_textline21",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.7984390258789062,
+            "bbox": {
+                "xmin": 250,
+                "ymin": 2836,
+                "xmax": 2346,
+                "ymax": 3041
+            },
+            "polygon": "2346,2880 1985,2836 1284,2875 850,2858 706,2902 250,2880 250,3002 1979,2980 2318,3041 2346,3025"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "Several how soon that is ."
+                ],
+                "scores": [
+                    0.8844681560434551
+                ]
+            },
+            "label": "IMG_4783_textline22",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8288635611534119,
+            "bbox": {
+                "xmin": 116,
+                "ymin": 2980,
+                "xmax": 1707,
+                "ymax": 3164
+            },
+            "polygon": "116,2980 116,3153 194,3164 1707,3114 1696,3025 1468,2980 917,3036 544,3002 422,3041"
+        },
+        {
+            "text_result": {
+                "texts": [
+                    "Another miracle happened today :"
+                ],
+                "scores": [
+                    0.877845684823143
+                ]
+            },
+            "label": "IMG_4783_textline23",
+            "segmentation_label": "textline",
+            "segmentation_confidence": 0.8016750812530518,
+            "bbox": {
+                "xmin": 211,
+                "ymin": 3197,
+                "xmax": 2352,
+                "ymax": 3453
+            },
+            "polygon": "2352,3286 1862,3197 1445,3286 1151,3258 934,3308 211,3308 211,3453 1601,3442 1979,3403 2352,3453"
+        }
+    ],
+    "height": 3559,
+    "width": 2452,
+    "processing_steps": [
+        {
+            "description": "Segmentation",
+            "settings": {
+                "model_class": "YOLO",
+                "model": "Riksarkivet/yolov9-lines-within-regions-1",
+                "model_version": "1dda6137ce6cc4f9768c79d5625d007c24a0f8df"
+            }
+        },
+        {
+            "description": "TextRecognition",
+            "settings": {
+                "model_class": "TrOCR",
+                "model": "microsoft/trocr-large-handwritten",
+                "model_version": "e68501f437cd2587ae5d68ee457964cac824ddee",
+                "processor": "microsoft/trocr-large-handwritten",
+                "processor_version": "e68501f437cd2587ae5d68ee457964cac824ddee"
+            }
+        }
+    ]
+}

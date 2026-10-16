@@ -1,0 +1,272 @@
+package jobs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
+)
+
+type jobTestStore struct {
+	documentID      uuid.UUID
+	required        map[string]string
+	queued          QueuedJob
+	pending         []QueuedJob
+	recorded        bool
+	retryErr        error
+	restarted       bool
+	dispatchSources []DispatchSource
+}
+
+func (s *jobTestStore) DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error) {
+	if len(s.dispatchSources) > 0 {
+		return s.documentID, "artifacts", "queued", s.dispatchSources, nil
+	}
+	return s.documentID, "artifacts", "queued", []DispatchSource{{ObjectKey: fmt.Sprintf("documents/%s/original/source.jpg", s.documentID), Kind: "original", PageNumber: 1}}, nil
+}
+func (s *jobTestStore) JobType(context.Context, uuid.UUID, uuid.UUID) (string, error) {
+	return "artifacts", nil
+}
+func (s *jobTestStore) UpdateState(context.Context, uuid.UUID, StateUpdate) error { return nil }
+func (s *jobTestStore) Heartbeat(context.Context, uuid.UUID, uuid.UUID) error     { return nil }
+func (s *jobTestStore) JobDocument(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error) {
+	return s.documentID, nil
+}
+func (s *jobTestStore) CompletionDocument(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error) {
+	return s.documentID, nil
+}
+func (s *jobTestStore) RecordArtifact(context.Context, uuid.UUID, uuid.UUID, ArtifactInput, platformstorage.ObjectInfo) error {
+	return nil
+}
+func (s *jobTestStore) RequiredArtifacts(context.Context, uuid.UUID, uuid.UUID) (map[string]string, error) {
+	return s.required, nil
+}
+func (s *jobTestStore) CompleteArtifactJob(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error) {
+	return s.queued, nil
+}
+func (s *jobTestStore) RecordTranscription(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, TranscriptionInput) error {
+	s.recorded = true
+	return nil
+}
+func (s *jobTestStore) CompleteTranscription(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error) {
+	return s.queued, nil
+}
+func (s *jobTestStore) ProcessingInput(context.Context, uuid.UUID, uuid.UUID) (ProcessingInput, error) {
+	return ProcessingInput{}, nil
+}
+func (s *jobTestStore) RecordNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, NormalizationInput) error {
+	return nil
+}
+func (s *jobTestStore) CompleteNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error) {
+	return s.queued, nil
+}
+func (s *jobTestStore) RecordSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SegmentationInput) error {
+	return nil
+}
+func (s *jobTestStore) CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+	return nil
+}
+func (s *jobTestStore) RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error) {
+	return s.queued, s.retryErr
+}
+func (s *jobTestStore) RestartFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error) {
+	s.restarted = true
+	return s.queued, nil
+}
+func (s *jobTestStore) ExpireTimedOut(context.Context) ([]QueuedJob, error)   { return nil, nil }
+func (s *jobTestStore) PendingJobs(context.Context) ([]QueuedJob, error)      { return s.pending, nil }
+func (s *jobTestStore) AdminJobs(context.Context, int) ([]AdminJob, error)    { return nil, nil }
+func (s *jobTestStore) JobStatistics(context.Context) ([]JobStatistic, error) { return nil, nil }
+func (s *jobTestStore) RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, error) {
+	return uuid.New(), nil
+}
+func (s *jobTestStore) RetryCandidates(context.Context, string) ([]QueuedJob, error) { return nil, nil }
+
+type jobTestStorage struct{ missing string }
+
+func (s *jobTestStorage) PresignInternalPut(_ context.Context, key, _ string) (string, time.Time, error) {
+	return "http://rustfs/put/" + key, time.Now().Add(time.Minute), nil
+}
+func (s *jobTestStorage) PresignInternalGet(_ context.Context, key string) (string, time.Time, error) {
+	return "http://rustfs/get/" + key, time.Now().Add(time.Minute), nil
+}
+func (s *jobTestStorage) Inspect(context.Context, string, int64) (platformstorage.ObjectInfo, error) {
+	return platformstorage.ObjectInfo{Size: 10, ContentType: "image/webp"}, nil
+}
+func (s *jobTestStorage) Exists(_ context.Context, key string) error {
+	if key == s.missing {
+		return errors.New("missing")
+	}
+	return nil
+}
+
+type jobTestQueue struct {
+	enqueued  QueuedJob
+	allQueued []QueuedJob
+}
+
+func (q *jobTestQueue) EnqueueTranscription(_ context.Context, job QueuedJob) error {
+	q.enqueued = job
+	return nil
+}
+func (q *jobTestQueue) EnqueueJob(_ context.Context, job QueuedJob) error {
+	q.enqueued = job
+	q.allQueued = append(q.allQueued, job)
+	return nil
+}
+
+func TestArtifactUploadsArePreparedAfterPageCountIsKnown(t *testing.T) {
+	documentID := uuid.New()
+	service := NewService(&jobTestStore{documentID: documentID}, &jobTestStorage{}, &jobTestQueue{})
+	details, err := service.DispatchDetails(context.Background(), uuid.New(), uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details.Outputs) != 0 {
+		t.Fatalf("artifact outputs must be prepared after rendering")
+	}
+	outputs, err := service.PrepareArtifactOutputs(context.Background(), details.JobID, details.AttemptID, []ArtifactOutputInput{{Kind: "thumbnail", PageNumber: 1}, {Kind: "preview", PageNumber: 1}, {Kind: "transcription_source", PageNumber: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted := map[string]string{
+		"thumbnail": "image/webp", "preview": "image/webp", "transcription_source": "image/png",
+	}
+	for _, output := range outputs {
+		if output.Headers["Content-Type"] != wanted[output.Kind] {
+			t.Fatalf("unexpected output: %#v", output)
+		}
+		if output.URL[:len("http://rustfs/")] != "http://rustfs/" {
+			t.Fatalf("output URL is not internal: %s", output.URL)
+		}
+		if !strings.Contains(output.ObjectKey, details.AttemptID.String()) {
+			t.Fatalf("output is not attempt-scoped: %s", output.ObjectKey)
+		}
+	}
+}
+
+func TestArtifactUploadsRejectIncompletePageSets(t *testing.T) {
+	service := NewService(&jobTestStore{documentID: uuid.New()}, &jobTestStorage{}, &jobTestQueue{})
+	_, err := service.PrepareArtifactOutputs(context.Background(), uuid.New(), uuid.New(), []ArtifactOutputInput{{Kind: "thumbnail", PageNumber: 1}, {Kind: "preview", PageNumber: 1}, {Kind: "preview", PageNumber: 2}})
+	if !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("incomplete page set should fail, got %v", err)
+	}
+}
+
+func TestTypedDocumentArtifactUploadsRequireNormalizedPDF(t *testing.T) {
+	documentID := uuid.New()
+	store := &jobTestStore{documentID: documentID, dispatchSources: []DispatchSource{{ObjectKey: fmt.Sprintf("documents/%s/original/0001.docx", documentID), Kind: "original", PageNumber: 1}}}
+	service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+	base := []ArtifactOutputInput{{Kind: "thumbnail", PageNumber: 1}, {Kind: "preview", PageNumber: 1}, {Kind: "transcription_source", PageNumber: 1}}
+	if _, err := service.PrepareArtifactOutputs(context.Background(), uuid.New(), uuid.New(), base); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("typed output without normalized PDF should fail, got %v", err)
+	}
+	outputs, err := service.PrepareArtifactOutputs(context.Background(), uuid.New(), uuid.New(), append(base, ArtifactOutputInput{Kind: "normalized_pdf", PageNumber: 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs[len(outputs)-1].Headers["Content-Type"] != "application/pdf" {
+		t.Fatalf("unexpected normalized output: %#v", outputs[len(outputs)-1])
+	}
+}
+
+func TestRecordTranscriptionRequiresCompleteAttemptMetadata(t *testing.T) {
+	store := &jobTestStore{}
+	service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+	jobID, attemptID := uuid.New(), uuid.New()
+	input := TranscriptionInput{
+		JobID: jobID, AttemptID: attemptID, Method: "paddleocr", ProviderType: "local",
+		Model: "model", ModelVersion: "1", ConfigurationVersion: "config", TotalSpans: 2,
+		Spans: []TranscriptionSpanInput{{Ordinal: 2, SpanType: "visual_line", OriginalTranscription: "text", PageNumber: 1}},
+	}
+	if err := service.RecordTranscription(context.Background(), uuid.New(), jobID, attemptID, input); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("expected out-of-range ordinal to fail, got %v", err)
+	}
+	if store.recorded {
+		t.Fatal("invalid transcription reached the store")
+	}
+
+	input.Spans[0].Ordinal = 1
+	if err := service.RecordTranscription(context.Background(), uuid.New(), jobID, attemptID, input); err != nil {
+		t.Fatal(err)
+	}
+	if !store.recorded {
+		t.Fatal("valid transcription was not recorded")
+	}
+}
+
+func TestRecordNormalizationRejectsUnboundedSuggestion(t *testing.T) {
+	store := &jobTestStore{}
+	service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+	jobID, attemptID := uuid.New(), uuid.New()
+	input := NormalizationInput{
+		JobID: jobID, AttemptID: attemptID, ProviderType: "ollama", Model: "qwen3:4b",
+		ModelVersion: "digest", ConfigurationVersion: "v1", PromptVersion: "v1", TotalSpans: 1,
+		Spans: []NormalizedSpanInput{{SpanID: uuid.New(), NormalizedContent: "Text", Suggestions: []SuggestionInput{{Type: "person", SourceOffset: -1, SourceLength: 4, OriginalText: "Text", SuggestedText: "Text", Confidence: .9}}}},
+	}
+	if err := service.RecordNormalization(context.Background(), uuid.New(), jobID, attemptID, input); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("expected invalid suggestion offset to fail, got %v", err)
+	}
+}
+
+func TestReconcileEnqueuesEveryDurablePendingAttempt(t *testing.T) {
+	pending := []QueuedJob{
+		{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "artifacts"},
+		{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "transcription"},
+	}
+	queue := &jobTestQueue{}
+	service := NewService(&jobTestStore{pending: pending}, &jobTestStorage{}, queue)
+	if err := service.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(queue.allQueued) != len(pending) {
+		t.Fatalf("enqueued %d jobs, want %d", len(queue.allQueued), len(pending))
+	}
+}
+
+func TestManualRetryRestartsAnExhaustedJob(t *testing.T) {
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "normalization"}
+	store := &jobTestStore{queued: queued, retryErr: ErrRetryExhausted}
+	queue := &jobTestQueue{}
+	service := NewService(store, &jobTestStorage{}, queue)
+	if err := service.RetryJob(context.Background(), uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if !store.restarted {
+		t.Fatal("exhausted job was not restarted")
+	}
+	if queue.enqueued != queued {
+		t.Fatalf("restarted job was not enqueued: %#v", queue.enqueued)
+	}
+}
+
+func TestCompleteArtifactJobRequiresThreeArtifactsAndQueuesTranscription(t *testing.T) {
+	documentID := uuid.New()
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: documentID, JobType: "transcription"}
+	store := &jobTestStore{
+		documentID: documentID,
+		queued:     queued,
+		required: map[string]string{
+			"thumbnail:1": "thumb", "preview:1": "preview", "transcription_source:1": "source",
+		},
+	}
+	queue := &jobTestQueue{}
+	service := NewService(store, &jobTestStorage{}, queue)
+	result, err := service.CompleteArtifactJob(context.Background(), documentID, uuid.New(), uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != queued || queue.enqueued != queued {
+		t.Fatalf("transcription job was not queued: result=%#v queue=%#v", result, queue.enqueued)
+	}
+
+	delete(store.required, "transcription_source:1")
+	if _, err := service.CompleteArtifactJob(context.Background(), documentID, uuid.New(), uuid.New()); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("expected missing transcription source to fail, got %v", err)
+	}
+}

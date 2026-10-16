@@ -1,0 +1,216 @@
+name: archivelens-dev
+
+services:
+  postgres:
+    image: tensorchord/vchord-suite:pg17-20260501
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-archivelens}
+      POSTGRES_USER: ${POSTGRES_USER:-archivelens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-archivelens-dev-password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init/000-extensions.sql:/docker-entrypoint-initdb.d/000-extensions.sql:ro
+      - ../apps/server/migrations/000001_initial_slice.up.sql:/docker-entrypoint-initdb.d/001-initial-slice.sql:ro
+      - ../apps/server/migrations/000002_transcription.up.sql:/docker-entrypoint-initdb.d/002-transcription.sql:ro
+      - ../apps/server/migrations/000003_document_types.up.sql:/docker-entrypoint-initdb.d/003-document-types.sql:ro
+      - ../apps/server/migrations/000004_document_type_enum.up.sql:/docker-entrypoint-initdb.d/004-document-type-enum.sql:ro
+      - ../apps/server/migrations/000005_transcription_attempts.up.sql:/docker-entrypoint-initdb.d/005-transcription-attempts.sql:ro
+      - ../apps/server/migrations/000006_persons.up.sql:/docker-entrypoint-initdb.d/006-persons.sql:ro
+      - ../apps/server/migrations/000007_person_portrait_webp.up.sql:/docker-entrypoint-initdb.d/007-person-portrait-webp.sql:ro
+      - ../apps/server/migrations/000008_optional_person_portraits.up.sql:/docker-entrypoint-initdb.d/008-optional-person-portraits.sql:ro
+      - ../apps/server/migrations/000009_user_management.up.sql:/docker-entrypoint-initdb.d/009-user-management.sql:ro
+      - ../apps/server/migrations/000010_person_gender_relationships.up.sql:/docker-entrypoint-initdb.d/010-person-gender-relationships.sql:ro
+      - ../apps/server/migrations/000011_remove_nonbinary_person_gender.up.sql:/docker-entrypoint-initdb.d/011-remove-nonbinary-person-gender.sql:ro
+      - ../apps/server/migrations/000012_normalization_segmentation.up.sql:/docker-entrypoint-initdb.d/012-normalization-segmentation.sql:ro
+      - ../apps/server/migrations/000013_multi_page_documents.up.sql:/docker-entrypoint-initdb.d/013-multi-page-documents.sql:ro
+      - ../apps/server/migrations/000014_normalized_pdf_artifact.up.sql:/docker-entrypoint-initdb.d/014-normalized-pdf-artifact.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9.1.2-alpine
+    command: ["valkey-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "${VALKEY_PORT:-6379}:6379"
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  adminer:
+    image: adminer:6.1.1-standalone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "${ADMINER_PORT:-8081}:8080"
+    restart: unless-stopped
+
+  valkey-admin:
+    image: valkey/valkey-admin:1.2.0
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      VALKEY_HOST: valkey
+      VALKEY_PORT: "6379"
+      VALKEY_TLS: "false"
+    ports:
+      - "${VALKEY_ADMIN_PORT:-8082}:8080"
+    restart: unless-stopped
+
+  rustfs-permissions:
+    image: alpine:3.22
+    user: "0:0"
+    command: ["sh", "-c", "chown -R 10001:10001 /data"]
+    volumes:
+      - rustfs-data:/data
+    restart: "no"
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0
+    depends_on:
+      rustfs-permissions:
+        condition: service_completed_successfully
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:8080"
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-archivelensdev}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-archivelens-development-secret}
+      RUSTFS_OBS_LOGGER_LEVEL: info
+      RUSTFS_UNSAFE_BYPASS_DISK_CHECK: "true"
+    ports:
+      - "${RUSTFS_API_PORT:-9000}:9000"
+      - "${RUSTFS_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    restart: unless-stopped
+
+  rustfs-init:
+    image: rustfs/rc:v0.1.36
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        rc alias set local http://rustfs:9000 "$${RUSTFS_ACCESS_KEY}" "$${RUSTFS_SECRET_KEY}" --region us-east-1 --bucket-lookup path
+        rc bucket create --ignore-existing local/"$${S3_BUCKET}"
+        rc bucket cors set local/"$${S3_BUCKET}" /config/cors.xml
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-archivelensdev}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-archivelens-development-secret}
+      S3_BUCKET: ${S3_BUCKET:-archivelens}
+    volumes:
+      - ./rustfs/cors.xml:/config/cors.xml:ro
+    restart: "no"
+
+  api:
+    profiles: ["app", "web"]
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
+      python-worker:
+        condition: service_healthy
+    environment:
+      ARCHIVELENS_ADDRESS: :8080
+      DATABASE_URL: postgres://${POSTGRES_USER:-archivelens}:${POSTGRES_PASSWORD:-archivelens-dev-password}@postgres:5432/${POSTGRES_DB:-archivelens}
+      VALKEY_ADDRESS: valkey:6379
+      S3_ENDPOINT: http://rustfs:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3_REGION: us-east-1
+      S3_BUCKET: ${S3_BUCKET:-archivelens}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-archivelensdev}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-archivelens-development-secret}
+      S3_USE_PATH_STYLE: "true"
+      COOKIE_SECURE: "false"
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-archivelens-development-service-token}
+      WORKER_URL: http://python-worker:8000
+      WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:-archivelens-development-worker-token}
+      MAXIMUM_UPLOAD_BYTES: ${DOCUMENT_MAXIMUM_UPLOAD_BYTES:-262144000}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    restart: unless-stopped
+
+  python-worker:
+    profiles: ["app", "web"]
+    build:
+      context: ..
+      dockerfile: workers/python/Dockerfile
+    environment:
+      BACKEND_URL: http://api:8080
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-archivelens-development-service-token}
+      WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:-archivelens-development-worker-token}
+      WORKER_ID: artifact-worker-1
+      MAXIMUM_SOURCE_BYTES: ${DOCUMENT_MAXIMUM_UPLOAD_BYTES:-262144000}
+      OCR_LANGUAGE: en
+      OCR_DEVICE: cpu
+      OLLAMA_ENDPOINT: ${OLLAMA_ENDPOINT:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-300}
+      PADDLEX_HOME: /tmp/paddlex
+      PADDLEX_CACHE_DIR: /tmp/paddlex/temp
+      PADDLE_PDX_CACHE_HOME: /tmp/paddlex
+      PADDLE_HUB_HOME: /tmp/paddlex/official_models
+      HUB_HOME: /tmp/paddlex/official_models
+      TMPDIR: /tmp
+      XDG_CACHE_HOME: /tmp/cache
+      FLAGS_use_mkldnn: "0"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  web:
+    profiles: ["web"]
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      - api
+    environment:
+      API_PROXY_TARGET: http://api:8080
+    ports:
+      - "${WEB_PORT:-5173}:5173"
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  valkey-data:
+  rustfs-data:

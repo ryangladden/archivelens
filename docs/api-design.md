@@ -1,0 +1,146 @@
+# Public API design
+
+The public API is rooted at `/api/v1`. It serves browser clients and enforces normal user authentication and permission checks.
+
+## Conventions
+
+- Use UUIDs for resource identifiers.
+- Use pagination for collection endpoints.
+- Return explicit processing state for asynchronous operations.
+- Transfer binary files with pre-signed object-storage URLs.
+- Keep authentication credentials separate from user profile data.
+- Use consistent error objects and validation responses.
+
+## Current implementation
+
+- `/auth` — first-user bootstrap, password login, and logout.
+- `/users/me` — current account and password change.
+- `/admin/users` — administrator account management.
+- `/admin/jobs` — administrator job statistics, inspection, and retry.
+- `/documents` — creation, pagination, upload, artifacts, processing, transcription, and suggestions.
+- `/persons` — pagination/search, metadata, portraits, document associations, and relationships.
+
+The implemented public surface is:
+
+```text
+GET    /auth/setup
+POST   /auth/register
+POST   /auth/login
+DELETE /auth/logout
+GET    /users/me
+POST   /users/me/password
+GET    /admin/users
+POST   /admin/users
+DELETE /admin/users/{user_id}
+GET    /admin/jobs
+POST   /admin/jobs/retry
+POST   /admin/jobs/{job_id}/retry
+GET    /documents
+POST   /documents
+GET    /documents/{document_id}
+POST   /documents/{document_id}/upload
+POST   /documents/{document_id}/upload-complete
+GET    /documents/{document_id}/original
+GET    /documents/{document_id}/thumbnail
+GET    /documents/{document_id}/preview
+GET    /documents/{document_id}/pages
+GET    /documents/{document_id}/transcription
+GET    /documents/{document_id}/suggestions
+GET    /documents/{document_id}/processing
+GET    /persons
+POST   /persons
+GET    /persons/{person_id}
+PATCH  /persons/{person_id}
+DELETE /persons/{person_id}
+POST   /persons/{person_id}/portrait-upload
+POST   /persons/{person_id}/portrait-upload-complete
+GET    /persons/{person_id}/portrait
+GET    /persons/{person_id}/documents
+PUT    /persons/{person_id}/documents/{document_id}
+DELETE /persons/{person_id}/documents/{document_id}
+GET    /persons/{person_id}/relationships
+POST   /persons/{person_id}/relationships
+DELETE /persons/{person_id}/relationships/{relationship_id}
+```
+
+`GET /documents` and `GET /persons` accept `page` and `limit`. Supported limits are
+`10`, `20`, `30`, `50`, `75`, and `100`; invalid values fall back to `20`.
+`GET /persons` also accepts `q` for name filtering. Paginated responses contain `items`,
+`page`, `limit`, `total`, and `total_pages`.
+
+Portrait creation is optional. When supplied, the browser uploads a 512×512 WEBP portrait
+and a 48×48 WEBP thumbnail through the two pre-signed URLs returned by
+`portrait-upload`. The completion endpoint validates both objects before making the portrait
+available. `GET /persons/{person_id}/portrait?size=thumbnail` returns the small image.
+
+Person relationships use the controlled taxonomy and are stored directionally. Creating a
+relationship also creates or replaces its gender-aware inverse in the same transaction;
+deleting either visible relationship removes the paired rows.
+
+Local bootstrap registration is available only while the installation has no
+users. The backend serializes competing registration attempts, creates the first
+password identity, and returns an authenticated session. Later user creation is an
+administrative operation; the public registration endpoint remains closed.
+
+Document creation establishes a record and ordered source list before upload. The client
+requests one pre-signed URL per source, uploads directly to object storage, and calls the authenticated `upload-complete`
+endpoint. The completion call is idempotent for the active artifact job.
+
+The backend accepts one PDF; one UTF-8 text/Markdown, RTF, DOC, DOCX, ODT, or FODT document; or
+up to 100 JPEG, PNG, WebP, TIFF, BMP, and HEIC/HEIF images, subject to a 250 MB aggregate limit.
+It rejects non-image mixtures, macro-enabled DOCX containers, unsafe relative filenames,
+unsupported extensions, and disagreements between declared, stored, and detected content.
+Directory selection is a browser feature; relative paths and their natural-sort order are sent
+as the ordered source list. The worker independently validates every source.
+The PostgreSQL `document_type` enum currently permits only `letter` and `journal`.
+
+`POST /admin/jobs/retry` accepts `job_type` as `all`, `artifacts`, `transcription`,
+`normalization`, or `segmentation`. Individual and bulk manual retries can create the next
+attempt after the automatic five-attempt limit while retaining the same stable job ID.
+
+## Internal API
+
+Worker-only endpoints are rooted at `/internal/v1` and use service credentials. They cover job state, artifact URL exchange, batched transcription submission, and processing completion. They are not an alternate public API.
+
+The current internal surface is:
+
+```text
+GET   /internal/v1/jobs/{job_id}
+GET   /internal/v1/jobs/{job_id}/input
+PATCH /internal/v1/jobs/{job_id}
+POST  /internal/v1/jobs/{job_id}/heartbeat
+POST  /internal/v1/jobs/{job_id}/artifact-outputs
+POST  /internal/v1/documents/{document_id}/artifacts
+POST  /internal/v1/documents/{document_id}/transcription
+POST  /internal/v1/documents/{document_id}/normalization
+POST  /internal/v1/documents/{document_id}/segmentation
+POST  /internal/v1/documents/{document_id}/processing-complete
+```
+
+`POST /api/v1/documents/{document_id}/upload-complete` confirms that the original upload is available for validation and processing. The backend validates the file before creating the artifact job. This is a public, authenticated operation because the browser performs the direct upload; workers cannot begin processing an unconfirmed upload.
+
+## Planned public surface
+
+The following resource groups and operations remain planned: session refresh, passkeys, OIDC,
+profile editing, transcription edits, suggestion submission/review, collaborators, collections,
+search, segment retrieval, enrichment retrieval, and Person metadata suggestions. Planned
+routes must be added to this document only when their server authorization and behavior are
+implemented.
+
+When suggestion mutation is implemented, read permission will be sufficient to submit a
+proposal while edit permission will be required to accept or reject it. Suggestions will not
+directly mutate current content.
+
+The document processing view exposes the document's jobs and each job's current attempt number,
+state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is
+not currently a public endpoint.
+
+## Planned search
+
+The planned `POST /api/v1/search` endpoint will accept a search mode of `exact`, `context`, or
+`natural`. Exact searches will execute in the backend. Context searches will send the query to
+the Python worker for embedding before the backend performs vector search. Natural-language
+searches will send the raw query to the worker for structured parsing before the backend
+resolves filters and searches.
+
+The backend must apply authorization before returning any result, regardless of search mode.

@@ -1,0 +1,636 @@
+package jobs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
+)
+
+var (
+	ErrNotFound         = errors.New("job not found")
+	ErrStaleAttempt     = errors.New("attempt is no longer current")
+	ErrInvalidState     = errors.New("invalid job state")
+	ErrInvalidArtifact  = errors.New("invalid artifact")
+	ErrQueueUnavailable = errors.New("queue unavailable")
+	ErrRetryExhausted   = errors.New("job retry limit exhausted")
+)
+
+type StateUpdate struct {
+	AttemptID    uuid.UUID `json:"attempt_id"`
+	State        string    `json:"state"`
+	WorkerID     string    `json:"worker_id,omitempty"`
+	Retryable    *bool     `json:"retryable,omitempty"`
+	ErrorCode    string    `json:"error_code,omitempty"`
+	ErrorMessage string    `json:"error_message,omitempty"`
+}
+
+type ArtifactInput struct {
+	Kind       string `json:"kind"`
+	ObjectKey  string `json:"object_key"`
+	MIMEType   string `json:"mime_type"`
+	PageNumber int    `json:"page_number"`
+}
+
+type ArtifactOutputInput struct {
+	Kind       string `json:"kind"`
+	PageNumber int    `json:"page_number"`
+}
+
+type TranscriptionInput struct {
+	JobID                uuid.UUID                `json:"job_id"`
+	AttemptID            uuid.UUID                `json:"attempt_id"`
+	Method               string                   `json:"method"`
+	ProviderType         string                   `json:"provider_type"`
+	Model                string                   `json:"model"`
+	ModelVersion         string                   `json:"model_version"`
+	ConfigurationVersion string                   `json:"configuration_version"`
+	TotalSpans           int                      `json:"total_spans"`
+	Spans                []TranscriptionSpanInput `json:"spans"`
+}
+
+type TranscriptionSpanInput struct {
+	Ordinal               int      `json:"ordinal"`
+	SpanType              string   `json:"span_type"`
+	OriginalTranscription string   `json:"original_transcription"`
+	Confidence            *float64 `json:"confidence,omitempty"`
+	PageNumber            int      `json:"page_number,omitempty"`
+	SourceGeometry        any      `json:"source_geometry,omitempty"`
+}
+
+type TextSpan struct {
+	ID      uuid.UUID `json:"id"`
+	Ordinal int       `json:"ordinal"`
+	Content string    `json:"content"`
+}
+
+type ProcessingInput struct {
+	DocumentID uuid.UUID  `json:"document_id"`
+	VersionID  uuid.UUID  `json:"version_id"`
+	Spans      []TextSpan `json:"spans"`
+}
+
+type SuggestionInput struct {
+	Type          string  `json:"type"`
+	SourceOffset  int     `json:"source_offset"`
+	SourceLength  int     `json:"source_length"`
+	OriginalText  string  `json:"original_text"`
+	SuggestedText string  `json:"suggested_text"`
+	Confidence    float64 `json:"confidence"`
+}
+
+type NormalizedSpanInput struct {
+	SpanID            uuid.UUID         `json:"span_id"`
+	NormalizedContent string            `json:"normalized_content"`
+	Suggestions       []SuggestionInput `json:"suggestions"`
+}
+
+type NormalizationInput struct {
+	JobID                uuid.UUID             `json:"job_id"`
+	AttemptID            uuid.UUID             `json:"attempt_id"`
+	ProviderType         string                `json:"provider_type"`
+	Model                string                `json:"model"`
+	ModelVersion         string                `json:"model_version"`
+	ConfigurationVersion string                `json:"configuration_version"`
+	PromptVersion        string                `json:"prompt_version"`
+	TotalSpans           int                   `json:"total_spans"`
+	Spans                []NormalizedSpanInput `json:"spans"`
+}
+
+type SegmentInput struct {
+	Ordinal             int       `json:"ordinal"`
+	FirstSpanID         uuid.UUID `json:"first_span_id"`
+	LastSpanID          uuid.UUID `json:"last_span_id"`
+	Content             string    `json:"content"`
+	EstimatedTokenCount int       `json:"estimated_token_count"`
+}
+
+type SegmentationInput struct {
+	JobID                uuid.UUID      `json:"job_id"`
+	AttemptID            uuid.UUID      `json:"attempt_id"`
+	ConfigurationVersion string         `json:"configuration_version"`
+	TargetTokenCount     int            `json:"target_token_count"`
+	OverlapTokenCount    int            `json:"overlap_token_count"`
+	TotalSegments        int            `json:"total_segments"`
+	Segments             []SegmentInput `json:"segments"`
+}
+
+type DispatchDetails struct {
+	JobID      uuid.UUID       `json:"job_id"`
+	AttemptID  uuid.UUID       `json:"attempt_id"`
+	DocumentID uuid.UUID       `json:"document_id"`
+	JobType    string          `json:"job_type"`
+	State      string          `json:"state"`
+	Source     *SignedRequest  `json:"source,omitempty"`
+	Sources    []SignedRequest `json:"sources,omitempty"`
+	Outputs    []SignedRequest `json:"outputs"`
+}
+
+type QueuedJob struct {
+	JobID      uuid.UUID `json:"job_id"`
+	AttemptID  uuid.UUID `json:"attempt_id"`
+	DocumentID uuid.UUID `json:"document_id"`
+	JobType    string    `json:"job_type"`
+}
+
+type AdminJob struct {
+	ID            uuid.UUID `json:"id"`
+	DocumentID    uuid.UUID `json:"document_id"`
+	DocumentTitle string    `json:"document_title"`
+	JobType       string    `json:"job_type"`
+	State         string    `json:"state"`
+	AttemptID     uuid.UUID `json:"attempt_id"`
+	AttemptNumber int       `json:"attempt_number"`
+	Retryable     bool      `json:"retryable"`
+	ErrorMessage  *string   `json:"error_message,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type JobStatistic struct {
+	JobType string `json:"job_type"`
+	State   string `json:"state"`
+	Count   int    `json:"count"`
+}
+type AdminDashboard struct {
+	Jobs       []AdminJob     `json:"jobs"`
+	Statistics []JobStatistic `json:"statistics"`
+}
+
+type SignedRequest struct {
+	Kind       string            `json:"kind"`
+	Method     string            `json:"method"`
+	URL        string            `json:"url"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	ObjectKey  string            `json:"object_key"`
+	PageNumber int               `json:"page_number,omitempty"`
+	Filename   string            `json:"filename,omitempty"`
+}
+
+type DispatchSource struct {
+	ObjectKey, Kind, Filename string
+	PageNumber                int
+}
+
+type Store interface {
+	DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error)
+	JobType(context.Context, uuid.UUID, uuid.UUID) (string, error)
+	UpdateState(context.Context, uuid.UUID, StateUpdate) error
+	Heartbeat(context.Context, uuid.UUID, uuid.UUID) error
+	JobDocument(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error)
+	CompletionDocument(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error)
+	RecordArtifact(context.Context, uuid.UUID, uuid.UUID, ArtifactInput, platformstorage.ObjectInfo) error
+	RequiredArtifacts(context.Context, uuid.UUID, uuid.UUID) (map[string]string, error)
+	CompleteArtifactJob(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
+	RecordTranscription(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, TranscriptionInput) error
+	CompleteTranscription(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
+	ProcessingInput(context.Context, uuid.UUID, uuid.UUID) (ProcessingInput, error)
+	RecordNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, NormalizationInput) error
+	CompleteNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
+	RecordSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SegmentationInput) error
+	CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
+	RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
+	RestartFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
+	ExpireTimedOut(context.Context) ([]QueuedJob, error)
+	PendingJobs(context.Context) ([]QueuedJob, error)
+	AdminJobs(context.Context, int) ([]AdminJob, error)
+	JobStatistics(context.Context) ([]JobStatistic, error)
+	RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, error)
+	RetryCandidates(context.Context, string) ([]QueuedJob, error)
+}
+
+func (s *Service) AdminDashboard(ctx context.Context) (AdminDashboard, error) {
+	items, err := s.store.AdminJobs(ctx, 1000)
+	if err != nil {
+		return AdminDashboard{}, err
+	}
+	statistics, err := s.store.JobStatistics(ctx)
+	if err != nil {
+		return AdminDashboard{}, err
+	}
+	return AdminDashboard{Jobs: items, Statistics: statistics}, nil
+}
+
+func (s *Service) RetryJob(ctx context.Context, jobID uuid.UUID) error {
+	attemptID, err := s.store.RetryCandidate(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	queued, err := s.store.RetryFailed(ctx, jobID, attemptID)
+	if errors.Is(err, ErrRetryExhausted) {
+		queued, err = s.store.RestartFailed(ctx, jobID, attemptID)
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
+		return fmt.Errorf("%w: retry job: %v", ErrQueueUnavailable, err)
+	}
+	return nil
+}
+
+func (s *Service) RetryJobs(ctx context.Context, jobType string) (int, error) {
+	if jobType != "all" && jobType != "artifacts" && jobType != "transcription" && jobType != "normalization" && jobType != "segmentation" {
+		return 0, ErrInvalidState
+	}
+	candidates, err := s.store.RetryCandidates(ctx, jobType)
+	if err != nil {
+		return 0, err
+	}
+	retried := 0
+	for _, candidate := range candidates {
+		queued, retryErr := s.store.RetryFailed(ctx, candidate.JobID, candidate.AttemptID)
+		if errors.Is(retryErr, ErrRetryExhausted) {
+			queued, retryErr = s.store.RestartFailed(ctx, candidate.JobID, candidate.AttemptID)
+		}
+		if errors.Is(retryErr, ErrStaleAttempt) {
+			continue
+		}
+		if retryErr != nil {
+			return retried, retryErr
+		}
+		retried++
+		if queueErr := s.queue.EnqueueJob(ctx, queued); queueErr != nil {
+			return retried, fmt.Errorf("%w: retry jobs: %v", ErrQueueUnavailable, queueErr)
+		}
+	}
+	return retried, nil
+}
+
+type Storage interface {
+	PresignInternalPut(context.Context, string, string) (string, time.Time, error)
+	PresignInternalGet(context.Context, string) (string, time.Time, error)
+	Inspect(context.Context, string, int64) (platformstorage.ObjectInfo, error)
+	Exists(context.Context, string) error
+}
+
+type Queue interface {
+	EnqueueTranscription(context.Context, QueuedJob) error
+	EnqueueJob(context.Context, QueuedJob) error
+}
+
+type Service struct {
+	store   Store
+	storage Storage
+	queue   Queue
+}
+
+func NewService(store Store, storage Storage, queue Queue) *Service {
+	return &Service{store: store, storage: storage, queue: queue}
+}
+
+func (s *Service) JobType(ctx context.Context, jobID, attemptID uuid.UUID) (string, error) {
+	return s.store.JobType(ctx, jobID, attemptID)
+}
+
+func (s *Service) DispatchDetails(ctx context.Context, jobID, attemptID uuid.UUID) (DispatchDetails, error) {
+	documentID, jobType, state, sources, err := s.store.DispatchSources(ctx, jobID, attemptID)
+	if err != nil {
+		return DispatchDetails{}, err
+	}
+	details := DispatchDetails{
+		JobID: jobID, AttemptID: attemptID, DocumentID: documentID, JobType: jobType, State: state,
+		Outputs: []SignedRequest{},
+	}
+	if jobType == "normalization" || jobType == "segmentation" {
+		return details, nil
+	}
+	for _, source := range sources {
+		sourceURL, _, signErr := s.storage.PresignInternalGet(ctx, source.ObjectKey)
+		if signErr != nil {
+			return DispatchDetails{}, signErr
+		}
+		details.Sources = append(details.Sources, SignedRequest{Kind: source.Kind, Method: "GET", URL: sourceURL, ObjectKey: source.ObjectKey, PageNumber: source.PageNumber, Filename: source.Filename})
+	}
+	if len(details.Sources) > 0 {
+		details.Source = &details.Sources[0]
+	}
+	if jobType != "artifacts" {
+		return details, nil
+	}
+	return details, nil
+}
+
+func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID uuid.UUID, outputs []ArtifactOutputInput) ([]SignedRequest, error) {
+	documentID, jobType, _, sources, err := s.store.DispatchSources(ctx, jobID, attemptID)
+	if err != nil {
+		return nil, err
+	}
+	if jobType != "artifacts" || len(outputs) < 3 || len(outputs) > 202 {
+		return nil, ErrInvalidArtifact
+	}
+	seen := map[string]bool{}
+	pageKinds := map[int]map[string]bool{}
+	for _, output := range outputs {
+		if pageKinds[output.PageNumber] == nil {
+			pageKinds[output.PageNumber] = map[string]bool{}
+		}
+		pageKinds[output.PageNumber][output.Kind] = true
+	}
+	if !pageKinds[1]["thumbnail"] {
+		return nil, ErrInvalidArtifact
+	}
+	requiresNormalizedPDF := len(sources) == 1 && isTypedDocumentKey(sources[0].ObjectKey)
+	if requiresNormalizedPDF != pageKinds[1]["normalized_pdf"] {
+		return nil, ErrInvalidArtifact
+	}
+	pageCount := 0
+	for pageCount < 100 {
+		page := pageCount + 1
+		kinds := pageKinds[page]
+		if !kinds["preview"] && !kinds["transcription_source"] {
+			break
+		}
+		if !kinds["preview"] || !kinds["transcription_source"] {
+			return nil, ErrInvalidArtifact
+		}
+		pageCount++
+	}
+	if pageCount == 0 {
+		return nil, ErrInvalidArtifact
+	}
+	for page, kinds := range pageKinds {
+		if page > pageCount || (page != 1 && kinds["thumbnail"]) {
+			return nil, ErrInvalidArtifact
+		}
+	}
+	result := make([]SignedRequest, 0, len(outputs))
+	types := map[string][2]string{"thumbnail": {"image/webp", "webp"}, "preview": {"image/webp", "webp"}, "transcription_source": {"image/png", "png"}, "normalized_pdf": {"application/pdf", "pdf"}}
+	for _, output := range outputs {
+		kindType := types[output.Kind]
+		mime, ext := kindType[0], kindType[1]
+		if mime == "" || output.PageNumber < 1 || output.PageNumber > 100 {
+			return nil, ErrInvalidArtifact
+		}
+		keyID := fmt.Sprintf("%s:%d", output.Kind, output.PageNumber)
+		if seen[keyID] {
+			return nil, ErrInvalidArtifact
+		}
+		seen[keyID] = true
+		if (output.Kind == "thumbnail" || output.Kind == "normalized_pdf") && output.PageNumber != 1 {
+			return nil, ErrInvalidArtifact
+		}
+		key := fmt.Sprintf("documents/%s/derived/%s/%s-%04d.%s", documentID, attemptID, output.Kind, output.PageNumber, ext)
+		url, _, signErr := s.storage.PresignInternalPut(ctx, key, mime)
+		if signErr != nil {
+			return nil, signErr
+		}
+		result = append(result, SignedRequest{Kind: output.Kind, PageNumber: output.PageNumber, Method: "PUT", URL: url, ObjectKey: key, Headers: map[string]string{"Content-Type": mime}})
+	}
+	return result, nil
+}
+
+func (s *Service) RecordTranscription(ctx context.Context, documentID, jobID, attemptID uuid.UUID, input TranscriptionInput) error {
+	if input.JobID != jobID || input.AttemptID != attemptID || input.TotalSpans < 1 || len(input.Spans) == 0 {
+		return ErrInvalidArtifact
+	}
+	if input.Method == "" || input.ProviderType == "" || input.Model == "" || input.ModelVersion == "" || input.ConfigurationVersion == "" {
+		return ErrInvalidArtifact
+	}
+	for _, span := range input.Spans {
+		if span.Ordinal < 0 || span.Ordinal >= input.TotalSpans || span.SpanType != "visual_line" || span.OriginalTranscription == "" {
+			return ErrInvalidArtifact
+		}
+		if span.PageNumber < 1 {
+			return ErrInvalidArtifact
+		}
+	}
+	return s.store.RecordTranscription(ctx, documentID, jobID, attemptID, input)
+}
+
+func (s *Service) CompleteTranscription(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
+	queued, err := s.store.CompleteTranscription(ctx, documentID, jobID, attemptID)
+	if err != nil {
+		return QueuedJob{}, err
+	}
+	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
+		return queued, fmt.Errorf("%w: queue normalization: %v", ErrQueueUnavailable, err)
+	}
+	return queued, nil
+}
+
+func (s *Service) ProcessingInput(ctx context.Context, jobID, attemptID uuid.UUID) (ProcessingInput, error) {
+	return s.store.ProcessingInput(ctx, jobID, attemptID)
+}
+
+func (s *Service) RecordNormalization(ctx context.Context, documentID, jobID, attemptID uuid.UUID, input NormalizationInput) error {
+	if input.JobID != jobID || input.AttemptID != attemptID || input.TotalSpans < 1 || len(input.Spans) == 0 ||
+		input.ProviderType == "" || input.Model == "" || input.ModelVersion == "" || input.ConfigurationVersion == "" || input.PromptVersion == "" {
+		return ErrInvalidArtifact
+	}
+	validTypes := map[string]bool{"transcription_correction": true, "person": true, "relationship": true, "location": true}
+	for _, span := range input.Spans {
+		if span.SpanID == uuid.Nil || span.NormalizedContent == "" {
+			return ErrInvalidArtifact
+		}
+		for _, suggestion := range span.Suggestions {
+			if !validTypes[suggestion.Type] || suggestion.SourceOffset < 0 || suggestion.SourceLength < 1 ||
+				suggestion.OriginalText == "" || suggestion.SuggestedText == "" || suggestion.Confidence < 0 || suggestion.Confidence > 1 {
+				return ErrInvalidArtifact
+			}
+		}
+	}
+	return s.store.RecordNormalization(ctx, documentID, jobID, attemptID, input)
+}
+
+func (s *Service) CompleteNormalization(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
+	queued, err := s.store.CompleteNormalization(ctx, documentID, jobID, attemptID)
+	if err != nil {
+		return QueuedJob{}, err
+	}
+	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
+		return queued, fmt.Errorf("%w: queue segmentation: %v", ErrQueueUnavailable, err)
+	}
+	return queued, nil
+}
+
+func (s *Service) RecordSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID, input SegmentationInput) error {
+	if input.JobID != jobID || input.AttemptID != attemptID || input.TotalSegments < 1 || len(input.Segments) == 0 ||
+		input.ConfigurationVersion == "" || input.TargetTokenCount < 1 || input.OverlapTokenCount < 0 || input.OverlapTokenCount >= input.TargetTokenCount {
+		return ErrInvalidArtifact
+	}
+	for _, segment := range input.Segments {
+		if segment.Ordinal < 0 || segment.Ordinal >= input.TotalSegments || segment.FirstSpanID == uuid.Nil || segment.LastSpanID == uuid.Nil || segment.Content == "" || segment.EstimatedTokenCount < 1 {
+			return ErrInvalidArtifact
+		}
+	}
+	return s.store.RecordSegmentation(ctx, documentID, jobID, attemptID, input)
+}
+
+func (s *Service) CompleteSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID) error {
+	return s.store.CompleteSegmentation(ctx, documentID, jobID, attemptID)
+}
+
+func (s *Service) UpdateState(ctx context.Context, jobID uuid.UUID, update StateUpdate) error {
+	switch update.State {
+	case "accepted", "running", "failed", "cancelled":
+	default:
+		return ErrInvalidState
+	}
+	if err := s.store.UpdateState(ctx, jobID, update); err != nil {
+		return err
+	}
+	if update.State != "failed" || update.Retryable == nil || !*update.Retryable {
+		return nil
+	}
+	queued, err := s.store.RetryFailed(ctx, jobID, update.AttemptID)
+	if errors.Is(err, ErrRetryExhausted) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
+		return fmt.Errorf("%w: retry job: %v", ErrQueueUnavailable, err)
+	}
+	return nil
+}
+
+func (s *Service) Heartbeat(ctx context.Context, jobID, attemptID uuid.UUID) error {
+	return s.store.Heartbeat(ctx, jobID, attemptID)
+}
+
+func (s *Service) Reconcile(ctx context.Context) error {
+	if _, err := s.store.ExpireTimedOut(ctx); err != nil {
+		return fmt.Errorf("expire timed-out jobs: %w", err)
+	}
+	pending, err := s.store.PendingJobs(ctx)
+	if err != nil {
+		return fmt.Errorf("load pending jobs: %w", err)
+	}
+	var enqueueErrors []error
+	for _, job := range pending {
+		if err := s.queue.EnqueueJob(ctx, job); err != nil {
+			enqueueErrors = append(enqueueErrors, fmt.Errorf("enqueue %s: %w", job.JobID, err))
+		}
+	}
+	return errors.Join(enqueueErrors...)
+}
+
+func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemptID uuid.UUID, artifacts []ArtifactInput) error {
+	jobDocumentID, err := s.store.JobDocument(ctx, jobID, attemptID)
+	if err != nil {
+		return err
+	}
+	if jobDocumentID != documentID {
+		return ErrStaleAttempt
+	}
+	if len(artifacts) == 0 {
+		return ErrInvalidArtifact
+	}
+
+	for _, artifact := range artifacts {
+		expectedMIME := map[string]string{
+			"thumbnail": "image/webp", "preview": "image/webp", "transcription_source": "image/png", "normalized_pdf": "application/pdf",
+		}[artifact.Kind]
+		if expectedMIME == "" || artifact.MIMEType != expectedMIME {
+			return ErrInvalidArtifact
+		}
+		if artifact.PageNumber < 1 || artifact.PageNumber > 100 {
+			return ErrInvalidArtifact
+		}
+		if artifact.Kind == "normalized_pdf" && artifact.PageNumber != 1 {
+			return ErrInvalidArtifact
+		}
+		extension := map[string]string{"thumbnail": "webp", "preview": "webp", "transcription_source": "png", "normalized_pdf": "pdf"}[artifact.Kind]
+		expectedKey := fmt.Sprintf("documents/%s/derived/%s/%s-%04d.%s", documentID, attemptID, artifact.Kind, artifact.PageNumber, extension)
+		if artifact.ObjectKey != expectedKey {
+			return ErrInvalidArtifact
+		}
+		info, err := s.storage.Inspect(ctx, artifact.ObjectKey, 512)
+		if err != nil {
+			return fmt.Errorf("inspect %s artifact: %w", artifact.Kind, err)
+		}
+		if info.Size <= 0 || (info.ContentType != "" && info.ContentType != expectedMIME) {
+			return ErrInvalidArtifact
+		}
+		if artifact.Kind == "normalized_pdf" && (len(info.Prefix) < 4 || string(info.Prefix[:4]) != "%PDF") {
+			return ErrInvalidArtifact
+		}
+		if err := s.store.RecordArtifact(ctx, jobID, attemptID, artifact, info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
+	jobDocumentID, err := s.store.CompletionDocument(ctx, jobID, attemptID)
+	if err != nil {
+		return QueuedJob{}, err
+	}
+	if jobDocumentID != documentID {
+		return QueuedJob{}, ErrStaleAttempt
+	}
+	artifacts, err := s.store.RequiredArtifacts(ctx, jobID, attemptID)
+	if err != nil {
+		return QueuedJob{}, err
+	}
+	if _, ok := artifacts["thumbnail:1"]; !ok {
+		return QueuedJob{}, fmt.Errorf("%w: missing thumbnail", ErrInvalidArtifact)
+	}
+	if original, ok := artifacts["original:1"]; ok && isTypedDocumentKey(original) {
+		normalized, present := artifacts["normalized_pdf:1"]
+		if !present {
+			return QueuedJob{}, fmt.Errorf("%w: missing normalized PDF", ErrInvalidArtifact)
+		}
+		if err := s.storage.Exists(ctx, normalized); err != nil {
+			return QueuedJob{}, fmt.Errorf("%w: normalized PDF unavailable", ErrInvalidArtifact)
+		}
+	}
+	pages := 0
+	for pages < 100 {
+		n := pages + 1
+		p, hasP := artifacts[fmt.Sprintf("preview:%d", n)]
+		t, hasT := artifacts[fmt.Sprintf("transcription_source:%d", n)]
+		if !hasP && !hasT {
+			break
+		}
+		if !hasP || !hasT {
+			return QueuedJob{}, fmt.Errorf("%w: incomplete page %d", ErrInvalidArtifact, n)
+		}
+		for _, key := range []string{p, t} {
+			if err := s.storage.Exists(ctx, key); err != nil {
+				return QueuedJob{}, fmt.Errorf("%w: page object unavailable", ErrInvalidArtifact)
+			}
+		}
+		pages++
+	}
+	if pages == 0 {
+		return QueuedJob{}, fmt.Errorf("%w: no pages", ErrInvalidArtifact)
+	}
+	for key := range artifacts {
+		if strings.HasPrefix(key, "preview:") || strings.HasPrefix(key, "transcription_source:") {
+			var n int
+			fmt.Sscanf(strings.Split(key, ":")[1], "%d", &n)
+			if n > pages {
+				return QueuedJob{}, fmt.Errorf("%w: page sequence has gaps", ErrInvalidArtifact)
+			}
+		}
+	}
+	if err := s.storage.Exists(ctx, artifacts["thumbnail:1"]); err != nil {
+		return QueuedJob{}, fmt.Errorf("%w: thumbnail unavailable", ErrInvalidArtifact)
+	}
+	queued, err := s.store.CompleteArtifactJob(ctx, jobID, attemptID)
+	if err != nil {
+		return QueuedJob{}, err
+	}
+	if err := s.queue.EnqueueTranscription(ctx, queued); err != nil {
+		return queued, fmt.Errorf("%w: %v", ErrQueueUnavailable, err)
+	}
+	return queued, nil
+}
+
+func isTypedDocumentKey(key string) bool {
+	extension := strings.ToLower(path.Ext(key))
+	switch extension {
+	case ".txt", ".md", ".markdown", ".rtf", ".doc", ".docx", ".odt", ".fodt":
+		return true
+	default:
+		return false
+	}
+}

@@ -1,0 +1,50 @@
+package persons
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type WorkerValidator struct {
+	endpoint string
+	token    string
+	client   *http.Client
+}
+
+func NewWorkerValidator(endpoint, token string) *WorkerValidator {
+	return &WorkerValidator{
+		endpoint: strings.TrimRight(endpoint, "/"),
+		token:    token,
+		client:   &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+func (v *WorkerValidator) Validate(ctx context.Context, sourceURL string, expectedSize int) error {
+	body, err := json.Marshal(map[string]any{"url": sourceURL, "expected_size": expectedSize})
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint+"/v1/validate/person-portrait", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+v.token)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := v.client.Do(request)
+	if err != nil {
+		return fmt.Errorf("call portrait validator: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	if response.StatusCode == http.StatusUnprocessableEntity {
+		return ErrInvalidPortrait
+	}
+	return fmt.Errorf("portrait validator returned status %d", response.StatusCode)
+}

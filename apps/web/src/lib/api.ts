@@ -1,0 +1,288 @@
+export type User = {
+  id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  role: 'admin' | 'user';
+  password_reset_required: boolean;
+};
+
+export type Document = {
+  id: string;
+  title: string;
+  document_type: string;
+  medium: string;
+  date?: string;
+  location?: string;
+  original_filename: string;
+  declared_mime_type: string;
+  upload_state: string;
+  artifact_processing_state: string;
+  transcription_processing_state: string;
+  normalization_processing_state: string;
+  segmentation_processing_state: string;
+  created_at: string;
+  authors: DocumentAuthor[];
+};
+
+export type DocumentAuthor = {
+  id: string;
+  first_name: string;
+  last_name: string;
+  portrait_state: 'created' | 'pending' | 'available' | 'rejected';
+  gender: 'unspecified' | 'female' | 'male' | 'other';
+};
+
+export type TranscriptionSpan = {
+  id: string;
+  ordinal: number;
+  span_type: 'visual_line' | 'audio_section';
+  original_transcription: string;
+  content: string;
+  normalized_content?: string;
+  confidence?: number;
+  page_number: number;
+  source_geometry?: unknown;
+};
+
+export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source_offset: number; source_length: number; original_text: string; suggested_text: string; confidence: number; state: 'proposed' | 'accepted' | 'rejected' };
+
+export type Transcription = {
+  id: string;
+  method: string;
+  provider_type: string;
+  model: string;
+  model_version: string;
+  configuration_version: string;
+  status: string;
+  spans: TranscriptionSpan[];
+};
+
+export type DocumentInput = {
+  title: string;
+  document_type: string;
+  medium: 'visual';
+  date?: string;
+  location?: string;
+  original_filename: string;
+  declared_mime_type: string;
+  sources?: { filename: string; declared_mime_type: string }[];
+};
+
+export type DocumentPage = {
+  items: Document[];
+  page: number;
+  limit: number;
+  total: number;
+  total_pages: number;
+};
+
+export type Person = {
+  id: string;
+  first_name: string;
+  last_name: string;
+  date_of_birth?: string;
+  date_of_death?: string;
+  portrait_filename?: string;
+  portrait_mime_type?: string;
+  gender: 'unspecified' | 'female' | 'male' | 'nonbinary' | 'other';
+  portrait_state: 'created' | 'pending' | 'available' | 'rejected';
+  created_at: string;
+  updated_at: string;
+};
+
+export type PersonInput = {
+  first_name: string;
+  last_name?: string;
+  date_of_birth?: string;
+  date_of_death?: string;
+  portrait_filename?: string;
+  portrait_mime_type?: string;
+  gender?: Person['gender'];
+};
+
+export type PersonPage = {
+  items: Person[];
+  page: number;
+  limit: number;
+  total: number;
+  total_pages: number;
+};
+
+export type PersonDocument = { document_id: string; title: string; role: 'author' | 'mention' };
+export type PersonRelationship = { id: string; group_id: string; person_id: string; first_name: string; last_name: string; gender: Person['gender']; portrait_state: Person['portrait_state']; relationship: string; created_at: string };
+export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
+export type JobStatistic = { job_type: AdminJob['job_type']; state: string; count: number };
+
+type ErrorEnvelope = {
+  error?: { code?: string; message?: string; fields?: Record<string, string> };
+};
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public code = 'request_failed'
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const response = await fetch(path, { ...init, headers, credentials: 'include' });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as ErrorEnvelope;
+    throw new ApiError(body.error?.message ?? 'The request could not be completed.', response.status, body.error?.code);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export async function registrationAvailable(): Promise<boolean> {
+  const result = await request<{ registration_available: boolean }>('/api/v1/auth/setup');
+  return result.registration_available;
+}
+
+export async function currentUser(): Promise<User | null> {
+  try {
+    return await request<User>('/api/v1/users/me');
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return null;
+    throw error;
+  }
+}
+
+export function register(input: { email: string; first_name: string; last_name: string; password: string }) {
+  return request<User>('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function login(email: string, password: string) {
+  return request<User>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+}
+
+export function logout() {
+  return request<void>('/api/v1/auth/logout', { method: 'DELETE' });
+}
+
+export function changePassword(currentPassword: string, newPassword: string) {
+  return request<void>('/api/v1/users/me/password', { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) });
+}
+
+export function listUsers() {
+  return request<{ items: User[] }>('/api/v1/admin/users');
+}
+
+export function createUser(input: { email: string; first_name: string; last_name: string; temporary_password: string }) {
+  return request<User>('/api/v1/admin/users', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function deleteUser(userId: string) {
+  return request<void>(`/api/v1/admin/users/${userId}`, { method: 'DELETE' });
+}
+
+export function getAdminJobs() { return request<{ jobs: AdminJob[]; statistics: JobStatistic[] }>('/api/v1/admin/jobs'); }
+export function retryAdminJob(jobId: string) { return request<void>(`/api/v1/admin/jobs/${jobId}/retry`, { method: 'POST' }); }
+export function retryAdminJobs(jobType: AdminJob['job_type'] | 'all') { return request<{ retried: number }>('/api/v1/admin/jobs/retry', { method: 'POST', body: JSON.stringify({ job_type: jobType }) }); }
+export function getDocumentSuggestions(documentId: string) { return request<{ items: DocumentSuggestion[] }>(`/api/v1/documents/${documentId}/suggestions`); }
+
+export function listDocuments(page = 1, limit = 20): Promise<DocumentPage> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return request<DocumentPage>(`/api/v1/documents?${query}`);
+}
+
+export function getDocument(documentId: string) {
+  return request<Document>(`/api/v1/documents/${documentId}`);
+}
+
+export function getTranscription(documentId: string) {
+  return request<Transcription>(`/api/v1/documents/${documentId}/transcription`);
+}
+
+export function getArtifact(documentId: string, kind: 'original' | 'thumbnail' | 'preview') {
+  return request<{ url: string; expires_at: string }>(`/api/v1/documents/${documentId}/${kind}`);
+}
+export function getDocumentPages(documentId: string) { return request<{items:{page_number:number;url:string;expires_at:string}[]}>(`/api/v1/documents/${documentId}/pages`); }
+
+export function createDocument(input: DocumentInput) {
+  return request<Document>('/api/v1/documents', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export async function uploadDocument(document: Document, files: File[]): Promise<void> {
+  const prepared = await request<{ items: { page_number: number; url: string; method: string; headers: Record<string, string> }[] }>(
+    `/api/v1/documents/${document.id}/upload`,
+    { method: 'POST' }
+  );
+  if (prepared.items.length !== files.length) throw new ApiError('The prepared upload does not match the selected files.', 409, 'upload_mismatch');
+  for (let start = 0; start < files.length; start += 4) {
+    await Promise.all(prepared.items.slice(start, start + 4).map(async (item, offset) => {
+      const upload = await fetch(item.url, { method: item.method, headers: item.headers, body: files[start + offset] });
+      if (!upload.ok) throw new ApiError('Object storage rejected a file upload.', upload.status, 'storage_upload_failed');
+    }));
+  }
+
+  const completion = await fetch(`/api/v1/documents/${document.id}/upload-complete`, {
+    method: 'POST',
+    credentials: 'include'
+  });
+  // A 503 with a durable job means the upload succeeded and dispatch will be retried.
+  if (completion.status === 503) {
+    const body = (await completion.json().catch(() => ({}))) as { job?: unknown };
+    if (body.job) return;
+  }
+  if (!completion.ok) {
+    const body = (await completion.json().catch(() => ({}))) as ErrorEnvelope;
+    throw new ApiError(body.error?.message ?? 'The uploaded file could not be confirmed.', completion.status, body.error?.code);
+  }
+}
+
+export function listPersons(page = 1, limit = 20, search = ''): Promise<PersonPage> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (search.trim()) query.set('q', search.trim());
+  return request<PersonPage>(`/api/v1/persons?${query}`);
+}
+
+export function createPerson(input: PersonInput) {
+  return request<Person>('/api/v1/persons', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function getPerson(personId: string) { return request<Person>(`/api/v1/persons/${personId}`); }
+export async function getPersonDocuments(personId: string) {
+  const response = await request<{ items: PersonDocument[] }>(`/api/v1/persons/${personId}/documents`);
+  return response.items;
+}
+export async function getPersonRelationships(personId: string) {
+  const response = await request<{ items: PersonRelationship[] }>(`/api/v1/persons/${personId}/relationships`);
+  return response.items;
+}
+export function createPersonRelationship(personId: string, relatedPersonId: string, relationship: string) {
+  return request<void>(`/api/v1/persons/${personId}/relationships`, { method: 'POST', body: JSON.stringify({ related_person_id: relatedPersonId, relationship }) });
+}
+export function deletePersonRelationship(personId: string, relationshipId: string) {
+  return request<void>(`/api/v1/persons/${personId}/relationships/${relationshipId}`, { method: 'DELETE' });
+}
+export function updatePerson(personId: string, input: PersonInput) {
+  return request<Person>(`/api/v1/persons/${personId}`, { method: 'PATCH', body: JSON.stringify(input) });
+}
+
+export function getPersonPortrait(personId: string, size: 'full' | 'thumbnail' = 'full') {
+  const query = size === 'thumbnail' ? '?size=thumbnail' : '';
+  return request<{ url: string; expires_at: string }>(`/api/v1/persons/${personId}/portrait${query}`);
+}
+
+export async function uploadPersonPortrait(person: Person, file: File, thumbnail: File): Promise<void> {
+  const prepared = await request<{ url: string; thumbnail_url: string; method: string; headers: Record<string, string> }>(
+    `/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' }
+  );
+  const [upload, thumbnailUpload] = await Promise.all([
+    fetch(prepared.url, { method: prepared.method, headers: prepared.headers, body: file }),
+    fetch(prepared.thumbnail_url, { method: prepared.method, headers: prepared.headers, body: thumbnail })
+  ]);
+  if (!upload.ok || !thumbnailUpload.ok) throw new ApiError('Object storage rejected the portrait upload.', upload.ok ? thumbnailUpload.status : upload.status, 'storage_upload_failed');
+  await request<void>(`/api/v1/persons/${person.id}/portrait-upload-complete`, { method: 'POST' });
+}
+
+export function associatePersonDocument(personId: string, documentId: string, role: 'author' | 'mention') {
+  return request<void>(`/api/v1/persons/${personId}/documents/${documentId}`, { method: 'PUT', body: JSON.stringify({ role }) });
+}

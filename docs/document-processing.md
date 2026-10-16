@@ -1,0 +1,112 @@
+# Document processing pipeline
+
+Processing is asynchronous, observable, and retryable at every implemented stage.
+
+```text
+artifacts → transcription → normalization → segmentation
+```
+
+Themes, emotions, summaries, and embeddings are planned downstream stages.
+
+## Current accepted files and validation
+
+The implemented upload path accepts visual and typed documents:
+
+- **JPEG:** `.jpg`, `.jpeg` with `image/jpeg`
+- **PNG:** `.png` with `image/png`
+- **WebP, TIFF, BMP, and HEIC/HEIF** with their matching image MIME types
+- **PDF:** one `.pdf` with `application/pdf`
+- **Plain text and Markdown:** `.txt`, `.md`, and `.markdown` as UTF-8
+- **Rich text and Word:** `.rtf`, `.doc`, and `.docx`
+- **OpenDocument text:** `.odt` and flat `.fodt`
+
+An image document may contain up to 100 selected files and 250 MB in total. Multi-frame TIFF
+files contribute one page per frame. A PDF or typed document must be uploaded by itself;
+multi-file mixtures are rejected. The browser can select a directory recursively and naturally
+sorts its relative filenames (`IMG_2` before `IMG_10`) before assigning page order.
+
+The backend requires the extension, declared MIME type, stored object content type, and
+detected content to agree. A generic stored content type of `application/octet-stream` is
+accepted only when the other checks agree. The worker independently validates the source
+before accepting an attempt.
+
+Audio, spreadsheets, presentations, macro-enabled Word files, animated GIF, AVIF, and SVG are
+not accepted. Encrypted or password-protected documents are unsupported.
+
+## Artifacts
+
+The artifacts stage creates:
+
+- a WEBP thumbnail;
+- a WEBP viewer preview for every page;
+- a lossless PNG transcription source for every page;
+- an attempt-scoped normalized PDF when the original is a typed document.
+
+The backend dispatches the artifact job with a pre-signed URL for reading the original file. The worker validates the file before accepting the processing attempt. It obtains upload URLs from the backend as needed, writes outputs to object storage, and reports completion. Partial artifacts are retained if processing fails. The backend verifies required artifacts before marking the artifact job successful.
+
+After a successful artifact job, the backend queues a transcription job for the document.
+
+Workers normalize image orientation and alpha onto an RGB canvas. Typed documents are converted
+with headless LibreOffice under a dedicated temporary profile and resource limits; the original
+is retained unchanged. PDF and converted pages are rendered with PDFium. Workers create a
+centered `600×370` WEBP thumbnail from page one, a WEBP viewer preview
+bounded to `1600×1600`, and a lossless PNG transcription source per page. Derived keys include
+the attempt ID and page number so partial output from an earlier retry cannot satisfy a later
+attempt.
+
+## Transcription versions
+
+Every transcription run creates a versioned transcription record. The record retains the source artifact, method, model and configuration versions, status, and creation time. A new model or processing configuration creates a new version; it does not overwrite an earlier transcription.
+
+Spans belong to a transcription version. Span edits remain user-owned data, and existing spans are not overwritten when a new machine-generated transcription version is produced.
+
+Reconciliation of user edits and reviewed suggestions onto a later transcription version is
+planned. Until that workflow is implemented, a retry preserves earlier versions and creates
+attempt-scoped machine output without claiming that edits were automatically carried forward.
+
+## Current transcription
+
+PDF and converted typed-document transcription first uses PDFium for embedded text and tight
+source geometry. Text is considered usable when it has at least 20 alphanumeric characters;
+empty or effectively metadata-only results fall back to PaddleOCR. Image documents and PDF
+fallback use PaddleOCR with the English model on CPU and produce visual-line spans with
+confidence, page membership, and source geometry.
+
+The worker submits visual-line spans in idempotent batches through the internal API. The schema
+also reserves `audio_section` spans and start/end timestamps for the planned audio workflow,
+but the current worker does not produce them.
+
+Pages are representation and navigation records. The viewer retrieves attempt-current page
+previews and filters transcription spans by the selected page.
+
+## Normalization and suggestions
+
+Each span is normalized through the configured external Ollama endpoint. Results are stored in
+an attempt-scoped normalization version before being promoted to the current span view.
+Normalization may produce transcription-correction, Person, relationship, and location
+suggestions. Suggestions use Unicode text offsets and lengths and remain reviewable records.
+
+The current public API exposes machine suggestions read-only. User submission and
+accept/reject operations are planned.
+
+## Segmentation and enrichment
+
+Segmentation builds overlapping windows from complete normalized spans. The current worker
+targets 750 tokens with 250 tokens of overlap and records the configuration, source
+normalization version, span boundaries, ordinal, content, and estimated token count.
+
+Embeddings, summaries, themes, and emotions are planned consumers of these segments. Emotion
+classification will produce one selected emotion for each target; theme classification will
+produce zero or more themes.
+
+Provider choices are described in [model-providers.md](model-providers.md). The current
+normalization worker treats transport errors, HTTP 408/429 responses, and server errors as
+retryable. Other HTTP 4xx responses and missing configuration are non-automatic-retry
+failures so configuration mistakes do not consume all automatic attempts.
+
+## Reprocessing requirements
+
+Transcription, normalization, and segmentation retain attempt and configuration provenance.
+Reprocessing creates new attempt-scoped versions and preserves the original source and earlier
+machine output. A future change to the active normalized transcription must make dependent
+segments and later enrichment outputs stale and eligible for regeneration.

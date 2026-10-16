@@ -1,0 +1,156 @@
+# Containerized deployment
+
+Archive Lens development runs as a group of containers. The repository builds separate API,
+frontend, and Python-worker images; infrastructure services use existing images.
+
+## Containers
+
+```text
+api (Go API and job dispatcher)
+web (Svelte frontend)
+python-worker
+postgres (VectorChord PostgreSQL image)
+valkey
+rustfs
+adminer
+valkey-admin
+```
+
+Ollama is not a Compose service. Normalization connects to an externally managed Ollama
+endpoint through `OLLAMA_ENDPOINT`.
+
+### Repository-owned images
+
+#### `api`
+
+The API image contains the Go API and job dispatcher. It is the control plane and the only
+application container with direct access to PostgreSQL/VectorChord, Valkey, and RustFS.
+
+It:
+
+- exposes the public and internal APIs;
+- dispatches Asynq jobs to Python workers;
+- issues pre-signed RustFS URLs;
+- records processing state and worker results.
+
+#### `web`
+
+The web image runs the SvelteKit frontend and proxies `/api` requests to the API container in
+development. It has no database, queue, object-storage, or worker service credentials.
+
+#### `python-worker`
+
+The Python worker image contains document-processing code and its configured local model runtimes. Workers are stateless apart from temporary working files and optional model caches.
+
+Workers communicate with the API, use pre-signed RustFS URLs, and call the externally managed
+Ollama endpoint when normalization is configured. PDFium performs PDF rendering and embedded
+text extraction locally; LibreOffice converts supported typed documents locally. Workers do not
+access PostgreSQL, Valkey, or RustFS with service credentials.
+
+Multiple worker replicas may run concurrently. Job attempts must be idempotent so a retry or duplicate delivery cannot corrupt document state.
+
+### Infrastructure images
+
+The deployment uses existing images for:
+
+- **VectorChord** — PostgreSQL with vector search support;
+- **Valkey** — Redis-compatible queue backend for Asynq;
+- **RustFS** — S3-compatible object storage;
+Model servers remain externally managed.
+
+Image names and versions are deployment configuration rather than application source code. Production deployments should pin image versions instead of using floating tags.
+
+## Network boundaries
+
+Application containers communicate over the Compose network. In development, the frontend,
+API, RustFS API/console, PostgreSQL, Adminer, and Valkey Admin expose configurable host ports.
+A production deployment should expose only the frontend/API entry point and the RustFS endpoint
+needed for valid pre-signed browser requests.
+
+```text
+Browser ──HTTPS──> web ──> api
+                            ├── PostgreSQL / VectorChord
+                            ├── Valkey
+                            ├── RustFS
+                            └── Python worker ──> external Ollama (optional)
+```
+
+PostgreSQL, Valkey, administration tools, and model providers should not be exposed directly to
+users in production. RustFS may expose an S3 endpoint for pre-signed browser uploads and
+downloads, but access must require a valid pre-signed request.
+
+## Persistent storage
+
+The following data requires persistent volumes or an external durable service:
+
+- VectorChord PostgreSQL data;
+- RustFS buckets and object metadata;
+- Valkey queue state, if queued jobs must survive restarts;
+- optional Python worker model caches.
+
+Temporary worker files may use ephemeral storage. Partial artifacts uploaded to RustFS are retained after failed or timed-out attempts according to the processing policy and should be cleaned up only by an explicit retention process.
+
+## Configuration
+
+Deployment configuration should provide:
+
+- database connection settings;
+- Valkey connection settings;
+- RustFS endpoint, bucket, region, and credentials;
+- worker service URL and service credentials;
+- external Ollama endpoint and model for normalization;
+- model-provider configuration and secret references;
+- upload size and processing limits;
+- public origin and cookie/session settings.
+
+Secrets must be injected through the deployment environment or a secret manager. They should not be baked into images or committed to the repository.
+
+## Startup and health
+
+Services should expose health checks appropriate to their role:
+
+- API: HTTP readiness check that includes required database and queue connectivity;
+- frontend: HTTP availability;
+- Python worker: worker-process readiness;
+- VectorChord: PostgreSQL readiness and migration status;
+- Valkey: ping/readiness check;
+- RustFS: S3/API readiness.
+
+An unset or unavailable Ollama endpoint does not make the worker process unhealthy. It affects
+normalization attempts and is reported through durable job failure state.
+
+Startup ordering may be expressed through health checks, but the application must also tolerate dependencies becoming temporarily unavailable after startup. A container becoming healthy does not mean that document processing is complete.
+
+## Scaling
+
+The API, frontend, and Python worker should be independently scalable. Running multiple API
+replicas requires dispatcher and job-attempt handling to remain idempotent so only one current
+attempt owns a job. Python workers can be scaled according to CPU, GPU, memory, and provider
+capacity.
+
+Local GPU configuration belongs to the worker or Ollama deployment. Remote providers do not require a local GPU.
+
+## Database migrations and upgrades
+
+The development Compose file mounts all current migrations into PostgreSQL initialization for
+a fresh volume. This does not migrate an existing volume. Existing installations must apply
+ordered migrations explicitly before starting an incompatible API version. A production
+deployment should use a dedicated migration step rather than relying on initialization mounts.
+
+Infrastructure image upgrades should be tested against the supported application version. Model upgrades create new provider or derived-data versions and must not overwrite prior transcription, embedding, summary, or classification results.
+
+## Backups and recovery
+
+Backups must cover both structured data and binary objects:
+
+- VectorChord database backups for current metadata, permissions, jobs, transcriptions, spans,
+  suggestions, and segments, plus future derived tables when implemented;
+- RustFS bucket backups for originals and derived artifacts;
+- deployment configuration and secret references;
+- external model-provider configuration; model caches may be rebuilt if not backed up.
+
+Recovery procedures should restore the database and object storage together. Restoring only one creates inconsistent references between documents and their artifacts.
+
+## Supported deployment shape
+
+The initial supported deployment should provide a single-host container configuration suitable for self-hosting. The same images may later be deployed under another orchestrator, but the service contracts, persistent storage requirements, health checks, and environment configuration must remain stable.
