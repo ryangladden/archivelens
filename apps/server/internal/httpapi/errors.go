@@ -55,7 +55,7 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 	event := log.Error().
 		Str("request_id", requestID(c)).
 		Str("method", c.Request.Method).
-		Str("path", c.Request.URL.Path).
+		Str("path", c.FullPath()).
 		Int("status", status).
 		Str("code", code)
 	if trace := codeTrace(); len(trace) > 0 {

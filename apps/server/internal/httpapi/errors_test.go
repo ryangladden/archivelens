@@ -116,8 +116,8 @@ func TestSafeRecoveryReportsRequestAndCodeLocationWithoutSecrets(t *testing.T) {
 	t.Cleanup(func() { log.Logger = originalLogger })
 	router := gin.New()
 	router.Use(RequestID(), safeRecovery())
-	router.GET("/panic", func(c *gin.Context) { panic("private panic detail") })
-	request := httptest.NewRequest(http.MethodGet, "/panic?private=query-secret", nil)
+	router.GET("/panic/:id", func(c *gin.Context) { panic("private panic detail") })
+	request := httptest.NewRequest(http.MethodGet, "/panic/private-path-secret?private=query-secret", nil)
 	request.Header.Set("Cookie", "session=private-cookie")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -134,7 +134,7 @@ func TestSafeRecoveryReportsRequestAndCodeLocationWithoutSecrets(t *testing.T) {
 	if !strings.Contains(logs.String(), body.Error.RequestID) || !strings.Contains(logs.String(), "errors_test.go") || !strings.Contains(logs.String(), `"panic_type":"string"`) {
 		t.Fatalf("safe panic trace missing: %s", logs.String())
 	}
-	for _, secret := range []string{"private panic detail", "private-cookie", "query-secret"} {
+	for _, secret := range []string{"private panic detail", "private-cookie", "private-path-secret", "query-secret"} {
 		if strings.Contains(logs.String(), secret) || strings.Contains(response.Body.String(), secret) {
 			t.Fatalf("secret %q leaked", secret)
 		}
