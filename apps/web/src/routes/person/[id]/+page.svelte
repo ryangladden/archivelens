@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
   import { createPersonRelationship, currentUser, deletePersonRelationship, formatApiError, getPerson, getPersonDocuments, getPersonPortrait, getPersonRelationships, listPersons, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
+  import { relationshipRefreshError } from '#lib/person-relationship-errors.ts';
   let user = $state<User | null>(null); let person = $state<Person | null>(null); let documents = $state<PersonDocument[]>([]); let relationships = $state<PersonRelationship[]>([]); let relationshipPortraits = $state<Record<string,string>>({}); let persons = $state<Person[]>([]); let portrait = $state(''); let loading = $state(true); let error = $state(''); let relationshipError = $state(''); let selectedPersonID = $state(''); let selectedRelationship = $state(''); let relationBusy = $state(false); let requestedPersonID = $state(''); let loadVersion = 0;
   const authored = $derived(documents.filter((item) => item.role === 'author'));
   const mentions = $derived(documents.filter((item) => item.role === 'mention'));
@@ -25,8 +26,43 @@
     ['Extended family', [['grandmother','Grandmother'],['grandfather','Grandfather'],['grandparent','Grandparent'],['grandson','Grandson'],['granddaughter','Granddaughter'],['grandchild','Grandchild'],['great_grandmother','Great-grandmother'],['great_grandfather','Great-grandfather'],['great_grandparent','Great-grandparent'],['great_grandson','Great-grandson'],['great_granddaughter','Great-granddaughter'],['great_grandchild','Great-grandchild'],['aunt','Aunt'],['uncle','Uncle'],['aunt_or_uncle','Aunt or uncle'],['niece','Niece'],['nephew','Nephew'],['niece_or_nephew','Niece or nephew'],['great_aunt','Great-aunt'],['great_uncle','Great-uncle'],['great_aunt_or_uncle','Great-aunt or uncle'],['great_niece','Great-niece'],['great_nephew','Great-nephew'],['great_niece_or_nephew','Great-niece or nephew'],['cousin','Cousin'],['guardian','Guardian'],['ward','Ward'],['mother_in_law','Mother-in-law'],['father_in_law','Father-in-law'],['parent_in_law','Parent-in-law'],['son_in_law','Son-in-law'],['daughter_in_law','Daughter-in-law'],['child_in_law','Child-in-law'],['brother_in_law','Brother-in-law'],['sister_in_law','Sister-in-law'],['sibling_in_law','Sibling-in-law']]],
     ['Community', [['friend','Friend'],['best_friend','Best friend'],['family_friend','Family friend'],['childhood_friend','Childhood friend'],['acquaintance','Acquaintance'],['roommate','Roommate'],['neighbor','Neighbor'],['coworker','Coworker'],['boss','Boss'],['employee','Employee'],['business_partner','Business partner'],['client','Client'],['service_provider','Service provider'],['teacher','Teacher'],['professor','Professor'],['student','Student'],['classmate','Classmate'],['mentor','Mentor'],['mentee','Mentee'],['coach','Coach'],['athlete','Athlete'],['teammate','Teammate'],['caregiver','Caregiver'],['care_recipient','Care recipient'],['religious_leader','Religious leader'],['congregant','Congregant'],['landlord','Landlord'],['tenant','Tenant']]]
   ] as const;
-  async function addRelationship() { if (!person || !selectedPersonID || !selectedRelationship) return; relationBusy=true; relationshipError=''; try { await createPersonRelationship(person.id, selectedPersonID, selectedRelationship); relationships = await getPersonRelationships(person.id); relationshipPortraits = await loadRelationshipPortraits(relationships); selectedPersonID=''; selectedRelationship=''; } catch (reason) { relationshipError = formatApiError(reason, 'The relationship could not be saved.'); } finally { relationBusy=false; } }
-  async function removeRelationship(relationship: PersonRelationship) { if (!person || !confirm(`Remove this relationship with ${relationship.first_name} ${relationship.last_name}?`)) return; relationBusy=true; relationshipError=''; try { await deletePersonRelationship(person.id, relationship.id); relationships = await getPersonRelationships(person.id); relationshipPortraits = await loadRelationshipPortraits(relationships); } catch (reason) { relationshipError = formatApiError(reason, 'The relationship could not be removed.'); } finally { relationBusy=false; } }
+  async function addRelationship() {
+    if (!person || !selectedPersonID || !selectedRelationship) return;
+    relationBusy = true;
+    relationshipError = '';
+    let saved = false;
+    try {
+      await createPersonRelationship(person.id, selectedPersonID, selectedRelationship);
+      saved = true;
+      selectedPersonID = '';
+      selectedRelationship = '';
+      relationships = await getPersonRelationships(person.id);
+      relationshipPortraits = await loadRelationshipPortraits(relationships);
+    } catch (reason) {
+      relationshipError = saved
+        ? relationshipRefreshError('save', reason)
+        : formatApiError(reason, 'The relationship could not be saved.');
+    } finally { relationBusy = false; }
+  }
+
+  async function removeRelationship(relationship: PersonRelationship) {
+    if (!person || !confirm(`Remove this relationship with ${relationship.first_name} ${relationship.last_name}?`)) return;
+    relationBusy = true;
+    relationshipError = '';
+    let removed = false;
+    try {
+      await deletePersonRelationship(person.id, relationship.id);
+      removed = true;
+      relationships = relationships.filter((item) => item.id !== relationship.id);
+      relationshipPortraits = Object.fromEntries(Object.entries(relationshipPortraits).filter(([personID]) => personID !== relationship.person_id));
+      relationships = await getPersonRelationships(person.id);
+      relationshipPortraits = await loadRelationshipPortraits(relationships);
+    } catch (reason) {
+      relationshipError = removed
+        ? relationshipRefreshError('remove', reason)
+        : formatApiError(reason, 'The relationship could not be removed.');
+    } finally { relationBusy = false; }
+  }
 </script>
 <svelte:head><title>{person ? `${person.first_name} ${person.last_name}`.trim() : 'Person'} · Archive Lens</title></svelte:head>
 {#if user}<AppShell {user} active="persons"><main class="person-view-page"><button class="back-link" type="button" onclick={() => goto('/persons')}>← Back to Persons</button>

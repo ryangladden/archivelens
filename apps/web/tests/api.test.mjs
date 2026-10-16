@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { ApiError, cancelPersonPortrait, changePassword, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
+import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
@@ -72,6 +73,16 @@ test('password change errors keep the server request ID without exposing passwor
     assert.ok(!displayed.includes('new-private-password'));
     return true;
   });
+});
+
+test('relationship refresh errors make successful mutations clear', () => {
+  const requestId = '00000000-0000-4000-8000-000000000004';
+  const refreshError = new ApiError('The request could not be completed.', 500, 'internal_error', requestId);
+
+  assert.equal(relationshipRefreshError('save', refreshError),
+    `The relationship was saved, but the list could not be refreshed. The request could not be completed. (Request ID: ${requestId})`);
+  assert.equal(relationshipRefreshError('remove', new Error('private transport detail')),
+    'The relationship was removed, but the list could not be refreshed. Reload the page to see the latest relationships.');
 });
 
 test('malformed JSON error bodies use a safe fallback', async (t) => {
