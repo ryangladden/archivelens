@@ -218,6 +218,27 @@ test('lost document upload confirmation keeps a support reference without transp
   });
 });
 
+test('document upload preparation distinguishes transport failure from a server response', async (t) => {
+  let responded = false;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (!responded) throw new Error('private transport detail');
+    return Response.json({ error: { code: 'internal_error', message: 'Preparation failed.', request_id: jobId } }, { status: 500 });
+  });
+
+  await assert.rejects(uploadDocument({ id: documentId }, []), (reason) => {
+    assert.equal(reason.code, 'upload_preparation_unknown');
+    assert.ok(reason.message.includes(documentId));
+    assert.ok(!reason.message.includes('private transport detail'));
+    return true;
+  });
+  responded = true;
+  await assert.rejects(uploadDocument({ id: documentId }, []), (reason) => {
+    assert.equal(reason.code, 'internal_error');
+    assert.equal(reason.requestId, jobId);
+    return true;
+  });
+});
+
 test('upload completion still accepts a 503 with a durable job', async (t) => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
@@ -327,6 +348,16 @@ test('portrait confirmation failures keep the person ID or server request ID', a
   await assert.rejects(uploadPersonPortrait(person, portrait, portrait), (reason) => {
     assert.equal(reason.code, 'internal_error');
     assert.equal(reason.requestId, jobId);
+    return true;
+  });
+});
+
+test('portrait upload preparation keeps the person ID when the request never reaches the server', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('private transport detail'); });
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) => {
+    assert.equal(reason.code, 'upload_preparation_unknown');
+    assert.ok(reason.message.includes(documentId));
+    assert.ok(!reason.message.includes('private transport detail'));
     return true;
   });
 });

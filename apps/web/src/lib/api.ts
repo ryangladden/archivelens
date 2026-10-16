@@ -260,10 +260,13 @@ export function createDocument(input: DocumentInput) {
 }
 
 export async function uploadDocument(document: Document, files: File[]): Promise<void> {
-  const prepared = await request<{ items: { page_number: number; url: string; method: string; headers: Record<string, string> }[] }>(
-    `/api/v1/documents/${document.id}/upload`,
-    { method: 'POST' }
-  );
+  let prepared: { items: { page_number: number; url: string; method: string; headers: Record<string, string> }[] };
+  try {
+    prepared = await request(`/api/v1/documents/${document.id}/upload`, { method: 'POST' });
+  } catch (reason) {
+    if (reason instanceof ApiError) throw reason;
+    throw new ApiError(`Upload preparation could not be verified. Give the administrator document ID ${document.id}.`, 0, 'upload_preparation_unknown');
+  }
   if (prepared.items.length !== files.length) throw new ApiError('The prepared upload does not match the selected files.', 409, 'upload_mismatch');
   for (let start = 0; start < files.length; start += 4) {
     await Promise.all(prepared.items.slice(start, start + 4).map(async (item, offset) => {
@@ -332,9 +335,13 @@ export function cancelPersonPortrait(personId: string) {
 }
 
 export async function uploadPersonPortrait(person: Person, file: File, thumbnail: File): Promise<void> {
-  const prepared = await request<{ url: string; thumbnail_url: string; method: string; headers: Record<string, string> }>(
-    `/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' }
-  );
+  let prepared: { url: string; thumbnail_url: string; method: string; headers: Record<string, string> };
+  try {
+    prepared = await request(`/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' });
+  } catch (reason) {
+    if (reason instanceof ApiError) throw reason;
+    throw new ApiError(`Portrait preparation could not be verified. Give the administrator person ID ${person.id}.`, 0, 'upload_preparation_unknown');
+  }
   let upload: Response;
   let thumbnailUpload: Response;
   try {
