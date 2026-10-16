@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocumentProcessing, listUsers, proposeDocumentSuggestion, reviewDocumentSuggestion, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocumentProcessing, listUsers, proposeDocumentSuggestion, reviewDocumentSuggestion, retryAdminJob, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -36,6 +36,24 @@ test('suggestion review sends only the selected decision', async (t) => {
   });
   const result = await reviewDocumentSuggestion(documentId, jobId, 'change', 'Jane');
   assert.equal(result.content, 'Jane');
+});
+
+test('direct text update uses its own endpoint without creating a suggestion', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/text-edits`);
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(init.body), {
+      normalization_version_id: attemptId, span_id: jobId, content_offset: 2,
+      original_text: 'Jon', replacement_text: 'John'
+    });
+    return Response.json({ content: 'John', content_changed: true });
+  });
+  const result = await updateDocumentText(documentId, {
+    normalization_version_id: attemptId, span_id: jobId, content_offset: 2,
+    original_text: 'Jon', replacement_text: 'John'
+  });
+  assert.equal(result.content_changed, true);
 });
 
 test('portrait retry requires a new crop after the cropper is cancelled', () => {

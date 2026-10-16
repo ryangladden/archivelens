@@ -20,6 +20,7 @@
     "@sveltejs/kit": "3.0.1",
     "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@tailwindcss/vite": "4.3.3",
+    "@types/nspell": "^2.1.6",
     "svelte": "5.57.2",
     "svelte-check": "4.7.6",
     "tailwindcss": "4.3.3",
@@ -28,6 +29,8 @@
   },
   "dependencies": {
     "@we-are-singular/svelte-chop-chop": "^1.1.1",
+    "dictionary-en": "^4.0.0",
+    "nspell": "^2.1.5",
     "pdfjs-dist": "^6.4.299",
     "svelte-easy-crop": "^5.0.1"
   }

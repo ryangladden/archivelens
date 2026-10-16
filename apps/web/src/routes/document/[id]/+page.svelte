@@ -7,8 +7,11 @@
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
-  import { canReviewInlineSuggestion, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, proposeDocumentSuggestion, reviewDocumentSuggestion, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
+  import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
+  import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
+  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
+
+  type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 
   let user: User | null = null;
   let document: Document | null = null;
@@ -48,7 +51,12 @@
   let suggestionMenuVisible = false;
   let suggestionMenuLeft = 0;
   let suggestionMenuTop = 0;
-  let proposalDraft: { spanId: string; offset: number; originalText: string } | null = null;
+  let proposalDraft: CorrectionDraft | null = null;
+  let inlineDraft: CorrectionDraft | null = null;
+  let inlineMenuLeft = 0;
+  let inlineMenuTop = 0;
+  let inlineError = '';
+  let inlineSaving = false;
   let proposalError = '';
   let proposalMessage = '';
   let reviewError = '';
@@ -202,6 +210,7 @@
     const item = previewPages.find((candidate) => candidate.page_number === pageNumber);
     if (!item) return;
     closeSuggestion();
+    closeSelectionMenu();
     selectedPage = pageNumber;
     previewError = '';
     previewUrl = item.url;
@@ -289,6 +298,11 @@
     reviewError = '';
   }
 
+  function closeSelectionMenu() {
+    inlineDraft = null;
+    inlineError = '';
+  }
+
   function positionSuggestionMenu() {
     if (!activeSuggestionId || !transcriptionScroller) return;
     const marker = transcriptionScroller.querySelector<HTMLElement>(`[data-suggestion-id="${activeSuggestionId}"]`);
@@ -314,6 +328,7 @@
       return;
     }
     proposalDraft = null;
+    closeSelectionMenu();
     proposalError = '';
     proposalMessage = '';
     reviewError = '';
@@ -339,22 +354,22 @@
     positionSuggestionMenu();
   }
 
-  function captureTranscriptionSelection(event: MouseEvent) {
-    if (!ocrSuggestionTools) return;
+  function selectedTranscriptionRange(event: MouseEvent): { draft: CorrectionDraft; rect: DOMRect } | null {
+    if (!ocrSuggestionTools) return null;
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
     const range = selection.getRangeAt(0);
     const stage = transcriptionScroller?.querySelector('.transcription-stage');
-    if (!stage || !(event.target instanceof Node) || !stage.contains(event.target)) return;
+    if (!stage || !(event.target instanceof Node) || !stage.contains(event.target)) return null;
     const containingOutline = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.transcription-outline');
     const outline = containingOutline(range.startContainer);
     if (!outline || outline !== containingOutline(range.endContainer)) {
       proposalError = 'Select text within one transcription line.';
       metadataOpen = true;
-      return;
+      return null;
     }
     const span = transcription?.spans.find((item) => item.id === outline.dataset.spanId);
-    if (!span) return;
+    if (!span) return null;
     const before = range.cloneRange();
     before.selectNodeContents(outline);
     before.setEnd(range.startContainer, range.startOffset);
@@ -363,14 +378,44 @@
     if (!selectedTextMatches(span.normalized_content ?? span.content, offset, originalText)) {
       proposalError = 'Select up to 2,000 characters within one transcription line.';
       metadataOpen = true;
-      return;
+      return null;
     }
+    return { draft: { spanId: span.id, offset, originalText }, rect: range.getBoundingClientRect() };
+  }
+
+  function captureTranscriptionSelection(event: MouseEvent) {
+    if (event.detail >= 2) return;
+    const selected = selectedTranscriptionRange(event);
+    if (!selected) return;
     closeSuggestion();
-    proposalDraft = { spanId: span.id, offset, originalText };
+    closeSelectionMenu();
+    proposalDraft = selected.draft;
     proposalError = '';
     proposalMessage = '';
     metadataOpen = true;
     requestAnimationFrame(() => metadataPanel?.scrollTo({ top: 0, behavior: 'smooth' }));
+  }
+
+  function openSelectedWordMenu(event: MouseEvent) {
+    const selected = selectedTranscriptionRange(event);
+    if (!selected) return;
+    const trimmed = selected.draft.originalText.trim();
+    if (!trimmed) return;
+    const leadingWhitespace = selected.draft.originalText.match(/^\s*/u)?.[0] ?? '';
+    closeSuggestion();
+    proposalDraft = null;
+    proposalError = '';
+    proposalMessage = '';
+    inlineDraft = {
+      ...selected.draft,
+      offset: selected.draft.offset + Array.from(leadingWhitespace).length,
+      originalText: trimmed
+    };
+    inlineError = '';
+    inlineMenuLeft = Math.max(8, Math.min(selected.rect.left, window.innerWidth - 280));
+    inlineMenuTop = selected.rect.bottom + 288 < window.innerHeight
+      ? selected.rect.bottom + 8
+      : Math.max(8, selected.rect.top - 288);
   }
 
   async function submitCorrection(replacement: string) {
@@ -397,6 +442,57 @@
       else proposalError = formatApiError(reason, 'The suggestion could not be submitted.');
     } finally {
       submittingProposal = false;
+    }
+  }
+
+  async function submitInlineCorrection(action: 'update' | 'suggest', replacement: string) {
+    if (!document || !transcription?.normalization_version_id || !inlineDraft || inlineSaving) return;
+    if (action === 'update' && !canUpdateTranscription(document.permission)) return;
+    const draft = inlineDraft;
+    inlineSaving = true;
+    inlineError = '';
+    let saved = false;
+    try {
+      if (action === 'update') {
+        await updateDocumentText(document.id, {
+          normalization_version_id: transcription.normalization_version_id,
+          span_id: draft.spanId,
+          content_offset: draft.offset,
+          original_text: draft.originalText,
+          replacement_text: replacement
+        });
+      } else {
+        await proposeDocumentSuggestion(document.id, {
+          normalization_version_id: transcription.normalization_version_id,
+          span_id: draft.spanId,
+          type: 'transcription_correction',
+          content_offset: draft.offset,
+          original_text: draft.originalText,
+          suggested_text: replacement
+        });
+      }
+      saved = true;
+      if (action === 'update') {
+        const [updatedTranscription, updatedSuggestions] = await Promise.all([
+          getTranscription(document.id), getDocumentSuggestions(document.id)
+        ]);
+        transcription = updatedTranscription;
+        suggestions = updatedSuggestions.items;
+      } else {
+        suggestions = (await getDocumentSuggestions(document.id)).items;
+      }
+      closeSelectionMenu();
+      window.getSelection()?.removeAllRanges();
+      proposalMessage = action === 'update' ? 'Transcription updated.' : 'Suggestion submitted for editor review.';
+    } catch (reason) {
+      if (saved) {
+        closeSelectionMenu();
+        proposalMessage = 'The change was saved, but the document could not be refreshed. Reload to see the latest version.';
+      } else {
+        inlineError = formatApiError(reason, action === 'update' ? 'The transcription could not be updated.' : 'The suggestion could not be submitted.');
+      }
+    } finally {
+      inlineSaving = false;
     }
   }
 
@@ -427,10 +523,11 @@
 
   function handleViewerKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape' && activeSuggestionId) closeSuggestion();
+    if (event.key === 'Escape' && inlineDraft) closeSelectionMenu();
   }
 </script>
 
-<svelte:window onresize={positionSuggestionMenu} onkeydown={handleViewerKeydown} onmouseup={captureTranscriptionSelection} />
+<svelte:window onresize={() => { positionSuggestionMenu(); closeSelectionMenu(); }} onkeydown={handleViewerKeydown} onmouseup={captureTranscriptionSelection} ondblclick={openSelectedWordMenu} />
 
 <svelte:head><title>{document ? `${document.title} · Archive Lens` : 'Document · Archive Lens'}</title></svelte:head>
 
@@ -449,7 +546,7 @@
           <div class="viewer-actions">
             {#if !pdfUrl && !continuousHtmlUrl}
               <div class="viewer-modes" aria-label="Document view">
-                <button class:active={mode === 'original'} type="button" onclick={() => { mode = 'original'; closeSuggestion(); }}>Original</button>
+                <button class:active={mode === 'original'} type="button" onclick={() => { mode = 'original'; closeSuggestion(); closeSelectionMenu(); }}>Original</button>
                 <button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button>
                 <button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button>
               </div>
@@ -458,6 +555,7 @@
             <button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
           </div>
         </div>
+        {#if proposalMessage && !metadataOpen}<p class="form-message" role="status">{proposalMessage}</p>{/if}
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
 
@@ -480,7 +578,7 @@
             {/if}
 
             {#if mode !== 'original'}
-              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll" bind:this={transcriptionScroller} onscroll={() => { synchronizeScroll(transcriptionScroller, originalScroller); positionSuggestionMenu(); }}>
+              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll" bind:this={transcriptionScroller} onscroll={() => { synchronizeScroll(transcriptionScroller, originalScroller); positionSuggestionMenu(); closeSelectionMenu(); }}>
                 {#if previewError}<p class="form-message error" role="alert">{previewError}</p>{/if}
                 {#if transcription && previewUrl}
                   <div class="document-stage transcription-stage" role="group" aria-label="Transcribed document text" style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}>
@@ -544,6 +642,20 @@
               top={suggestionMenuTop}
               onClose={closeSuggestion}
               onReview={(action, replacement) => void reviewActiveSuggestion(action, replacement)}
+            />
+          {/key}
+        {/if}
+        {#if inlineDraft && ocrSuggestionTools}
+          {#key `${inlineDraft.spanId}:${inlineDraft.offset}:${inlineDraft.originalText}`}
+            <InlineCorrectionMenu
+              originalText={inlineDraft.originalText}
+              canUpdate={canUpdateTranscription(document.permission)}
+              busy={inlineSaving}
+              error={inlineError}
+              left={inlineMenuLeft}
+              top={inlineMenuTop}
+              onClose={closeSelectionMenu}
+              onSubmit={(action, replacement) => void submitInlineCorrection(action, replacement)}
             />
           {/key}
         {/if}

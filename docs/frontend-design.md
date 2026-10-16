@@ -49,8 +49,11 @@ For normalized PaddleOCR documents, the sidebar always shows collapsible pending
 groups. The Show suggestions toolbar toggle displays all non-overlapping inline markers; when
 off, selecting an item in the sidebar navigates to that page and shows only that marker. The
 inline menu titles transcription suggestions and offers Reject, the proposed replacement text,
-and Other for custom wording. Editors and owners may review these suggestions. Readers may select up to 2,000 characters within
-one OCR span and submit a pending transcription correction for editor review. Person suggestions
+and Other for custom wording. Editors and owners may review these suggestions. Drag-selecting
+up to 2,000 characters within one OCR span opens the right-panel suggestion form. Double-clicking
+a word opens a compact inline editor with up to five optional English spelling choices loaded
+locally in the browser. Readers may add a pending suggestion there; editors and owners may either
+update the transcription immediately or add a pending suggestion. Person suggestions
 are visible but their review controls are reserved for a later change. The viewer refreshes
 normalized text and suggestion offsets after review.
 

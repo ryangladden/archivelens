@@ -12,8 +12,12 @@ export function suggestionLabel(type: DocumentSuggestion['type']): string {
 }
 
 export function canReviewInlineSuggestion(permission: Document['permission'], suggestion: DocumentSuggestion): boolean {
-  return (permission === 'edit' || permission === 'own') &&
+  return canUpdateTranscription(permission) &&
     suggestion.type === 'transcription_correction' && suggestion.state === 'proposed';
+}
+
+export function canUpdateTranscription(permission: Document['permission']): boolean {
+  return permission === 'edit' || permission === 'own';
 }
 
 export function inlineSuggestionParts(

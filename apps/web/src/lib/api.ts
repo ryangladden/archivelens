@@ -250,6 +250,12 @@ export function proposeDocumentSuggestion(documentId: string, input: SuggestionP
   });
 }
 
+export function updateDocumentText(documentId: string, input: Omit<SuggestionProposalInput, 'type' | 'suggested_text'> & { replacement_text: string }) {
+  return request<{ content: string; content_changed: boolean }>(`/api/v1/documents/${documentId}/text-edits`, {
+    method: 'POST', body: JSON.stringify(input)
+  });
+}
+
 export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change', replacementText?: string) {
   return request<{ suggestion_id: string; state: 'accepted' | 'rejected'; content: string; content_changed: boolean }>(
     `/api/v1/documents/${documentId}/suggestions/${suggestionId}`,

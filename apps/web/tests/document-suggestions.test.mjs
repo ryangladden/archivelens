@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { canReviewInlineSuggestion, inlineSuggestionParts, selectedTextMatches, suggestionLabel } from '../src/lib/document-suggestions.ts';
+import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches, suggestionLabel } from '../src/lib/document-suggestions.ts';
 
 function suggestion(id, offset, length, type = 'transcription_correction') {
   return { id, type, state: 'proposed', content_offset: offset, content_length: length };
@@ -42,4 +42,8 @@ test('suggestion type labels include Person without enabling its review', () => 
   assert.equal(canReviewInlineSuggestion('own', suggestion('a', 0, 1)), true);
   assert.equal(canReviewInlineSuggestion('own', suggestion('a', 0, 1, 'person')), false);
   assert.equal(canReviewInlineSuggestion('own', { ...suggestion('a', 0, 1), state: 'accepted' }), false);
+  assert.equal(canUpdateTranscription('read'), false);
+  assert.equal(canUpdateTranscription('share'), false);
+  assert.equal(canUpdateTranscription('edit'), true);
+  assert.equal(canUpdateTranscription('own'), true);
 });

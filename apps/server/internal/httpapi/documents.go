@@ -252,7 +252,7 @@ func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 	case errors.Is(err, documents.ErrForbidden):
 		writeError(c, http.StatusForbidden, "forbidden", "You cannot modify this document.")
 	case errors.Is(err, jobs.ErrForbidden):
-		writeError(c, http.StatusForbidden, "forbidden", "You need edit access to review suggestions.")
+		writeError(c, http.StatusForbidden, "forbidden", "You need edit access to change document text or review suggestions.")
 	case errors.Is(err, jobs.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "Document or suggestion not found.")
 	case errors.Is(err, jobs.ErrInvalidSuggestion):
