@@ -131,7 +131,13 @@ func (s *Service) ChangePassword(ctx context.Context, user User, currentPassword
 		return "", time.Time{}, ErrInvalidPassword
 	}
 	identity, err := s.store.PasswordIdentityByEmail(ctx, user.Email)
-	if err != nil || bcrypt.CompareHashAndPassword(identity.PasswordHash, []byte(currentPassword)) != nil {
+	if errors.Is(err, ErrInvalidCredentials) {
+		return "", time.Time{}, ErrInvalidPassword
+	}
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("load password identity: %w", err)
+	}
+	if bcrypt.CompareHashAndPassword(identity.PasswordHash, []byte(currentPassword)) != nil {
 		return "", time.Time{}, ErrInvalidPassword
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)

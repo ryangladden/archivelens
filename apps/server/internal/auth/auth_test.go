@@ -11,11 +11,12 @@ import (
 )
 
 type memoryAuthStore struct {
-	identity   PasswordIdentity
-	tokenHash  []byte
-	expiresAt  time.Time
-	deleted    bool
-	registered bool
+	identity    PasswordIdentity
+	identityErr error
+	tokenHash   []byte
+	expiresAt   time.Time
+	deleted     bool
+	registered  bool
 }
 
 func (s *memoryAuthStore) RegistrationAvailable(context.Context) (bool, error) {
@@ -32,7 +33,7 @@ func (s *memoryAuthStore) CreateInitialPasswordUser(_ context.Context, user User
 }
 
 func (s *memoryAuthStore) PasswordIdentityByEmail(context.Context, string) (PasswordIdentity, error) {
-	return s.identity, nil
+	return s.identity, s.identityErr
 }
 
 func (s *memoryAuthStore) CreateSession(_ context.Context, _ uuid.UUID, tokenHash []byte, expiresAt time.Time) error {
@@ -169,6 +170,16 @@ func TestChangePasswordClearsResetRequirementAndReplacesSessions(t *testing.T) {
 	}
 	if bcrypt.CompareHashAndPassword(store.identity.PasswordHash, []byte("a permanent password")) != nil {
 		t.Fatal("new password was not stored")
+	}
+}
+
+func TestChangePasswordPreservesIdentityStoreErrors(t *testing.T) {
+	storeErr := errors.New("database unavailable")
+	service := NewService(&memoryAuthStore{identityErr: storeErr}, time.Hour)
+
+	_, _, err := service.ChangePassword(context.Background(), User{Email: "person@example.com"}, "current password", "new password")
+	if !errors.Is(err, storeErr) {
+		t.Fatalf("change password error = %v, want underlying store error", err)
 	}
 }
 
