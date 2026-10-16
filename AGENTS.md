@@ -46,7 +46,7 @@ Normalization uses an externally managed Ollama endpoint configured with `OLLAMA
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
-`000016_continuous_html_artifact.up.sql`.
+`000017_reviewable_document_suggestions.up.sql`.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
 

@@ -191,6 +191,8 @@ document_suggestions
 - suggestion_type (transcription_correction | person | relationship | location)
 - source_offset
 - source_length
+- content_offset
+- content_length
 - original_text
 - suggested_text
 - confidence
@@ -199,6 +201,34 @@ document_suggestions
 - reviewed_by
 - reviewed_at
 ```
+
+`source_offset` and `source_length` always address the immutable transcription span. The
+`content_offset` and `content_length` address its effective normalized text and are rebased after
+accepted or custom replacements. Legacy suggestions whose normalized range cannot be mapped
+without guessing have null content ranges and are not reviewable until normalization is rerun.
+
+```text
+document_span_modifications
+- id
+- document_id
+- normalization_version_id
+- span_id
+- source_suggestion_id (nullable)
+- created_by (nullable)
+- action (accepted_suggestion | custom_replacement)
+- content_offset
+- content_length
+- original_content
+- replacement_content
+- created_at
+```
+
+Suggestion review is document-wide, not a private per-user overlay: users with edit or own
+permission can review; read-only users cannot. Rejecting marks a proposal rejected without changing
+text. Accepting marks it accepted and applies its suggested text. A custom replacement marks the
+machine proposal rejected and writes an auditable `custom_replacement` row. Effective reviewed text
+is stored separately from machine normalization output, and changed text invalidates and queues a
+fresh segmentation run.
 
 ```text
 person_metadata_suggestions
@@ -220,9 +250,9 @@ person_metadata_suggestions
 
 `person_metadata_suggestions` is planned and is not present in the current schema.
 
-The current public API exposes machine suggestions read-only. User-submitted suggestions and
-accept/reject operations are planned. When implemented, read access will be sufficient to
-submit a suggestion and edit access will be required to accept or reject it.
+The public API exposes machine suggestions and supports `reject`, `accept`, or `change` review
+actions. A custom change requires replacement text. Only users with edit or own permission may
+review; suggestions and effective text are shared across document editors.
 Transcription-correction suggestions are restricted to OCR-sourced transcriptions; Tika-sourced
 text can still have Person, relationship, and location suggestions.
 
@@ -304,6 +334,7 @@ span_normalizations
 - normalization_version_id → normalization_versions.id
 - span_id → document_spans.id
 - normalized_content
+- reviewed_content (nullable effective text after user review; machine value remains immutable)
 - created_at
 - updated_at
 
@@ -317,7 +348,7 @@ segmentation_runs
 - target_token_count
 - overlap_token_count
 - expected_segment_count
-- status (processing | succeeded | failed)
+- status (processing | succeeded | failed | stale)
 - created_at
 - updated_at
 

@@ -138,6 +138,8 @@ type Suggestion struct {
 	Type          string    `json:"type"`
 	SourceOffset  int       `json:"source_offset"`
 	SourceLength  int       `json:"source_length"`
+	ContentOffset *int      `json:"content_offset"`
+	ContentLength *int      `json:"content_length"`
 	OriginalText  string    `json:"original_text"`
 	SuggestedText string    `json:"suggested_text"`
 	Confidence    float64   `json:"confidence"`

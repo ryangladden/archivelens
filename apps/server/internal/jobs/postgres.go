@@ -152,6 +152,18 @@ func (s *PostgresStore) UpdateState(ctx context.Context, jobID uuid.UUID, update
 		return diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	var documentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT document_id FROM jobs WHERE id=$1`, jobID).Scan(&documentID); errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return diagnostics.At(err)
+	}
+	var lockedDocumentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return diagnostics.At(err)
+	}
 
 	command, err := tx.Exec(ctx, `
 		UPDATE job_attempts a SET
@@ -310,6 +322,17 @@ func (s *PostgresStore) CompleteArtifactJob(ctx context.Context, jobID, attemptI
 	defer tx.Rollback(ctx)
 
 	var documentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT document_id FROM jobs WHERE id=$1`, jobID).Scan(&documentID); errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrStaleAttempt
+	} else if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	var lockedDocumentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrNotFound
+	} else if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
 	var state string
 	err = tx.QueryRow(ctx, `
 		SELECT document_id, state FROM jobs
@@ -473,6 +496,12 @@ func (s *PostgresStore) CompleteTranscription(ctx context.Context, documentID, j
 		return QueuedJob{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	var lockedDocumentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrNotFound
+	} else if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
 
 	var state string
 	err = tx.QueryRow(ctx, `
@@ -526,7 +555,7 @@ func (s *PostgresStore) CompleteTranscription(ctx context.Context, documentID, j
 }
 
 func createFollowingJob(ctx context.Context, tx pgx.Tx, documentID uuid.UUID, jobType string) (QueuedJob, error) {
-	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: documentID, JobType: jobType}
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: documentID, JobType: jobType, State: "queued"}
 	if _, err := tx.Exec(ctx, `INSERT INTO jobs (id,document_id,job_type,state,current_attempt_id) VALUES ($1,$2,$3,'queued',NULL)`, queued.JobID, documentID, jobType); err != nil {
 		return QueuedJob{}, diagnostics.At(err)
 	}
@@ -554,7 +583,7 @@ func (s *PostgresStore) ProcessingInput(ctx context.Context, jobID, attemptID uu
 	case "normalization":
 		query = `SELECT v.id,v.method,s.id,s.ordinal,s.content FROM transcription_versions v JOIN document_spans s ON s.transcription_version_id=v.id WHERE v.document_id=$1 AND v.status='succeeded' AND v.id=(SELECT id FROM transcription_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
 	case "segmentation":
-		query = `SELECT n.id,v.method,s.id,s.ordinal,sn.normalized_content FROM normalization_versions n JOIN transcription_versions v ON v.id=n.transcription_version_id JOIN span_normalizations sn ON sn.normalization_version_id=n.id JOIN document_spans s ON s.id=sn.span_id WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
+		query = `SELECT n.id,v.method,s.id,s.ordinal,COALESCE(sn.reviewed_content,sn.normalized_content) FROM normalization_versions n JOIN transcription_versions v ON v.id=n.transcription_version_id JOIN span_normalizations sn ON sn.normalization_version_id=n.id JOIN document_spans s ON s.id=sn.span_id WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
 	default:
 		return ProcessingInput{}, ErrInvalidState
 	}
@@ -620,25 +649,270 @@ func (s *PostgresStore) RecordNormalization(ctx context.Context, documentID, job
 		if _, err = tx.Exec(ctx, `INSERT INTO span_normalizations (normalization_version_id,span_id,normalized_content) VALUES ($1,$2,$3) ON CONFLICT (normalization_version_id,span_id) DO UPDATE SET normalized_content=EXCLUDED.normalized_content,updated_at=now()`, versionID, span.SpanID, span.NormalizedContent); err != nil {
 			return diagnostics.At(err)
 		}
+		if _, err = tx.Exec(ctx, `UPDATE span_normalizations SET reviewed_content=NULL WHERE normalization_version_id=$1 AND span_id=$2`, versionID, span.SpanID); err != nil {
+			return diagnostics.At(err)
+		}
 		if _, err = tx.Exec(ctx, `DELETE FROM document_suggestions WHERE normalization_version_id=$1 AND span_id=$2 AND state='proposed'`, versionID, span.SpanID); err != nil {
 			return diagnostics.At(err)
 		}
 		sourceRunes := []rune(source)
+		normalizedRunes := []rune(span.NormalizedContent)
 		for _, suggestion := range span.Suggestions {
 			if !allowsSuggestionForSource(sourceMethod, suggestion.Type) {
 				return ErrInvalidArtifact
 			}
-			end := suggestion.SourceOffset + suggestion.SourceLength
-			if end > len(sourceRunes) || string(sourceRunes[suggestion.SourceOffset:end]) != suggestion.OriginalText {
+			if suggestion.SourceOffset > len(sourceRunes) || suggestion.SourceLength > len(sourceRunes)-suggestion.SourceOffset || string(sourceRunes[suggestion.SourceOffset:suggestion.SourceOffset+suggestion.SourceLength]) != suggestion.OriginalText {
 				return ErrInvalidArtifact
 			}
-			_, err = tx.Exec(ctx, `INSERT INTO document_suggestions (id,document_id,normalization_version_id,span_id,suggestion_type,source_offset,source_length,original_text,suggested_text,confidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, uuid.New(), documentID, versionID, span.SpanID, suggestion.Type, suggestion.SourceOffset, suggestion.SourceLength, suggestion.OriginalText, suggestion.SuggestedText, suggestion.Confidence)
+			if suggestion.ContentOffset > len(normalizedRunes) || suggestion.ContentLength > len(normalizedRunes)-suggestion.ContentOffset {
+				return ErrInvalidArtifact
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO document_suggestions (id,document_id,normalization_version_id,span_id,suggestion_type,source_offset,source_length,content_offset,content_length,original_text,suggested_text,confidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`, uuid.New(), documentID, versionID, span.SpanID, suggestion.Type, suggestion.SourceOffset, suggestion.SourceLength, suggestion.ContentOffset, suggestion.ContentLength, suggestion.OriginalText, suggestion.SuggestedText, suggestion.Confidence)
 			if err != nil {
 				return diagnostics.At(err)
 			}
 		}
 	}
 	return diagnostics.At(tx.Commit(ctx))
+}
+
+func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID, suggestionID uuid.UUID, input SuggestionReviewInput) (SuggestionReviewResult, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+
+	var normalizationState string
+	err = tx.QueryRow(ctx, `SELECT normalization_processing_state FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&normalizationState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionReviewResult{}, ErrNotFound
+	}
+	if err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	var permission string
+	err = tx.QueryRow(ctx, `SELECT permission FROM document_permissions WHERE document_id=$1 AND user_id=$2 FOR SHARE`, documentID, userID).Scan(&permission)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionReviewResult{}, ErrNotFound
+	}
+	if err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	if !canReviewSuggestion(permission) {
+		return SuggestionReviewResult{}, ErrForbidden
+	}
+	if normalizationState == "queued" || normalizationState == "processing" {
+		return SuggestionReviewResult{}, ErrInvalidState
+	}
+	var normalizationVersionID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT normalization_version_id FROM document_suggestions WHERE id=$1 AND document_id=$2`, suggestionID, documentID).Scan(&normalizationVersionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionReviewResult{}, ErrNotFound
+	}
+	if err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	if err = tx.QueryRow(ctx, `SELECT id FROM normalization_versions WHERE id=$1 AND document_id=$2 FOR UPDATE`, normalizationVersionID, documentID).Scan(&normalizationVersionID); errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionReviewResult{}, ErrNotFound
+	} else if err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+
+	var result SuggestionReviewResult
+	var spanID uuid.UUID
+	var state, suggestedText string
+	var contentOffset, contentLength int
+	err = tx.QueryRow(ctx, `
+		SELECT suggestion.id,suggestion.normalization_version_id,suggestion.span_id,
+			suggestion.state::text,suggestion.suggested_text,
+			COALESCE(suggestion.content_offset,-1),COALESCE(suggestion.content_length,-1)
+		FROM document_suggestions suggestion
+		JOIN normalization_versions normalization ON normalization.id=suggestion.normalization_version_id
+		WHERE suggestion.id=$1 AND suggestion.document_id=$2
+			AND normalization.status='succeeded'
+			AND normalization.id=(SELECT id FROM normalization_versions WHERE document_id=$2 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)
+		FOR UPDATE OF suggestion`, suggestionID, documentID).Scan(
+		&result.SuggestionID, &normalizationVersionID, &spanID, &state, &suggestedText, &contentOffset, &contentLength)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionReviewResult{}, ErrNotFound
+	}
+	if err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	if state != "proposed" {
+		return SuggestionReviewResult{}, ErrInvalidState
+	}
+	if contentOffset < 0 || contentLength < 0 {
+		return SuggestionReviewResult{}, ErrInvalidState
+	}
+
+	var currentContent string
+	err = tx.QueryRow(ctx, `SELECT COALESCE(reviewed_content,normalized_content) FROM span_normalizations WHERE normalization_version_id=$1 AND span_id=$2 FOR UPDATE`, normalizationVersionID, spanID).Scan(&currentContent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionReviewResult{}, ErrInvalidState
+	}
+	if err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	currentRunes := []rune(currentContent)
+	if contentOffset > len(currentRunes) || contentLength > len(currentRunes)-contentOffset {
+		return SuggestionReviewResult{}, ErrInvalidState
+	}
+	result.Content = currentContent
+	result.State = "rejected"
+	if input.Action == "reject" {
+		if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET state='rejected',reviewed_by=$2,reviewed_at=now() WHERE id=$1`, suggestionID, userID); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		return result, nil
+	}
+
+	replacement := suggestedText
+	modificationKind := "accepted_suggestion"
+	if input.Action == "change" {
+		replacement = input.ReplacementText
+		modificationKind = "custom_replacement"
+		result.State = "rejected"
+	} else {
+		result.State = "accepted"
+	}
+	replacementRunes := []rune(replacement)
+	updatedContent, oldContent, replaceErr := replaceSuggestionContent(currentContent, contentOffset, contentLength, replacement)
+	if replaceErr != nil {
+		return SuggestionReviewResult{}, replaceErr
+	}
+	contentChanged := updatedContent != currentContent
+	if _, err = tx.Exec(ctx, `INSERT INTO document_span_modifications (id,document_id,normalization_version_id,span_id,source_suggestion_id,created_by,action,content_offset,content_length,original_content,replacement_content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, uuid.New(), documentID, normalizationVersionID, spanID, suggestionID, userID, modificationKind, contentOffset, contentLength, oldContent, replacement); err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET state=$2::document_suggestion_state,reviewed_by=$3,reviewed_at=now() WHERE id=$1`, suggestionID, result.State, userID); err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	if contentChanged {
+		if _, err = tx.Exec(ctx, `UPDATE span_normalizations SET reviewed_content=$3,updated_at=now() WHERE normalization_version_id=$1 AND span_id=$2`, normalizationVersionID, spanID, updatedContent); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		if _, err = tx.Exec(ctx, `UPDATE document_spans SET normalized_content=$2,updated_at=now() WHERE id=$1`, spanID, updatedContent); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		ranges, rangeErr := listSuggestionRanges(ctx, tx, normalizationVersionID, spanID)
+		if rangeErr != nil {
+			return SuggestionReviewResult{}, rangeErr
+		}
+		for _, suggestionRange := range ranges {
+			newOffset, newLength := rebaseSuggestionRange(suggestionRange.offset, suggestionRange.length, contentOffset, contentLength, len(replacementRunes))
+			if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET content_offset=$2,content_length=$3 WHERE id=$1`, suggestionRange.id, newOffset, newLength); err != nil {
+				return SuggestionReviewResult{}, diagnostics.At(err)
+			}
+		}
+		if _, err = tx.Exec(ctx, `UPDATE segmentation_runs SET status='stale',updated_at=now() WHERE normalization_version_id=$1 AND status IN ('processing','succeeded')`, normalizationVersionID); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		if err = cancelActiveSegmentationJobs(ctx, tx, documentID); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		if _, err = tx.Exec(ctx, `UPDATE documents SET segmentation_processing_state='queued',updated_at=now() WHERE id=$1`, documentID); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		queued, queueErr := createFollowingJob(ctx, tx, documentID, "segmentation")
+		if queueErr != nil {
+			return SuggestionReviewResult{}, queueErr
+		}
+		result.SegmentationJob = &queued
+	}
+	result.Content = updatedContent
+	result.ContentChanged = contentChanged
+	if err := tx.Commit(ctx); err != nil {
+		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	return result, nil
+}
+
+type suggestionRange struct {
+	id     uuid.UUID
+	offset int
+	length int
+}
+
+func listSuggestionRanges(ctx context.Context, tx pgx.Tx, normalizationVersionID, spanID uuid.UUID) ([]suggestionRange, error) {
+	rows, err := tx.Query(ctx, `SELECT id,COALESCE(content_offset,-1),COALESCE(content_length,-1) FROM document_suggestions WHERE normalization_version_id=$1 AND span_id=$2`, normalizationVersionID, spanID)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	defer rows.Close()
+	ranges := []suggestionRange{}
+	for rows.Next() {
+		var item suggestionRange
+		if err := rows.Scan(&item.id, &item.offset, &item.length); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		if item.offset < 0 || item.length < 0 {
+			continue
+		}
+		ranges = append(ranges, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	return ranges, nil
+}
+
+func rebaseSuggestionRange(offset, length, editOffset, removedLength, insertedLength int) (int, int) {
+	editEnd := editOffset + removedLength
+	suggestionEnd := offset + length
+	delta := insertedLength - removedLength
+	if suggestionEnd <= editOffset {
+		return offset, length
+	}
+	if offset >= editEnd && (removedLength > 0 || offset > editOffset) {
+		return offset + delta, length
+	}
+	left := 0
+	if offset < editOffset {
+		left = editOffset - offset
+	}
+	right := 0
+	if suggestionEnd > editEnd {
+		right = suggestionEnd - editEnd
+	}
+	newOffset := editOffset
+	if offset < editOffset {
+		newOffset = offset
+	}
+	return newOffset, left + insertedLength + right
+}
+
+func replaceSuggestionContent(content string, offset, length int, replacement string) (string, string, error) {
+	contentRunes := []rune(content)
+	if offset < 0 || length < 0 || offset > len(contentRunes) || length > len(contentRunes)-offset {
+		return "", "", ErrInvalidState
+	}
+	end := offset + length
+	updatedRunes := make([]rune, 0, len(contentRunes)-length+len([]rune(replacement)))
+	updatedRunes = append(updatedRunes, contentRunes[:offset]...)
+	updatedRunes = append(updatedRunes, []rune(replacement)...)
+	updatedRunes = append(updatedRunes, contentRunes[end:]...)
+	return string(updatedRunes), string(contentRunes[offset:end]), nil
+}
+
+func cancelActiveSegmentationJobs(ctx context.Context, tx pgx.Tx, documentID uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE job_attempts attempt SET state='cancelled',completed_at=now()
+		FROM jobs job
+		WHERE job.id=attempt.job_id AND job.document_id=$1 AND job.job_type='segmentation'
+			AND job.state IN ('queued','dispatching','accepted','running')
+			AND attempt.id=job.current_attempt_id`, documentID); err != nil {
+		return diagnostics.At(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE jobs SET state='cancelled',updated_at=now() WHERE document_id=$1 AND job_type='segmentation' AND state IN ('queued','dispatching','accepted','running')`, documentID); err != nil {
+		return diagnostics.At(err)
+	}
+	_, err := tx.Exec(ctx, `UPDATE segmentation_runs SET status='stale',updated_at=now() WHERE document_id=$1 AND status='processing'`, documentID)
+	return diagnostics.At(err)
 }
 
 func allowsSuggestionForSource(sourceMethod, suggestionType string) bool {
@@ -651,19 +925,43 @@ func (s *PostgresStore) CompleteNormalization(ctx context.Context, documentID, j
 		return QueuedJob{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	var lockedDocumentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrNotFound
+	} else if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
 	var versionID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT n.id FROM normalization_versions n JOIN jobs j ON j.id=n.job_id WHERE n.job_id=$1 AND n.attempt_id=$2 AND n.document_id=$3 AND j.current_attempt_id=$2 AND j.state IN ('accepted','running','succeeded') AND (SELECT count(*) FROM span_normalizations WHERE normalization_version_id=n.id)=n.expected_span_count FOR UPDATE OF n,j`, jobID, attemptID, documentID).Scan(&versionID)
+	var jobState string
+	err = tx.QueryRow(ctx, `SELECT n.id,j.state FROM normalization_versions n JOIN jobs j ON j.id=n.job_id WHERE n.job_id=$1 AND n.attempt_id=$2 AND n.document_id=$3 AND j.current_attempt_id=$2 AND j.state IN ('accepted','running','succeeded') AND (SELECT count(*) FROM span_normalizations WHERE normalization_version_id=n.id)=n.expected_span_count FOR UPDATE OF n,j`, jobID, attemptID, documentID).Scan(&versionID, &jobState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return QueuedJob{}, ErrInvalidArtifact
 	}
 	if err != nil {
 		return QueuedJob{}, diagnostics.At(err)
 	}
+	if jobState == "succeeded" {
+		var queued QueuedJob
+		err = tx.QueryRow(ctx, `SELECT id,current_attempt_id,document_id,job_type,state FROM jobs WHERE document_id=$1 AND job_type='segmentation' ORDER BY created_at DESC LIMIT 1`, documentID).Scan(&queued.JobID, &queued.AttemptID, &queued.DocumentID, &queued.JobType, &queued.State)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return QueuedJob{}, ErrInvalidState
+		}
+		if err != nil {
+			return QueuedJob{}, diagnostics.At(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return QueuedJob{}, diagnostics.At(err)
+		}
+		return queued, nil
+	}
 	if _, err = tx.Exec(ctx, `UPDATE normalization_versions SET status='succeeded',updated_at=now() WHERE id=$1`, versionID); err != nil {
 		return QueuedJob{}, diagnostics.At(err)
 	}
-	if _, err = tx.Exec(ctx, `UPDATE document_spans s SET normalized_content=sn.normalized_content,updated_at=now() FROM span_normalizations sn WHERE sn.normalization_version_id=$1 AND s.id=sn.span_id`, versionID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE document_spans s SET normalized_content=COALESCE(sn.reviewed_content,sn.normalized_content),updated_at=now() FROM span_normalizations sn WHERE sn.normalization_version_id=$1 AND s.id=sn.span_id`, versionID); err != nil {
 		return QueuedJob{}, diagnostics.At(err)
+	}
+	if err = cancelActiveSegmentationJobs(ctx, tx, documentID); err != nil {
+		return QueuedJob{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE job_attempts SET state='succeeded',completed_at=now() WHERE id=$1`, attemptID); err != nil {
 		return QueuedJob{}, diagnostics.At(err)
@@ -691,7 +989,7 @@ func (s *PostgresStore) RecordSegmentation(ctx context.Context, documentID, jobI
 	}
 	defer tx.Rollback(ctx)
 	var normalizationVersionID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT n.id FROM jobs j JOIN normalization_versions n ON n.document_id=j.document_id AND n.status='succeeded' WHERE j.id=$1 AND j.current_attempt_id=$2 AND j.document_id=$3 AND j.job_type='segmentation' AND j.state IN ('accepted','running') ORDER BY n.updated_at DESC LIMIT 1`, jobID, attemptID, documentID).Scan(&normalizationVersionID)
+	err = tx.QueryRow(ctx, `SELECT n.id FROM jobs j JOIN normalization_versions n ON n.document_id=j.document_id AND n.status='succeeded' WHERE j.id=$1 AND j.current_attempt_id=$2 AND j.document_id=$3 AND j.job_type='segmentation' AND j.state IN ('accepted','running') ORDER BY n.updated_at DESC LIMIT 1 FOR UPDATE OF n,j`, jobID, attemptID, documentID).Scan(&normalizationVersionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrStaleAttempt
 	}
@@ -716,7 +1014,7 @@ func (s *PostgresStore) RecordSegmentation(ctx context.Context, documentID, jobI
 			return diagnostics.At(err)
 		}
 		var expectedContent string
-		err = tx.QueryRow(ctx, `SELECT string_agg(sn.normalized_content,E'\n' ORDER BY s.ordinal) FROM span_normalizations sn JOIN document_spans s ON s.id=sn.span_id WHERE sn.normalization_version_id=$1 AND s.ordinal BETWEEN $2 AND $3`, normalizationVersionID, firstOrdinal, lastOrdinal).Scan(&expectedContent)
+		err = tx.QueryRow(ctx, `SELECT string_agg(COALESCE(sn.reviewed_content,sn.normalized_content),E'\n' ORDER BY s.ordinal) FROM span_normalizations sn JOIN document_spans s ON s.id=sn.span_id WHERE sn.normalization_version_id=$1 AND s.ordinal BETWEEN $2 AND $3`, normalizationVersionID, firstOrdinal, lastOrdinal).Scan(&expectedContent)
 		if err != nil {
 			return diagnostics.At(err)
 		}
@@ -737,6 +1035,20 @@ func (s *PostgresStore) CompleteSegmentation(ctx context.Context, documentID, jo
 		return diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	var lockedDocumentID, normalizationVersionID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return diagnostics.At(err)
+	}
+	if err = tx.QueryRow(ctx, `SELECT normalization_version_id FROM segmentation_runs WHERE job_id=$1 AND attempt_id=$2 AND document_id=$3`, jobID, attemptID, documentID).Scan(&normalizationVersionID); errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidArtifact
+	} else if err != nil {
+		return diagnostics.At(err)
+	}
+	if err = tx.QueryRow(ctx, `SELECT id FROM normalization_versions WHERE id=$1 FOR UPDATE`, normalizationVersionID).Scan(&normalizationVersionID); err != nil {
+		return diagnostics.At(err)
+	}
 	var runID uuid.UUID
 	err = tx.QueryRow(ctx, `SELECT r.id FROM segmentation_runs r JOIN jobs j ON j.id=r.job_id WHERE r.job_id=$1 AND r.attempt_id=$2 AND r.document_id=$3 AND j.current_attempt_id=$2 AND j.state IN ('accepted','running','succeeded') AND EXISTS (SELECT 1 FROM document_segments s WHERE s.segmentation_run_id=r.id HAVING count(*)=r.expected_segment_count AND min(s.ordinal)=0 AND max(s.ordinal)=r.expected_segment_count-1) FOR UPDATE OF r,j`, jobID, attemptID, documentID).Scan(&runID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -766,6 +1078,20 @@ func (s *PostgresStore) RetryFailed(ctx context.Context, jobID, attemptID uuid.U
 		return QueuedJob{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	var candidateDocumentID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT document_id FROM jobs WHERE id=$1 AND current_attempt_id=$2 AND state='failed'`, jobID, attemptID).Scan(&candidateDocumentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrStaleAttempt
+	}
+	if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	var lockedDocumentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, candidateDocumentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrNotFound
+	} else if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
 
 	var documentID uuid.UUID
 	var jobType string
@@ -817,6 +1143,20 @@ func (s *PostgresStore) RestartFailed(ctx context.Context, jobID, attemptID uuid
 		return QueuedJob{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	var candidateDocumentID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT document_id FROM jobs WHERE id=$1 AND current_attempt_id=$2 AND state='failed'`, jobID, attemptID).Scan(&candidateDocumentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrStaleAttempt
+	}
+	if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	var lockedDocumentID uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, candidateDocumentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+		return QueuedJob{}, ErrNotFound
+	} else if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
 
 	var documentID uuid.UUID
 	var jobType string
@@ -862,6 +1202,37 @@ func (s *PostgresStore) ExpireTimedOut(ctx context.Context) ([]QueuedJob, error)
 		return nil, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	candidateRows, err := tx.Query(ctx, `
+		SELECT DISTINCT j.document_id
+		FROM jobs j JOIN job_attempts a ON a.id=j.current_attempt_id
+		WHERE j.state IN ('accepted','running') AND a.heartbeat_expires_at IS NOT NULL
+			AND a.heartbeat_expires_at < now()
+		ORDER BY j.document_id`)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	documentIDs := []uuid.UUID{}
+	for candidateRows.Next() {
+		var documentID uuid.UUID
+		if err := candidateRows.Scan(&documentID); err != nil {
+			candidateRows.Close()
+			return nil, diagnostics.At(err)
+		}
+		documentIDs = append(documentIDs, documentID)
+	}
+	if err := candidateRows.Err(); err != nil {
+		candidateRows.Close()
+		return nil, diagnostics.At(err)
+	}
+	candidateRows.Close()
+	for _, documentID := range documentIDs {
+		var lockedDocumentID uuid.UUID
+		if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, diagnostics.At(err)
+		}
+	}
 
 	rows, err := tx.Query(ctx, `
 		SELECT j.id, j.document_id, j.job_type, a.id, a.attempt_number

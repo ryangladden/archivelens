@@ -26,6 +26,10 @@ type jobTestStore struct {
 	retryErr        error
 	restarted       bool
 	dispatchSources []DispatchSource
+	reviewInput     SuggestionReviewInput
+	reviewResult    SuggestionReviewResult
+	reviewErr       error
+	reviewCalled    bool
 }
 
 func (s *jobTestStore) DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error) {
@@ -92,6 +96,11 @@ func (s *jobTestStore) RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, er
 }
 func (s *jobTestStore) RetryCandidates(context.Context, string) ([]QueuedJob, error) {
 	return s.retryCandidates, nil
+}
+func (s *jobTestStore) ReviewSuggestion(_ context.Context, _, _, _ uuid.UUID, input SuggestionReviewInput) (SuggestionReviewResult, error) {
+	s.reviewCalled = true
+	s.reviewInput = input
+	return s.reviewResult, s.reviewErr
 }
 
 type jobTestStorage struct{ missing string }
@@ -348,6 +357,124 @@ func TestBulkRetryQueueErrorIdentifiesFailedAttempt(t *testing.T) {
 	var dispatchErr *QueueDispatchError
 	if !errors.As(err, &dispatchErr) || dispatchErr.JobID != queued.JobID || dispatchErr.AttemptID != queued.AttemptID {
 		t.Fatalf("bulk retry error does not identify failed job and attempt: %v", err)
+	}
+}
+
+func TestReviewSuggestionRejectsInvalidActionsBeforeStore(t *testing.T) {
+	inputs := []SuggestionReviewInput{
+		{Action: "unknown"},
+		{Action: "change", ReplacementText: "  \n"},
+		{Action: "change", ReplacementText: strings.Repeat("界", 2001)},
+		{Action: "accept", ReplacementText: "unexpected"},
+		{Action: "reject", ReplacementText: "unexpected"},
+	}
+	for _, input := range inputs {
+		store := &jobTestStore{}
+		service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+		if _, err := service.ReviewSuggestion(context.Background(), uuid.New(), uuid.New(), uuid.New(), input); !errors.Is(err, ErrInvalidSuggestion) {
+			t.Errorf("ReviewSuggestion(%#v) error = %v, want ErrInvalidSuggestion", input, err)
+		}
+		if store.reviewCalled {
+			t.Errorf("invalid review %#v reached the store", input)
+		}
+	}
+}
+
+func TestReviewSuggestionForwardsAcceptAndRejectDecisions(t *testing.T) {
+	for _, test := range []struct {
+		action  string
+		state   string
+		changed bool
+	}{
+		{action: "accept", state: "accepted", changed: true},
+		{action: "reject", state: "rejected", changed: false},
+	} {
+		t.Run(test.action, func(t *testing.T) {
+			store := &jobTestStore{reviewResult: SuggestionReviewResult{State: test.state, Content: "Dear Ava", ContentChanged: test.changed}}
+			service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+			result, err := service.ReviewSuggestion(context.Background(), uuid.New(), uuid.New(), uuid.New(), SuggestionReviewInput{Action: test.action})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !store.reviewCalled || store.reviewInput.Action != test.action || result.Action != test.action || result.State != test.state || result.ContentChanged != test.changed {
+				t.Fatalf("unexpected %s review: %#v", test.action, result)
+			}
+		})
+	}
+}
+
+func TestReviewSuggestionAppliesCustomDecisionAndDefersUnavailableQueue(t *testing.T) {
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "segmentation", State: "queued"}
+	store := &jobTestStore{reviewResult: SuggestionReviewResult{
+		SuggestionID: uuid.New(), State: "rejected", Content: "Dear Ada", ContentChanged: true, SegmentationJob: &queued,
+	}}
+	queue := &jobTestQueue{queueErr: errors.New("queue unavailable")}
+	service := NewService(store, &jobTestStorage{}, queue)
+	result, err := service.ReviewSuggestion(context.Background(), uuid.New(), queued.DocumentID, uuid.New(), SuggestionReviewInput{Action: "change", ReplacementText: "Ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !store.reviewCalled || store.reviewInput.Action != "change" || store.reviewInput.ReplacementText != "Ada" {
+		t.Fatalf("custom review was not forwarded: %#v", store.reviewInput)
+	}
+	if result.Action != "change" || result.State != "rejected" || result.Content != "Dear Ada" || !result.ContentChanged || !result.SegmentationDispatchDeferred {
+		t.Fatalf("unexpected custom review result: %#v", result)
+	}
+	if len(queue.allQueued) != 1 || queue.enqueued != queued {
+		t.Fatalf("segmentation dispatch was not attempted: %#v", queue.allQueued)
+	}
+}
+
+func TestReviewSuggestionPropagatesEditAuthorizationFailure(t *testing.T) {
+	store := &jobTestStore{reviewErr: ErrForbidden}
+	queue := &jobTestQueue{}
+	service := NewService(store, &jobTestStorage{}, queue)
+	if _, err := service.ReviewSuggestion(context.Background(), uuid.New(), uuid.New(), uuid.New(), SuggestionReviewInput{Action: "reject"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("read-only review error = %v, want ErrForbidden", err)
+	}
+	if len(queue.allQueued) != 0 {
+		t.Fatal("unauthorized review queued segmentation")
+	}
+}
+
+func TestSuggestionReviewRequiresDocumentEditPermission(t *testing.T) {
+	for permission, want := range map[string]bool{
+		"own": true, "edit": true, "read": false, "share": false, "": false,
+	} {
+		if got := canReviewSuggestion(permission); got != want {
+			t.Errorf("canReviewSuggestion(%q) = %v, want %v", permission, got, want)
+		}
+	}
+}
+
+func TestSuggestionReplacementUsesUnicodeCodePointOffsets(t *testing.T) {
+	updated, original, err := replaceSuggestionContent("A😀 BC", 1, 1, "Ada")
+	if err != nil || original != "😀" || updated != "AAda BC" {
+		t.Fatalf("replacement = (%q, %q, %v), want (%q, %q, nil)", updated, original, err, "AAda BC", "😀")
+	}
+	if _, _, err := replaceSuggestionContent("text", 4, 1, "x"); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("out-of-range replacement error = %v, want ErrInvalidState", err)
+	}
+}
+
+func TestRebaseSuggestionRangeAfterReplacement(t *testing.T) {
+	tests := []struct {
+		name                                    string
+		offset, length, edit, removed, inserted int
+		wantOffset, wantLength                  int
+	}{
+		{name: "before edit", offset: 1, length: 2, edit: 5, removed: 2, inserted: 4, wantOffset: 1, wantLength: 2},
+		{name: "after longer replacement", offset: 9, length: 3, edit: 4, removed: 2, inserted: 5, wantOffset: 12, wantLength: 3},
+		{name: "overlap tracks replacement", offset: 2, length: 7, edit: 4, removed: 2, inserted: 3, wantOffset: 2, wantLength: 8},
+		{name: "same range tracks replacement", offset: 4, length: 2, edit: 4, removed: 2, inserted: 3, wantOffset: 4, wantLength: 3},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			offset, length := rebaseSuggestionRange(test.offset, test.length, test.edit, test.removed, test.inserted)
+			if offset != test.wantOffset || length != test.wantLength {
+				t.Fatalf("rebased range = (%d, %d), want (%d, %d)", offset, length, test.wantOffset, test.wantLength)
+			}
+		})
 	}
 }
 

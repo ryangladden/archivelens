@@ -378,10 +378,18 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT s.id, s.ordinal, s.span_type, s.original_transcription, s.content,
-			s.normalized_content, s.confidence, coalesce(p.page_number, 1),
+			COALESCE(current_normalization.normalized_content,s.normalized_content), s.confidence, coalesce(p.page_number, 1),
 			coalesce(s.source_geometry, 'null'::jsonb)
 		FROM document_spans s
 		JOIN transcription_versions v ON v.id = s.transcription_version_id
+		LEFT JOIN LATERAL (
+			SELECT COALESCE(span_normalization.reviewed_content,span_normalization.normalized_content) AS normalized_content
+			FROM normalization_versions normalization
+			JOIN span_normalizations span_normalization ON span_normalization.normalization_version_id=normalization.id
+				AND span_normalization.span_id=s.id
+			WHERE normalization.transcription_version_id=v.id AND normalization.status='succeeded'
+			ORDER BY normalization.updated_at DESC LIMIT 1
+		) current_normalization ON true
 		LEFT JOIN page_spans ps ON ps.span_id = s.id
 		LEFT JOIN pages p ON p.id = ps.page_id
 		WHERE v.id = $1 ORDER BY s.ordinal`, transcription.ID)
@@ -405,7 +413,8 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid.UUID) ([]Suggestion, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT suggestion.id,suggestion.span_id,suggestion.suggestion_type::text,
-			suggestion.source_offset,suggestion.source_length,suggestion.original_text,
+			suggestion.source_offset,suggestion.source_length,suggestion.content_offset,
+			suggestion.content_length,suggestion.original_text,
 			suggestion.suggested_text,suggestion.confidence,suggestion.state::text
 		FROM document_suggestions suggestion
 		JOIN normalization_versions normalization ON normalization.id=suggestion.normalization_version_id
@@ -423,7 +432,7 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 	items := []Suggestion{}
 	for rows.Next() {
 		var item Suggestion
-		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.SourceOffset, &item.SourceLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State); err != nil {
+		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.SourceOffset, &item.SourceLength, &item.ContentOffset, &item.ContentLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State); err != nil {
 			return nil, diagnostics.At(err)
 		}
 		items = append(items, item)

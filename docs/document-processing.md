@@ -109,8 +109,15 @@ location suggestions. Tika text is treated as typed source text: it may produce 
 relationship, and location suggestions, but never transcription-correction suggestions.
 Suggestions use Unicode text offsets and lengths and remain reviewable records.
 
-The current public API exposes machine suggestions read-only. User submission and
-accept/reject operations are planned.
+The public API exposes machine suggestions and supports review through
+`PATCH /api/v1/documents/{document_id}/suggestions/{suggestion_id}`. The request action is `reject`,
+`accept`, or `change` (with `replacement_text` for a custom change). Reject leaves effective text
+unchanged. Accept applies the model's suggested text. A custom change rejects the model proposal
+and records the replacement as a separate user modification. Decisions are shared across document
+editors; only users with edit or own permission may review. Source offsets remain tied to the
+immutable transcription, while normalized-content offsets are rebased after every applied change.
+Text changes stale existing segmentation and enqueue a rebuild; the original transcription and
+machine normalization output remain available as provenance.
 
 The worker's portrait-validation endpoint also checks uploaded Person portraits and
 thumbnails. Each stored object is limited to 2 MiB by the Go API before its image content is
@@ -137,5 +144,5 @@ failures so configuration mistakes do not consume all automatic attempts.
 
 Transcription, normalization, and segmentation retain attempt and configuration provenance.
 Reprocessing creates new attempt-scoped versions and preserves the original source and earlier
-machine output. A future change to the active normalized transcription must make dependent
-segments and later enrichment outputs stale and eligible for regeneration.
+machine output. Reviewing the active normalized text makes dependent segmentation stale and queues
+a rebuild. Reprocessing does not automatically carry edits onto a newer normalization version.

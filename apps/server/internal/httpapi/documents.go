@@ -9,12 +9,16 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/documents"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
-type DocumentHandler struct{ service *documents.Service }
+type DocumentHandler struct {
+	service *documents.Service
+	jobs    *jobs.Service
+}
 
-func NewDocumentHandler(service *documents.Service) *DocumentHandler {
-	return &DocumentHandler{service: service}
+func NewDocumentHandler(service *documents.Service, jobService *jobs.Service) *DocumentHandler {
+	return &DocumentHandler{service: service, jobs: jobService}
 }
 
 func (h *DocumentHandler) Create(c *gin.Context) {
@@ -180,12 +184,43 @@ func (h *DocumentHandler) Suggestions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
+func (h *DocumentHandler) ReviewSuggestion(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	suggestionID, ok := pathUUID(c, "suggestion_id")
+	if !ok {
+		return
+	}
+	var input jobs.SuggestionReviewInput
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "Suggestion review is invalid."})
+		return
+	}
+	result, err := h.jobs.ReviewSuggestion(c.Request.Context(), authenticatedUser(c).ID, documentID, suggestionID, input)
+	if err != nil {
+		h.writeDocumentError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, documents.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "Document not found.")
 	case errors.Is(err, documents.ErrForbidden):
 		writeError(c, http.StatusForbidden, "forbidden", "You cannot modify this document.")
+	case errors.Is(err, jobs.ErrForbidden):
+		writeError(c, http.StatusForbidden, "forbidden", "You need edit access to review suggestions.")
+	case errors.Is(err, jobs.ErrNotFound):
+		writeError(c, http.StatusNotFound, "not_found", "Document or suggestion not found.")
+	case errors.Is(err, jobs.ErrInvalidSuggestion):
+		writeError(c, http.StatusUnprocessableEntity, "invalid_suggestion_review", "Choose accept, reject, or provide a non-empty replacement of at most 2,000 characters.")
+	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrStaleAttempt):
+		writeError(c, http.StatusConflict, "suggestion_not_reviewable", "This suggestion is no longer available for review.")
 	case errors.Is(err, documents.ErrUploadTooLarge):
 		writeError(c, http.StatusRequestEntityTooLarge, "upload_too_large", "The uploaded file exceeds the configured limit.")
 	case errors.Is(err, documents.ErrInvalidUpload):

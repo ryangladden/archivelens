@@ -54,6 +54,7 @@ GET    /documents/{document_id}/continuous_html (attempt-current sanitized text 
 GET    /documents/{document_id}/pages
 GET    /documents/{document_id}/transcription
 GET    /documents/{document_id}/suggestions
+PATCH  /documents/{document_id}/suggestions/{suggestion_id}
 GET    /documents/{document_id}/processing
 GET    /persons
 POST   /persons
@@ -140,14 +141,17 @@ POST  /internal/v1/documents/{document_id}/processing-complete
 ## Planned public surface
 
 The following resource groups and operations remain planned: session refresh, passkeys, OIDC,
-profile editing, transcription edits, suggestion submission/review, collaborators, collections,
+profile editing, transcription edits, suggestion submission, collaborators, collections,
 search, segment retrieval, enrichment retrieval, and Person metadata suggestions. Planned
 routes must be added to this document only when their server authorization and behavior are
 implemented.
 
-When suggestion mutation is implemented, read permission will be sufficient to submit a
-proposal while edit permission will be required to accept or reject it. Suggestions will not
-directly mutate current content.
+Suggestion review accepts JSON with `action: "reject"`, `action: "accept"`, or
+`action: "change"` and a non-empty `replacement_text` for `change` (maximum 2,000 Unicode
+characters). Reject only updates review state; accept applies `suggested_text`; change rejects the
+machine suggestion and records/applies the custom replacement. Decisions affect the shared
+document text, so only `edit` and `own` permissions may review. The response includes the updated
+span content, review state, whether text changed, and any newly queued segmentation job.
 
 The document processing view exposes the document's jobs and each job's current attempt number,
 state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is

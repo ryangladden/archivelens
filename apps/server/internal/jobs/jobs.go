@@ -15,12 +15,14 @@ import (
 )
 
 var (
-	ErrNotFound         = errors.New("job not found")
-	ErrStaleAttempt     = errors.New("attempt is no longer current")
-	ErrInvalidState     = errors.New("invalid job state")
-	ErrInvalidArtifact  = errors.New("invalid artifact")
-	ErrQueueUnavailable = errors.New("queue unavailable")
-	ErrRetryExhausted   = errors.New("job retry limit exhausted")
+	ErrNotFound          = errors.New("job not found")
+	ErrStaleAttempt      = errors.New("attempt is no longer current")
+	ErrInvalidState      = errors.New("invalid job state")
+	ErrInvalidArtifact   = errors.New("invalid artifact")
+	ErrInvalidSuggestion = errors.New("invalid suggestion review")
+	ErrForbidden         = errors.New("document edit permission required")
+	ErrQueueUnavailable  = errors.New("queue unavailable")
+	ErrRetryExhausted    = errors.New("job retry limit exhausted")
 )
 
 type StateUpdate struct {
@@ -82,6 +84,8 @@ type SuggestionInput struct {
 	Type          string  `json:"type"`
 	SourceOffset  int     `json:"source_offset"`
 	SourceLength  int     `json:"source_length"`
+	ContentOffset int     `json:"content_offset"`
+	ContentLength int     `json:"content_length"`
 	OriginalText  string  `json:"original_text"`
 	SuggestedText string  `json:"suggested_text"`
 	Confidence    float64 `json:"confidence"`
@@ -139,6 +143,26 @@ type QueuedJob struct {
 	AttemptID  uuid.UUID `json:"attempt_id"`
 	DocumentID uuid.UUID `json:"document_id"`
 	JobType    string    `json:"job_type"`
+	State      string    `json:"state,omitempty"`
+}
+
+type SuggestionReviewInput struct {
+	Action          string `json:"action"`
+	ReplacementText string `json:"replacement_text,omitempty"`
+}
+
+type SuggestionReviewResult struct {
+	SuggestionID                 uuid.UUID  `json:"suggestion_id"`
+	Action                       string     `json:"action"`
+	State                        string     `json:"state"`
+	Content                      string     `json:"content"`
+	ContentChanged               bool       `json:"content_changed"`
+	SegmentationJob              *QueuedJob `json:"segmentation_job,omitempty"`
+	SegmentationDispatchDeferred bool       `json:"segmentation_dispatch_deferred,omitempty"`
+}
+
+func canReviewSuggestion(permission string) bool {
+	return permission == "edit" || permission == "own"
 }
 
 // QueueDispatchError identifies a durable retry that could not be dispatched.
@@ -215,6 +239,7 @@ type Store interface {
 	JobStatistics(context.Context) ([]JobStatistic, error)
 	RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, error)
 	RetryCandidates(context.Context, string) ([]QueuedJob, error)
+	ReviewSuggestion(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SuggestionReviewInput) (SuggestionReviewResult, error)
 }
 
 func (s *Service) AdminDashboard(ctx context.Context) (AdminDashboard, error) {
@@ -465,6 +490,7 @@ func (s *Service) RecordNormalization(ctx context.Context, documentID, jobID, at
 		}
 		for _, suggestion := range span.Suggestions {
 			if !validTypes[suggestion.Type] || suggestion.SourceOffset < 0 || suggestion.SourceLength < 1 ||
+				suggestion.ContentOffset < 0 || suggestion.ContentLength < 1 ||
 				suggestion.OriginalText == "" || suggestion.SuggestedText == "" || suggestion.Confidence < 0 || suggestion.Confidence > 1 {
 				return ErrInvalidArtifact
 			}
@@ -473,10 +499,46 @@ func (s *Service) RecordNormalization(ctx context.Context, documentID, jobID, at
 	return s.store.RecordNormalization(ctx, documentID, jobID, attemptID, input)
 }
 
+func (s *Service) ReviewSuggestion(ctx context.Context, userID, documentID, suggestionID uuid.UUID, input SuggestionReviewInput) (SuggestionReviewResult, error) {
+	switch input.Action {
+	case "reject", "accept":
+		if input.ReplacementText != "" {
+			return SuggestionReviewResult{}, ErrInvalidSuggestion
+		}
+	case "change":
+		if strings.TrimSpace(input.ReplacementText) == "" || len([]rune(input.ReplacementText)) > 2000 {
+			return SuggestionReviewResult{}, ErrInvalidSuggestion
+		}
+	default:
+		return SuggestionReviewResult{}, ErrInvalidSuggestion
+	}
+	result, err := s.store.ReviewSuggestion(ctx, userID, documentID, suggestionID, input)
+	if err != nil {
+		return SuggestionReviewResult{}, err
+	}
+	result.Action = input.Action
+	if result.SegmentationJob != nil {
+		if err := s.queue.EnqueueJob(ctx, *result.SegmentationJob); err != nil {
+			result.SegmentationDispatchDeferred = true
+			log.Error().
+				Str("request_id", diagnostics.RequestID(ctx)).
+				Str("document_id", documentID.String()).
+				Str("job_id", result.SegmentationJob.JobID.String()).
+				Str("attempt_id", result.SegmentationJob.AttemptID.String()).
+				Str("cause_origin", diagnostics.Location(err)).
+				Msg("reviewed text saved; segmentation dispatch deferred to reconciliation")
+		}
+	}
+	return result, nil
+}
+
 func (s *Service) CompleteNormalization(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
 	queued, err := s.store.CompleteNormalization(ctx, documentID, jobID, attemptID)
 	if err != nil {
 		return QueuedJob{}, err
+	}
+	if queued.State != "" && queued.State != "queued" {
+		return queued, nil
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
 		return queued, fmt.Errorf("%w: queue segmentation: %w", ErrQueueUnavailable, err)

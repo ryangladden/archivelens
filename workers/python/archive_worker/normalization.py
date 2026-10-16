@@ -1,4 +1,6 @@
 import json
+from difflib import SequenceMatcher
+from math import ceil
 
 import httpx
 from pydantic import BaseModel, Field
@@ -16,6 +18,65 @@ def retryable_provider_error(error: Exception) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code in (408, 429) or error.response.status_code >= 500
     return isinstance(error, httpx.RequestError)
+
+
+def map_source_range(
+    source: str,
+    normalized: str,
+    start: int,
+    length: int,
+    opcodes: list[tuple[str, int, int, int, int]] | None = None,
+) -> tuple[int, int] | None:
+    """Map a source code-point range onto normalized text using aligned characters."""
+    end = start + length
+    if opcodes is None:
+        opcodes = SequenceMatcher(a=source, b=normalized).get_opcodes()
+    has_substantive_deletion = any(
+        tag == "delete"
+        and max(start, source_start) < min(end, source_end)
+        and source[max(start, source_start):min(end, source_end)].strip()
+        for tag, source_start, source_end, _, _ in opcodes
+    )
+    has_replacement = any(
+        tag == "replace" and max(start, source_start) < min(end, source_end)
+        for tag, source_start, source_end, _, _ in opcodes
+    )
+    if has_substantive_deletion and not has_replacement:
+        return None
+
+    def map_boundary(position: int, *, right_bias: bool) -> int:
+        if right_bias:
+            insertions = [target_end for tag, source_start, _, _, target_end in opcodes if tag == "insert" and source_start == position]
+            if insertions:
+                return max(insertions)
+        for tag, source_start, source_end, target_start, target_end in opcodes:
+            if tag == "insert":
+                if position == source_start:
+                    return target_end if right_bias else target_start
+                continue
+            if source_start <= position <= source_end:
+                if tag == "equal":
+                    return target_start + (position - source_start)
+                if source_end == source_start:
+                    return target_end if right_bias else target_start
+                ratio = (position - source_start) / (source_end - source_start)
+                mapped = target_start + ratio * (target_end - target_start)
+                return ceil(mapped) if right_bias else int(mapped)
+        return len(normalized)
+
+    mapped_start = map_boundary(start, right_bias=True)
+    mapped_end = map_boundary(end, right_bias=False)
+    if mapped_start < mapped_end and mapped_end <= len(normalized):
+        return mapped_start, mapped_end - mapped_start
+    if mapped_start >= mapped_end:
+        for tag, source_start, source_end, target_start, target_end in opcodes:
+            if tag == "replace" and max(start, source_start) < min(end, source_end) and target_start < target_end:
+                if not normalized[target_start:target_end].strip():
+                    return None
+                return target_start, target_end - target_start
+    if mapped_end > len(normalized):
+        return None
+    return None
 
 
 class ModelSuggestion(BaseModel):
@@ -99,6 +160,8 @@ class OllamaNormalizer:
             if not item.normalized_content.strip():
                 raise RuntimeError("Ollama returned empty normalized content")
             suggestions: list[Suggestion] = []
+            alignment = SequenceMatcher(a=span.content, b=item.normalized_content)
+            alignment_opcodes = alignment.get_opcodes()
             search_from = 0
             for proposed in item.suggestions:
                 if tika_text and proposed.type == "transcription_correction":
@@ -111,8 +174,19 @@ class OllamaNormalizer:
                 if offset < 0:
                     continue
                 search_from = offset + len(proposed.original_text)
+                content_range = map_source_range(
+                    span.content,
+                    item.normalized_content,
+                    offset,
+                    len(proposed.original_text),
+                    alignment_opcodes,
+                )
+                if content_range is None:
+                    continue
+                content_offset, content_length = content_range
                 suggestions.append(Suggestion(
                     type=proposed.type, source_offset=offset, source_length=len(proposed.original_text),
+                    content_offset=content_offset, content_length=content_length,
                     original_text=proposed.original_text, suggested_text=proposed.suggested_text,
                     confidence=proposed.confidence,
                 ))

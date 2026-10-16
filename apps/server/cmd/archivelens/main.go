@@ -67,7 +67,7 @@ func main() {
 		db,
 		authService,
 		httpapi.NewAuthHandler(authService, cfg.CookieSecure),
-		httpapi.NewDocumentHandler(documentService),
+		httpapi.NewDocumentHandler(documentService, jobService),
 		httpapi.NewPersonHandler(personService),
 		httpapi.NewAdminJobHandler(jobService),
 		httpapi.NewInternalJobHandler(jobService),

@@ -59,6 +59,7 @@ func NewRouter(
 	protected.GET("/documents/:document_id/processing", documentHandler.Processing)
 	protected.GET("/documents/:document_id/transcription", documentHandler.Transcription)
 	protected.GET("/documents/:document_id/suggestions", documentHandler.Suggestions)
+	protected.PATCH("/documents/:document_id/suggestions/:suggestion_id", documentHandler.ReviewSuggestion)
 	protected.GET("/documents/:document_id/pages", documentHandler.Pages)
 	protected.GET("/documents/:document_id/:kind", documentHandler.Artifact)
 	protected.GET("/persons", personHandler.List)

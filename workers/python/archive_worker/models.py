@@ -66,6 +66,8 @@ class Suggestion(BaseModel):
     type: str
     source_offset: int
     source_length: int
+    content_offset: int
+    content_length: int
     original_text: str
     suggested_text: str
     confidence: float

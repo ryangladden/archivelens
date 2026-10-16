@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from archive_worker.models import TextSpan
-from archive_worker.normalization import OllamaNormalizer
+from archive_worker.normalization import OllamaNormalizer, map_source_range
 
 
 class NormalizationTests(unittest.IsolatedAsyncioTestCase):
@@ -23,6 +23,7 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
                 prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
             self.assertEqual(result[0].normalized_content, "Dear Ada")
             self.assertEqual([item.type for item in result[0].suggestions], ["person"])
+            self.assertEqual((result[0].suggestions[0].content_offset, result[0].suggestions[0].content_length), (5, 3))
             self.assertNotIn("transcription_correction", prompt)
         finally:
             await normalizer.close()
@@ -38,5 +39,13 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response):
                 result = await normalizer.normalize([source], source_method="paddleocr")
             self.assertEqual([item.type for item in result[0].suggestions], ["transcription_correction"])
+            self.assertEqual((result[0].suggestions[0].content_offset, result[0].suggestions[0].content_length), (5, 3))
         finally:
             await normalizer.close()
+
+    async def test_source_ranges_map_through_insertions_and_unicode(self) -> None:
+        self.assertEqual(map_source_range("Ada wrote", "In 1920, Ada wrote", 0, 3), (9, 3))
+        self.assertEqual(map_source_range("😀 Ada wrote", "Letter: 😀 Ada wrote", 2, 3), (10, 3))
+
+    async def test_source_range_is_skipped_when_normalization_deletes_it(self) -> None:
+        self.assertIsNone(map_source_range("left removed right", "left right", 5, 7))
