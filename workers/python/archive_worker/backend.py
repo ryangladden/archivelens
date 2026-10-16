@@ -199,5 +199,6 @@ class BackendClient:
     def _require_success(response: httpx.Response, operation: str) -> None:
         if response.is_success:
             return
-        detail = response.text[:1000]
-        raise BackendError(f"{operation} failed ({response.status_code}): {detail}", response.status_code)
+        # Upstream bodies can contain internal details and are surfaced by the
+        # worker's dispatch endpoints and persisted job failures.
+        raise BackendError(f"{operation} failed ({response.status_code})", response.status_code)
