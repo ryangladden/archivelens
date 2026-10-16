@@ -260,7 +260,10 @@ func (s *Service) PrepareUpload(ctx context.Context, userID, documentID uuid.UUI
 		return PreparedUpload{}, ErrInvalidUpload
 	}
 	allowed, err := s.store.CanEdit(ctx, userID, documentID)
-	if err != nil || !allowed {
+	if err != nil {
+		return PreparedUpload{}, err
+	}
+	if !allowed {
 		return PreparedUpload{}, ErrForbidden
 	}
 	artifacts, err := s.store.PrepareOriginalArtifacts(ctx, documentID)
@@ -290,7 +293,10 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, documentID uuid.UU
 		return Job{}, err
 	}
 	allowed, err := s.store.CanEdit(ctx, userID, documentID)
-	if err != nil || !allowed {
+	if err != nil {
+		return Job{}, err
+	}
+	if !allowed {
 		return Job{}, ErrForbidden
 	}
 	if document.UploadState == "uploaded" {

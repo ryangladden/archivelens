@@ -2,6 +2,7 @@ package documents
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -47,11 +48,13 @@ func TestAllowedDocumentTypesAreExplicit(t *testing.T) {
 }
 
 type paginationStore struct {
-	limit     int
-	offset    int
-	created   *CreateInput
-	pagesUser uuid.UUID
-	pagesErr  error
+	limit      int
+	offset     int
+	created    *CreateInput
+	document   Document
+	canEditErr error
+	pagesUser  uuid.UUID
+	pagesErr   error
 }
 
 func (s *paginationStore) Create(_ context.Context, _ uuid.UUID, input CreateInput) (Document, error) {
@@ -63,10 +66,10 @@ func (s *paginationStore) List(_ context.Context, _ uuid.UUID, limit, offset int
 	return []Document{}, 41, nil
 }
 func (s *paginationStore) Get(context.Context, uuid.UUID, uuid.UUID) (Document, error) {
-	return Document{}, nil
+	return s.document, nil
 }
 func (s *paginationStore) CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
-	return false, nil
+	return false, s.canEditErr
 }
 func (s *paginationStore) PrepareOriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error) {
 	return nil, nil
@@ -156,5 +159,19 @@ func TestPagesPreservesAuthorizationBoundary(t *testing.T) {
 	}
 	if store.pagesUser != userID {
 		t.Fatal("page lookup did not enforce the requesting user")
+	}
+}
+
+func TestUploadOperationsPreserveCanEditErrors(t *testing.T) {
+	canEditErr := errors.New("database unavailable")
+	store := &paginationStore{document: Document{UploadState: "pending"}, canEditErr: canEditErr}
+	service := NewService(store, nil, nil, 1)
+	userID, documentID := uuid.New(), uuid.New()
+
+	if _, err := service.PrepareUpload(context.Background(), userID, documentID); !errors.Is(err, canEditErr) {
+		t.Fatalf("prepare upload error = %v, want underlying can-edit error", err)
+	}
+	if _, err := service.CompleteUpload(context.Background(), userID, documentID); !errors.Is(err, canEditErr) {
+		t.Fatalf("complete upload error = %v, want underlying can-edit error", err)
 	}
 }
