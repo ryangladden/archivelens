@@ -67,6 +67,28 @@ test('malformed JSON error bodies use a safe fallback', async (t) => {
   });
 });
 
+test('malformed successful JSON becomes a safe API error', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('private upstream response', {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' }
+  }));
+
+  await assert.rejects(listUsers(), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 200);
+    assert.equal(error.code, 'invalid_response');
+    assert.equal(error.message, 'The server returned an invalid response.');
+    assert.equal(formatApiError(error, 'Fallback'), error.message);
+    assert.ok(!error.message.includes('private upstream response'));
+    return true;
+  });
+});
+
+test('successful no-content responses do not require JSON', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  assert.equal(await retryAdminJob(jobId), undefined);
+});
+
 test('upload completion retains a 503 error envelope after checking for a durable job', async (t) => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {

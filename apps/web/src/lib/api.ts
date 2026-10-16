@@ -175,7 +175,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw apiError(await readResponseBody(response), response.status, 'The request could not be completed.');
   }
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError('The server returned an invalid response.', response.status, 'invalid_response');
+  }
 }
 
 export async function registrationAvailable(): Promise<boolean> {
