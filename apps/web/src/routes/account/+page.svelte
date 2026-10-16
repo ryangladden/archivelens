@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
-  import { ApiError, changePassword, currentUser, type User } from '#lib/api.ts';
+  import { changePassword, currentUser, formatApiError, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let currentPassword = '';
@@ -21,9 +21,15 @@
     try {
       await changePassword(currentPassword, newPassword);
       currentPassword = ''; newPassword = ''; confirmPassword = '';
-      user = await currentUser();
       success = 'Your password has been changed.';
-    } catch (reason) { error = reason instanceof ApiError ? reason.message : 'Your password could not be changed.'; }
+      const refreshedUser = await currentUser();
+      if (refreshedUser) user = refreshedUser;
+      else await goto('/');
+    } catch (reason) {
+      error = success
+        ? formatApiError(reason, 'Your password changed, but your account details could not be refreshed. Reload the page.')
+        : formatApiError(reason, 'Your password could not be changed.');
+    }
     finally { busy = false; }
   }
 </script>

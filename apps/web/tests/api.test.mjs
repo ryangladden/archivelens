@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, cancelPersonPortrait, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, cancelPersonPortrait, changePassword, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
@@ -51,6 +51,25 @@ test('admin job retry errors retain a displayable request ID', async (t) => {
   await assert.rejects(retryAdminJob(jobId), (reason) => {
     assert.equal(formatApiError(reason, 'The job could not be retried.'),
       `The job could not be queued. (Request ID: ${attemptId})`);
+    return true;
+  });
+});
+
+test('password change errors keep the server request ID without exposing passwords', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/v1/users/me/password');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'include');
+    return Response.json({
+      error: { code: 'internal_error', message: 'The password could not be changed.', request_id: attemptId }
+    }, { status: 500 });
+  });
+
+  await assert.rejects(changePassword('old-private-password', 'new-private-password'), (reason) => {
+    const displayed = formatApiError(reason, 'Your password could not be changed.');
+    assert.equal(displayed, `The password could not be changed. (Request ID: ${attemptId})`);
+    assert.ok(!displayed.includes('old-private-password'));
+    assert.ok(!displayed.includes('new-private-password'));
     return true;
   });
 });
