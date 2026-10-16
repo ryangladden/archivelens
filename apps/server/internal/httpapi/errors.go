@@ -27,6 +27,10 @@ func writeInternalError(c *gin.Context, err error, message string) {
 	writeErrorWithCause(c, http.StatusInternalServerError, "internal_error", message, err)
 }
 
+func queueUnavailableError(c *gin.Context, message string) apiError {
+	return apiError{Code: "queue_unavailable", Message: message, RequestID: requestID(c)}
+}
+
 func writeErrorWithCause(c *gin.Context, status int, code, message string, cause error) {
 	requestID := requestID(c)
 	if status >= 500 {

@@ -101,3 +101,34 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 		t.Fatalf("request ID missing from logs: %s", logs.String())
 	}
 }
+
+func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(RequestID())
+	router.GET("/failure", func(c *gin.Context) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"job":   gin.H{"id": "durable-job"},
+			"error": queueUnavailableError(c, "The job is durable."),
+		})
+	})
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/failure", nil))
+
+	var body struct {
+		Job struct {
+			ID string `json:"id"`
+		} `json:"job"`
+		Error apiError `json:"error"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode queue-unavailable response: %v", err)
+	}
+	if response.Code != http.StatusServiceUnavailable || body.Job.ID != "durable-job" || body.Error.Code != "queue_unavailable" {
+		t.Fatalf("queue-unavailable response changed: status=%d body=%+v", response.Code, body)
+	}
+	if body.Error.RequestID == "" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
+		t.Fatalf("response request ID = %q, want %q", body.Error.RequestID, response.Header().Get("X-Request-ID"))
+	}
+}

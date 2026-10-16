@@ -100,7 +100,7 @@ func (h *DocumentHandler) CompleteUpload(c *gin.Context) {
 	if err != nil {
 		if job.ID != uuid.Nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"job": job, "error": apiError{Code: "queue_unavailable", Message: "The job is durable and will be dispatched when the queue is available."},
+				"job": job, "error": queueUnavailableError(c, "The job is durable and will be dispatched when the queue is available."),
 			})
 			return
 		}
