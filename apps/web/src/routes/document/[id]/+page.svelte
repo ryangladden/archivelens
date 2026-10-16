@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
+  import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
   import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
 
   let user: User | null = null;
@@ -12,6 +13,7 @@
   let processingJobs: DocumentJob[] = [];
   let processingLookupError = '';
   let previewUrl = '';
+  let pdfUrl = '';
   let previewPages: {page_number:number;url:string}[] = [];
   let selectedPage = 1;
   let previewNaturalWidth = 0;
@@ -86,6 +88,14 @@
           previewPages = pages.items;
           previewUrl = pages.items[0].url;
           await measurePreview(previewUrl);
+        } else if (pages?.items.length === 0) {
+          const pdf = await getArtifact(id, 'pdf').catch((reason: unknown) => {
+            if (!(reason instanceof ApiError && reason.status === 404)) {
+              previewError = formatApiError(reason, 'The PDF could not be loaded.');
+            }
+            return null;
+          });
+          pdfUrl = pdf?.url ?? '';
         }
         // PDF, typed, TIFF, and HEIF originals are rendered through derived previews.
         // Their original bytes are not necessarily browser-decodable images.
@@ -237,13 +247,16 @@
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
           <div><p class="eyebrow">Document viewer</p><h2 id="viewer-title">{document.title}</h2></div>
-          <div class="viewer-actions"><div class="viewer-modes" aria-label="Document view"><button class:active={mode === 'original'} type="button" onclick={() => mode = 'original'}>Original</button><button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button><button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button></div><button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button></div>
+          <div class="viewer-actions">{#if !pdfUrl}<div class="viewer-modes" aria-label="Document view"><button class:active={mode === 'original'} type="button" onclick={() => mode = 'original'}>Original</button><button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button><button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button></div>{/if}<button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button></div>
         </div>
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
 
         <div class:with-metadata={metadataOpen} class="viewer-layout">
-          <div class="viewer-canvas" class:viewer-both={mode === 'both'}>
+          <div class="viewer-canvas" class:viewer-both={!pdfUrl && mode === 'both'}>
+            {#if pdfUrl}
+              <PdfDocumentViewer url={pdfUrl} />
+            {:else}
             {#if mode !== 'transcription'}
               <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview {#if previewPages.length>1}<span>· Page {selectedPage} of {previewPages.length}</span>{/if}</p><div class="viewer-tools" aria-label="Original preview controls">{#if previewPages.length>1}<button type="button" aria-label="Previous page" disabled={selectedPage<=1} onclick={() => showPage(selectedPage-1)}>‹</button><button type="button" aria-label="Next page" disabled={selectedPage>=previewPages.length} onclick={() => showPage(selectedPage+1)}>›</button>{/if}<button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= 1} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">🔍 {Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button></div></div>
               {#if originalSourceError}<p class="form-message error" role="alert">Original file details are unavailable. {originalSourceError}</p>{/if}
@@ -264,9 +277,10 @@
               </div>
               </div>
             {/if}
+            {/if}
           </div>
 
-          {#if metadataOpen}<aside class="metadata-panel" aria-label="Document metadata"><div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div><dl><dt>File</dt><dd>{document.original_filename}</dd><dt>Type</dt><dd>{document.document_type}</dd><dt>Added</dt><dd>{formatDate(document.created_at)}</dd>{#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}{#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}{#if transcription}<dt>OCR</dt><dd>{transcription.model} · English · CPU</dd>{/if}<dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd><dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd></dl>{#if suggestionsError}<p class="form-message error" role="alert">{suggestionsError}</p>{/if}{#if suggestions.length}<div class="viewer-suggestions"><p class="eyebrow">Suggestions</p>{#each suggestions as suggestion}<article><strong>{suggestion.type.replaceAll('_', ' ')}</strong><span>{suggestion.original_text} → {suggestion.suggested_text}</span><small>{Math.round(suggestion.confidence * 100)}% confidence</small></article>{/each}</div>{/if}</aside>{/if}
+          {#if metadataOpen}<aside class="metadata-panel" aria-label="Document metadata"><div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div><dl><dt>File</dt><dd>{document.original_filename}</dd><dt>Type</dt><dd>{document.document_type}</dd><dt>Added</dt><dd>{formatDate(document.created_at)}</dd>{#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}{#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}{#if transcription}<dt>{transcription.method === 'tika' ? 'Text extraction' : 'OCR'}</dt><dd>{transcription.model}{#if transcription.method !== 'tika'} · English · CPU{/if}</dd>{/if}<dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd><dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd></dl>{#if suggestionsError}<p class="form-message error" role="alert">{suggestionsError}</p>{/if}{#if suggestions.length}<div class="viewer-suggestions"><p class="eyebrow">Suggestions</p>{#each suggestions as suggestion}<article><strong>{suggestion.type.replaceAll('_', ' ')}</strong><span>{suggestion.original_text} → {suggestion.suggested_text}</span><small>{Math.round(suggestion.confidence * 100)}% confidence</small></article>{/each}</div>{/if}</aside>{/if}
         </div>
       </section>
     {/if}

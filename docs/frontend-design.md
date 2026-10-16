@@ -42,6 +42,8 @@ source boxes. When both panes are visible, hovering either representation highli
 counterpart. Document metadata appears in a right-hand panel that users can close and reopen
 without leaving the viewer. A document preview remains available after artifact processing even
 when transcription is pending or failed.
+PDFs with Tika body text use a styled PDF.js viewer with page navigation, zoom, fit-width,
+selectable text, and a dark/light canvas option; the separate transcription panel is hidden.
 
 Audio navigation and interactive suggestion acceptance/rejection are planned.
 

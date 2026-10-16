@@ -310,11 +310,16 @@ func (s *PostgresStore) AvailableArtifact(ctx context.Context, userID, documentI
 		SELECT a.id, a.document_id, a.kind, a.object_key, coalesce(a.mime_type,''),
 			coalesce(a.byte_size,0), coalesce(a.etag,''), a.state
 		FROM artifacts a
+		JOIN documents d ON d.id = a.document_id
 		JOIN document_permissions p ON p.document_id = a.document_id
 		LEFT JOIN jobs j ON j.document_id=a.document_id AND j.job_type='artifacts' AND j.state='succeeded'
-		WHERE a.document_id = $1 AND p.user_id = $2 AND a.kind = $3 AND a.state = 'available' AND a.page_number=1
+		WHERE a.document_id = $1 AND p.user_id = $2 AND a.state = 'available' AND a.page_number=1
+			AND (a.kind = $3 OR ($3='pdf' AND (
+				(a.kind='normalized_pdf' AND a.attempt_id=j.current_attempt_id) OR
+				(a.kind='original' AND coalesce(nullif(a.mime_type,''),d.declared_mime_type)='application/pdf')
+			)))
 			AND (a.kind='original' OR a.attempt_id=j.current_attempt_id OR a.attempt_id IS NULL)
-		ORDER BY a.updated_at DESC LIMIT 1`,
+		ORDER BY CASE WHEN $3='pdf' AND a.kind='normalized_pdf' THEN 0 ELSE 1 END, a.updated_at DESC LIMIT 1`,
 		documentID, userID, kind,
 	).Scan(artifactScan(&artifact)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -340,8 +345,15 @@ func (s *PostgresStore) AvailablePages(ctx context.Context, userID, documentID u
 	if err := rows.Err(); err != nil {
 		return nil, diagnostics.At(err)
 	}
+	rows.Close()
 	if len(items) == 0 {
-		return nil, ErrNotFound
+		var authorized bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM documents d JOIN document_permissions p ON p.document_id=d.id WHERE d.id=$1 AND p.user_id=$2)`, documentID, userID).Scan(&authorized); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		if !authorized {
+			return nil, ErrNotFound
+		}
 	}
 	return items, nil
 }
@@ -396,10 +408,13 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 			suggestion.source_offset,suggestion.source_length,suggestion.original_text,
 			suggestion.suggested_text,suggestion.confidence,suggestion.state::text
 		FROM document_suggestions suggestion
+		JOIN normalization_versions normalization ON normalization.id=suggestion.normalization_version_id
+		JOIN transcription_versions transcription ON transcription.id=normalization.transcription_version_id
 		JOIN document_permissions permission ON permission.document_id=suggestion.document_id AND permission.user_id=$2
 		WHERE suggestion.document_id=$1 AND suggestion.normalization_version_id=(
 			SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1
 		)
+		AND (transcription.method <> 'tika' OR suggestion.suggestion_type <> 'transcription_correction')
 		ORDER BY suggestion.span_id,suggestion.source_offset,suggestion.id`, documentID, userID)
 	if err != nil {
 		return nil, diagnostics.At(err)

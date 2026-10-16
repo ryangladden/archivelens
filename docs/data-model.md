@@ -74,9 +74,10 @@ derived outputs belong in their version/run tables.
 
 Ordered originals and generated pages are stored in `artifacts`. Each row has a positive
 `page_number`; original rows retain their relative source filename and declared MIME type.
-Generated normalized-PDF, thumbnail, preview, and transcription-source rows also carry
-`attempt_id`. Their
-uniqueness includes document, kind, page, and attempt so retries cannot overwrite or promote
+Generated normalized-PDF, extracted-text, thumbnail, preview, and transcription-source rows
+also carry `attempt_id`. A Tika-readable PDF has an extracted-text artifact and no page preview;
+PDF.js reads the original or normalized PDF through a permission-checked artifact endpoint.
+Their uniqueness includes document, kind, page, and attempt so retries cannot overwrite or promote
 another attempt's partial files.
 
 ## Jobs and processing attempts
@@ -140,7 +141,7 @@ document_spans
 - id
 - transcription_version_id
 - ordinal
-- span_type (visual_line | audio_section)
+- span_type (visual_line | text_block | audio_section)
 - original_transcription
 - content
 - normalized_content
@@ -220,6 +221,8 @@ person_metadata_suggestions
 The current public API exposes machine suggestions read-only. User-submitted suggestions and
 accept/reject operations are planned. When implemented, read access will be sufficient to
 submit a suggestion and edit access will be required to accept or reject it.
+Transcription-correction suggestions are restricted to OCR-sourced transcriptions; Tika-sourced
+text can still have Person, relationship, and location suggestions.
 
 ```text
 transcription_reconciliation_conflicts

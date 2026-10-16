@@ -116,8 +116,8 @@
   </AppShell>
 {/if}
 {#if !user}
-  <main class="library">
-    {#if sessionLoading}<p class="muted">Loading documents…</p>{:else if sessionError}
+  <main class={sessionLoading ? 'center-screen' : 'library'}>
+    {#if sessionLoading}<div class="brand-mark" aria-hidden="true"><span></span></div><p class="eyebrow">Opening your archive</p><div class="loading-line"><span></span></div>{:else if sessionError}
       <p class="form-message error" role="alert">{sessionError}</p>
       <button class="button primary" type="button" onclick={loadSession}>Try again</button>
     {/if}

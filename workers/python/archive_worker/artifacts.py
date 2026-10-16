@@ -146,5 +146,61 @@ def generate_document_artifacts(sources: list[Path], object_keys: list[str], des
     return artifacts
 
 
+def generate_pdf_artifacts(
+    pdf_path: Path,
+    destination: Path,
+    normalized_pdf: Path | None = None,
+    extracted_text: str | None = None,
+) -> list[ArtifactFile]:
+    destination.mkdir(parents=True, exist_ok=True)
+    document = pdfium.PdfDocument(pdf_path)
+    try:
+        if len(document) < 1 or len(document) > 100:
+            raise InvalidSource("a PDF must contain between 1 and 100 pages")
+        page_numbers = range(len(document)) if extracted_text is None else range(1)
+        pages: list[Image.Image] = []
+        for page_index in page_numbers:
+            page = document[page_index]
+            if page.get_width() * 2 * page.get_height() * 2 > Image.MAX_IMAGE_PIXELS:
+                raise InvalidSource("a rendered PDF page exceeds the pixel limit")
+            bitmap = page.render(scale=2.0)
+            pages.append(bitmap.to_pil().convert("RGB"))
+            bitmap.close()
+            page.close()
+    except InvalidSource:
+        raise
+    except Exception as error:
+        raise InvalidSource("the PDF pages could not be rendered") from error
+    finally:
+        document.close()
+    if not pages:
+        raise InvalidSource("the PDF did not contain any pages")
+
+    artifacts: list[ArtifactFile] = []
+    if normalized_pdf is not None:
+        artifacts.append(ArtifactFile("normalized_pdf", normalized_pdf, "application/pdf", 1))
+    thumbnail_path = destination / "thumbnail.webp"
+    ImageOps.fit(pages[0], THUMBNAIL_SIZE, method=Image.Resampling.LANCZOS).save(thumbnail_path, "WEBP", quality=82, method=6)
+    artifacts.append(ArtifactFile("thumbnail", thumbnail_path, "image/webp", 1))
+    if extracted_text is not None:
+        extracted_path = destination / "extracted-text.txt"
+        extracted_path.write_text(extracted_text, encoding="utf-8")
+        artifacts.append(ArtifactFile("extracted_text", extracted_path, "text/plain", 1))
+        return artifacts
+
+    for page_number, page in enumerate(pages, 1):
+        preview_path = destination / f"preview-{page_number:04d}.webp"
+        transcription_path = destination / f"transcription-{page_number:04d}.png"
+        preview = page.copy()
+        preview.thumbnail(PREVIEW_SIZE, Image.Resampling.LANCZOS)
+        preview.save(preview_path, "WEBP", quality=88, method=6)
+        page.save(transcription_path, "PNG", optimize=True)
+        artifacts.extend([
+            ArtifactFile("preview", preview_path, "image/webp", page_number),
+            ArtifactFile("transcription_source", transcription_path, "image/png", page_number),
+        ])
+    return artifacts
+
+
 def generate_image_artifacts(source: Path, destination: Path) -> list[ArtifactFile]:
     return generate_document_artifacts([source], [source.name], destination)

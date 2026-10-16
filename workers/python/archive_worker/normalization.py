@@ -8,6 +8,7 @@ from .models import NormalizedSpan, Suggestion, TextSpan
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
 PROMPT_VERSION = "archive-normalization-v1"
+TIKA_PROMPT_VERSION = "archive-normalization-tika-v1"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
 
@@ -56,8 +57,23 @@ class OllamaNormalizer:
                 return item.get("digest") or self.model
         return self.model
 
-    async def normalize(self, spans: list[TextSpan]) -> list[NormalizedSpan]:
+    async def normalize(self, spans: list[TextSpan], *, source_method: str = "paddleocr") -> list[NormalizedSpan]:
         source = {span.id: span.content for span in spans}
+        tika_text = source_method == "tika"
+        instructions = (
+            "Normalize extracted typed text conservatively for search. Preserve meaning, names, dates, and span identity. "
+            "Return exactly one result for every span_id. Fix extraction whitespace and broken word spacing in normalized_content. "
+            "The source is not OCR: do not suggest transcription corrections. "
+            "You may suggest persons, kinship relationships, and locations. "
+            "Suggestion type must be person, relationship, or location. "
+            "original_text must be an exact, contiguous substring of the input span. Do not invent facts."
+        ) if tika_text else (
+            "Normalize archival OCR conservatively. Preserve meaning, names, dates, and line identity. "
+            "Return exactly one result for every span_id. Fix spacing and obvious OCR errors in normalized_content. "
+            "Suggest uncertain transcription corrections and identify persons, kinship relationships, and locations. "
+            "Suggestion type must be transcription_correction, person, relationship, or location. "
+            "original_text must be an exact, contiguous substring of the input span. Do not invent facts."
+        )
         response = await self.client.post(
             f"{self.endpoint}/api/chat",
             json={
@@ -67,13 +83,7 @@ class OllamaNormalizer:
                 "format": SCHEMA,
                 "options": {"temperature": 0},
                 "messages": [
-                    {"role": "system", "content": (
-                        "Normalize archival OCR conservatively. Preserve meaning, names, dates, and line identity. "
-                        "Return exactly one result for every span_id. Fix spacing and obvious OCR errors in normalized_content. "
-                        "Suggest uncertain transcription corrections and identify persons, kinship relationships, and locations. "
-                        "Suggestion type must be transcription_correction, person, relationship, or location. "
-                        "original_text must be an exact, contiguous substring of the input span. Do not invent facts."
-                    )},
+                    {"role": "system", "content": instructions},
                     {"role": "user", "content": json.dumps([span.model_dump() for span in spans], ensure_ascii=False)},
                 ],
             },
@@ -91,6 +101,8 @@ class OllamaNormalizer:
             suggestions: list[Suggestion] = []
             search_from = 0
             for proposed in item.suggestions:
+                if tika_text and proposed.type == "transcription_correction":
+                    continue
                 if proposed.type not in ALLOWED_SUGGESTIONS or not proposed.original_text or not proposed.suggested_text:
                     continue
                 offset = span.content.find(proposed.original_text, search_from)

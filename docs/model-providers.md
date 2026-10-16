@@ -40,6 +40,8 @@ endpoint. The worker uses Ollama's schema-constrained chat response, disables th
 sets temperature to zero. An unset endpoint does not make the worker unhealthy; a normalization
 attempt fails once with a non-automatic-retry configuration error and can be retried by an
 administrator after configuration.
+Tika-extracted typed text uses a separate prompt version that normalizes for downstream
+search but does not propose transcription corrections.
 
 ## OCR and handwriting recognition
 

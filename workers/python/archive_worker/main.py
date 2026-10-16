@@ -8,15 +8,16 @@ import tempfile
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
 
-from .artifacts import InvalidSource, generate_document_artifacts, validate_source
+from .artifacts import InvalidSource, generate_document_artifacts, generate_pdf_artifacts, validate_source
 from .backend import BackendClient, BackendError
 from .config import Settings
-from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest
-from .normalization import OllamaNormalizer, retryable_provider_error
+from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
+from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
 from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
-from .pdf_text import extract_pdf_text
+from .tika_client import TikaTextExtractor
+from .typed_documents import convert_to_pdf, is_typed_document
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -26,6 +27,7 @@ backend = BackendClient(settings)
 active_attempts: set[str] = set()
 active_lock = asyncio.Lock()
 transcriber: ImageTranscriber | None = None
+tika_extractor = TikaTextExtractor(settings.tika_endpoint, settings.tika_timeout_seconds)
 
 
 @asynccontextmanager
@@ -154,7 +156,7 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
 
     temporary_directory = Path(tempfile.mkdtemp(prefix="archivelens-transcription-"))
     source_paths: list[Path] = []
-    pdf_path: Path | None = None
+    extracted_text_path: Path | None = None
     try:
         details = await backend.job_details(job.job_id, job.attempt_id)
         if (
@@ -165,14 +167,27 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
         ):
             raise InvalidSource("job dispatch details do not match the request")
         for index, source in enumerate(details.sources or ([details.source] if details.source else [])):
-            if source.method != "GET" or source.kind not in ("transcription_source", "original", "normalized_pdf"):
+            if source.method != "GET" or source.kind not in ("transcription_source", "extracted_text"):
                 raise InvalidSource("the transcription source request is invalid")
             path = temporary_directory / f"source-{index:04d}{Path(source.object_key).suffix}"
             content_type = await backend.download(source.url, path)
-            await asyncio.to_thread(validate_source, path, source.object_key, content_type)
-            if source.kind in ("original", "normalized_pdf") and Path(source.object_key).suffix.lower() == ".pdf": pdf_path = path
-            elif source.kind == "transcription_source": source_paths.append(path)
-        if not source_paths: raise InvalidSource("transcription pages are missing")
+            if source.kind == "extracted_text":
+                if extracted_text_path is not None:
+                    raise InvalidSource("the extracted text request contains duplicates")
+                if content_type not in ("text/plain", "", "application/octet-stream"):
+                    raise InvalidSource("the extracted text content type is invalid")
+                try:
+                    extracted_text_path = path
+                    text = path.read_text(encoding="utf-8-sig").replace("\x00", "").strip()
+                except (OSError, UnicodeError) as error:
+                    raise InvalidSource("the extracted text artifact is unreadable") from error
+                if not text or not any(character.isalnum() for character in text):
+                    raise InvalidSource("the extracted text artifact is empty")
+            else:
+                await asyncio.to_thread(validate_source, path, source.object_key, content_type)
+                source_paths.append(path)
+        if bool(extracted_text_path) == bool(source_paths):
+            raise InvalidSource("the transcription source request is invalid")
         if details.state in ("queued", "dispatching"):
             await backend.update_state(job.job_id, job.attempt_id, "accepted")
         elif details.state not in ("accepted", "running"):
@@ -198,7 +213,7 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="worker could not accept the job") from error
 
-    tasks.add_task(process_transcription, details, source_paths, pdf_path, temporary_directory)
+    tasks.add_task(process_transcription, details, source_paths, extracted_text_path, temporary_directory)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
@@ -262,7 +277,20 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         await backend.update_state(details.job_id, details.attempt_id, "running")
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
         sources = details.sources or ([details.source] if details.source else [])
-        artifact_files = await asyncio.to_thread(generate_document_artifacts, source_paths, [source.object_key for source in sources], temporary_directory / "outputs")
+        output_directory = temporary_directory / "outputs"
+        source_keys = [source.object_key for source in sources]
+        if len(source_paths) == 1 and (Path(source_keys[0]).suffix.lower() == ".pdf" or is_typed_document(source_keys[0])):
+            normalized_pdf: Path | None = None
+            pdf_path = source_paths[0]
+            if is_typed_document(source_keys[0]):
+                normalized_pdf = await asyncio.to_thread(convert_to_pdf, source_paths[0], output_directory / "conversion")
+                pdf_path = normalized_pdf
+            tika_text = await tika_extractor.extract_pdf_text(pdf_path)
+            artifact_files = await asyncio.to_thread(
+                generate_pdf_artifacts, pdf_path, output_directory, normalized_pdf, tika_text or None
+            )
+        else:
+            artifact_files = await asyncio.to_thread(generate_document_artifacts, source_paths, source_keys, output_directory)
         requests = await backend.prepare_artifact_outputs(details.job_id, details.attempt_id, [GeneratedArtifact(kind=item.kind,object_key="",mime_type=item.mime_type,page_number=item.page_number) for item in artifact_files])
         outputs = {(output["kind"],output["page_number"]): output for output in requests}
         generated: list[GeneratedArtifact] = []
@@ -310,7 +338,7 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         await _release_attempt(details.attempt_id, temporary_directory)
 
 
-async def process_transcription(details: DispatchDetails, source_paths: list[Path], pdf_path: Path | None, temporary_directory: Path) -> None:
+async def process_transcription(details: DispatchDetails, source_paths: list[Path], extracted_text_path: Path | None, temporary_directory: Path) -> None:
     global transcriber
     heartbeat_stop = asyncio.Event()
     heartbeat_task: asyncio.Task[None] | None = None
@@ -318,13 +346,13 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
         await backend.update_state(details.job_id, details.attempt_id, "running")
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
         spans = []
-        used_pdf_text = False
-        if pdf_path is not None:
-            try:
-                spans = await asyncio.to_thread(extract_pdf_text, pdf_path); used_pdf_text = bool(spans)
-            except Exception as error:
-                logger.warning("PDFium text extraction failed; falling back to PaddleOCR: %s", _safe_log_summary(error))
-        if not spans:
+        used_tika_text = extracted_text_path is not None
+        if used_tika_text:
+            extracted_text = await asyncio.to_thread(extracted_text_path.read_text, encoding="utf-8")
+            spans = _text_block_spans(extracted_text)
+            if not spans:
+                raise InvalidSource("the extracted text artifact contains no usable text")
+        else:
             if transcriber is None: transcriber = await asyncio.to_thread(ImageTranscriber, settings.ocr_language, settings.ocr_device)
             ordinal = 0
             for page_number, source_path in enumerate(source_paths, 1):
@@ -337,11 +365,11 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
                 details.job_id,
                 details.attempt_id,
                 spans[start : start + 100],
-                len(spans), method="pdf_text" if used_pdf_text else "paddleocr",
-                provider_type="pdfium_local" if used_pdf_text else "paddleocr_local",
-                model="pdfium-text" if used_pdf_text else "PP-OCRv5_mobile",
-                model_version="5.13.0" if used_pdf_text else "3",
-                configuration_version="visual-lines-v1" if used_pdf_text else "english-cpu-v1",
+                len(spans), method="tika" if used_tika_text else "paddleocr",
+                provider_type="apache_tika" if used_tika_text else "paddleocr_local",
+                model="Apache Tika" if used_tika_text else "PP-OCRv5_mobile",
+                model_version="4.x" if used_tika_text else "3",
+                configuration_version="body-text-v1" if used_tika_text else "english-cpu-v1",
             )
         await backend.complete_transcription(details.document_id, details.job_id, details.attempt_id)
         logger.info("transcription job %s completed with %d spans", details.job_id, len(spans))
@@ -364,6 +392,24 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
         await _release_attempt(details.attempt_id, temporary_directory)
 
 
+def _text_block_spans(text: str, maximum_characters: int = 2000) -> list[TranscriptionSpan]:
+    paragraphs = [paragraph.strip() for paragraph in text.replace("\r\n", "\n").replace("\r", "\n").split("\n\n") if paragraph.strip()]
+    blocks: list[str] = []
+    for paragraph in paragraphs:
+        while len(paragraph) > maximum_characters:
+            split_at = paragraph.rfind(" ", 0, maximum_characters + 1)
+            if split_at < maximum_characters // 2:
+                split_at = maximum_characters
+            blocks.append(paragraph[:split_at].strip())
+            paragraph = paragraph[split_at:].strip()
+        if paragraph:
+            blocks.append(paragraph)
+    return [
+        TranscriptionSpan(ordinal=ordinal, span_type="text_block", original_transcription=content, page_number=1)
+        for ordinal, content in enumerate(blocks)
+    ]
+
+
 async def process_normalization(details: DispatchDetails, temporary_directory: Path) -> None:
     heartbeat_stop = asyncio.Event()
     heartbeat_task: asyncio.Task[None] | None = None
@@ -382,8 +428,9 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         normalizer = OllamaNormalizer(settings.ollama_endpoint, settings.ollama_model, settings.ollama_timeout_seconds)
         model_version = await normalizer.model_version()
         for start in range(0, len(source.spans), 20):
-            normalized = await normalizer.normalize(source.spans[start:start + 20])
-            await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version)
+            normalized = await normalizer.normalize(source.spans[start:start + 20], source_method=source.source_method)
+            prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else PROMPT_VERSION
+            await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version)
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("normalization job %s completed with %d spans", details.job_id, len(source.spans))
     except Exception as error:

@@ -27,6 +27,9 @@ The backend queues a job and sends the worker the job type, job ID, attempt ID, 
 ID. Artifact and transcription dispatch details include ordered pre-signed object-storage requests.
 Normalization and segmentation obtain structured source spans from
 `GET /internal/v1/jobs/{job_id}/input`; they receive no database or object-storage credentials.
+The input includes the source transcription method so Tika text can use a typed-text
+normalization prompt without transcription-correction suggestions. The backend rejects such
+suggestions for Tika attempts, and the public suggestion response excludes any older ones.
 
 The private Python worker exposes these authenticated dispatch endpoints:
 
@@ -49,9 +52,11 @@ access to the browser.
 After accepting an attempt, the worker marks it running, starts heartbeats, performs the work,
 submits results, and reports completion. After conversion and rendering determine the page count, an artifact
 worker requests attempt-scoped upload URLs from `/internal/v1/jobs/{job_id}/artifact-outputs`.
-Typed documents also request an attempt-scoped normalized PDF. The backend verifies that output,
-a thumbnail, and contiguous preview/transcription pairs or structured result counts before
-marking the stage successful. Successful completion creates the next
+Typed documents also request an attempt-scoped normalized PDF. Tika-readable PDFs request an
+`extracted_text` artifact and omit page previews; PDFs with no meaningful Tika body and image
+documents request contiguous preview/transcription-source pairs. The backend verifies the
+thumbnail and exactly one valid PDF text/OCR output mode before marking the stage successful.
+Successful completion creates the next
 durable job in this order:
 
 ```text

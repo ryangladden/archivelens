@@ -26,7 +26,8 @@ Tailwind CSS v4, and project-specific components and CSS. Dark mode is supported
 ## Workers
 
 Python workers currently perform image/PDF page artifact generation, typed-document conversion,
-PDFium/PaddleOCR transcription, Ollama normalization, and whole-span segmentation. Audio
+Apache Tika text extraction, PDFium/PaddleOCR transcription, Ollama normalization, and
+whole-span segmentation. Tika-readable PDFs are shown with the web app's PDF.js viewer. Audio
 transcription, tagging, summarization, embeddings, and natural-language query parsing are
 planned.
 
@@ -41,6 +42,6 @@ Workers should not access the database directly. They receive a job, read source
 - PostgreSQL currently stores resource metadata, permissions, job state, transcription
   structures, normalization versions, suggestions, and segments. Tags and embeddings are
   planned.
-- S3-compatible storage stores originals and attempt-scoped binary derived artifacts such as
-  normalized PDFs, thumbnails, previews, and transcription sources.
+- S3-compatible storage stores originals and attempt-scoped derived artifacts such as normalized
+  PDFs, Tika extracted text, thumbnails, previews, and transcription sources.
 - Valkey stores queue state and short-lived job coordination data.

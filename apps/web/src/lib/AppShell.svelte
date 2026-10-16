@@ -44,7 +44,7 @@
 </script>
 
 <div class:sidebar-collapsed={collapsed} class="app-shell">
-  <aside class="sidebar" aria-label="Archive navigation">
+  <aside class="app-sidebar" aria-label="Archive navigation">
     <div class="sidebar-brand"><div class="wordmark"><div class="brand-mark small" aria-hidden="true"><span></span></div>{#if !collapsed}<strong>Archive Lens</strong>{/if}</div></div>
     <nav class="side-nav">
       <a class:active={active === 'documents'} href="/documents"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11a3 3 0 0 1 3 3v15H8a3 3 0 0 1-3-3V3Zm3 0v15a3 3 0 0 0-3 3m6-13h5m-5 4h5" /></svg></span>{#if !collapsed}<span>Documents</span>{/if}</a>

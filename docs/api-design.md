@@ -49,6 +49,7 @@ POST   /documents/{document_id}/upload-complete
 GET    /documents/{document_id}/original
 GET    /documents/{document_id}/thumbnail
 GET    /documents/{document_id}/preview
+GET    /documents/{document_id}/pdf (original PDF or attempt-current normalized PDF)
 GET    /documents/{document_id}/pages
 GET    /documents/{document_id}/transcription
 GET    /documents/{document_id}/suggestions

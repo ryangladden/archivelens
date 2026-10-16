@@ -30,18 +30,21 @@ The implemented visual path supports ordered images, PDFs, and typed documents:
 upload → artifacts → transcription → normalization → segmentation
 ```
 
-Artifact processing creates a thumbnail plus per-page previews and transcription sources. Typed
-documents are converted with headless LibreOffice to an attempt-scoped normalized PDF. The
-backend then creates a durable transcription job. The Python worker uses PDFium embedded text
-and geometry when available and otherwise uses PaddleOCR with the English model on CPU.
-Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
+Artifact processing creates a thumbnail and branches for PDFs and converted typed documents.
+Typed documents are converted with headless LibreOffice to an attempt-scoped normalized PDF.
+PDFs are sent to Apache Tika through `TIKA_ENDPOINT`. When Tika returns body text, the worker
+stores an attempt-scoped extracted-text artifact and only a first-page thumbnail; the browser
+uses PDF.js to view the PDF, while Tika text becomes `text_block` spans for normalization and
+segmentation. If Tika returns no meaningful text, PDFium renders per-page previews and
+transcription sources and PaddleOCR runs on CPU. Images use the per-page preview and PaddleOCR
+path. Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
 
 Normalization uses an externally managed Ollama endpoint configured with `OLLAMA_ENDPOINT`; Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping, whole-span windows from normalized text. The public transcription and suggestion endpoints are `GET /api/v1/documents/{document_id}/transcription` and `GET /api/v1/documents/{document_id}/suggestions`. Enrichment and audio remain future work.
 
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
-`000014_normalized_pdf_artifact.up.sql`.
+`000015_tika_text_artifact.up.sql`.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
 

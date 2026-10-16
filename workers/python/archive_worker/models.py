@@ -58,6 +58,7 @@ class TextSpan(BaseModel):
 class ProcessingInput(BaseModel):
     document_id: str
     version_id: str
+    source_method: str
     spans: list[TextSpan]
 
 

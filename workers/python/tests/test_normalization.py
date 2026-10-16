@@ -1,0 +1,42 @@
+import json
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+from archive_worker.models import TextSpan
+from archive_worker.normalization import OllamaNormalizer
+
+
+class NormalizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tika_text_is_normalized_without_transcription_suggestions(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        source = TextSpan(id="span-1", ordinal=0, content="Dear Ada")
+        model_result = {"spans": [{"span_id": "span-1", "normalized_content": "Dear Ada", "suggestions": [
+            {"type": "transcription_correction", "original_text": "Ada", "suggested_text": "Ava", "confidence": .8},
+            {"type": "person", "original_text": "Ada", "suggested_text": "Ada", "confidence": .9},
+        ]}]}
+        response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
+                result = await normalizer.normalize([source], source_method="tika")
+                prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+            self.assertEqual(result[0].normalized_content, "Dear Ada")
+            self.assertEqual([item.type for item in result[0].suggestions], ["person"])
+            self.assertNotIn("transcription_correction", prompt)
+        finally:
+            await normalizer.close()
+
+    async def test_ocr_retains_transcription_suggestions(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        source = TextSpan(id="span-1", ordinal=0, content="Dear Ava")
+        model_result = {"spans": [{"span_id": "span-1", "normalized_content": "Dear Ada", "suggestions": [
+            {"type": "transcription_correction", "original_text": "Ava", "suggested_text": "Ada", "confidence": .8},
+        ]}]}
+        response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response):
+                result = await normalizer.normalize([source], source_method="paddleocr")
+            self.assertEqual([item.type for item in result[0].suggestions], ["transcription_correction"])
+        finally:
+            await normalizer.close()

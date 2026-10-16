@@ -26,6 +26,7 @@ services:
       - ../apps/server/migrations/000012_normalization_segmentation.up.sql:/docker-entrypoint-initdb.d/012-normalization-segmentation.sql:ro
       - ../apps/server/migrations/000013_multi_page_documents.up.sql:/docker-entrypoint-initdb.d/013-multi-page-documents.sql:ro
       - ../apps/server/migrations/000014_normalized_pdf_artifact.up.sql:/docker-entrypoint-initdb.d/014-normalized-pdf-artifact.sql:ro
+      - ../apps/server/migrations/000015_tika_text_artifact.up.sql:/docker-entrypoint-initdb.d/015-tika-text-artifact.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -163,6 +164,9 @@ services:
 
   python-worker:
     profiles: ["app", "web"]
+    depends_on:
+      tika:
+        condition: service_started
     build:
       context: ..
       dockerfile: workers/python/Dockerfile
@@ -175,6 +179,8 @@ services:
       OCR_LANGUAGE: en
       OCR_DEVICE: cpu
       OLLAMA_ENDPOINT: ${OLLAMA_ENDPOINT:-}
+      TIKA_ENDPOINT: ${TIKA_ENDPOINT:-http://tika:9998/tika/text}
+      TIKA_TIMEOUT_SECONDS: ${TIKA_TIMEOUT_SECONDS:-180}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
       OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-300}
       PADDLEX_HOME: /tmp/paddlex
@@ -187,6 +193,9 @@ services:
       FLAGS_use_mkldnn: "0"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - tika-private
     expose:
       - "8000"
     healthcheck:
@@ -195,6 +204,15 @@ services:
       timeout: 3s
       retries: 20
       start_period: 5s
+    restart: unless-stopped
+
+  tika:
+    profiles: ["app", "web"]
+    image: apache/tika:4.1.0-1
+    networks:
+      - tika-private
+    expose:
+      - "9998"
     restart: unless-stopped
 
   web:
@@ -214,3 +232,7 @@ volumes:
   postgres-data:
   valkey-data:
   rustfs-data:
+
+networks:
+  tika-private:
+    internal: true

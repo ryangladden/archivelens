@@ -102,9 +102,17 @@ func (s *PostgresStore) DispatchSources(ctx context.Context, jobID, attemptID uu
 	kind := "original"
 	var artifactAttempt *uuid.UUID
 	if jobType == "transcription" {
-		kind = "transcription_source"
 		if err := s.db.QueryRow(ctx, `SELECT current_attempt_id FROM jobs WHERE document_id=$1 AND job_type='artifacts' AND state='succeeded' ORDER BY updated_at DESC LIMIT 1`, documentID).Scan(&artifactAttempt); err != nil {
 			return uuid.Nil, "", "", nil, ErrNotFound
+		}
+		var hasExtractedText bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM artifacts WHERE document_id=$1 AND kind='extracted_text' AND attempt_id=$2 AND state='available')`, documentID, artifactAttempt).Scan(&hasExtractedText); err != nil {
+			return uuid.Nil, "", "", nil, diagnostics.At(err)
+		}
+		if hasExtractedText {
+			kind = "extracted_text"
+		} else {
+			kind = "transcription_source"
 		}
 	}
 	rows, err := s.db.Query(ctx, `SELECT object_key,kind,page_number,coalesce(source_filename,'') FROM artifacts WHERE document_id=$1 AND kind=$2 AND state='available' AND ($3::uuid IS NULL OR attempt_id=$3) ORDER BY page_number`, documentID, kind, artifactAttempt)
@@ -125,23 +133,6 @@ func (s *PostgresStore) DispatchSources(ctx context.Context, jobID, attemptID uu
 	}
 	if len(sources) == 0 {
 		return uuid.Nil, "", "", nil, ErrNotFound
-	}
-	if jobType == "transcription" {
-		var textPDF DispatchSource
-		err := s.db.QueryRow(ctx, `
-			SELECT object_key,kind,page_number,coalesce(source_filename,'')
-			FROM artifacts
-			WHERE document_id=$1 AND state='available' AND (
-				(kind='normalized_pdf' AND attempt_id=$2) OR
-				(kind='original' AND mime_type='application/pdf')
-			)
-			ORDER BY (kind='normalized_pdf') DESC, page_number LIMIT 1`, documentID, artifactAttempt,
-		).Scan(&textPDF.ObjectKey, &textPDF.Kind, &textPDF.PageNumber, &textPDF.Filename)
-		if err == nil {
-			sources = append(sources, textPDF)
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, "", "", nil, diagnostics.At(err)
-		}
 	}
 	return documentID, jobType, state, sources, nil
 }
@@ -293,7 +284,7 @@ func (s *PostgresStore) RequiredArtifacts(ctx context.Context, jobID, attemptID 
 		SELECT a.kind || ':' || a.page_number, a.object_key FROM artifacts a
 		JOIN jobs j ON j.document_id = a.document_id
 		WHERE j.id = $1 AND j.current_attempt_id = $2
-			AND a.kind IN ('original','normalized_pdf','thumbnail','preview','transcription_source')
+			AND a.kind IN ('original','normalized_pdf','thumbnail','preview','transcription_source','extracted_text')
 			AND a.state = 'available'
 			AND ((a.kind = 'original' AND a.attempt_id IS NULL) OR (a.kind <> 'original' AND a.attempt_id=$2))`, jobID, attemptID)
 	if err != nil {
@@ -393,10 +384,11 @@ func (s *PostgresStore) RecordTranscription(ctx context.Context, documentID, job
 	err = tx.QueryRow(ctx, `
 		SELECT j.document_id, a.id
 		FROM jobs j
-		JOIN artifacts a ON a.document_id = j.document_id AND a.kind = 'transcription_source' AND a.page_number=1 AND a.state = 'available'
+		JOIN artifacts a ON a.document_id = j.document_id AND a.kind IN ('transcription_source','extracted_text') AND a.page_number=1 AND a.state = 'available'
 		JOIN jobs artifact_job ON artifact_job.document_id=j.document_id AND artifact_job.job_type='artifacts' AND artifact_job.state='succeeded' AND a.attempt_id=artifact_job.current_attempt_id
 		WHERE j.id = $1 AND j.current_attempt_id = $2 AND j.job_type = 'transcription'
-		  AND j.state IN ('accepted','running')`, jobID, attemptID).Scan(&jobDocumentID, &sourceArtifactID)
+		  AND j.state IN ('accepted','running')
+		ORDER BY (a.kind='extracted_text') DESC LIMIT 1`, jobID, attemptID).Scan(&jobDocumentID, &sourceArtifactID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrStaleAttempt
 	}
@@ -560,9 +552,9 @@ func (s *PostgresStore) ProcessingInput(ctx context.Context, jobID, attemptID uu
 	var query string
 	switch jobType {
 	case "normalization":
-		query = `SELECT v.id,s.id,s.ordinal,s.content FROM transcription_versions v JOIN document_spans s ON s.transcription_version_id=v.id WHERE v.document_id=$1 AND v.status='succeeded' AND v.id=(SELECT id FROM transcription_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
+		query = `SELECT v.id,v.method,s.id,s.ordinal,s.content FROM transcription_versions v JOIN document_spans s ON s.transcription_version_id=v.id WHERE v.document_id=$1 AND v.status='succeeded' AND v.id=(SELECT id FROM transcription_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
 	case "segmentation":
-		query = `SELECT n.id,s.id,s.ordinal,sn.normalized_content FROM normalization_versions n JOIN span_normalizations sn ON sn.normalization_version_id=n.id JOIN document_spans s ON s.id=sn.span_id WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
+		query = `SELECT n.id,v.method,s.id,s.ordinal,sn.normalized_content FROM normalization_versions n JOIN transcription_versions v ON v.id=n.transcription_version_id JOIN span_normalizations sn ON sn.normalization_version_id=n.id JOIN document_spans s ON s.id=sn.span_id WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
 	default:
 		return ProcessingInput{}, ErrInvalidState
 	}
@@ -573,14 +565,16 @@ func (s *PostgresStore) ProcessingInput(ctx context.Context, jobID, attemptID uu
 	defer rows.Close()
 	for rows.Next() {
 		var versionID uuid.UUID
+		var sourceMethod string
 		var span TextSpan
-		if err := rows.Scan(&versionID, &span.ID, &span.Ordinal, &span.Content); err != nil {
+		if err := rows.Scan(&versionID, &sourceMethod, &span.ID, &span.Ordinal, &span.Content); err != nil {
 			return ProcessingInput{}, diagnostics.At(err)
 		}
 		if input.VersionID == uuid.Nil {
 			input.VersionID = versionID
+			input.SourceMethod = sourceMethod
 		}
-		if versionID != input.VersionID {
+		if versionID != input.VersionID || sourceMethod != input.SourceMethod {
 			return ProcessingInput{}, ErrInvalidArtifact
 		}
 		input.Spans = append(input.Spans, span)
@@ -601,7 +595,8 @@ func (s *PostgresStore) RecordNormalization(ctx context.Context, documentID, job
 	}
 	defer tx.Rollback(ctx)
 	var transcriptionVersionID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT v.id FROM jobs j JOIN transcription_versions v ON v.document_id=j.document_id AND v.status='succeeded' WHERE j.id=$1 AND j.current_attempt_id=$2 AND j.document_id=$3 AND j.job_type='normalization' AND j.state IN ('accepted','running') ORDER BY v.updated_at DESC LIMIT 1`, jobID, attemptID, documentID).Scan(&transcriptionVersionID)
+	var sourceMethod string
+	err = tx.QueryRow(ctx, `SELECT v.id,v.method FROM jobs j JOIN transcription_versions v ON v.document_id=j.document_id AND v.status='succeeded' WHERE j.id=$1 AND j.current_attempt_id=$2 AND j.document_id=$3 AND j.job_type='normalization' AND j.state IN ('accepted','running') ORDER BY v.updated_at DESC LIMIT 1`, jobID, attemptID, documentID).Scan(&transcriptionVersionID, &sourceMethod)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrStaleAttempt
 	}
@@ -630,6 +625,9 @@ func (s *PostgresStore) RecordNormalization(ctx context.Context, documentID, job
 		}
 		sourceRunes := []rune(source)
 		for _, suggestion := range span.Suggestions {
+			if !allowsSuggestionForSource(sourceMethod, suggestion.Type) {
+				return ErrInvalidArtifact
+			}
 			end := suggestion.SourceOffset + suggestion.SourceLength
 			if end > len(sourceRunes) || string(sourceRunes[suggestion.SourceOffset:end]) != suggestion.OriginalText {
 				return ErrInvalidArtifact
@@ -641,6 +639,10 @@ func (s *PostgresStore) RecordNormalization(ctx context.Context, documentID, job
 		}
 	}
 	return diagnostics.At(tx.Commit(ctx))
+}
+
+func allowsSuggestionForSource(sourceMethod, suggestionType string) bool {
+	return sourceMethod != "tika" || suggestionType != "transcription_correction"
 }
 
 func (s *PostgresStore) CompleteNormalization(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {

@@ -72,9 +72,10 @@ type TextSpan struct {
 }
 
 type ProcessingInput struct {
-	DocumentID uuid.UUID  `json:"document_id"`
-	VersionID  uuid.UUID  `json:"version_id"`
-	Spans      []TextSpan `json:"spans"`
+	DocumentID   uuid.UUID  `json:"document_id"`
+	VersionID    uuid.UUID  `json:"version_id"`
+	SourceMethod string     `json:"source_method"`
+	Spans        []TextSpan `json:"spans"`
 }
 
 type SuggestionInput struct {
@@ -333,7 +334,7 @@ func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID u
 	if err != nil {
 		return nil, err
 	}
-	if jobType != "artifacts" || len(outputs) < 3 || len(outputs) > 202 {
+	if jobType != "artifacts" || len(outputs) < 2 || len(outputs) > 202 {
 		return nil, ErrInvalidArtifact
 	}
 	seen := map[string]bool{}
@@ -351,6 +352,20 @@ func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID u
 	if requiresNormalizedPDF != pageKinds[1]["normalized_pdf"] {
 		return nil, ErrInvalidArtifact
 	}
+	usesExtractedText := pageKinds[1]["extracted_text"]
+	expectedExtractedOutputs := 2
+	if requiresNormalizedPDF {
+		expectedExtractedOutputs++
+	}
+	if usesExtractedText && len(outputs) != expectedExtractedOutputs {
+		return nil, ErrInvalidArtifact
+	}
+	if usesExtractedText {
+		isPDFSource := len(sources) == 1 && strings.EqualFold(path.Ext(sources[0].ObjectKey), ".pdf")
+		if (!isPDFSource && !requiresNormalizedPDF) || len(pageKinds) != 1 || pageKinds[1]["preview"] || pageKinds[1]["transcription_source"] {
+			return nil, ErrInvalidArtifact
+		}
+	}
 	pageCount := 0
 	for pageCount < 100 {
 		page := pageCount + 1
@@ -363,16 +378,17 @@ func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID u
 		}
 		pageCount++
 	}
-	if pageCount == 0 {
+	if pageCount == 0 && !usesExtractedText {
 		return nil, ErrInvalidArtifact
 	}
 	for page, kinds := range pageKinds {
-		if page > pageCount || (page != 1 && kinds["thumbnail"]) {
+		textArtifactPage := usesExtractedText && page == 1 && kinds["extracted_text"]
+		if (page > pageCount && !textArtifactPage) || (page != 1 && kinds["thumbnail"]) {
 			return nil, ErrInvalidArtifact
 		}
 	}
 	result := make([]SignedRequest, 0, len(outputs))
-	types := map[string][2]string{"thumbnail": {"image/webp", "webp"}, "preview": {"image/webp", "webp"}, "transcription_source": {"image/png", "png"}, "normalized_pdf": {"application/pdf", "pdf"}}
+	types := map[string][2]string{"thumbnail": {"image/webp", "webp"}, "preview": {"image/webp", "webp"}, "transcription_source": {"image/png", "png"}, "normalized_pdf": {"application/pdf", "pdf"}, "extracted_text": {"text/plain", "txt"}}
 	for _, output := range outputs {
 		kindType := types[output.Kind]
 		mime, ext := kindType[0], kindType[1]
@@ -384,7 +400,7 @@ func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID u
 			return nil, ErrInvalidArtifact
 		}
 		seen[keyID] = true
-		if (output.Kind == "thumbnail" || output.Kind == "normalized_pdf") && output.PageNumber != 1 {
+		if (output.Kind == "thumbnail" || output.Kind == "normalized_pdf" || output.Kind == "extracted_text") && output.PageNumber != 1 {
 			return nil, ErrInvalidArtifact
 		}
 		key := fmt.Sprintf("documents/%s/derived/%s/%s-%04d.%s", documentID, attemptID, output.Kind, output.PageNumber, ext)
@@ -405,7 +421,7 @@ func (s *Service) RecordTranscription(ctx context.Context, documentID, jobID, at
 		return ErrInvalidArtifact
 	}
 	for _, span := range input.Spans {
-		if span.Ordinal < 0 || span.Ordinal >= input.TotalSpans || span.SpanType != "visual_line" || span.OriginalTranscription == "" {
+		if span.Ordinal < 0 || span.Ordinal >= input.TotalSpans || (span.SpanType != "visual_line" && span.SpanType != "text_block") || span.OriginalTranscription == "" {
 			return ErrInvalidArtifact
 		}
 		if span.PageNumber < 1 {
@@ -538,7 +554,7 @@ func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemp
 
 	for _, artifact := range artifacts {
 		expectedMIME := map[string]string{
-			"thumbnail": "image/webp", "preview": "image/webp", "transcription_source": "image/png", "normalized_pdf": "application/pdf",
+			"thumbnail": "image/webp", "preview": "image/webp", "transcription_source": "image/png", "normalized_pdf": "application/pdf", "extracted_text": "text/plain",
 		}[artifact.Kind]
 		if expectedMIME == "" || artifact.MIMEType != expectedMIME {
 			return ErrInvalidArtifact
@@ -546,10 +562,10 @@ func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemp
 		if artifact.PageNumber < 1 || artifact.PageNumber > 100 {
 			return ErrInvalidArtifact
 		}
-		if artifact.Kind == "normalized_pdf" && artifact.PageNumber != 1 {
+		if (artifact.Kind == "normalized_pdf" || artifact.Kind == "extracted_text") && artifact.PageNumber != 1 {
 			return ErrInvalidArtifact
 		}
-		extension := map[string]string{"thumbnail": "webp", "preview": "webp", "transcription_source": "png", "normalized_pdf": "pdf"}[artifact.Kind]
+		extension := map[string]string{"thumbnail": "webp", "preview": "webp", "transcription_source": "png", "normalized_pdf": "pdf", "extracted_text": "txt"}[artifact.Kind]
 		expectedKey := fmt.Sprintf("documents/%s/derived/%s/%s-%04d.%s", documentID, attemptID, artifact.Kind, artifact.PageNumber, extension)
 		if artifact.ObjectKey != expectedKey {
 			return ErrInvalidArtifact
@@ -559,6 +575,9 @@ func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemp
 			return fmt.Errorf("inspect %s artifact: %w", artifact.Kind, err)
 		}
 		if info.Size <= 0 || (info.ContentType != "" && info.ContentType != expectedMIME) {
+			return ErrInvalidArtifact
+		}
+		if artifact.Kind == "extracted_text" && info.Size > 64<<20 {
 			return ErrInvalidArtifact
 		}
 		if artifact.Kind == "normalized_pdf" && (len(info.Prefix) < 4 || string(info.Prefix[:4]) != "%PDF") {
@@ -596,6 +615,27 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 			return QueuedJob{}, fmt.Errorf("%w: normalized PDF unavailable", ErrInvalidArtifact)
 		}
 	}
+	usesExtractedText := artifacts["extracted_text:1"] != ""
+	if usesExtractedText {
+		originalKey := artifacts["original:1"]
+		originalIsPDF := strings.EqualFold(path.Ext(originalKey), ".pdf")
+		originalIsTyped := isTypedDocumentKey(originalKey)
+		_, hasNormalizedPDF := artifacts["normalized_pdf:1"]
+		if originalKey == "" || (!originalIsPDF && !originalIsTyped) || hasNormalizedPDF != originalIsTyped {
+			return QueuedJob{}, fmt.Errorf("%w: extracted text requires a PDF source", ErrInvalidArtifact)
+		}
+		expectedArtifacts := 3
+		if hasNormalizedPDF {
+			expectedArtifacts++
+		}
+		if len(artifacts) != expectedArtifacts {
+			return QueuedJob{}, fmt.Errorf("%w: invalid extracted text artifact set", ErrInvalidArtifact)
+		}
+		if err := s.storage.Exists(ctx, artifacts["extracted_text:1"]); err != nil {
+			logMissingArtifact(ctx, jobID, attemptID, "extracted_text", err)
+			return QueuedJob{}, fmt.Errorf("%w: extracted text unavailable", ErrInvalidArtifact)
+		}
+	}
 	pages := 0
 	for pages < 100 {
 		n := pages + 1
@@ -615,8 +655,11 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		}
 		pages++
 	}
-	if pages == 0 {
+	if pages == 0 && !usesExtractedText {
 		return QueuedJob{}, fmt.Errorf("%w: no pages", ErrInvalidArtifact)
+	}
+	if usesExtractedText && pages != 0 {
+		return QueuedJob{}, fmt.Errorf("%w: extracted text cannot include OCR pages", ErrInvalidArtifact)
 	}
 	for key := range artifacts {
 		if strings.HasPrefix(key, "preview:") || strings.HasPrefix(key, "transcription_source:") {

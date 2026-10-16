@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@we-are-singular/svelte-chop-chop": "^1.1.1",
+    "pdfjs-dist": "^6.4.299",
     "svelte-easy-crop": "^5.0.1"
   }
 }

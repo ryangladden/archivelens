@@ -35,12 +35,16 @@ not accepted. Encrypted or password-protected documents are unsupported.
 
 ## Artifacts
 
-The artifacts stage creates:
+The artifacts stage creates a WEBP thumbnail, then selects a PDF branch:
 
-- a WEBP thumbnail;
-- a WEBP viewer preview for every page;
-- a lossless PNG transcription source for every page;
-- an attempt-scoped normalized PDF when the original is a typed document.
+- PDFs and converted typed documents are sent to Apache Tika's body-text endpoint.
+- If meaningful body text is returned, the original PDF (or normalized PDF for typed documents)
+  is retained, only a first-page thumbnail is created, and text is stored as an attempt-scoped
+  artifact. The browser displays the PDF with PDF.js; no image previews are generated.
+- If Tika returns no meaningful text, a WEBP preview and lossless PNG transcription source are
+  generated for every PDF page.
+- Image documents generate those per-page previews and transcription sources directly.
+- Typed originals are retained and converted to an attempt-scoped normalized PDF.
 
 The backend dispatches the artifact job with a pre-signed URL for reading the original file. The worker validates the file before accepting the processing attempt. It obtains upload URLs from the backend as needed, writes outputs to object storage, and reports completion. Partial artifacts are retained if processing fails. The backend verifies required artifacts before marking the artifact job successful.
 
@@ -48,11 +52,10 @@ After a successful artifact job, the backend queues a transcription job for the 
 
 Workers normalize image orientation and alpha onto an RGB canvas. Typed documents are converted
 with headless LibreOffice under a dedicated temporary profile and resource limits; the original
-is retained unchanged. PDF and converted pages are rendered with PDFium. Workers create a
-centered `600×370` WEBP thumbnail from page one, a WEBP viewer preview
-bounded to `1600×1600`, and a lossless PNG transcription source per page. Derived keys include
-the attempt ID and page number so partial output from an earlier retry cannot satisfy a later
-attempt.
+is retained unchanged. PDF pages are rendered with PDFium for thumbnails and OCR fallbacks.
+Workers create a centered `600×370` WEBP thumbnail from page one, WEBP viewer previews bounded
+to `1600×1600`, and lossless PNG transcription sources per OCR page. Derived keys include the
+attempt ID and page number so partial output from an earlier retry cannot satisfy a later attempt.
 
 ## Transcription versions
 
@@ -66,25 +69,33 @@ attempt-scoped machine output without claiming that edits were automatically car
 
 ## Current transcription
 
-PDF and converted typed-document transcription first uses PDFium for embedded text and tight
-source geometry. Text is considered usable when it has at least 20 alphanumeric characters;
-empty or effectively metadata-only results fall back to PaddleOCR. Image documents and PDF
-fallback use PaddleOCR with the English model on CPU and produce visual-line spans with
-confidence, page membership, and source geometry.
+PDF and converted typed-document transcription uses Apache Tika's `/tika/text` endpoint. The
+worker accepts body text containing at least 20 alphanumeric characters; empty or metadata-only extraction
+falls back to PaddleOCR on rendered pages. Tika transport/service errors fail the artifact
+attempt retryably rather than silently treating an outage as an OCR result. Image documents and
+PDF fallback use PaddleOCR with the English model on CPU and produce visual-line spans with
+confidence, page membership, and source geometry. Tika output is divided into ordered
+`text_block` spans without visual geometry and continues through normalization and segmentation.
+Vectorization is not part of the current pipeline.
 
-The worker submits visual-line spans in idempotent batches through the internal API. The schema
-also reserves `audio_section` spans and start/end timestamps for the planned audio workflow,
-but the current worker does not produce them.
+The worker submits visual-line or Tika text-block spans in idempotent batches through the
+internal API. The schema also reserves `audio_section` spans and start/end timestamps for the
+planned audio workflow, but the current worker does not produce them.
 
-Pages are representation and navigation records. The viewer retrieves attempt-current page
-previews and filters transcription spans by the selected page.
+Pages are representation and navigation records for the image/OCR viewer. It retrieves
+attempt-current page previews and filters OCR spans by the selected page. Tika PDF text is
+associated with logical page one for normalization and segmentation, while PDF.js manages the
+source PDF's own page navigation.
 
 ## Normalization and suggestions
 
-Each span is normalized through the configured external Ollama endpoint. Results are stored in
-an attempt-scoped normalization version before being promoted to the current span view.
-Normalization may produce transcription-correction, Person, relationship, and location
-suggestions. Suggestions use Unicode text offsets and lengths and remain reviewable records.
+Each span, including Tika-extracted `text_block` spans, is normalized through the configured
+external Ollama endpoint. Results are stored in an attempt-scoped normalization version before
+being promoted to the current span view and segmented for future vector and natural-language
+search. OCR normalization may produce transcription-correction, Person, relationship, and
+location suggestions. Tika text is treated as typed source text: it may produce Person,
+relationship, and location suggestions, but never transcription-correction suggestions.
+Suggestions use Unicode text offsets and lengths and remain reviewable records.
 
 The current public API exposes machine suggestions read-only. User submission and
 accept/reject operations are planned.

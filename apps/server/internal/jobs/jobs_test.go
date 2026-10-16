@@ -222,6 +222,20 @@ func TestRecordNormalizationRejectsUnboundedSuggestion(t *testing.T) {
 	}
 }
 
+func TestTikaTextCannotReceiveTranscriptionCorrections(t *testing.T) {
+	if allowsSuggestionForSource("tika", "transcription_correction") {
+		t.Fatal("Tika text must not receive transcription corrections")
+	}
+	for _, suggestionType := range []string{"person", "relationship", "location"} {
+		if !allowsSuggestionForSource("tika", suggestionType) {
+			t.Fatalf("Tika text should allow %s suggestions", suggestionType)
+		}
+	}
+	if !allowsSuggestionForSource("paddleocr", "transcription_correction") {
+		t.Fatal("OCR text should still allow transcription corrections")
+	}
+}
+
 func TestReconcileEnqueuesEveryDurablePendingAttempt(t *testing.T) {
 	pending := []QueuedJob{
 		{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "artifacts"},

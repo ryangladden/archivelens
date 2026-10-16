@@ -31,6 +31,7 @@ The project prioritizes local processing and minimizes dependence on cloud servi
 ## Current slice and planned scope
 
 The current processing path covers supported images, PDFs, and typed documents through artifacts,
-PDFium/PaddleOCR transcription, Ollama normalization, and segmentation. Audio, enrichment, and
+Tika extraction and PDF.js viewing for text-bearing PDFs, PaddleOCR transcription for scanned
+documents, Ollama normalization, and segmentation. Audio, enrichment, and
 search are planned. The system keeps source documents and
 user-facing transcription distinct from derived representations.

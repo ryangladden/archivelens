@@ -15,6 +15,8 @@ class Settings:
     ollama_endpoint: str
     ollama_model: str
     ollama_timeout_seconds: float
+    tika_endpoint: str
+    tika_timeout_seconds: float
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -34,4 +36,6 @@ class Settings:
             ollama_endpoint=os.environ.get("OLLAMA_ENDPOINT", "").rstrip("/"),
             ollama_model=os.environ.get("OLLAMA_MODEL", "qwen3:4b"),
             ollama_timeout_seconds=float(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "300")),
+            tika_endpoint=os.environ.get("TIKA_ENDPOINT", "").strip(),
+            tika_timeout_seconds=float(os.environ.get("TIKA_TIMEOUT_SECONDS", "180")),
         )

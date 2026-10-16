@@ -22,15 +22,18 @@ support. Documents may have:
 - zero or more collections (planned);
 - zero or more tags and user-created annotations (planned).
 
-The current visual workflow derives thumbnails, previews, transcription sources, pages,
-visual-line spans, normalized spans, suggestions, and overlapping segments. Full-text views,
-summaries, embeddings, and classification results are planned.
+The current visual workflow derives thumbnails, page previews, transcription sources or Tika
+extracted-text artifacts, visual-line or text-block spans, normalized spans, suggestions, and
+overlapping segments. Tika-readable PDFs are viewed through PDF.js. Summaries, embeddings, and
+classification results are planned.
 
 ### Transcription versions
 
 Transcriptions are versioned and the original output of each processing run is retained. A transcription version records the source artifact, transcription method and model version, configuration or prompt version, creation time, and processing status. New models create new versions rather than overwriting previous output.
 
-Spans belong to a transcription version. The document identifies which version is active for
+Spans belong to a transcription version. `visual_line` spans have OCR geometry, while
+`text_block` spans contain Tika-extracted PDF body text without visual geometry. The document
+identifies which version is active for
 processing and display. The current API does not expose transcription edits. When editing is
 implemented, existing user-owned text must be preserved when a new machine-generated version
 is promoted, with explicit reconciliation for conflicts.
