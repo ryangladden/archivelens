@@ -197,23 +197,27 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
 
 @app.post("/v1/jobs/normalization", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(authenticate)])
 async def accept_normalization_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -> Response:
-    details, temporary_directory = await _accept_text_job(job, "normalization")
-    tasks.add_task(process_normalization, details, temporary_directory)
+    accepted = await _accept_text_job(job, "normalization")
+    if accepted is not None:
+        details, temporary_directory = accepted
+        tasks.add_task(process_normalization, details, temporary_directory)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 @app.post("/v1/jobs/segmentation", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(authenticate)])
 async def accept_segmentation_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -> Response:
-    details, temporary_directory = await _accept_text_job(job, "segmentation")
-    tasks.add_task(process_segmentation, details, temporary_directory)
+    accepted = await _accept_text_job(job, "segmentation")
+    if accepted is not None:
+        details, temporary_directory = accepted
+        tasks.add_task(process_segmentation, details, temporary_directory)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
-async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[DispatchDetails, Path]:
+async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[DispatchDetails, Path] | None:
     attempt_key = job.attempt_id
     async with active_lock:
         if attempt_key in active_attempts:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="attempt is already active")
+            return None
         active_attempts.add(attempt_key)
     temporary_directory = Path(tempfile.mkdtemp(prefix=f"archivelens-{job_type}-"))
     try:
