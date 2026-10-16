@@ -4,7 +4,7 @@
   import AppShell from '#lib/AppShell.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
-  import { ApiError, currentUser, getArtifact, getPersonPortrait, listDocuments, type Document, type User } from '#lib/api.ts';
+  import { ApiError, currentUser, formatApiError, getArtifact, getPersonPortrait, listDocuments, type Document, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let documents: Document[] = [];
@@ -21,15 +21,28 @@
   let viewMode: 'cards' | 'list' = 'cards';
   let toast = '';
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let sessionLoading = true;
+  let sessionError = '';
 
-  onMount(async () => {
+  onMount(() => {
     viewMode = (localStorage.getItem('archivelens.document-view') as 'cards' | 'list') || 'cards';
     const rememberedPageSize = Number(localStorage.getItem('archivelens.document-page-size'));
     if ([10, 20, 30, 50, 75, 100].includes(rememberedPageSize)) pageSize = rememberedPageSize as typeof pageSize;
-    user = await currentUser().catch(() => null);
-    if (!user) { await goto('/'); return; }
-    await refreshDocuments();
+    void loadSession();
   });
+
+  async function loadSession() {
+    sessionLoading = true;
+    sessionError = '';
+    try {
+      const sessionUser = await currentUser();
+      if (!sessionUser) { await goto('/'); return; }
+      user = sessionUser;
+      await refreshDocuments();
+    } catch (reason) {
+      sessionError = formatApiError(reason, 'Your archive could not be opened.');
+    } finally { sessionLoading = false; }
+  }
 
   async function refreshDocuments() {
     loading = true; error = '';
@@ -101,4 +114,12 @@
     {#if personOpen}<PersonModal onclose={() => personOpen = false} onsuccess={(message) => { personOpen = false; showToast(message); }} />{/if}
     {#if toast}<div class="toast" role="status"><span class="toast-mark">✓</span>{toast}<button type="button" aria-label="Dismiss notification" onclick={() => toast = ''}>×</button></div>{/if}
   </AppShell>
+{/if}
+{#if !user}
+  <main class="library">
+    {#if sessionLoading}<p class="muted">Loading documents…</p>{:else if sessionError}
+      <p class="form-message error" role="alert">{sessionError}</p>
+      <button class="button primary" type="button" onclick={loadSession}>Try again</button>
+    {/if}
+  </main>
 {/if}
