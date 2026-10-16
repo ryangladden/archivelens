@@ -102,6 +102,43 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 	if !strings.Contains(logs.String(), response.Header().Get("X-Request-ID")) {
 		t.Fatalf("request ID missing from logs: %s", logs.String())
 	}
+	if !strings.Contains(logs.String(), `"code_trace":[`) || !strings.Contains(logs.String(), "errors_test.go") {
+		t.Fatalf("code location missing from logs: %s", logs.String())
+	}
+}
+
+func TestSafeRecoveryReportsRequestAndCodeLocationWithoutSecrets(t *testing.T) {
+	gin.SetMode(gin.DebugMode)
+	t.Cleanup(func() { gin.SetMode(gin.TestMode) })
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+	router := gin.New()
+	router.Use(RequestID(), safeRecovery())
+	router.GET("/panic", func(c *gin.Context) { panic("private panic detail") })
+	request := httptest.NewRequest(http.MethodGet, "/panic?private=query-secret", nil)
+	request.Header.Set("Cookie", "session=private-cookie")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", response.Code)
+	}
+	var body errorBody
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.RequestID == "" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
+		t.Fatalf("request ID missing: %+v", body)
+	}
+	if !strings.Contains(logs.String(), body.Error.RequestID) || !strings.Contains(logs.String(), "errors_test.go") || !strings.Contains(logs.String(), `"panic_type":"string"`) {
+		t.Fatalf("safe panic trace missing: %s", logs.String())
+	}
+	for _, secret := range []string{"private panic detail", "private-cookie", "query-secret"} {
+		if strings.Contains(logs.String(), secret) || strings.Contains(response.Body.String(), secret) {
+			t.Fatalf("secret %q leaked", secret)
+		}
+	}
 }
 
 func TestRootErrorTypeSelectsOperationalCauseFromMultiWrap(t *testing.T) {

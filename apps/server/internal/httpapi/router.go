@@ -20,7 +20,7 @@ func NewRouter(
 ) *gin.Engine {
 	router := gin.New()
 	router.Use(RequestID())
-	router.Use(gin.Recovery())
+	router.Use(safeRecovery())
 	router.GET("/health/live", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	router.GET("/health/ready", func(c *gin.Context) {
 		if err := db.Ping(c.Request.Context()); err != nil {
