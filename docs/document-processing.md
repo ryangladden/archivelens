@@ -89,6 +89,12 @@ suggestions. Suggestions use Unicode text offsets and lengths and remain reviewa
 The current public API exposes machine suggestions read-only. User submission and
 accept/reject operations are planned.
 
+The worker's portrait-validation endpoint also checks uploaded Person portraits and
+thumbnails. Each stored object is limited to 2 MiB by the Go API before its image content is
+validated by the Python worker. The Person creation UI permits a source photo up to 25 MB,
+then crops and converts it to the 512×512 portrait and 48×48 thumbnail before upload; these
+are separate source and stored-object limits. See [API design](api-design.md).
+
 ## Segmentation and enrichment
 
 Segmentation builds overlapping windows from complete normalized spans. The current worker

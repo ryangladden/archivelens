@@ -41,6 +41,11 @@ Each accepts `job_id`, `attempt_id`, and `document_id`, resolves the current dis
 from the backend, and safely resumes duplicate delivery for the same current attempt. Artifact
 jobs validate every source before returning `202 Accepted`.
 
+The worker also provides authenticated `POST /v1/validate/person-portrait` for the Go API.
+It receives a short-lived pre-signed read URL and expected dimensions, validates the stored
+portrait or thumbnail, and returns success without exposing worker credentials or storage
+access to the browser.
+
 After accepting an attempt, the worker marks it running, starts heartbeats, performs the work,
 submits results, and reports completion. After conversion and rendering determine the page count, an artifact
 worker requests attempt-scoped upload URLs from `/internal/v1/jobs/{job_id}/artifact-outputs`.

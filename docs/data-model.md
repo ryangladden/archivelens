@@ -53,7 +53,7 @@ documents
 - title
 - document_type (letter | journal; PostgreSQL enum)
 - medium (audio | visual)
-- date
+- document_date (exposed as `date` in the API)
 - location
 - original_filename
 - declared_mime_type
@@ -67,7 +67,10 @@ documents
 - updated_at
 ```
 
-Document processing state is the current stage summary. Detailed job attempts, retry state, heartbeats, errors, and model versions belong in the job and processing-run records.
+The schema can represent `audio` or `visual` media, but current document creation accepts
+visual documents only. Processing state is the current stage summary. Durable job attempts,
+retry state, heartbeats, and errors belong in `jobs` and `job_attempts`; model provenance and
+derived outputs belong in their version/run tables.
 
 Ordered originals and generated pages are stored in `artifacts`. Each row has a positive
 `page_number`; original rows retain their relative source filename and declared MIME type.
@@ -149,7 +152,10 @@ document_spans
 - updated_at
 ```
 
-`content` is the user-editable value. `original_transcription` remains the machine-produced value for that transcription version. Visual spans may have geometry and page membership; audio spans use span-level timestamps.
+For current visual transcription, `content` is initialized from
+`original_transcription`; transcription editing is not exposed by the current API.
+`original_transcription` retains the machine-produced value. Visual spans may have geometry
+and page membership; audio spans and timestamps are schema provisions for future audio support.
 
 ## Pages
 

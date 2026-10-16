@@ -18,6 +18,10 @@ Normalization calls the configured external Ollama endpoint and segmentation
 creates overlapping whole-span windows. Both report results through the internal
 Go API.
 
+The worker also exposes the authenticated `POST /v1/validate/person-portrait`
+endpoint. The Go API calls it after direct upload to verify the cropped portrait
+and thumbnail contents.
+
 Worker failures are recorded on durable attempts with explicit retryability;
 safe logs include job/attempt identifiers and worker code locations. See
 [error handling and logging](../../docs/error-handling-and-logging.md).

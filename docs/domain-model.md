@@ -13,14 +13,16 @@ Passkeys and OIDC are planned authentication methods.
 
 ### Documents
 
-A document has a stable UUID, source metadata, an owner, and one or more derived artifacts. It may have:
+A document has a stable UUID, source metadata, an owner, and one or more derived artifacts.
+The current workflow supports visual documents. The schema reserves audio media for future
+support. Documents may have:
 
 - zero or more authors;
 - zero or more mentioned Persons;
-- zero or more collections;
-- zero or more tags and user-created annotations.
+- zero or more collections (planned);
+- zero or more tags and user-created annotations (planned).
 
-The current image workflow derives thumbnails, previews, transcription sources, pages,
+The current visual workflow derives thumbnails, previews, transcription sources, pages,
 visual-line spans, normalized spans, suggestions, and overlapping segments. Full-text views,
 summaries, embeddings, and classification results are planned.
 
@@ -28,7 +30,10 @@ summaries, embeddings, and classification results are planned.
 
 Transcriptions are versioned and the original output of each processing run is retained. A transcription version records the source artifact, transcription method and model version, configuration or prompt version, creation time, and processing status. New models create new versions rather than overwriting previous output.
 
-Spans belong to a transcription version. The document identifies which version is active for processing and display. Existing spans and their edits are never overwritten when a new machine-generated version is created; promoting that version requires an explicit decision about reconciling edits onto its spans.
+Spans belong to a transcription version. The document identifies which version is active for
+processing and display. The current API does not expose transcription edits. When editing is
+implemented, existing user-owned text must be preserved when a new machine-generated version
+is promoted, with explicit reconciliation for conflicts.
 
 ### Persons and relationships
 
@@ -44,7 +49,8 @@ that context.
 
 Suggestions are proposed changes or associations generated during processing. A suggestion should have a stable ID, document and source span reference, type, offset/length when it refers to text, proposed value, provenance, and review state (`proposed`, `accepted`, or `rejected`). Rejected suggestions remain available for restoration and do not necessarily remove normalized text used for search.
 
-User edits are stored on the span record as the current editable text or edit value. Machine-produced transcription remains available through its versioned transcription record. An edit does not mutate the original transcription output.
+Planned user edits will be stored separately from machine-produced transcription so an edit
+does not mutate the original versioned output.
 
 ## Authorization and sharing
 
@@ -136,7 +142,9 @@ The complete relational schema is described in [data-model.md](data-model.md).
 ## Text hierarchy
 
 - **Page** represents a user-facing page or visual unit. Pages are for representation and navigation, not processing boundaries.
-- **Span** is the smallest transcribed unit. A span may be a visual line or an audio section and contains content, user edits, optional normalized text, source location, confidence, and optional span-level audio timestamps.
+- **Span** is the smallest transcribed unit. Current spans are visual lines with content,
+  optional normalized text, source location, and confidence. Audio sections, timestamps, and
+  user-edit behavior are reserved for future functionality.
 - **Window segment** is an overlapping group of complete lines, used for embeddings, tagging, and summaries.
 - **Full text** is a planned user-facing aggregate representation.
 

@@ -8,7 +8,8 @@
 - Valkey Admin, preconfigured to connect to Valkey;
 - RustFS with a persistent volume, health check, development CORS policy, and an
   automatically created `archivelens` bucket;
-- the Python artifact worker, available only on the private Compose network.
+- the Python worker, available only on the private Compose network; it handles artifacts,
+  transcription, normalization, segmentation, and portrait validation.
 
 From the repository root, start the infrastructure with:
 
@@ -22,7 +23,7 @@ To build and start the Go API in the same stack:
 docker compose -f deploy/compose.dev.yaml --profile app up -d --build
 ```
 
-To build the complete first slice, including the web application:
+To build and start the complete application, including the web application:
 
 ```sh
 docker compose -f deploy/compose.dev.yaml --profile web up -d --build
@@ -40,34 +41,19 @@ For Adminer, select PostgreSQL and use server `postgres`, username and database
 the `valkey` service automatically and does not require credentials in this local
 development configuration.
 
-The `app` and `web` profiles also run the artifact and transcription dispatchers
-and the Python worker. The worker uses CPU English PaddleOCR for the initial
-image transcription slice.
-After an image upload, the worker creates the thumbnail, preview, and normalized
-transcription-source objects. The backend then records and dispatches a durable
-transcription job. Completed visual-line spans are available through the document
-transcription API.
+The `app` and `web` profiles start the Go API, dispatchers, and Python worker. The
+processing path supports ordered images, PDFs, and typed documents through artifact
+generation, transcription, Ollama normalization, and segmentation. The worker uses
+PDFium embedded text when suitable and otherwise uses CPU English PaddleOCR. Typed
+documents are converted with LibreOffice; normalization uses the externally managed
+Ollama endpoint configured through `OLLAMA_ENDPOINT`.
 
 PostgreSQL initialization scripts run only when its named volume is first created.
 To exercise a migration again from a clean development database, remove the stack's
 volumes explicitly with `docker compose -f deploy/compose.dev.yaml down -v`.
 
-For an existing development database, apply migrations that are not yet present explicitly:
-
-```sh
-docker compose -f deploy/compose.dev.yaml exec -T postgres \
-  psql -U archivelens -d archivelens \
-  < apps/server/migrations/000002_transcription.up.sql
-
-docker compose -f deploy/compose.dev.yaml exec -T postgres \
-  psql -U archivelens -d archivelens \
-  < apps/server/migrations/000003_document_types.up.sql
-
-docker compose -f deploy/compose.dev.yaml exec -T postgres \
-  psql -U archivelens -d archivelens \
-  < apps/server/migrations/000004_document_type_enum.up.sql
-
-docker compose -f deploy/compose.dev.yaml exec -T postgres \
-  psql -U archivelens -d archivelens \
-  < apps/server/migrations/000005_transcription_attempts.up.sql
-```
+For a new empty database, apply the complete ordered migration set with `make migrate-up`.
+For an existing database, apply only migrations that have not already been applied, in
+order, using the individual `make migrate-*` targets listed in the repository-root
+[`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
+The latest migration currently is `000014_normalized_pdf_artifact.up.sql`.

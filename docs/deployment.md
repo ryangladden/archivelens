@@ -107,11 +107,13 @@ Secrets must be injected through the deployment environment or a secret manager.
 
 ## Startup and health
 
-Services should expose health checks appropriate to their role:
+The API and worker expose `/health/live` and `/health/ready` endpoints. In the
+development Compose stack, PostgreSQL, Valkey, RustFS, and the Python worker have
+configured container health checks; the API and frontend do not currently have
+Compose health checks.
 
 - API: `/health/ready` checks PostgreSQL connectivity; queue dispatch failures
   are logged and reconciled separately, not detected by this readiness endpoint;
-- frontend: HTTP availability;
 - Python worker: `/health/ready` reports process readiness; it does not probe the
   API, Ollama, or model availability;
 - VectorChord: `pg_isready` checks PostgreSQL availability; migration status must
