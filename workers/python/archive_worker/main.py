@@ -370,11 +370,17 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         logger.info("normalization job %s completed with %d spans", details.job_id, len(source.spans))
     except Exception as error:
         logger.exception("normalization job %s failed", details.job_id)
-        retryable = retryable_provider_error(error)
+        retryable = retryable_provider_error(error) or (
+            isinstance(error, BackendError)
+            and (error.status_code in (408, 429) or error.status_code >= 500)
+        )
+        error_code = "normalization_failed" if retryable else (
+            "normalization_backend_rejected" if isinstance(error, BackendError) else "normalization_provider_rejected"
+        )
         with suppress(Exception):
             await backend.update_state(
                 details.job_id, details.attempt_id, "failed", retryable=retryable,
-                error_code="normalization_failed" if retryable else "normalization_provider_rejected",
+                error_code=error_code,
                 error_message=str(error),
             )
     finally:
