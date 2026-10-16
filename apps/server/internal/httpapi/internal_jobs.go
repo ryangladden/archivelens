@@ -128,7 +128,7 @@ func (h *InternalJobHandler) CompleteArtifacts(c *gin.Context) {
 	if errors.Is(err, jobs.ErrQueueUnavailable) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"job":   queued,
-			"error": queueUnavailableError(c, "Artifacts are complete and the durable transcription job will be dispatched when the queue is available."),
+			"error": queueUnavailableError(c, "Artifacts are complete and the durable transcription job will be dispatched when the queue is available.", queued.JobID, queued.AttemptID),
 		})
 		return
 	}
@@ -171,7 +171,7 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 		err = jobs.ErrInvalidState
 	}
 	if errors.Is(err, jobs.ErrQueueUnavailable) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, "Processing is complete and the next durable job will be dispatched when the queue is available.")})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, "Processing is complete and the next durable job will be dispatched when the queue is available.", queued.JobID, queued.AttemptID)})
 		return
 	}
 	if err != nil {

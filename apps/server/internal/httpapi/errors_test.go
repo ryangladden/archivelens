@@ -110,10 +110,12 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	t.Cleanup(func() { log.Logger = originalLogger })
 	router := gin.New()
 	router.Use(RequestID())
+	jobID := uuid.New()
+	attemptID := uuid.New()
 	router.GET("/failure", func(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"job":   gin.H{"id": "durable-job"},
-			"error": queueUnavailableError(c, "The job is durable."),
+			"job":   gin.H{"id": jobID.String()},
+			"error": queueUnavailableError(c, "The job is durable.", jobID, attemptID),
 		})
 	})
 
@@ -129,7 +131,7 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode queue-unavailable response: %v", err)
 	}
-	if response.Code != http.StatusServiceUnavailable || body.Job.ID != "durable-job" || body.Error.Code != "queue_unavailable" {
+	if response.Code != http.StatusServiceUnavailable || body.Job.ID != jobID.String() || body.Error.Code != "queue_unavailable" {
 		t.Fatalf("queue-unavailable response changed: status=%d body=%+v", response.Code, body)
 	}
 	if body.Error.RequestID == "" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
@@ -137,5 +139,8 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), body.Error.RequestID) || !strings.Contains(logs.String(), `"code":"queue_unavailable"`) {
 		t.Fatalf("queue-unavailable response has no matching log: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), `"job_id":"`+jobID.String()+`"`) || !strings.Contains(logs.String(), `"attempt_id":"`+attemptID.String()+`"`) {
+		t.Fatalf("queue-unavailable log does not identify the durable attempt: %s", logs.String())
 	}
 }

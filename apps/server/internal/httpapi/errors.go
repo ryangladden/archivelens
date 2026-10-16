@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -27,20 +29,23 @@ func writeInternalError(c *gin.Context, err error, message string) {
 	writeErrorWithCause(c, http.StatusInternalServerError, "internal_error", message, err)
 }
 
-func queueUnavailableError(c *gin.Context, message string) apiError {
-	logServerError(c, http.StatusServiceUnavailable, "queue_unavailable", nil)
+func queueUnavailableError(c *gin.Context, message string, jobID, attemptID uuid.UUID) apiError {
+	serverErrorEvent(c, http.StatusServiceUnavailable, "queue_unavailable", nil).
+		Str("job_id", jobID.String()).
+		Str("attempt_id", attemptID.String()).
+		Msg("request failed")
 	return apiError{Code: "queue_unavailable", Message: message, RequestID: requestID(c)}
 }
 
 func writeErrorWithCause(c *gin.Context, status int, code, message string, cause error) {
 	requestID := requestID(c)
 	if status >= 500 {
-		logServerError(c, status, code, cause)
+		serverErrorEvent(c, status, code, cause).Msg("request failed")
 	}
 	c.JSON(status, errorBody{Error: apiError{Code: code, Message: message, RequestID: requestID}})
 }
 
-func logServerError(c *gin.Context, status int, code string, cause error) {
+func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zerolog.Event {
 	event := log.Error().
 		Str("request_id", requestID(c)).
 		Str("method", c.Request.Method).
@@ -50,7 +55,7 @@ func logServerError(c *gin.Context, status int, code string, cause error) {
 	if cause != nil {
 		event = event.Str("error_type", fmt.Sprintf("%T", cause))
 	}
-	event.Msg("request failed")
+	return event
 }
 
 func writeValidationError(c *gin.Context, fields map[string]string) {
