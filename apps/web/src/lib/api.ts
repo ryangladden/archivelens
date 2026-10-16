@@ -274,10 +274,15 @@ export async function uploadDocument(document: Document, files: File[]): Promise
     }));
   }
 
-  const completion = await fetch(`/api/v1/documents/${document.id}/upload-complete`, {
-    method: 'POST',
-    credentials: 'include'
-  });
+  let completion: Response;
+  try {
+    completion = await fetch(`/api/v1/documents/${document.id}/upload-complete`, {
+      method: 'POST',
+      credentials: 'include'
+    });
+  } catch {
+    throw new ApiError(`Upload confirmation could not be verified. Give the administrator document ID ${document.id}.`, 0, 'upload_confirmation_unknown');
+  }
   const body = completion.ok ? undefined : await readResponseBody(completion);
   // A 503 with a durable job means the upload succeeded and dispatch will be retried.
   if (completion.status === 503) {
@@ -339,7 +344,12 @@ export async function uploadPersonPortrait(person: Person, file: File, thumbnail
     ]);
   } catch { throw new ApiError(`The portrait upload could not reach storage. Give the administrator person ID ${person.id}.`, 0, 'storage_upload_failed'); }
   if (!upload.ok || !thumbnailUpload.ok) throw new ApiError(`Object storage rejected the portrait upload. Give the administrator person ID ${person.id}.`, upload.ok ? thumbnailUpload.status : upload.status, 'storage_upload_failed');
-  await request<void>(`/api/v1/persons/${person.id}/portrait-upload-complete`, { method: 'POST' });
+  try {
+    await request<void>(`/api/v1/persons/${person.id}/portrait-upload-complete`, { method: 'POST' });
+  } catch (reason) {
+    if (reason instanceof ApiError) throw reason;
+    throw new ApiError(`Portrait confirmation could not be verified. Give the administrator person ID ${person.id}.`, 0, 'upload_confirmation_unknown');
+  }
 }
 
 export function associatePersonDocument(personId: string, documentId: string, role: 'author' | 'mention') {

@@ -202,6 +202,22 @@ test('upload completion retains a 503 error envelope after checking for a durabl
   assert.equal(calls, 2);
 });
 
+test('lost document upload confirmation keeps a support reference without transport details', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    if (path === `/api/v1/documents/${documentId}/upload`) return Response.json({ items: [] });
+    if (path === `/api/v1/documents/${documentId}/upload-complete`) throw new Error('private transport detail');
+    throw new Error('unexpected request');
+  });
+
+  await assert.rejects(uploadDocument({ id: documentId }, []), (reason) => {
+    assert.ok(reason instanceof ApiError);
+    assert.equal(reason.code, 'upload_confirmation_unknown');
+    assert.ok(reason.message.includes(documentId));
+    assert.ok(!reason.message.includes('private transport detail'));
+    return true;
+  });
+});
+
 test('upload completion still accepts a 503 with a durable job', async (t) => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
@@ -283,6 +299,36 @@ test('portrait upload can be retried for the same Person after storage failure',
   await uploadPersonPortrait(person, portrait, thumbnail);
   assert.equal(calls.filter((url) => url === `/api/v1/persons/${personId}/portrait-upload`).length, 2);
   assert.equal(calls.filter((url) => url === `/api/v1/persons/${personId}/portrait-upload-complete`).length, 1);
+});
+
+test('portrait confirmation failures keep the person ID or server request ID', async (t) => {
+  let serverResponded = false;
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`) {
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {} });
+    }
+    if (path === '/portrait' || path === '/thumbnail') return new Response(null, { status: 200 });
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-complete`) {
+      if (!serverResponded) throw new Error('private transport detail');
+      return Response.json({ error: { code: 'internal_error', message: 'Confirmation failed.', request_id: jobId } }, { status: 500 });
+    }
+    throw new Error('unexpected request');
+  });
+  const person = { id: documentId };
+  const portrait = new Blob(['portrait']);
+
+  await assert.rejects(uploadPersonPortrait(person, portrait, portrait), (reason) => {
+    assert.equal(reason.code, 'upload_confirmation_unknown');
+    assert.ok(reason.message.includes(documentId));
+    assert.ok(!reason.message.includes('private transport detail'));
+    return true;
+  });
+  serverResponded = true;
+  await assert.rejects(uploadPersonPortrait(person, portrait, portrait), (reason) => {
+    assert.equal(reason.code, 'internal_error');
+    assert.equal(reason.requestId, jobId);
+    return true;
+  });
 });
 
 test('keeping a Person cancels the unfinished portrait with the authenticated API', async (t) => {
