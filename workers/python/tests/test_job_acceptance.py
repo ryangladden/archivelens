@@ -183,6 +183,21 @@ def test_processing_failures_do_not_report_raw_exception_text(monkeypatch, tmp_p
     assert details.attempt_id in caplog.text
 
 
+def test_failure_reporting_error_is_logged_without_private_detail(monkeypatch, tmp_path, caplog) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    monkeypatch.setattr(worker.backend, "update_state", AsyncMock(side_effect=[ValueError("private original detail"), BackendError("private reporting detail", 503, "00000000-0000-4000-8000-000000000004")]))
+    details = DispatchDetails(job_id="job", attempt_id="attempt", document_id="document", job_type="segmentation", state="accepted")
+
+    asyncio.run(worker.process_segmentation(details, tmp_path))
+
+    assert "could not record segmentation failure for job job attempt attempt" in caplog.text
+    assert "BackendError (503) request_id=00000000-0000-4000-8000-000000000004" in caplog.text
+    assert "private original detail" not in caplog.text
+    assert "private reporting detail" not in caplog.text
+
+
 def test_segmentation_validation_error_does_not_expose_span_content(monkeypatch, tmp_path, caplog) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
     monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")

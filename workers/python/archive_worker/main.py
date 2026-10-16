@@ -113,7 +113,7 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
     except InvalidSource as error:
         logger.warning("artifact job %s rejected: %s", job.job_id, error)
-        with suppress(Exception):
+        try:
             await backend.update_state(
                 job.job_id,
                 job.attempt_id,
@@ -122,6 +122,8 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
                 error_code="invalid_source",
                 error_message=str(error),
             )
+        except Exception as report_error:
+            logger.error("could not record artifact rejection for job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_log_summary(report_error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
@@ -177,11 +179,13 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
     except InvalidSource as error:
         logger.warning("transcription job %s rejected: %s", job.job_id, error)
-        with suppress(Exception):
+        try:
             await backend.update_state(
                 job.job_id, job.attempt_id, "cancelled", retryable=False,
                 error_code="invalid_source", error_message=str(error),
             )
+        except Exception as report_error:
+            logger.error("could not record transcription rejection for job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_log_summary(report_error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
@@ -234,8 +238,10 @@ async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[Disp
         return details, temporary_directory
     except InvalidSource as error:
         logger.warning("%s job %s attempt %s rejected: %s", job_type, job.job_id, job.attempt_id, _safe_log_summary(error))
-        with suppress(Exception):
+        try:
             await backend.update_state(job.job_id, job.attempt_id, "cancelled", retryable=False, error_code="invalid_job", error_message=str(error))
+        except Exception as report_error:
+            logger.error("could not record %s rejection for job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_log_summary(report_error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
@@ -284,7 +290,7 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
     except Exception as error:
         failure = _safe_error_summary(error)
         logger.error("artifact job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        with suppress(Exception):
+        try:
             await backend.update_state(
                 details.job_id,
                 details.attempt_id,
@@ -293,6 +299,8 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
                 error_code="artifact_processing_failed",
                 error_message=f"Artifact processing failed: {failure}",
             )
+        except Exception as report_error:
+            logger.error("could not record artifact failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:
@@ -340,11 +348,13 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
     except Exception as error:
         failure = _safe_error_summary(error)
         logger.error("transcription job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        with suppress(Exception):
+        try:
             await backend.update_state(
                 details.job_id, details.attempt_id, "failed", retryable=True,
                 error_code="transcription_processing_failed", error_message=f"Transcription failed: {failure}",
             )
+        except Exception as report_error:
+            logger.error("could not record transcription failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:
@@ -386,12 +396,14 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         error_code = "normalization_failed" if retryable else (
             "normalization_backend_rejected" if isinstance(error, BackendError) else "normalization_provider_rejected"
         )
-        with suppress(Exception):
+        try:
             await backend.update_state(
                 details.job_id, details.attempt_id, "failed", retryable=retryable,
                 error_code=error_code,
                 error_message=f"Normalization failed: {failure}",
             )
+        except Exception as report_error:
+            logger.error("could not record normalization failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:
@@ -420,8 +432,10 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
     except Exception as error:
         failure = _safe_error_summary(error)
         logger.error("segmentation job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        with suppress(Exception):
+        try:
             await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=True, error_code="segmentation_failed", error_message=f"Segmentation failed: {failure}")
+        except Exception as report_error:
+            logger.error("could not record segmentation failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:

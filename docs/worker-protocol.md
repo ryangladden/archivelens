@@ -85,8 +85,10 @@ provider server errors may be retried automatically. Missing configuration and n
 provider 4xx responses fail once and require correction before an administrator retries them.
 
 Worker endpoints require the worker-service bearer token; backend internal endpoints require the
-internal-service bearer token. Request IDs, explicit cancellation delivery, and a separate
-idempotency-key header remain planned. Current idempotency is based on stable job IDs, current
+internal-service bearer token. Backend HTTP responses carry `X-Request-ID`; workers preserve valid
+IDs in safe failure reports so admins can correlate worker logs with backend logs. Worker dispatch
+request IDs, explicit cancellation delivery, and a separate idempotency-key header remain planned.
+Current idempotency is based on stable job IDs, current
 attempt IDs, deterministic object keys, unique attempt-scoped versions, and upserted result
 identities. Partial artifacts are retained after failed or timed-out attempts and may be
 replaced or reused by a later attempt.
