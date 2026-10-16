@@ -36,6 +36,20 @@ class BackendErrorTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 503)
         self.assertEqual(str(raised.exception), "complete artifact processing failed (503)")
 
+    def test_completion_reports_non_object_json_503_as_backend_error(self) -> None:
+        for method_name in ("complete_artifacts", "complete_processing"):
+            for body in ([], None, "unavailable"):
+                with self.subTest(method=method_name, body=body):
+                    response = httpx.Response(503, json=body, request=httpx.Request("POST", "http://backend/internal/v1/documents/document/processing-complete"))
+                    backend = BackendClient.__new__(BackendClient)
+                    backend.settings = SimpleNamespace(backend_url="http://backend")
+                    backend.client = SimpleNamespace(post=AsyncMock(return_value=response))
+
+                    with self.assertRaises(BackendError) as raised:
+                        asyncio.run(getattr(backend, method_name)("document", "job", "attempt"))
+
+                    self.assertEqual(raised.exception.status_code, 503)
+
     def test_artifact_completion_preserves_job_created_response(self) -> None:
         response = httpx.Response(503, json={"job": {"id": "transcription-job"}}, request=httpx.Request("POST", "http://backend/internal/v1/documents/document/processing-complete"))
         backend = BackendClient.__new__(BackendClient)

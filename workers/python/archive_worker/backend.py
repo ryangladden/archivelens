@@ -120,7 +120,8 @@ class BackendClient:
         )
         if response.status_code == 503:
             try:
-                if response.json().get("job"):
+                body = response.json()
+                if isinstance(body, dict) and body.get("job"):
                     return
             except ValueError:
                 pass
@@ -191,7 +192,8 @@ class BackendClient:
         )
         if response.status_code == 503:
             try:
-                if response.json().get("job"):
+                body = response.json()
+                if isinstance(body, dict) and body.get("job"):
                     return
             except ValueError:
                 pass
