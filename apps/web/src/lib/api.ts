@@ -131,6 +131,13 @@ export class ApiError extends Error {
   }
 }
 
+export function formatApiError(reason: unknown, fallback: string): string {
+  if (!(reason instanceof ApiError)) return fallback;
+  return reason.requestId && uuidPattern.test(reason.requestId)
+    ? `${reason.message} (Request ID: ${reason.requestId})`
+    : reason.message;
+}
+
 async function readResponseBody(response: Response): Promise<unknown> {
   try {
     return await response.json();

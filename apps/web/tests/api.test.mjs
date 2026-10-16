@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, listUsers, uploadDocument } from '../src/lib/api.ts';
+import { ApiError, formatApiError, listUsers, uploadDocument } from '../src/lib/api.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const attemptId = '00000000-0000-4000-8000-000000000003';
+
+test('upload error text includes a valid server request ID without exposing unrelated errors', () => {
+  const fallback = 'The upload could not be completed.';
+  assert.equal(formatApiError(new ApiError('Try again later.', 503, 'queue_unavailable', jobId), fallback),
+    `Try again later. (Request ID: ${jobId})`);
+  assert.equal(formatApiError(new ApiError('Try again later.', 503, 'queue_unavailable'), fallback), 'Try again later.');
+  assert.equal(formatApiError(new ApiError('Try again later.', 503, 'queue_unavailable', 'not-a-uuid'), fallback), 'Try again later.');
+  assert.equal(formatApiError(new Error('Private transport detail'), fallback), fallback);
+});
 
 test('API errors retain the server code and request ID', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({

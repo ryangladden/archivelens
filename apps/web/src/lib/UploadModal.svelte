@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import PersonMultiSelect from '#lib/PersonMultiSelect.svelte';
-  import { associatePersonDocument, createDocument, uploadDocument, ApiError, type Document, type Person } from '#lib/api.ts';
+  import { associatePersonDocument, createDocument, uploadDocument, formatApiError, type Document, type Person } from '#lib/api.ts';
   let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, document: Document) => void } = $props();
   let uploadBusy = $state(false);
   let uploadStep = $state('');
@@ -69,7 +69,7 @@
       await uploadDocument(document, selectedFiles);
       onsuccess(`${document.title} was uploaded and queued for processing.`, document);
     } catch (error) {
-      uploadError = error instanceof ApiError ? error.message : 'The upload could not be completed.';
+      uploadError = formatApiError(error, 'The upload could not be completed.');
     } finally { uploadBusy = false; uploadStep = ''; }
   }
 </script>
