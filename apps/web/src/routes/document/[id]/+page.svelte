@@ -21,6 +21,7 @@
   let sessionLoading = true;
   let sessionError = '';
   let previewError = '';
+  let originalSourceError = '';
   let transcriptionError = '';
   let suggestionsError = '';
   let mode: 'original' | 'transcription' | 'both' = 'both';
@@ -60,10 +61,15 @@
       if (document.artifact_processing_state === 'succeeded') {
         const [pages, source] = await Promise.all([
           getDocumentPages(id).catch((reason: unknown) => {
-            previewError = reason instanceof ApiError ? reason.message : 'The document preview could not be loaded.';
+            previewError = formatApiError(reason, 'The document preview could not be loaded.');
             return null;
           }),
-          getArtifact(id, 'original').catch(() => null)
+          getArtifact(id, 'original').catch((reason: unknown) => {
+            if (!(reason instanceof ApiError && reason.status === 404)) {
+              originalSourceError = formatApiError(reason, 'The original file could not be checked.');
+            }
+            return null;
+          })
         ]);
         if (pages?.items.length) {
           previewPages = pages.items;
@@ -73,7 +79,7 @@
         if (source) await measureSource(source.url);
         if (document.transcription_processing_state === 'succeeded') {
           transcription = await getTranscription(id).catch((reason: unknown) => {
-            transcriptionError = reason instanceof ApiError ? reason.message : 'The transcription could not be loaded.';
+            transcriptionError = formatApiError(reason, 'The transcription could not be loaded.');
             return null;
           });
           if (document.normalization_processing_state === 'succeeded') {
@@ -85,7 +91,7 @@
         }
       }
     } catch (reason) {
-      error = reason instanceof ApiError ? reason.message : 'The document could not be loaded.';
+      error = formatApiError(reason, 'The document could not be loaded.');
     } finally {
       loading = false;
     }
@@ -209,7 +215,9 @@
         <div class:with-metadata={metadataOpen} class="viewer-layout">
           <div class="viewer-canvas" class:viewer-both={mode === 'both'}>
             {#if mode !== 'transcription'}
-              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview {#if previewPages.length>1}<span>· Page {selectedPage} of {previewPages.length}</span>{/if}</p><div class="viewer-tools" aria-label="Original preview controls">{#if previewPages.length>1}<button type="button" aria-label="Previous page" disabled={selectedPage<=1} onclick={() => showPage(selectedPage-1)}>‹</button><button type="button" aria-label="Next page" disabled={selectedPage>=previewPages.length} onclick={() => showPage(selectedPage+1)}>›</button>{/if}<button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= 1} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">🔍 {Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button></div></div><div class="viewer-pane-scroll" bind:this={originalScroller} onscroll={() => synchronizeScroll(originalScroller, transcriptionScroller)}>
+              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview {#if previewPages.length>1}<span>· Page {selectedPage} of {previewPages.length}</span>{/if}</p><div class="viewer-tools" aria-label="Original preview controls">{#if previewPages.length>1}<button type="button" aria-label="Previous page" disabled={selectedPage<=1} onclick={() => showPage(selectedPage-1)}>‹</button><button type="button" aria-label="Next page" disabled={selectedPage>=previewPages.length} onclick={() => showPage(selectedPage+1)}>›</button>{/if}<button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= 1} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">🔍 {Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button></div></div>
+              {#if originalSourceError}<p class="form-message error" role="alert">Original file details are unavailable. {originalSourceError}</p>{/if}
+              <div class="viewer-pane-scroll" bind:this={originalScroller} onscroll={() => synchronizeScroll(originalScroller, transcriptionScroller)}>
                 {#if previewUrl}
                   <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}><img src={previewUrl} alt={`Original preview of ${document.title}, page ${selectedPage}`} onload={previewLoaded} />{#if transcription && previewNaturalWidth}{#each transcription.spans.filter((span)=>span.page_number===selectedPage) as span}<span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>{/each}{/if}</div>
                 {:else}<p class="viewer-status muted">{previewStatus()}</p>{/if}
