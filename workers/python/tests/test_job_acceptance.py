@@ -61,6 +61,28 @@ def test_normalization_classifies_backend_failures(monkeypatch, tmp_path, backen
     )
 
 
+def test_normalization_keeps_exception_details_out_of_logs_and_job_errors(monkeypatch, tmp_path, caplog) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, ollama_endpoint="http://ollama"))
+    update_state = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", update_state)
+    monkeypatch.setattr(worker.backend, "processing_input", AsyncMock(side_effect=ValueError("private document text")))
+    directory = tmp_path / "normalization-private-error"
+    directory.mkdir()
+    details = DispatchDetails(job_id="job", attempt_id="private-error", document_id="document", job_type="normalization", state="accepted")
+
+    asyncio.run(worker.process_normalization(details, directory))
+
+    reported = update_state.await_args.kwargs
+    assert reported["error_code"] == "normalization_provider_rejected"
+    assert reported["error_message"] == "Normalization failed: ValueError"
+    assert "private document text" not in reported["error_message"]
+    assert "private document text" not in caplog.text
+    assert "private-error" in caplog.text
+
+
 def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
     monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")

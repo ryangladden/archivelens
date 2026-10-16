@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
+import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
 
 from .artifacts import InvalidSource, generate_document_artifacts, validate_source
@@ -370,7 +371,13 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("normalization job %s completed with %d spans", details.job_id, len(source.spans))
     except Exception as error:
-        logger.exception("normalization job %s failed", details.job_id)
+        error_type = type(error).__name__
+        status_code = (
+            error.status_code if isinstance(error, BackendError) else
+            error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+        )
+        failure = f"{error_type} ({status_code})" if status_code is not None else error_type
+        logger.error("normalization job %s attempt %s failed: %s", details.job_id, details.attempt_id, failure)
         retryable = retryable_provider_error(error) or (
             isinstance(error, BackendError)
             and (error.status_code in (408, 429) or error.status_code >= 500)
@@ -382,7 +389,7 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
             await backend.update_state(
                 details.job_id, details.attempt_id, "failed", retryable=retryable,
                 error_code=error_code,
-                error_message=str(error),
+                error_message=f"Normalization failed: {failure}",
             )
     finally:
         heartbeat_stop.set()
