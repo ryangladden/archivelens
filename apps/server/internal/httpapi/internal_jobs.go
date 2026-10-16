@@ -279,6 +279,6 @@ func (h *InternalJobHandler) writeJobError(c *gin.Context, err error) {
 	case errors.Is(err, jobs.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "Job not found.")
 	default:
-		writeError(c, http.StatusInternalServerError, "internal_error", "The worker result could not be recorded.")
+		writeInternalError(c, err, "The worker result could not be recorded.")
 	}
 }

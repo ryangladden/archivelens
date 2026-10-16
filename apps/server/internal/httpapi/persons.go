@@ -47,7 +47,7 @@ func (h *PersonHandler) Create(c *gin.Context) {
 func (h *PersonHandler) List(c *gin.Context) {
 	result, err := h.service.List(c.Request.Context(), authenticatedUser(c).ID, c.Query("q"), queryInt(c, "page", 1), queryInt(c, "limit", 20))
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "internal_error", "Persons could not be loaded.")
+		writeInternalError(c, err, "Persons could not be loaded.")
 		return
 	}
 	c.JSON(http.StatusOK, result)
@@ -284,6 +284,6 @@ func (h *PersonHandler) writeError(c *gin.Context, err error) {
 	case errors.Is(err, persons.ErrPortraitTooLarge):
 		writeError(c, http.StatusRequestEntityTooLarge, "portrait_too_large", "The portrait exceeds the configured upload limit.")
 	default:
-		writeError(c, http.StatusInternalServerError, "internal_error", "The request could not be completed.")
+		writeInternalError(c, err, "The request could not be completed.")
 	}
 }

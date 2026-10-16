@@ -16,7 +16,7 @@ func NewAdminJobHandler(service *jobs.Service) *AdminJobHandler {
 func (h *AdminJobHandler) List(c *gin.Context) {
 	dashboard, err := h.service.AdminDashboard(c.Request.Context())
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "internal_error", "Jobs could not be loaded.")
+		writeInternalError(c, err, "Jobs could not be loaded.")
 		return
 	}
 	c.JSON(http.StatusOK, dashboard)
@@ -58,6 +58,6 @@ func (h *AdminJobHandler) writeError(c *gin.Context, err error) {
 	case errors.Is(err, jobs.ErrQueueUnavailable):
 		writeError(c, http.StatusServiceUnavailable, "queue_unavailable", "The durable retry was created and will dispatch when the queue is available.")
 	default:
-		writeError(c, http.StatusInternalServerError, "internal_error", "The job could not be retried.")
+		writeInternalError(c, err, "The job could not be retried.")
 	}
 }

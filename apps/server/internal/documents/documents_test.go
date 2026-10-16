@@ -175,3 +175,16 @@ func TestUploadOperationsPreserveCanEditErrors(t *testing.T) {
 		t.Fatalf("complete upload error = %v, want underlying can-edit error", err)
 	}
 }
+
+func TestUploadOperationsRejectUnauthorizedEditor(t *testing.T) {
+	store := &paginationStore{document: Document{UploadState: "pending"}}
+	service := NewService(store, nil, nil, 1)
+	userID, documentID := uuid.New(), uuid.New()
+
+	if _, err := service.PrepareUpload(context.Background(), userID, documentID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("prepare upload error = %v, want ErrForbidden", err)
+	}
+	if _, err := service.CompleteUpload(context.Background(), userID, documentID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("complete upload error = %v, want ErrForbidden", err)
+	}
+}

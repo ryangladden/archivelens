@@ -22,7 +22,7 @@ func NewAuthHandler(service *auth.Service, cookieSecure bool) *AuthHandler {
 func (h *AuthHandler) Setup(c *gin.Context) {
 	available, err := h.service.RegistrationAvailable(c.Request.Context())
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "internal_error", "Registration status could not be loaded.")
+		writeInternalError(c, err, "Registration status could not be loaded.")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"registration_available": available})
@@ -50,7 +50,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		writeValidationError(c, map[string]string{"body": "The registration details are invalid."})
 		return
 	case err != nil:
-		writeError(c, http.StatusInternalServerError, "internal_error", "The account could not be created.")
+		writeInternalError(c, err, "The account could not be created.")
 		return
 	}
 	h.setCookie(c, token, expiresAt)
@@ -72,7 +72,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "internal_error", "The session could not be created.")
+		writeInternalError(c, err, "The session could not be created.")
 		return
 	}
 	h.setCookie(c, token, expiresAt)
@@ -82,7 +82,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) Logout(c *gin.Context) {
 	token, _ := c.Cookie(sessionCookie)
 	if err := h.service.Logout(c.Request.Context(), token); err != nil {
-		writeError(c, http.StatusInternalServerError, "internal_error", "The session could not be removed.")
+		writeInternalError(c, err, "The session could not be removed.")
 		return
 	}
 	h.setCookie(c, "", time.Unix(0, 0))
@@ -108,7 +108,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "internal_error", "The password could not be changed.")
+		writeInternalError(c, err, "The password could not be changed.")
 		return
 	}
 	h.setCookie(c, token, expiresAt)
@@ -173,7 +173,7 @@ func (h *AuthHandler) writeAdminError(c *gin.Context, err error) {
 	case errors.Is(err, auth.ErrInvalidRegistration):
 		writeValidationError(c, map[string]string{"body": "The account details are invalid."})
 	default:
-		writeError(c, http.StatusInternalServerError, "internal_error", "The account operation could not be completed.")
+		writeInternalError(c, err, "The account operation could not be completed.")
 	}
 }
 

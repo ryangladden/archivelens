@@ -59,7 +59,7 @@ func (h *DocumentHandler) List(c *gin.Context) {
 	limit := queryInt(c, "limit", 20)
 	result, err := h.service.List(c.Request.Context(), authenticatedUser(c).ID, page, limit)
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, "internal_error", "Documents could not be loaded.")
+		writeInternalError(c, err, "Documents could not be loaded.")
 		return
 	}
 	c.JSON(http.StatusOK, result)
@@ -191,7 +191,7 @@ func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 	case errors.Is(err, documents.ErrInvalidUpload):
 		writeError(c, http.StatusUnprocessableEntity, "invalid_upload", "Choose one supported document, or an ordered set of supported image pages.")
 	default:
-		writeError(c, http.StatusInternalServerError, "internal_error", "The request could not be completed.")
+		writeInternalError(c, err, "The request could not be completed.")
 	}
 }
 

@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -59,5 +61,27 @@ func TestRequestIDReplacesInvalidHeader(t *testing.T) {
 	}
 	if body.Error.RequestID != requestID {
 		t.Fatalf("body request ID = %q, want %q", body.Error.RequestID, requestID)
+	}
+}
+
+func TestInternalErrorLogsCauseWithoutExposingIt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(RequestID())
+	router.GET("/failure", func(c *gin.Context) {
+		writeInternalError(c, errors.New("database secret details"), "The request could not be completed.")
+	})
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/failure", nil))
+
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusInternalServerError)
+	}
+	if strings.Contains(response.Body.String(), "database secret details") {
+		t.Fatalf("internal error cause leaked in response: %s", response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "The request could not be completed.") {
+		t.Fatalf("safe internal error message missing: %s", response.Body.String())
 	}
 }

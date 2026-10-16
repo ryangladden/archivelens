@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 )
@@ -17,15 +19,26 @@ type apiError struct {
 }
 
 func writeError(c *gin.Context, status int, code, message string) {
+	writeErrorWithCause(c, status, code, message, nil)
+}
+
+func writeInternalError(c *gin.Context, err error, message string) {
+	writeErrorWithCause(c, http.StatusInternalServerError, "internal_error", message, err)
+}
+
+func writeErrorWithCause(c *gin.Context, status int, code, message string, cause error) {
 	requestID := requestID(c)
 	if status >= 500 {
-		log.Error().
+		event := log.Error().
 			Str("request_id", requestID).
 			Str("method", c.Request.Method).
 			Str("path", c.Request.URL.Path).
 			Int("status", status).
-			Str("code", code).
-			Msg("request failed")
+			Str("code", code)
+		if cause != nil {
+			event = event.Err(cause)
+		}
+		event.Msg("request failed")
 	}
 	c.JSON(status, errorBody{Error: apiError{Code: code, Message: message, RequestID: requestID}})
 }
