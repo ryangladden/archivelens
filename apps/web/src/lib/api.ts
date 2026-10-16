@@ -115,14 +115,15 @@ export type AdminJob = { id: string; document_id: string; document_title: string
 export type JobStatistic = { job_type: AdminJob['job_type']; state: string; count: number };
 
 type ErrorEnvelope = {
-  error?: { code?: string; message?: string; fields?: Record<string, string> };
+  error?: { code?: string; message?: string; fields?: Record<string, string>; request_id?: string };
 };
 
 export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
-    public code = 'request_failed'
+    public code = 'request_failed',
+    public requestId?: string
   ) {
     super(message);
   }
@@ -134,7 +135,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, { ...init, headers, credentials: 'include' });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as ErrorEnvelope;
-    throw new ApiError(body.error?.message ?? 'The request could not be completed.', response.status, body.error?.code);
+    throw new ApiError(body.error?.message ?? 'The request could not be completed.', response.status, body.error?.code, body.error?.request_id);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
