@@ -46,6 +46,9 @@
   async function loadViewer() {
     sessionLoading = true;
     sessionError = '';
+    originalSourceError = '';
+    sourceNaturalWidth = 0;
+    sourceNaturalHeight = 0;
     try {
       const sessionUser = await currentUser();
       if (!sessionUser) { await goto('/'); return; }
@@ -84,7 +87,11 @@
           previewUrl = pages.items[0].url;
           await measurePreview(previewUrl);
         }
-        if (source) await measureSource(source.url);
+        // PDF, typed, TIFF, and HEIF originals are rendered through derived previews.
+        // Their original bytes are not necessarily browser-decodable images.
+        if (source && ['image/jpeg', 'image/png', 'image/webp'].includes(document.declared_mime_type)) {
+          await measureSource(source.url, id);
+        }
         if (document.transcription_processing_state === 'succeeded') {
           transcription = await getTranscription(id).catch((reason: unknown) => {
             transcriptionError = formatApiError(reason, 'The transcription could not be loaded.');
@@ -121,7 +128,7 @@
     });
   }
 
-  function measureSource(url: string): Promise<void> {
+  function measureSource(url: string, documentId: string): Promise<void> {
     return new Promise((resolve) => {
       const image = new Image();
       image.onload = () => {
@@ -129,7 +136,10 @@
         sourceNaturalHeight = image.naturalHeight;
         resolve();
       };
-      image.onerror = () => resolve();
+      image.onerror = () => {
+        originalSourceError = `The original image could not be loaded. Give the administrator document ID ${documentId}.`;
+        resolve();
+      };
       image.src = url;
     });
   }
