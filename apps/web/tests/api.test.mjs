@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, formatApiError, listUsers, uploadDocument } from '../src/lib/api.ts';
+import { ApiError, formatApiError, listUsers, retryAdminJob, uploadDocument } from '../src/lib/api.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
@@ -27,6 +27,18 @@ test('API errors retain the server code and request ID', async (t) => {
     assert.equal(error.code, 'forbidden');
     assert.equal(error.requestId, 'request-123');
     assert.equal(error.message, 'Administrator access is required.');
+    return true;
+  });
+});
+
+test('admin job retry errors retain a displayable request ID', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: { code: 'queue_unavailable', message: 'The job could not be queued.', request_id: attemptId }
+  }, { status: 503 }));
+
+  await assert.rejects(retryAdminJob(jobId), (reason) => {
+    assert.equal(formatApiError(reason, 'The job could not be retried.'),
+      `The job could not be queued. (Request ID: ${attemptId})`);
     return true;
   });
 });

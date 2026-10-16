@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
   import AdminJobsPanel from '#lib/AdminJobsPanel.svelte';
-  import { ApiError, createUser, currentUser, deleteUser, getAdminJobs, listUsers, retryAdminJob, retryAdminJobs, type AdminJob, type JobStatistic, type User } from '#lib/api.ts';
+  import { ApiError, createUser, currentUser, deleteUser, formatApiError, getAdminJobs, listUsers, retryAdminJob, retryAdminJobs, type AdminJob, type JobStatistic, type User } from '#lib/api.ts';
 
   let user = $state<User | null>(null);
   let users = $state<User[]>([]);
@@ -31,8 +31,8 @@
     error = '';
     try { await deleteUser(account.id); await refresh(); } catch (reason) { error = reason instanceof ApiError ? reason.message : 'The account could not be deleted.'; }
   }
-  async function retryOne(job: AdminJob) { retrying=job.id;error='';try{await retryAdminJob(job.id);await refresh();}catch(reason){error=reason instanceof ApiError?reason.message:'The job could not be retried.';}finally{retrying='';} }
-  async function retryAll() { retrying='all';error='';try{await retryAdminJobs('all');await refresh();}catch(reason){error=reason instanceof ApiError?reason.message:'The jobs could not be retried.';}finally{retrying='';} }
+  async function retryOne(job: AdminJob) { retrying=job.id;error='';try{await retryAdminJob(job.id);await refresh();}catch(reason){error=formatApiError(reason,'The job could not be retried.');}finally{retrying='';} }
+  async function retryAll() { retrying='all';error='';try{await retryAdminJobs('all');await refresh();}catch(reason){error=formatApiError(reason,'The jobs could not be retried.');}finally{retrying='';} }
 </script>
 
 <svelte:head><title>Admin settings · Archive Lens</title></svelte:head>
