@@ -62,22 +62,12 @@ Run from the repository root:
 make server-test
 make web-check
 make dev-app
-# For an existing database, apply migrations not yet applied:
-make migrate-document-types
-make migrate-document-type-enum
-make migrate-transcription-attempts
-make migrate-persons
-make migrate-person-portrait-webp
-make migrate-optional-person-portraits
-make migrate-user-management
-make migrate-person-gender-relationships
-make migrate-remove-nonbinary-person-gender
-make migrate-normalization-segmentation
-make migrate-multi-page-documents
-make migrate-normalized-pdf-artifact
 # Or apply the full ordered migration set to an empty database:
 make migrate-up
 ```
+
+For an existing database, apply only unapplied migrations in order using the
+individual migration targets defined in the root `Makefile`.
 
 For Python worker syntax checks:
 
