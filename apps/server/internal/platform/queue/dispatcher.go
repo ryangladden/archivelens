@@ -53,7 +53,7 @@ func (d *Dispatcher) dispatchSegmentation(ctx context.Context, task *asynq.Task)
 func (d *Dispatcher) dispatchProcessing(ctx context.Context, task *asynq.Task, endpoint, name string) error {
 	var payload jobs.QueuedJob
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
-		return fmt.Errorf("decode %s job: %w: %v", name, asynq.SkipRetry, err)
+		return fmt.Errorf("decode %s job: %w: %w", name, asynq.SkipRetry, err)
 	}
 	return d.dispatch(ctx, endpoint, payload, name)
 }
@@ -61,7 +61,7 @@ func (d *Dispatcher) dispatchProcessing(ctx context.Context, task *asynq.Task, e
 func (d *Dispatcher) dispatchTranscription(ctx context.Context, task *asynq.Task) error {
 	var payload jobs.QueuedJob
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
-		return fmt.Errorf("decode transcription job: %w: %v", asynq.SkipRetry, err)
+		return fmt.Errorf("decode transcription job: %w: %w", asynq.SkipRetry, err)
 	}
 	return d.dispatch(ctx, "/v1/jobs/transcription", payload, "transcription")
 }
@@ -71,7 +71,7 @@ func (d *Dispatcher) Shutdown() { d.server.Shutdown() }
 func (d *Dispatcher) dispatchArtifacts(ctx context.Context, task *asynq.Task) error {
 	var payload ArtifactJob
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
-		return fmt.Errorf("decode artifact job: %w: %v", asynq.SkipRetry, err)
+		return fmt.Errorf("decode artifact job: %w: %w", asynq.SkipRetry, err)
 	}
 	return d.dispatch(ctx, "/v1/jobs/artifacts", payload, "artifact")
 }
