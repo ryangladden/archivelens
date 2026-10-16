@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -76,7 +77,7 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 	router := gin.New()
 	router.Use(RequestID())
 	router.GET("/failure", func(c *gin.Context) {
-		writeInternalError(c, errors.New("database secret details"), "The request could not be completed.")
+		writeInternalError(c, fmt.Errorf("load identity: %w", errors.New("database secret details")), "The request could not be completed.")
 	})
 
 	response := httptest.NewRecorder()
@@ -94,11 +95,18 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 	if strings.Contains(logs.String(), "database secret details") {
 		t.Fatalf("internal error cause leaked in logs: %s", logs.String())
 	}
-	if !strings.Contains(logs.String(), `"error_type":"*errors.errorString"`) {
-		t.Fatalf("safe error type missing from logs: %s", logs.String())
+	if !strings.Contains(logs.String(), `"error_type":"*fmt.wrapError"`) || !strings.Contains(logs.String(), `"cause_type":"*errors.errorString"`) {
+		t.Fatalf("safe outer and underlying error types missing from logs: %s", logs.String())
 	}
 	if !strings.Contains(logs.String(), response.Header().Get("X-Request-ID")) {
 		t.Fatalf("request ID missing from logs: %s", logs.String())
+	}
+}
+
+func TestRootErrorTypeSelectsOperationalCauseFromMultiWrap(t *testing.T) {
+	queueFailure := fmt.Errorf("%w: retry job: %w", errors.New("queue unavailable"), &json.SyntaxError{})
+	if got := rootErrorType(queueFailure); got != "*json.SyntaxError" {
+		t.Fatalf("root error type = %q, want *json.SyntaxError", got)
 	}
 }
 
