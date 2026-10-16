@@ -56,6 +56,10 @@ func main() {
 		persons.NewWorkerValidator(cfg.WorkerURL, cfg.WorkerServiceToken), cfg.MaximumUploadBytes,
 	)
 	jobService := jobs.NewService(jobs.NewPostgresStore(db), objectStorage, jobQueue)
+	lineRecovery := jobs.NewLineRecoveryService(
+		jobs.NewPostgresStore(db), objectStorage,
+		jobs.NewWorkerLineOCR(cfg.WorkerURL, cfg.WorkerServiceToken), jobQueue,
+	)
 	go reconcileJobs(ctx, jobService, cfg.JobReconcileInterval)
 	dispatcher := queue.NewDispatcher(cfg.RedisAddress, cfg.WorkerURL, cfg.WorkerServiceToken)
 	if err := dispatcher.Start(); err != nil {
@@ -67,7 +71,7 @@ func main() {
 		db,
 		authService,
 		httpapi.NewAuthHandler(authService, cfg.CookieSecure),
-		httpapi.NewDocumentHandler(documentService, jobService),
+		httpapi.NewDocumentHandler(documentService, jobService, lineRecovery),
 		httpapi.NewPersonHandler(personService),
 		httpapi.NewAdminJobHandler(jobService),
 		httpapi.NewInternalJobHandler(jobService),
@@ -75,7 +79,7 @@ func main() {
 	)
 	server := &http.Server{
 		Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
 
 	go func() {

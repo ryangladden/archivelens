@@ -61,6 +61,8 @@ func NewRouter(
 	protected.GET("/documents/:document_id/suggestions", documentHandler.Suggestions)
 	protected.POST("/documents/:document_id/suggestions", documentHandler.ProposeSuggestion)
 	protected.POST("/documents/:document_id/text-edits", documentHandler.UpdateSpanText)
+	protected.POST("/documents/:document_id/recovered-lines/preview", documentHandler.PreviewRecoveredLine)
+	protected.POST("/documents/:document_id/recovered-lines", documentHandler.ConfirmRecoveredLine)
 	protected.PATCH("/documents/:document_id/suggestions/:suggestion_id", documentHandler.ReviewSuggestion)
 	protected.GET("/documents/:document_id/pages", documentHandler.Pages)
 	protected.GET("/documents/:document_id/:kind", documentHandler.Artifact)

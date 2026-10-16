@@ -13,12 +13,13 @@ import (
 )
 
 type DocumentHandler struct {
-	service *documents.Service
-	jobs    *jobs.Service
+	service  *documents.Service
+	jobs     *jobs.Service
+	recovery *jobs.LineRecoveryService
 }
 
-func NewDocumentHandler(service *documents.Service, jobService *jobs.Service) *DocumentHandler {
-	return &DocumentHandler{service: service, jobs: jobService}
+func NewDocumentHandler(service *documents.Service, jobService *jobs.Service, recovery *jobs.LineRecoveryService) *DocumentHandler {
+	return &DocumentHandler{service: service, jobs: jobService, recovery: recovery}
 }
 
 func (h *DocumentHandler) Create(c *gin.Context) {
@@ -245,6 +246,65 @@ func (h *DocumentHandler) UpdateSpanText(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *DocumentHandler) PreviewRecoveredLine(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.LinePreviewInput
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "Choose four corners around one line."})
+		return
+	}
+	result, err := h.recovery.Preview(c.Request.Context(), authenticatedUser(c).ID, documentID, input)
+	if err != nil {
+		h.writeLineRecoveryError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (h *DocumentHandler) ConfirmRecoveredLine(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.RecoveredLineInput
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "The recovered line is invalid."})
+		return
+	}
+	result, err := h.recovery.Confirm(c.Request.Context(), authenticatedUser(c).ID, documentID, input)
+	if err != nil {
+		h.writeLineRecoveryError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, result)
+}
+
+func (h *DocumentHandler) writeLineRecoveryError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, jobs.ErrNotFound):
+		writeError(c, http.StatusNotFound, "not_found", "Document not found.")
+	case errors.Is(err, jobs.ErrForbidden):
+		writeError(c, http.StatusForbidden, "forbidden", "You need edit access to add a missing line.")
+	case errors.Is(err, jobs.ErrInvalidLine):
+		writeError(c, http.StatusUnprocessableEntity, "invalid_line", "Choose four corners around one line and enter up to 2,000 characters.")
+	case errors.Is(err, jobs.ErrLineExists):
+		writeError(c, http.StatusConflict, "line_already_added", "A line already exists at these corners. Reload the document to review it.")
+	case errors.Is(err, jobs.ErrInvalidArtifact):
+		writeError(c, http.StatusUnprocessableEntity, "no_line_text", "No readable text was found. Adjust the corners or enter the line manually.")
+	case errors.Is(err, jobs.ErrLineOCRUnavailable):
+		writeError(c, http.StatusServiceUnavailable, "line_ocr_unavailable", "Automatic transcription is unavailable. You can enter the line manually.")
+	case errors.Is(err, jobs.ErrInvalidState):
+		writeError(c, http.StatusConflict, "transcription_changed", "The transcription changed. Reload the document and try again.")
+	default:
+		writeInternalError(c, err, "The line could not be processed.")
+	}
+}
+
 func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, documents.ErrNotFound):
@@ -259,6 +319,8 @@ func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 		writeError(c, http.StatusUnprocessableEntity, "invalid_suggestion_review", "Choose accept, reject, or provide a non-empty replacement of at most 2,000 characters.")
 	case errors.Is(err, jobs.ErrInvalidProposal):
 		writeError(c, http.StatusUnprocessableEntity, "invalid_suggestion", "Choose text from the current normalized document and provide a different replacement of at most 2,000 characters.")
+	case errors.Is(err, jobs.ErrInvalidLine):
+		writeError(c, http.StatusUnprocessableEntity, "invalid_line", "A recovered line cannot exceed 2,000 characters.")
 	case errors.Is(err, jobs.ErrProposalConflict):
 		writeError(c, http.StatusConflict, "suggestion_source_changed", "The selected text has changed. Reload the document and try again.")
 	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrStaleAttempt):

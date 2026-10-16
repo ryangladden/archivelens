@@ -443,7 +443,7 @@ func (s *PostgresStore) RecordTranscription(ctx context.Context, documentID, job
 	}
 	if _, err = tx.Exec(ctx, `
 		DELETE FROM document_spans
-		WHERE transcription_version_id = $1 AND ordinal >= $2`, versionID, input.TotalSpans); err != nil {
+		WHERE transcription_version_id = $1 AND ordinal >= $2 AND recovered_line_id IS NULL`, versionID, input.TotalSpans); err != nil {
 		return diagnostics.At(err)
 	}
 
@@ -455,8 +455,8 @@ func (s *PostgresStore) RecordTranscription(ctx context.Context, documentID, job
 		var spanID uuid.UUID
 		err = tx.QueryRow(ctx, `
 			INSERT INTO document_spans
-				(id, transcription_version_id, ordinal, span_type, original_transcription, content, confidence, source_geometry)
-			VALUES ($1,$2,$3,$4,$5,$5,$6,$7)
+				(id, transcription_version_id, ordinal, reading_order, span_type, original_transcription, content, confidence, source_geometry)
+			VALUES ($1,$2,$3,$3,$4,$5,$5,$6,$7)
 			ON CONFLICT (transcription_version_id, ordinal) DO UPDATE SET
 				original_transcription = EXCLUDED.original_transcription,
 				confidence = EXCLUDED.confidence,
@@ -509,7 +509,7 @@ func (s *PostgresStore) CompleteTranscription(ctx context.Context, documentID, j
 		JOIN transcription_versions v ON v.job_id = j.id AND v.attempt_id = $2
 		WHERE j.id = $1 AND j.current_attempt_id = $2 AND j.document_id = $3
 		  AND j.job_type = 'transcription' AND v.expected_span_count IS NOT NULL AND EXISTS (
-			SELECT 1 FROM document_spans s WHERE s.transcription_version_id = v.id
+			SELECT 1 FROM document_spans s WHERE s.transcription_version_id = v.id AND s.recovered_line_id IS NULL
 			HAVING count(*) = v.expected_span_count
 			   AND min(s.ordinal) = 0
 			   AND max(s.ordinal) = v.expected_span_count - 1
@@ -528,6 +528,32 @@ func (s *PostgresStore) CompleteTranscription(ctx context.Context, documentID, j
 	if _, err = tx.Exec(ctx, `
 		UPDATE transcription_versions SET status = 'succeeded', updated_at = now()
 		WHERE job_id = $1 AND attempt_id = $2`, jobID, attemptID); err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	// Rehydrate confirmed user lines into a new machine version without changing
+	// earlier machine spans or user-owned text.
+	if _, err = tx.Exec(ctx, `
+		INSERT INTO document_spans (id, transcription_version_id, ordinal, reading_order,
+			span_type, original_transcription, content, source_geometry, recovered_line_id)
+		SELECT gen_random_uuid(), v.id,
+			v.expected_span_count + row_number() OVER (ORDER BY r.created_at, r.id) - 1,
+			r.reading_order, 'visual_line', r.content, r.content,
+			jsonb_build_object('unit', 'relative', 'points', r.polygon), r.id
+		FROM transcription_versions v
+		JOIN document_recovered_lines r ON r.document_id=v.document_id
+		WHERE v.job_id=$1 AND v.attempt_id=$2
+		ON CONFLICT (transcription_version_id, recovered_line_id)
+		WHERE recovered_line_id IS NOT NULL DO NOTHING`, jobID, attemptID); err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	if _, err = tx.Exec(ctx, `
+		INSERT INTO page_spans (page_id, span_id, ordinal_on_page)
+		SELECT p.id, s.id, s.ordinal FROM transcription_versions v
+		JOIN document_spans s ON s.transcription_version_id=v.id AND s.recovered_line_id IS NOT NULL
+		JOIN document_recovered_lines r ON r.id=s.recovered_line_id
+		JOIN pages p ON p.document_id=v.document_id AND p.page_number=r.page_number
+		WHERE v.job_id=$1 AND v.attempt_id=$2
+		ON CONFLICT (page_id, span_id) DO NOTHING`, jobID, attemptID); err != nil {
 		return QueuedJob{}, diagnostics.At(err)
 	}
 	if _, err = tx.Exec(ctx, `
@@ -581,9 +607,9 @@ func (s *PostgresStore) ProcessingInput(ctx context.Context, jobID, attemptID uu
 	var query string
 	switch jobType {
 	case "normalization":
-		query = `SELECT v.id,v.method,s.id,s.ordinal,s.content FROM transcription_versions v JOIN document_spans s ON s.transcription_version_id=v.id WHERE v.document_id=$1 AND v.status='succeeded' AND v.id=(SELECT id FROM transcription_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
+		query = `SELECT v.id,v.method,s.id,s.ordinal,s.content FROM transcription_versions v JOIN document_spans s ON s.transcription_version_id=v.id WHERE v.document_id=$1 AND v.status='succeeded' AND v.id=(SELECT id FROM transcription_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.reading_order,s.ordinal`
 	case "segmentation":
-		query = `SELECT n.id,v.method,s.id,s.ordinal,COALESCE(sn.reviewed_content,sn.normalized_content) FROM normalization_versions n JOIN transcription_versions v ON v.id=n.transcription_version_id JOIN span_normalizations sn ON sn.normalization_version_id=n.id JOIN document_spans s ON s.id=sn.span_id WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.ordinal`
+		query = `SELECT n.id,v.method,s.id,s.ordinal,COALESCE(sn.reviewed_content,sn.normalized_content,s.content) FROM normalization_versions n JOIN transcription_versions v ON v.id=n.transcription_version_id JOIN document_spans s ON s.transcription_version_id=v.id LEFT JOIN span_normalizations sn ON sn.normalization_version_id=n.id AND sn.span_id=s.id WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) AND (sn.span_id IS NOT NULL OR s.recovered_line_id IS NOT NULL) ORDER BY s.reading_order,s.ordinal`
 	default:
 		return ProcessingInput{}, ErrInvalidState
 	}
@@ -806,6 +832,15 @@ func applyTextReplacement(ctx context.Context, tx pgx.Tx, documentID, versionID,
 	if err != nil {
 		return TextUpdateResult{}, err
 	}
+	if len([]rune(updatedContent)) > 2000 {
+		var recovered bool
+		if err = tx.QueryRow(ctx, `SELECT recovered_line_id IS NOT NULL FROM document_spans WHERE id=$1`, spanID).Scan(&recovered); err != nil {
+			return TextUpdateResult{}, diagnostics.At(err)
+		}
+		if recovered {
+			return TextUpdateResult{}, ErrInvalidLine
+		}
+	}
 	result := TextUpdateResult{Content: updatedContent, ContentChanged: updatedContent != currentContent}
 	if _, err = tx.Exec(ctx, `INSERT INTO document_span_modifications (id,document_id,normalization_version_id,span_id,source_suggestion_id,created_by,action,content_offset,content_length,original_content,replacement_content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, uuid.New(), documentID, versionID, spanID, suggestionID, userID, action, offset, length, oldContent, replacement); err != nil {
 		return TextUpdateResult{}, diagnostics.At(err)
@@ -817,6 +852,16 @@ func applyTextReplacement(ctx context.Context, tx pgx.Tx, documentID, versionID,
 		return TextUpdateResult{}, diagnostics.At(err)
 	}
 	if _, err = tx.Exec(ctx, `UPDATE document_spans SET normalized_content=$2,updated_at=now() WHERE id=$1`, spanID, updatedContent); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	// A recovered line is user-owned source text. Preserve later edits across a
+	// machine retry rather than restoring the originally confirmed draft.
+	if _, err = tx.Exec(ctx, `UPDATE document_recovered_lines r SET content=$2
+		FROM document_spans s WHERE s.id=$1 AND s.recovered_line_id=r.id`, spanID, updatedContent); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE document_spans SET content=$2,original_transcription=$2
+		WHERE id=$1 AND recovered_line_id IS NOT NULL`, spanID, updatedContent); err != nil {
 		return TextUpdateResult{}, diagnostics.At(err)
 	}
 	ranges, err := listSuggestionRanges(ctx, tx, versionID, spanID)
@@ -1168,16 +1213,34 @@ func (s *PostgresStore) RecordSegmentation(ctx context.Context, documentID, jobI
 		return diagnostics.At(err)
 	}
 	for _, segment := range input.Segments {
-		var firstOrdinal, lastOrdinal int
-		err = tx.QueryRow(ctx, `SELECT f.ordinal,l.ordinal FROM document_spans f JOIN span_normalizations fn ON fn.span_id=f.id AND fn.normalization_version_id=$3 JOIN document_spans l ON l.id=$2 JOIN span_normalizations ln ON ln.span_id=l.id AND ln.normalization_version_id=$3 WHERE f.id=$1`, segment.FirstSpanID, segment.LastSpanID, normalizationVersionID).Scan(&firstOrdinal, &lastOrdinal)
-		if errors.Is(err, pgx.ErrNoRows) || firstOrdinal > lastOrdinal {
+		var ordered bool
+		err = tx.QueryRow(ctx, `
+			SELECT (f.reading_order,f.ordinal) <= (l.reading_order,l.ordinal)
+			FROM normalization_versions n
+			JOIN document_spans f ON f.id=$1 AND f.transcription_version_id=n.transcription_version_id
+			JOIN document_spans l ON l.id=$2 AND l.transcription_version_id=n.transcription_version_id
+			LEFT JOIN span_normalizations fn ON fn.span_id=f.id AND fn.normalization_version_id=n.id
+			LEFT JOIN span_normalizations ln ON ln.span_id=l.id AND ln.normalization_version_id=n.id
+			WHERE n.id=$3 AND (fn.span_id IS NOT NULL OR f.recovered_line_id IS NOT NULL)
+				AND (ln.span_id IS NOT NULL OR l.recovered_line_id IS NOT NULL)`,
+			segment.FirstSpanID, segment.LastSpanID, normalizationVersionID).Scan(&ordered)
+		if errors.Is(err, pgx.ErrNoRows) || !ordered {
 			return ErrInvalidArtifact
 		}
 		if err != nil {
 			return diagnostics.At(err)
 		}
 		var expectedContent string
-		err = tx.QueryRow(ctx, `SELECT string_agg(COALESCE(sn.reviewed_content,sn.normalized_content),E'\n' ORDER BY s.ordinal) FROM span_normalizations sn JOIN document_spans s ON s.id=sn.span_id WHERE sn.normalization_version_id=$1 AND s.ordinal BETWEEN $2 AND $3`, normalizationVersionID, firstOrdinal, lastOrdinal).Scan(&expectedContent)
+		err = tx.QueryRow(ctx, `
+			SELECT string_agg(COALESCE(sn.reviewed_content,sn.normalized_content,s.content),E'\n' ORDER BY s.reading_order,s.ordinal)
+			FROM normalization_versions n
+			JOIN document_spans s ON s.transcription_version_id=n.transcription_version_id
+			LEFT JOIN span_normalizations sn ON sn.normalization_version_id=n.id AND sn.span_id=s.id
+			JOIN document_spans first_span ON first_span.id=$2
+			JOIN document_spans last_span ON last_span.id=$3
+			WHERE n.id=$1 AND (sn.span_id IS NOT NULL OR s.recovered_line_id IS NOT NULL)
+				AND (s.reading_order,s.ordinal) BETWEEN (first_span.reading_order,first_span.ordinal)
+					AND (last_span.reading_order,last_span.ordinal)`, normalizationVersionID, segment.FirstSpanID, segment.LastSpanID).Scan(&expectedContent)
 		if err != nil {
 			return diagnostics.At(err)
 		}

@@ -401,7 +401,7 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 		) current_normalization ON true
 		LEFT JOIN page_spans ps ON ps.span_id = s.id
 		LEFT JOIN pages p ON p.id = ps.page_id
-		WHERE v.id = $1 ORDER BY s.ordinal`, transcription.ID)
+		WHERE v.id = $1 ORDER BY s.reading_order,s.ordinal`, transcription.ID)
 	if err != nil {
 		return Transcription{}, diagnostics.At(err)
 	}

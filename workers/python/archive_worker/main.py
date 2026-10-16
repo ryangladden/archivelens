@@ -7,12 +7,14 @@ import tempfile
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
+from pydantic import BaseModel
 
 from .artifacts import InvalidSource, generate_document_artifacts, generate_pdf_artifacts, validate_source
 from .backend import BackendClient, BackendError
 from .config import Settings
 from .continuous_documents import generate_continuous_artifacts, is_continuous_document
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
+from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
 from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
@@ -28,6 +30,7 @@ backend = BackendClient(settings)
 active_attempts: set[str] = set()
 active_lock = asyncio.Lock()
 transcriber: ImageTranscriber | None = None
+transcriber_lock = asyncio.Lock()
 tika_extractor = TikaTextExtractor(settings.tika_endpoint, settings.tika_timeout_seconds)
 
 
@@ -38,6 +41,11 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Archive Lens worker", version="0.1.0", lifespan=lifespan)
+
+
+class LineTranscriptionRequest(BaseModel):
+    url: str
+    polygon: list[list[float]]
 
 
 async def authenticate(authorization: str | None = Header(default=None)) -> None:
@@ -75,6 +83,43 @@ async def validate_portrait(request: PortraitValidationRequest) -> Response:
     except Exception as error:
         logger.error("person portrait validation failed: %s", _safe_log_summary(error))
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="portrait validation failed") from error
+    finally:
+        shutil.rmtree(temporary_directory, ignore_errors=True)
+
+
+@app.post("/v1/transcribe/line", dependencies=[Depends(authenticate)])
+async def transcribe_selected_line(request: LineTranscriptionRequest) -> dict[str, str]:
+    global transcriber
+    temporary_directory = Path(tempfile.mkdtemp(prefix="archivelens-line-ocr-"))
+    source = temporary_directory / "source.png"
+    crop = temporary_directory / "line.png"
+    try:
+        content_type = await backend.download(request.url, source)
+        if content_type not in ("image/png", "application/octet-stream"):
+            raise InvalidLineSource("The transcription source is invalid")
+        await asyncio.to_thread(crop_line, source, request.polygon, crop)
+        async with transcriber_lock:
+            if transcriber is None:
+                transcriber = await asyncio.to_thread(ImageTranscriber, settings.ocr_language, settings.ocr_device)
+            try:
+                spans = await asyncio.to_thread(transcriber.transcribe, crop)
+            except ValueError as error:
+                raise InvalidLineSelection("No text was found in that selection") from error
+        text = " ".join(span.original_transcription for span in spans).strip()
+        if not text or len(text) > 2000:
+            raise InvalidLineSelection("No usable text was found in that selection")
+        return {"text": text}
+    except InvalidLineSelection as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+    except InvalidLineSource as error:
+        logger.error("selected line source invalid: %s", _safe_log_summary(error))
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="The line source is unavailable") from error
+    except BackendError as error:
+        logger.error("selected line source download failed: %s", _safe_log_summary(error))
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="The line source is unavailable") from error
+    except Exception as error:
+        logger.error("selected line OCR failed: %s", _safe_log_summary(error))
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="The selection could not be transcribed") from error
     finally:
         shutil.rmtree(temporary_directory, ignore_errors=True)
 
@@ -357,10 +402,11 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
             if not spans:
                 raise InvalidSource("the extracted text artifact contains no usable text")
         else:
-            if transcriber is None: transcriber = await asyncio.to_thread(ImageTranscriber, settings.ocr_language, settings.ocr_device)
             ordinal = 0
             for page_number, source_path in enumerate(source_paths, 1):
-                page_spans = await asyncio.to_thread(transcriber.transcribe, source_path)
+                async with transcriber_lock:
+                    if transcriber is None: transcriber = await asyncio.to_thread(ImageTranscriber, settings.ocr_language, settings.ocr_device)
+                    page_spans = await asyncio.to_thread(transcriber.transcribe, source_path)
                 for span in page_spans: span.ordinal=ordinal; span.page_number=page_number; ordinal += 1
                 spans.extend(page_spans)
         for start in range(0, len(spans), 100):
