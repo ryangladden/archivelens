@@ -11,6 +11,12 @@ The public API is rooted at `/api/v1`. It serves browser clients and enforces no
 - Keep authentication credentials separate from user profile data.
 - Use consistent error objects and validation responses.
 
+Failures currently use `{"error":{"code":"...","message":"...","request_id":"..."}}`;
+validation errors may also include `fields`. The same UUID is returned in
+`X-Request-ID`. Messages are safe for users; operators correlate that ID with
+diagnostic logs. See [error handling and logging](error-handling-and-logging.md)
+for classification, privacy, and support conventions.
+
 ## Current implementation
 
 - `/auth` — first-user bootstrap, password login, and logout.
@@ -104,7 +110,7 @@ attempt after the automatic five-attempt limit while retaining the same stable j
 
 ## Internal API
 
-Worker-only endpoints are rooted at `/internal/v1` and use service credentials. They cover job state, artifact URL exchange, batched transcription submission, and processing completion. They are not an alternate public API.
+Worker-only endpoints are rooted at `/internal/v1` and use service credentials. They cover job state, artifact URL exchange, batched transcription, normalization, and segmentation submission, and processing completion. They are not an alternate public API.
 
 The current internal surface is:
 

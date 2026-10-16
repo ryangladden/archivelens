@@ -92,3 +92,6 @@ Current idempotency is based on stable job IDs, current
 attempt IDs, deterministic object keys, unique attempt-scoped versions, and upserted result
 identities. Partial artifacts are retained after failed or timed-out attempts and may be
 replaced or reused by a later attempt.
+
+See [error handling and logging](error-handling-and-logging.md) for safe worker
+summaries, durable failure fields, and support references.

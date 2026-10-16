@@ -109,10 +109,13 @@ Secrets must be injected through the deployment environment or a secret manager.
 
 Services should expose health checks appropriate to their role:
 
-- API: HTTP readiness check that includes required database and queue connectivity;
+- API: `/health/ready` checks PostgreSQL connectivity; queue dispatch failures
+  are logged and reconciled separately, not detected by this readiness endpoint;
 - frontend: HTTP availability;
-- Python worker: worker-process readiness;
-- VectorChord: PostgreSQL readiness and migration status;
+- Python worker: `/health/ready` reports process readiness; it does not probe the
+  API, Ollama, or model availability;
+- VectorChord: `pg_isready` checks PostgreSQL availability; migration status must
+  be checked separately;
 - Valkey: ping/readiness check;
 - RustFS: S3/API readiness.
 

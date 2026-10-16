@@ -3,6 +3,10 @@
 The frontend is a TypeScript, Svelte 5, and SvelteKit application using Tailwind CSS v4,
 project-specific components/CSS, and dark mode.
 
+HTTP failures use the shared API client's safe message and valid request ID when
+available. Direct storage-upload failures may instead show a document or Person
+ID. See [error handling and logging](error-handling-and-logging.md).
+
 ## Primary areas
 
 - **Documents** — browse paginated documents in card or list view and open documents.

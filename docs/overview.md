@@ -13,6 +13,7 @@ This file is the map for the architecture and product documents:
 - [Document processing](document-processing.md) — artifacts, transcription, normalization, segmentation, tagging, and embeddings.
 - [Public API design](api-design.md) — browser-facing resources and API conventions.
 - [Worker protocol](worker-protocol.md) — job lifecycle and service-to-service communication.
+- [Error handling and logging](error-handling-and-logging.md) — safe public errors, diagnostic logs, and retry/reporting conventions.
 - [Search design](search-design.md) — strict, contextual, and natural-language search.
 - [Frontend design](frontend-design.md) — application areas and document-viewer behavior.
 - [Architecture decisions](decisions/README.md) — decisions that need explicit tradeoff records.

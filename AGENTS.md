@@ -10,6 +10,18 @@ Archive Lens is split into a Go control plane and Python processing workers.
 - `deploy/compose.dev.yaml` runs the development stack: PostgreSQL/VectorChord, Valkey, RustFS, Adminer, Valkey Admin, the API, the Python worker, and the frontend.
 - `docs` is the architecture and protocol source of truth. Read `docs/overview.md`, `docs/document-processing.md`, `docs/worker-protocol.md`, and `docs/data-model.md` before changing processing behavior.
 
+## Error handling and logging
+
+Follow [`docs/error-handling-and-logging.md`](docs/error-handling-and-logging.md)
+for all three stacks. Keep public errors safe and stable, return/propagate request
+IDs, and include resource or job/attempt IDs when a request ID is unavailable.
+Log operational failures with safe code locations and identifiers, not raw
+dependency errors, request/response bodies, document content, credentials, or
+pre-signed URLs. Preserve error causes for classification, distinguish expected
+user errors from infrastructure failures, and record background failures on
+their durable attempt with explicit retryability. Test failure and authorization
+paths when changing behavior.
+
 ## Current processing slice
 
 The implemented visual path supports ordered images, PDFs, and typed documents:

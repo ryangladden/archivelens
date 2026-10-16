@@ -12,6 +12,11 @@ The implementation order is:
 2. `workers/python` (Python)
 3. `apps/web/src` (Svelte/TypeScript)
 
+This is the original incremental work plan, not a live implementation-status
+checklist. Current failure and logging conventions are documented in
+[error handling and logging](error-handling-and-logging.md); verify each slice
+against the code and tests rather than assuming a suggested step remains open.
+
 The work is a sequence of vertical slices. For each slice: refactor only what is
 needed, test it, analyze the result, adjust if necessary, test again, and then
 move to the next slice.
@@ -54,6 +59,7 @@ Read the relevant documentation before changing processing or API behavior:
 - `docs/document-processing.md`
 - `docs/worker-protocol.md`
 - `docs/data-model.md`
+- `docs/error-handling-and-logging.md`
 
 ## Required workflow for every slice
 

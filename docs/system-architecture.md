@@ -15,7 +15,7 @@ Browser → Svelte frontend → Go API ───── PostgreSQL + vector exten
 
 ## Web server
 
-The Go backend is the only component that directly accesses PostgreSQL, object storage, and Redis. It exposes the public API, enforces authentication and authorization, creates jobs, issues pre-signed object-storage URLs, and records worker results.
+The Go backend is the only application component that directly accesses PostgreSQL, object storage, and Valkey. It exposes the public API, enforces authentication and authorization, creates jobs, issues pre-signed object-storage URLs, and records worker results.
 
 The implemented stack uses Gin, pgx, the AWS SDK for S3-compatible storage, Asynq, and
 password-based cookie sessions.
@@ -43,4 +43,4 @@ Workers should not access the database directly. They receive a job, read source
   planned.
 - S3-compatible storage stores originals and attempt-scoped binary derived artifacts such as
   normalized PDFs, thumbnails, previews, and transcription sources.
-- Redis stores queue state and short-lived job coordination data.
+- Valkey stores queue state and short-lived job coordination data.
