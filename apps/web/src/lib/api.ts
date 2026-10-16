@@ -9,6 +9,7 @@ export type User = {
 
 export type Document = {
   id: string;
+  permission?: 'read' | 'edit' | 'share' | 'own';
   title: string;
   document_type: string;
   medium: string;
@@ -45,10 +46,11 @@ export type TranscriptionSpan = {
   source_geometry?: unknown;
 };
 
-export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source_offset: number; source_length: number; original_text: string; suggested_text: string; confidence: number; state: 'proposed' | 'accepted' | 'rejected' };
+export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source: 'machine' | 'user'; source_offset: number | null; source_length: number | null; content_offset: number | null; content_length: number | null; original_text: string; suggested_text: string; confidence: number | null; state: 'proposed' | 'accepted' | 'rejected' };
 
 export type Transcription = {
   id: string;
+  normalization_version_id?: string;
   method: string;
   provider_type: string;
   model: string;

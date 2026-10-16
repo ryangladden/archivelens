@@ -30,6 +30,10 @@ type jobTestStore struct {
 	reviewResult    SuggestionReviewResult
 	reviewErr       error
 	reviewCalled    bool
+	proposalInput   SuggestionProposalInput
+	proposalResult  SuggestionProposalResult
+	proposalErr     error
+	proposalCalled  bool
 }
 
 func (s *jobTestStore) DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error) {
@@ -101,6 +105,11 @@ func (s *jobTestStore) ReviewSuggestion(_ context.Context, _, _, _ uuid.UUID, in
 	s.reviewCalled = true
 	s.reviewInput = input
 	return s.reviewResult, s.reviewErr
+}
+func (s *jobTestStore) ProposeSuggestion(_ context.Context, _, _ uuid.UUID, input SuggestionProposalInput) (SuggestionProposalResult, error) {
+	s.proposalCalled = true
+	s.proposalInput = input
+	return s.proposalResult, s.proposalErr
 }
 
 type jobTestStorage struct{ missing string }
@@ -443,6 +452,69 @@ func TestSuggestionReviewRequiresDocumentEditPermission(t *testing.T) {
 	} {
 		if got := canReviewSuggestion(permission); got != want {
 			t.Errorf("canReviewSuggestion(%q) = %v, want %v", permission, got, want)
+		}
+	}
+}
+
+func TestSuggestionProposalAcceptsReadAccessWithoutChangingText(t *testing.T) {
+	for permission, want := range map[string]bool{
+		"read": true, "edit": true, "share": true, "own": true, "": false, "unknown": false,
+	} {
+		if got := canProposeSuggestion(permission); got != want {
+			t.Errorf("canProposeSuggestion(%q) = %v, want %v", permission, got, want)
+		}
+	}
+	input := SuggestionProposalInput{NormalizationVersionID: uuid.New(), SpanID: uuid.New(), Type: "transcription_correction", ContentOffset: 1, OriginalText: "😀", SuggestedText: "Ada"}
+	store := &jobTestStore{proposalResult: SuggestionProposalResult{ID: uuid.New(), State: "proposed"}}
+	queue := &jobTestQueue{}
+	result, err := NewService(store, &jobTestStorage{}, queue).ProposeSuggestion(context.Background(), uuid.New(), uuid.New(), input)
+	if err != nil || !store.proposalCalled || store.proposalInput != input || result.State != "proposed" {
+		t.Fatalf("proposal result = (%#v, %v), store = %#v", result, err, store)
+	}
+	if len(queue.allQueued) != 0 {
+		t.Fatal("a proposal queued text processing before review")
+	}
+}
+
+func TestSuggestionProposalRejectsInvalidInputsBeforePersistence(t *testing.T) {
+	valid := SuggestionProposalInput{NormalizationVersionID: uuid.New(), SpanID: uuid.New(), Type: "person", ContentOffset: 0, OriginalText: "Jane", SuggestedText: "Janet"}
+	inputs := []SuggestionProposalInput{
+		{},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "unknown", OriginalText: "Jane", SuggestedText: "Janet"},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "person", ContentOffset: -1, OriginalText: "Jane", SuggestedText: "Janet"},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "person", OriginalText: "Jane", SuggestedText: "Jane"},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "person", OriginalText: "Jane", SuggestedText: "  "},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "person", OriginalText: "Jane", SuggestedText: strings.Repeat("界", 2001)},
+	}
+	for _, input := range inputs {
+		store := &jobTestStore{}
+		_, err := NewService(store, &jobTestStorage{}, &jobTestQueue{}).ProposeSuggestion(context.Background(), uuid.New(), uuid.New(), input)
+		if !errors.Is(err, ErrInvalidProposal) || store.proposalCalled {
+			t.Errorf("invalid proposal %#v yielded %v and reached store %v", input, err, store.proposalCalled)
+		}
+	}
+}
+
+func TestSuggestionProposalPropagatesAuthorizationFailure(t *testing.T) {
+	input := SuggestionProposalInput{NormalizationVersionID: uuid.New(), SpanID: uuid.New(), Type: "person", OriginalText: "Jane", SuggestedText: "Janet"}
+	store := &jobTestStore{proposalErr: ErrForbidden}
+	queue := &jobTestQueue{}
+	_, err := NewService(store, &jobTestStorage{}, queue).ProposeSuggestion(context.Background(), uuid.New(), uuid.New(), input)
+	if !errors.Is(err, ErrForbidden) || len(queue.allQueued) != 0 {
+		t.Fatalf("unauthorized proposal = %v; processing jobs = %d", err, len(queue.allQueued))
+	}
+}
+
+func TestSuggestionTextAnchorRejectsStaleAndOutOfRangeSelections(t *testing.T) {
+	if !matchesSuggestionContent("A😀 BC", 1, "😀") {
+		t.Fatal("valid Unicode selection was rejected")
+	}
+	for _, test := range []struct {
+		offset   int
+		original string
+	}{{-1, "A"}, {6, "A"}, {1, "B"}, {4, "BC"}} {
+		if matchesSuggestionContent("A😀 BC", test.offset, test.original) {
+			t.Errorf("stale or invalid selection %#v was accepted", test)
 		}
 	}
 }

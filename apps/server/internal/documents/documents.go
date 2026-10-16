@@ -27,6 +27,7 @@ var (
 
 type Document struct {
 	ID                           uuid.UUID        `json:"id"`
+	Permission                   string           `json:"permission,omitempty"`
 	Title                        string           `json:"title"`
 	DocumentType                 string           `json:"document_type"`
 	Medium                       string           `json:"medium"`
@@ -110,14 +111,15 @@ type Artifact struct {
 }
 
 type Transcription struct {
-	ID                   uuid.UUID           `json:"id"`
-	Method               string              `json:"method"`
-	ProviderType         string              `json:"provider_type"`
-	Model                string              `json:"model"`
-	ModelVersion         string              `json:"model_version"`
-	ConfigurationVersion string              `json:"configuration_version"`
-	Status               string              `json:"status"`
-	Spans                []TranscriptionSpan `json:"spans"`
+	ID                     uuid.UUID           `json:"id"`
+	NormalizationVersionID *uuid.UUID          `json:"normalization_version_id,omitempty"`
+	Method                 string              `json:"method"`
+	ProviderType           string              `json:"provider_type"`
+	Model                  string              `json:"model"`
+	ModelVersion           string              `json:"model_version"`
+	ConfigurationVersion   string              `json:"configuration_version"`
+	Status                 string              `json:"status"`
+	Spans                  []TranscriptionSpan `json:"spans"`
 }
 
 type TranscriptionSpan struct {
@@ -136,13 +138,14 @@ type Suggestion struct {
 	ID            uuid.UUID `json:"id"`
 	SpanID        uuid.UUID `json:"span_id"`
 	Type          string    `json:"type"`
-	SourceOffset  int       `json:"source_offset"`
-	SourceLength  int       `json:"source_length"`
+	Source        string    `json:"source"`
+	SourceOffset  *int      `json:"source_offset"`
+	SourceLength  *int      `json:"source_length"`
 	ContentOffset *int      `json:"content_offset"`
 	ContentLength *int      `json:"content_length"`
 	OriginalText  string    `json:"original_text"`
 	SuggestedText string    `json:"suggested_text"`
-	Confidence    float64   `json:"confidence"`
+	Confidence    *float64  `json:"confidence"`
 	State         string    `json:"state"`
 }
 

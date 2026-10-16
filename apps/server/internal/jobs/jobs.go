@@ -20,6 +20,8 @@ var (
 	ErrInvalidState      = errors.New("invalid job state")
 	ErrInvalidArtifact   = errors.New("invalid artifact")
 	ErrInvalidSuggestion = errors.New("invalid suggestion review")
+	ErrInvalidProposal   = errors.New("invalid suggestion proposal")
+	ErrProposalConflict  = errors.New("selected normalized text has changed")
 	ErrForbidden         = errors.New("document edit permission required")
 	ErrQueueUnavailable  = errors.New("queue unavailable")
 	ErrRetryExhausted    = errors.New("job retry limit exhausted")
@@ -151,6 +153,20 @@ type SuggestionReviewInput struct {
 	ReplacementText string `json:"replacement_text,omitempty"`
 }
 
+type SuggestionProposalInput struct {
+	NormalizationVersionID uuid.UUID `json:"normalization_version_id"`
+	SpanID                 uuid.UUID `json:"span_id"`
+	Type                   string    `json:"type"`
+	ContentOffset          int       `json:"content_offset"`
+	OriginalText           string    `json:"original_text"`
+	SuggestedText          string    `json:"suggested_text"`
+}
+
+type SuggestionProposalResult struct {
+	ID    uuid.UUID `json:"id"`
+	State string    `json:"state"`
+}
+
 type SuggestionReviewResult struct {
 	SuggestionID                 uuid.UUID  `json:"suggestion_id"`
 	Action                       string     `json:"action"`
@@ -163,6 +179,25 @@ type SuggestionReviewResult struct {
 
 func canReviewSuggestion(permission string) bool {
 	return permission == "edit" || permission == "own"
+}
+
+func canProposeSuggestion(permission string) bool {
+	return permission == "read" || permission == "edit" || permission == "share" || permission == "own"
+}
+
+func validSuggestionProposal(input SuggestionProposalInput) bool {
+	if input.NormalizationVersionID == uuid.Nil || input.SpanID == uuid.Nil || input.ContentOffset < 0 ||
+		input.OriginalText == "" || strings.TrimSpace(input.SuggestedText) == "" ||
+		input.OriginalText == input.SuggestedText || len([]rune(input.OriginalText)) > 2000 ||
+		len([]rune(input.SuggestedText)) > 2000 {
+		return false
+	}
+	switch input.Type {
+	case "transcription_correction", "person", "relationship", "location":
+		return true
+	default:
+		return false
+	}
 }
 
 // QueueDispatchError identifies a durable retry that could not be dispatched.
@@ -240,6 +275,7 @@ type Store interface {
 	RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, error)
 	RetryCandidates(context.Context, string) ([]QueuedJob, error)
 	ReviewSuggestion(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SuggestionReviewInput) (SuggestionReviewResult, error)
+	ProposeSuggestion(context.Context, uuid.UUID, uuid.UUID, SuggestionProposalInput) (SuggestionProposalResult, error)
 }
 
 func (s *Service) AdminDashboard(ctx context.Context) (AdminDashboard, error) {
@@ -530,6 +566,13 @@ func (s *Service) ReviewSuggestion(ctx context.Context, userID, documentID, sugg
 		}
 	}
 	return result, nil
+}
+
+func (s *Service) ProposeSuggestion(ctx context.Context, userID, documentID uuid.UUID, input SuggestionProposalInput) (SuggestionProposalResult, error) {
+	if !validSuggestionProposal(input) {
+		return SuggestionProposalResult{}, ErrInvalidProposal
+	}
+	return s.store.ProposeSuggestion(ctx, userID, documentID, input)
 }
 
 func (s *Service) CompleteNormalization(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {

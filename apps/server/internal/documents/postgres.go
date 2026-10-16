@@ -147,11 +147,11 @@ func (s *PostgresStore) Get(ctx context.Context, userID, documentID uuid.UUID) (
 			d.original_filename, d.declared_mime_type, d.upload_state,
 			d.artifact_processing_state, d.transcription_processing_state,
 			d.normalization_processing_state, d.segmentation_processing_state,
-			d.embedding_processing_state, d.created_at, d.updated_at
+			d.embedding_processing_state, d.created_at, d.updated_at, p.permission
 		FROM documents d
 		JOIN document_permissions p ON p.document_id = d.id
 		WHERE d.id = $1 AND p.user_id = $2`, documentID, userID,
-	).Scan(documentScan(&document)...)
+	).Scan(append(documentScan(&document), &document.Permission)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Document{}, ErrNotFound
 	}
@@ -376,6 +376,15 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 	if err != nil {
 		return Transcription{}, diagnostics.At(err)
 	}
+	var normalizationID uuid.UUID
+	err = s.db.QueryRow(ctx, `SELECT id FROM normalization_versions WHERE document_id=$1 AND transcription_version_id=$2 AND status='succeeded'
+		AND id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)`, documentID, transcription.ID).Scan(&normalizationID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Transcription{}, diagnostics.At(err)
+	}
+	if err == nil {
+		transcription.NormalizationVersionID = &normalizationID
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT s.id, s.ordinal, s.span_type, s.original_transcription, s.content,
 			COALESCE(current_normalization.normalized_content,s.normalized_content), s.confidence, coalesce(p.page_number, 1),
@@ -412,7 +421,7 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 
 func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid.UUID) ([]Suggestion, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT suggestion.id,suggestion.span_id,suggestion.suggestion_type::text,
+		SELECT suggestion.id,suggestion.span_id,suggestion.suggestion_type::text,suggestion.source,
 			suggestion.source_offset,suggestion.source_length,suggestion.content_offset,
 			suggestion.content_length,suggestion.original_text,
 			suggestion.suggested_text,suggestion.confidence,suggestion.state::text
@@ -423,8 +432,8 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 		WHERE suggestion.document_id=$1 AND suggestion.normalization_version_id=(
 			SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1
 		)
-		AND (transcription.method <> 'tika' OR suggestion.suggestion_type <> 'transcription_correction')
-		ORDER BY suggestion.span_id,suggestion.source_offset,suggestion.id`, documentID, userID)
+		AND (suggestion.source='user' OR transcription.method <> 'tika' OR suggestion.suggestion_type <> 'transcription_correction')
+		ORDER BY suggestion.span_id,suggestion.content_offset,suggestion.id`, documentID, userID)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}
@@ -432,7 +441,7 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 	items := []Suggestion{}
 	for rows.Next() {
 		var item Suggestion
-		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.SourceOffset, &item.SourceLength, &item.ContentOffset, &item.ContentLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State); err != nil {
+		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.Source, &item.SourceOffset, &item.SourceLength, &item.ContentOffset, &item.ContentLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State); err != nil {
 			return nil, diagnostics.At(err)
 		}
 		items = append(items, item)

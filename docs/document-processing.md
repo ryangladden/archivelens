@@ -109,13 +109,18 @@ location suggestions. Tika text is treated as typed source text: it may produce 
 relationship, and location suggestions, but never transcription-correction suggestions.
 Suggestions use Unicode text offsets and lengths and remain reviewable records.
 
-The public API exposes machine suggestions and supports review through
+The public API exposes machine and user suggestions. Any user with document access can propose a
+replacement for selected text in the current normalized span through
+`POST /api/v1/documents/{document_id}/suggestions`. The proposal is anchored to the active
+normalization version and remains pending; submitting it does not change text or queue work.
+The API supports review through
 `PATCH /api/v1/documents/{document_id}/suggestions/{suggestion_id}`. The request action is `reject`,
 `accept`, or `change` (with `replacement_text` for a custom change). Reject leaves effective text
 unchanged. Accept applies the model's suggested text. A custom change rejects the model proposal
 and records the replacement as a separate user modification. Decisions are shared across document
-editors; only users with edit or own permission may review. Source offsets remain tied to the
-immutable transcription, while normalized-content offsets are rebased after every applied change.
+editors; only users with edit or own permission may review. Machine source offsets remain tied to the
+immutable transcription; user proposals have no source offset. Normalized-content offsets are rebased after every applied change.
+An overlapping edit makes a proposal stale for acceptance until it is resubmitted; rejection remains available.
 Text changes stale existing segmentation and enqueue a rebuild; the original transcription and
 machine normalization output remain available as provenance.
 
@@ -145,4 +150,5 @@ failures so configuration mistakes do not consume all automatic attempts.
 Transcription, normalization, and segmentation retain attempt and configuration provenance.
 Reprocessing creates new attempt-scoped versions and preserves the original source and earlier
 machine output. Reviewing the active normalized text makes dependent segmentation stale and queues
-a rebuild. Reprocessing does not automatically carry edits onto a newer normalization version.
+a rebuild. Reprocessing does not automatically carry edits or pending user proposals onto a
+newer normalization version; earlier records remain tied to their original version.

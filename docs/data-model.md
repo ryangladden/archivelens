@@ -180,7 +180,7 @@ The page-to-span join table avoids relying on mutable line-number ranges.
 
 ## Suggestions
 
-Each suggestion has its own ID because a span may contain multiple suggestions at overlapping or adjacent offsets. Machine suggestions from a normalization run share a versioned table so they can be replaced idempotently when an attempt is resent while reviewed suggestions remain intact.
+Each suggestion has its own ID because a span may contain multiple suggestions at overlapping or adjacent offsets. Machine suggestions and user proposals share the versioned table. Worker resends replace only pending machine suggestions, preserving user proposals.
 
 ```text
 document_suggestions
@@ -189,20 +189,23 @@ document_suggestions
 - normalization_version_id
 - span_id
 - suggestion_type (transcription_correction | person | relationship | location)
-- source_offset
-- source_length
+- source (machine | user)
+- created_by (nullable when an account is deleted)
+- source_offset (machine only)
+- source_length (machine only)
 - content_offset
 - content_length
 - original_text
 - suggested_text
-- confidence
+- confidence (machine only)
 - state (proposed | accepted | rejected)
 - created_at
 - reviewed_by
 - reviewed_at
 ```
 
-`source_offset` and `source_length` always address the immutable transcription span. The
+Machine `source_offset` and `source_length` address the immutable transcription span. User proposals
+address selected normalized text only and carry their creator and the active normalization version. The
 `content_offset` and `content_length` address its effective normalized text and are rebased after
 accepted or custom replacements. Legacy suggestions whose normalized range cannot be mapped
 without guessing have null content ranges and are not reviewable until normalization is rerun.
@@ -223,10 +226,11 @@ document_span_modifications
 - created_at
 ```
 
-Suggestion review is document-wide, not a private per-user overlay: users with edit or own
-permission can review; read-only users cannot. Rejecting marks a proposal rejected without changing
+Suggestion review is document-wide, not a private per-user overlay: users with any document access,
+including read-only access, can submit pending proposals; only edit or own permission can review.
+Rejecting marks a proposal rejected without changing
 text. Accepting marks it accepted and applies its suggested text. A custom replacement marks the
-machine proposal rejected and writes an auditable `custom_replacement` row. Effective reviewed text
+proposal rejected and writes an auditable `custom_replacement` row. Effective reviewed text
 is stored separately from machine normalization output, and changed text invalidates and queues a
 fresh segmentation run.
 

@@ -54,6 +54,7 @@ GET    /documents/{document_id}/continuous_html (attempt-current sanitized text 
 GET    /documents/{document_id}/pages
 GET    /documents/{document_id}/transcription
 GET    /documents/{document_id}/suggestions
+POST   /documents/{document_id}/suggestions
 PATCH  /documents/{document_id}/suggestions/{suggestion_id}
 GET    /documents/{document_id}/processing
 GET    /persons
@@ -138,24 +139,31 @@ POST  /internal/v1/documents/{document_id}/processing-complete
 
 `POST /api/v1/documents/{document_id}/upload-complete` confirms that the original upload is available for validation and processing. The backend validates the file before creating the artifact job. This is a public, authenticated operation because the browser performs the direct upload; workers cannot begin processing an unconfirmed upload.
 
-## Planned public surface
-
-The following resource groups and operations remain planned: session refresh, passkeys, OIDC,
-profile editing, transcription edits, suggestion submission, collaborators, collections,
-search, segment retrieval, enrichment retrieval, and Person metadata suggestions. Planned
-routes must be added to this document only when their server authorization and behavior are
-implemented.
+Suggestion submission accepts `normalization_version_id`, `span_id`, `type`, `content_offset`,
+`original_text`, and `suggested_text`. Text offsets count Unicode code points. A reader may submit
+for a document they can access; the selected original text must match the current normalized span.
+The active `normalization_version_id` is returned with the transcription response. The response
+is a pending suggestion ID and state. Submission never changes document text. Suggestion listings
+include `source` (`machine` or `user`); source offsets and confidence are null for user proposals.
 
 Suggestion review accepts JSON with `action: "reject"`, `action: "accept"`, or
 `action: "change"` and a non-empty `replacement_text` for `change` (maximum 2,000 Unicode
 characters). Reject only updates review state; accept applies `suggested_text`; change rejects the
-machine suggestion and records/applies the custom replacement. Decisions affect the shared
+proposal and records/applies the custom replacement. Decisions affect the shared
 document text, so only `edit` and `own` permissions may review. The response includes the updated
 span content, review state, whether text changed, and any newly queued segmentation job.
 
 The document processing view exposes the document's jobs and each job's current attempt number,
 state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is
 not currently a public endpoint.
+
+## Planned public surface
+
+The following resource groups and operations remain planned: session refresh, passkeys, OIDC,
+profile editing, transcription edits, collaborators, collections,
+search, segment retrieval, enrichment retrieval, and Person metadata suggestions. Planned
+routes must be added to this document only when their server authorization and behavior are
+implemented.
 
 ## Planned search
 

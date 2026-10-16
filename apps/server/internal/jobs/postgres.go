@@ -652,7 +652,7 @@ func (s *PostgresStore) RecordNormalization(ctx context.Context, documentID, job
 		if _, err = tx.Exec(ctx, `UPDATE span_normalizations SET reviewed_content=NULL WHERE normalization_version_id=$1 AND span_id=$2`, versionID, span.SpanID); err != nil {
 			return diagnostics.At(err)
 		}
-		if _, err = tx.Exec(ctx, `DELETE FROM document_suggestions WHERE normalization_version_id=$1 AND span_id=$2 AND state='proposed'`, versionID, span.SpanID); err != nil {
+		if _, err = tx.Exec(ctx, `DELETE FROM document_suggestions WHERE normalization_version_id=$1 AND span_id=$2 AND state='proposed' AND source='machine'`, versionID, span.SpanID); err != nil {
 			return diagnostics.At(err)
 		}
 		sourceRunes := []rune(source)
@@ -721,11 +721,11 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 
 	var result SuggestionReviewResult
 	var spanID uuid.UUID
-	var state, suggestedText string
+	var state, source, suggestedText, originalText string
 	var contentOffset, contentLength int
 	err = tx.QueryRow(ctx, `
 		SELECT suggestion.id,suggestion.normalization_version_id,suggestion.span_id,
-			suggestion.state::text,suggestion.suggested_text,
+			suggestion.state::text,suggestion.source,suggestion.suggested_text,suggestion.original_text,
 			COALESCE(suggestion.content_offset,-1),COALESCE(suggestion.content_length,-1)
 		FROM document_suggestions suggestion
 		JOIN normalization_versions normalization ON normalization.id=suggestion.normalization_version_id
@@ -733,7 +733,7 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 			AND normalization.status='succeeded'
 			AND normalization.id=(SELECT id FROM normalization_versions WHERE document_id=$2 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)
 		FOR UPDATE OF suggestion`, suggestionID, documentID).Scan(
-		&result.SuggestionID, &normalizationVersionID, &spanID, &state, &suggestedText, &contentOffset, &contentLength)
+		&result.SuggestionID, &normalizationVersionID, &spanID, &state, &source, &suggestedText, &originalText, &contentOffset, &contentLength)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SuggestionReviewResult{}, ErrNotFound
 	}
@@ -769,6 +769,9 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 			return SuggestionReviewResult{}, diagnostics.At(err)
 		}
 		return result, nil
+	}
+	if source == "user" && (!matchesSuggestionContent(currentContent, contentOffset, originalText) || len([]rune(originalText)) != contentLength) {
+		return SuggestionReviewResult{}, ErrInvalidState
 	}
 
 	replacement := suggestedText
@@ -830,6 +833,86 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 		return SuggestionReviewResult{}, diagnostics.At(err)
 	}
 	return result, nil
+}
+
+func (s *PostgresStore) ProposeSuggestion(ctx context.Context, userID, documentID uuid.UUID, input SuggestionProposalInput) (SuggestionProposalResult, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return SuggestionProposalResult{}, diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+
+	var normalizationState string
+	err = tx.QueryRow(ctx, `SELECT normalization_processing_state FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&normalizationState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionProposalResult{}, ErrNotFound
+	}
+	if err != nil {
+		return SuggestionProposalResult{}, diagnostics.At(err)
+	}
+	var permission string
+	err = tx.QueryRow(ctx, `SELECT permission FROM document_permissions WHERE document_id=$1 AND user_id=$2 FOR SHARE`, documentID, userID).Scan(&permission)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionProposalResult{}, ErrNotFound
+	}
+	if err != nil {
+		return SuggestionProposalResult{}, diagnostics.At(err)
+	}
+	if !canProposeSuggestion(permission) {
+		return SuggestionProposalResult{}, ErrForbidden
+	}
+	if normalizationState == "queued" || normalizationState == "processing" {
+		return SuggestionProposalResult{}, ErrProposalConflict
+	}
+
+	var versionID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM normalization_versions
+		WHERE id=$1 AND document_id=$2 AND status='succeeded'
+			AND id=(SELECT id FROM normalization_versions WHERE document_id=$2 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)
+		FOR UPDATE`, input.NormalizationVersionID, documentID).Scan(&versionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionProposalResult{}, ErrProposalConflict
+	}
+	if err != nil {
+		return SuggestionProposalResult{}, diagnostics.At(err)
+	}
+	var content string
+	err = tx.QueryRow(ctx, `SELECT COALESCE(sn.reviewed_content,sn.normalized_content)
+		FROM span_normalizations sn JOIN document_spans span ON span.id=sn.span_id
+		JOIN normalization_versions version ON version.id=sn.normalization_version_id
+		WHERE sn.normalization_version_id=$1 AND sn.span_id=$2 AND span.transcription_version_id=version.transcription_version_id
+		FOR UPDATE OF sn`, versionID, input.SpanID).Scan(&content)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuggestionProposalResult{}, ErrProposalConflict
+	}
+	if err != nil {
+		return SuggestionProposalResult{}, diagnostics.At(err)
+	}
+	originalRunes := []rune(input.OriginalText)
+	if !matchesSuggestionContent(content, input.ContentOffset, input.OriginalText) {
+		return SuggestionProposalResult{}, ErrProposalConflict
+	}
+
+	result := SuggestionProposalResult{ID: uuid.New(), State: "proposed"}
+	_, err = tx.Exec(ctx, `INSERT INTO document_suggestions
+		(id,document_id,normalization_version_id,span_id,suggestion_type,content_offset,content_length,original_text,suggested_text,source,created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'user',$10)`, result.ID, documentID, versionID, input.SpanID, input.Type,
+		input.ContentOffset, len(originalRunes), input.OriginalText, input.SuggestedText, userID)
+	if err != nil {
+		return SuggestionProposalResult{}, diagnostics.At(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return SuggestionProposalResult{}, diagnostics.At(err)
+	}
+	return result, nil
+}
+
+func matchesSuggestionContent(content string, offset int, original string) bool {
+	contentRunes := []rune(content)
+	originalRunes := []rune(original)
+	return offset >= 0 && offset <= len(contentRunes) && len(originalRunes) <= len(contentRunes)-offset &&
+		string(contentRunes[offset:offset+len(originalRunes)]) == original
 }
 
 type suggestionRange struct {

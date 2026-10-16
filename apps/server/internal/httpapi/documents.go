@@ -207,6 +207,25 @@ func (h *DocumentHandler) ReviewSuggestion(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *DocumentHandler) ProposeSuggestion(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.SuggestionProposalInput
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "Suggestion is invalid."})
+		return
+	}
+	result, err := h.jobs.ProposeSuggestion(c.Request.Context(), authenticatedUser(c).ID, documentID, input)
+	if err != nil {
+		h.writeDocumentError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, result)
+}
+
 func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, documents.ErrNotFound):
@@ -219,6 +238,10 @@ func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 		writeError(c, http.StatusNotFound, "not_found", "Document or suggestion not found.")
 	case errors.Is(err, jobs.ErrInvalidSuggestion):
 		writeError(c, http.StatusUnprocessableEntity, "invalid_suggestion_review", "Choose accept, reject, or provide a non-empty replacement of at most 2,000 characters.")
+	case errors.Is(err, jobs.ErrInvalidProposal):
+		writeError(c, http.StatusUnprocessableEntity, "invalid_suggestion", "Choose text from the current normalized document and provide a different replacement of at most 2,000 characters.")
+	case errors.Is(err, jobs.ErrProposalConflict):
+		writeError(c, http.StatusConflict, "suggestion_source_changed", "The selected text has changed. Reload the document and try again.")
 	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrStaleAttempt):
 		writeError(c, http.StatusConflict, "suggestion_not_reviewable", "This suggestion is no longer available for review.")
 	case errors.Is(err, documents.ErrUploadTooLarge):
