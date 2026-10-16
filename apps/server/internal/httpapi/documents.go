@@ -226,6 +226,25 @@ func (h *DocumentHandler) ProposeSuggestion(c *gin.Context) {
 	c.JSON(http.StatusCreated, result)
 }
 
+func (h *DocumentHandler) UpdateSpanText(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.TextUpdateInput
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "Text edit is invalid."})
+		return
+	}
+	result, err := h.jobs.UpdateSpanText(c.Request.Context(), authenticatedUser(c).ID, documentID, input)
+	if err != nil {
+		h.writeDocumentError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, documents.ErrNotFound):

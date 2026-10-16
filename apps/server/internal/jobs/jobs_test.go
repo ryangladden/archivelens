@@ -17,23 +17,27 @@ import (
 )
 
 type jobTestStore struct {
-	documentID      uuid.UUID
-	required        map[string]string
-	queued          QueuedJob
-	retryCandidates []QueuedJob
-	pending         []QueuedJob
-	recorded        bool
-	retryErr        error
-	restarted       bool
-	dispatchSources []DispatchSource
-	reviewInput     SuggestionReviewInput
-	reviewResult    SuggestionReviewResult
-	reviewErr       error
-	reviewCalled    bool
-	proposalInput   SuggestionProposalInput
-	proposalResult  SuggestionProposalResult
-	proposalErr     error
-	proposalCalled  bool
+	documentID       uuid.UUID
+	required         map[string]string
+	queued           QueuedJob
+	retryCandidates  []QueuedJob
+	pending          []QueuedJob
+	recorded         bool
+	retryErr         error
+	restarted        bool
+	dispatchSources  []DispatchSource
+	reviewInput      SuggestionReviewInput
+	reviewResult     SuggestionReviewResult
+	reviewErr        error
+	reviewCalled     bool
+	proposalInput    SuggestionProposalInput
+	proposalResult   SuggestionProposalResult
+	proposalErr      error
+	proposalCalled   bool
+	textUpdateInput  TextUpdateInput
+	textUpdateResult TextUpdateResult
+	textUpdateErr    error
+	textUpdateCalled bool
 }
 
 func (s *jobTestStore) DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error) {
@@ -110,6 +114,11 @@ func (s *jobTestStore) ProposeSuggestion(_ context.Context, _, _ uuid.UUID, inpu
 	s.proposalCalled = true
 	s.proposalInput = input
 	return s.proposalResult, s.proposalErr
+}
+func (s *jobTestStore) UpdateSpanText(_ context.Context, _, _ uuid.UUID, input TextUpdateInput) (TextUpdateResult, error) {
+	s.textUpdateCalled = true
+	s.textUpdateInput = input
+	return s.textUpdateResult, s.textUpdateErr
 }
 
 type jobTestStorage struct{ missing string }
@@ -502,6 +511,55 @@ func TestSuggestionProposalPropagatesAuthorizationFailure(t *testing.T) {
 	_, err := NewService(store, &jobTestStorage{}, queue).ProposeSuggestion(context.Background(), uuid.New(), uuid.New(), input)
 	if !errors.Is(err, ErrForbidden) || len(queue.allQueued) != 0 {
 		t.Fatalf("unauthorized proposal = %v; processing jobs = %d", err, len(queue.allQueued))
+	}
+}
+
+func TestDirectTextUpdateQueuesSegmentationWithoutCreatingSuggestion(t *testing.T) {
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "segmentation", State: "queued"}
+	input := TextUpdateInput{NormalizationVersionID: uuid.New(), SpanID: uuid.New(), ContentOffset: 5, OriginalText: "J0hn", ReplacementText: "John"}
+	store := &jobTestStore{textUpdateResult: TextUpdateResult{Content: "Dear John", ContentChanged: true, SegmentationJob: &queued}}
+	queue := &jobTestQueue{}
+	result, err := NewService(store, &jobTestStorage{}, queue).UpdateSpanText(context.Background(), uuid.New(), queued.DocumentID, input)
+	if err != nil || !store.textUpdateCalled || store.textUpdateInput != input || !result.ContentChanged || result.Content != "Dear John" {
+		t.Fatalf("direct text update = (%#v, %v), store = %#v", result, err, store)
+	}
+	if store.proposalCalled || store.reviewCalled || len(queue.allQueued) != 1 || queue.enqueued != queued {
+		t.Fatal("direct update did not preserve the separate suggestion and segmentation workflows")
+	}
+}
+
+func TestDirectTextUpdateRejectsInvalidAndUnauthorizedChanges(t *testing.T) {
+	valid := TextUpdateInput{NormalizationVersionID: uuid.New(), SpanID: uuid.New(), ContentOffset: 0, OriginalText: "Ava", ReplacementText: "Ada"}
+	for _, input := range []TextUpdateInput{
+		{},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, ContentOffset: -1, OriginalText: "Ava", ReplacementText: "Ada"},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, OriginalText: "Ava", ReplacementText: "Ava"},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, OriginalText: "Ava", ReplacementText: "  "},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, OriginalText: "Ava", ReplacementText: strings.Repeat("界", 2001)},
+	} {
+		store := &jobTestStore{}
+		queue := &jobTestQueue{}
+		_, err := NewService(store, &jobTestStorage{}, queue).UpdateSpanText(context.Background(), uuid.New(), uuid.New(), input)
+		if !errors.Is(err, ErrInvalidProposal) || store.textUpdateCalled || len(queue.allQueued) != 0 {
+			t.Errorf("invalid text edit %#v reached persistence or queue: %v", input, err)
+		}
+	}
+	store := &jobTestStore{textUpdateErr: ErrForbidden}
+	queue := &jobTestQueue{}
+	_, err := NewService(store, &jobTestStorage{}, queue).UpdateSpanText(context.Background(), uuid.New(), uuid.New(), valid)
+	if !errors.Is(err, ErrForbidden) || len(queue.allQueued) != 0 {
+		t.Fatalf("unauthorized text update = %v; processing jobs = %d", err, len(queue.allQueued))
+	}
+}
+
+func TestDirectTextUpdateDefersUnavailableSegmentationQueue(t *testing.T) {
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "segmentation", State: "queued"}
+	input := TextUpdateInput{NormalizationVersionID: uuid.New(), SpanID: uuid.New(), OriginalText: "Ava", ReplacementText: "Ada"}
+	store := &jobTestStore{textUpdateResult: TextUpdateResult{Content: "Ada", ContentChanged: true, SegmentationJob: &queued}}
+	queue := &jobTestQueue{queueErr: errors.New("queue unavailable")}
+	result, err := NewService(store, &jobTestStorage{}, queue).UpdateSpanText(context.Background(), uuid.New(), queued.DocumentID, input)
+	if err != nil || !result.SegmentationDispatchDeferred || len(queue.allQueued) != 1 {
+		t.Fatalf("durable text update failed on queue outage: (%#v, %v)", result, err)
 	}
 }
 

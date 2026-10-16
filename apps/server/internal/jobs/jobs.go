@@ -162,6 +162,21 @@ type SuggestionProposalInput struct {
 	SuggestedText          string    `json:"suggested_text"`
 }
 
+type TextUpdateInput struct {
+	NormalizationVersionID uuid.UUID `json:"normalization_version_id"`
+	SpanID                 uuid.UUID `json:"span_id"`
+	ContentOffset          int       `json:"content_offset"`
+	OriginalText           string    `json:"original_text"`
+	ReplacementText        string    `json:"replacement_text"`
+}
+
+type TextUpdateResult struct {
+	Content                      string     `json:"content"`
+	ContentChanged               bool       `json:"content_changed"`
+	SegmentationJob              *QueuedJob `json:"segmentation_job,omitempty"`
+	SegmentationDispatchDeferred bool       `json:"segmentation_dispatch_deferred,omitempty"`
+}
+
 type SuggestionProposalResult struct {
 	ID    uuid.UUID `json:"id"`
 	State string    `json:"state"`
@@ -198,6 +213,13 @@ func validSuggestionProposal(input SuggestionProposalInput) bool {
 	default:
 		return false
 	}
+}
+
+func validTextUpdate(input TextUpdateInput) bool {
+	return input.NormalizationVersionID != uuid.Nil && input.SpanID != uuid.Nil && input.ContentOffset >= 0 &&
+		input.OriginalText != "" && strings.TrimSpace(input.ReplacementText) != "" &&
+		input.OriginalText != input.ReplacementText && len([]rune(input.OriginalText)) <= 2000 &&
+		len([]rune(input.ReplacementText)) <= 2000
 }
 
 // QueueDispatchError identifies a durable retry that could not be dispatched.
@@ -276,6 +298,7 @@ type Store interface {
 	RetryCandidates(context.Context, string) ([]QueuedJob, error)
 	ReviewSuggestion(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SuggestionReviewInput) (SuggestionReviewResult, error)
 	ProposeSuggestion(context.Context, uuid.UUID, uuid.UUID, SuggestionProposalInput) (SuggestionProposalResult, error)
+	UpdateSpanText(context.Context, uuid.UUID, uuid.UUID, TextUpdateInput) (TextUpdateResult, error)
 }
 
 func (s *Service) AdminDashboard(ctx context.Context) (AdminDashboard, error) {
@@ -573,6 +596,29 @@ func (s *Service) ProposeSuggestion(ctx context.Context, userID, documentID uuid
 		return SuggestionProposalResult{}, ErrInvalidProposal
 	}
 	return s.store.ProposeSuggestion(ctx, userID, documentID, input)
+}
+
+func (s *Service) UpdateSpanText(ctx context.Context, userID, documentID uuid.UUID, input TextUpdateInput) (TextUpdateResult, error) {
+	if !validTextUpdate(input) {
+		return TextUpdateResult{}, ErrInvalidProposal
+	}
+	result, err := s.store.UpdateSpanText(ctx, userID, documentID, input)
+	if err != nil {
+		return TextUpdateResult{}, err
+	}
+	if result.SegmentationJob != nil {
+		if err := s.queue.EnqueueJob(ctx, *result.SegmentationJob); err != nil {
+			result.SegmentationDispatchDeferred = true
+			log.Error().
+				Str("request_id", diagnostics.RequestID(ctx)).
+				Str("document_id", documentID.String()).
+				Str("job_id", result.SegmentationJob.JobID.String()).
+				Str("attempt_id", result.SegmentationJob.AttemptID.String()).
+				Str("cause_origin", diagnostics.Location(err)).
+				Msg("updated text saved; segmentation dispatch deferred to reconciliation")
+		}
+	}
+	return result, nil
 }
 
 func (s *Service) CompleteNormalization(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {

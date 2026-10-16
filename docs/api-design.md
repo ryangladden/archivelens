@@ -153,6 +153,14 @@ proposal and records/applies the custom replacement. Decisions affect the shared
 document text, so only `edit` and `own` permissions may review. The response includes the updated
 span content, review state, whether text changed, and any newly queued segmentation job.
 
+An editor or owner can apply a direct OCR text correction with
+`POST /api/v1/documents/{document_id}/text-edits`, supplying the active
+`normalization_version_id`, `span_id`, Unicode `content_offset`, `original_text`, and
+`replacement_text`. The server checks edit permission and the current OCR normalization
+version, verifies the selected text still matches, then records a `custom_replacement`
+modification without creating a suggestion. The change and suggestion-offset rebasing are
+atomic; dependent segmentation is queued for rebuilding.
+
 The document processing view exposes the document's jobs and each job's current attempt number,
 state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is
 not currently a public endpoint.

@@ -126,6 +126,9 @@ immutable transcription; user proposals have no source offset. Normalized-conten
 An overlapping edit makes a proposal stale for acceptance until it is resubmitted; rejection remains available.
 Text changes stale existing segmentation and enqueue a rebuild; the original transcription and
 machine normalization output remain available as provenance.
+Editors and owners may also directly replace selected OCR text without first creating a
+suggestion. These edits use the same version and text-anchor checks, modification audit trail,
+suggestion-offset rebasing, and segmentation rebuild as reviewed corrections.
 
 The worker's portrait-validation endpoint also checks uploaded Person portraits and
 thumbnails. Each stored object is limited to 2 MiB by the Go API before its image content is

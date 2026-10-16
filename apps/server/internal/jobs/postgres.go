@@ -783,54 +783,134 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 	} else {
 		result.State = "accepted"
 	}
-	replacementRunes := []rune(replacement)
-	updatedContent, oldContent, replaceErr := replaceSuggestionContent(currentContent, contentOffset, contentLength, replacement)
-	if replaceErr != nil {
-		return SuggestionReviewResult{}, replaceErr
-	}
-	contentChanged := updatedContent != currentContent
-	if _, err = tx.Exec(ctx, `INSERT INTO document_span_modifications (id,document_id,normalization_version_id,span_id,source_suggestion_id,created_by,action,content_offset,content_length,original_content,replacement_content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, uuid.New(), documentID, normalizationVersionID, spanID, suggestionID, userID, modificationKind, contentOffset, contentLength, oldContent, replacement); err != nil {
-		return SuggestionReviewResult{}, diagnostics.At(err)
-	}
 	if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET state=$2::document_suggestion_state,reviewed_by=$3,reviewed_at=now() WHERE id=$1`, suggestionID, result.State, userID); err != nil {
 		return SuggestionReviewResult{}, diagnostics.At(err)
 	}
-	if contentChanged {
-		if _, err = tx.Exec(ctx, `UPDATE span_normalizations SET reviewed_content=$3,updated_at=now() WHERE normalization_version_id=$1 AND span_id=$2`, normalizationVersionID, spanID, updatedContent); err != nil {
-			return SuggestionReviewResult{}, diagnostics.At(err)
-		}
-		if _, err = tx.Exec(ctx, `UPDATE document_spans SET normalized_content=$2,updated_at=now() WHERE id=$1`, spanID, updatedContent); err != nil {
-			return SuggestionReviewResult{}, diagnostics.At(err)
-		}
-		ranges, rangeErr := listSuggestionRanges(ctx, tx, normalizationVersionID, spanID)
-		if rangeErr != nil {
-			return SuggestionReviewResult{}, rangeErr
-		}
-		for _, suggestionRange := range ranges {
-			newOffset, newLength := rebaseSuggestionRange(suggestionRange.offset, suggestionRange.length, contentOffset, contentLength, len(replacementRunes))
-			if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET content_offset=$2,content_length=$3 WHERE id=$1`, suggestionRange.id, newOffset, newLength); err != nil {
-				return SuggestionReviewResult{}, diagnostics.At(err)
-			}
-		}
-		if _, err = tx.Exec(ctx, `UPDATE segmentation_runs SET status='stale',updated_at=now() WHERE normalization_version_id=$1 AND status IN ('processing','succeeded')`, normalizationVersionID); err != nil {
-			return SuggestionReviewResult{}, diagnostics.At(err)
-		}
-		if err = cancelActiveSegmentationJobs(ctx, tx, documentID); err != nil {
-			return SuggestionReviewResult{}, diagnostics.At(err)
-		}
-		if _, err = tx.Exec(ctx, `UPDATE documents SET segmentation_processing_state='queued',updated_at=now() WHERE id=$1`, documentID); err != nil {
-			return SuggestionReviewResult{}, diagnostics.At(err)
-		}
-		queued, queueErr := createFollowingJob(ctx, tx, documentID, "segmentation")
-		if queueErr != nil {
-			return SuggestionReviewResult{}, queueErr
-		}
-		result.SegmentationJob = &queued
+	updated, applyErr := applyTextReplacement(ctx, tx, documentID, normalizationVersionID, spanID, userID,
+		&suggestionID, modificationKind, currentContent, contentOffset, contentLength, replacement)
+	if applyErr != nil {
+		return SuggestionReviewResult{}, applyErr
 	}
-	result.Content = updatedContent
-	result.ContentChanged = contentChanged
+	result.Content = updated.Content
+	result.ContentChanged = updated.ContentChanged
+	result.SegmentationJob = updated.SegmentationJob
 	if err := tx.Commit(ctx); err != nil {
 		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	return result, nil
+}
+
+func applyTextReplacement(ctx context.Context, tx pgx.Tx, documentID, versionID, spanID, userID uuid.UUID,
+	suggestionID *uuid.UUID, action, currentContent string, offset, length int, replacement string) (TextUpdateResult, error) {
+	updatedContent, oldContent, err := replaceSuggestionContent(currentContent, offset, length, replacement)
+	if err != nil {
+		return TextUpdateResult{}, err
+	}
+	result := TextUpdateResult{Content: updatedContent, ContentChanged: updatedContent != currentContent}
+	if _, err = tx.Exec(ctx, `INSERT INTO document_span_modifications (id,document_id,normalization_version_id,span_id,source_suggestion_id,created_by,action,content_offset,content_length,original_content,replacement_content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, uuid.New(), documentID, versionID, spanID, suggestionID, userID, action, offset, length, oldContent, replacement); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	if !result.ContentChanged {
+		return result, nil
+	}
+	if _, err = tx.Exec(ctx, `UPDATE span_normalizations SET reviewed_content=$3,updated_at=now() WHERE normalization_version_id=$1 AND span_id=$2`, versionID, spanID, updatedContent); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE document_spans SET normalized_content=$2,updated_at=now() WHERE id=$1`, spanID, updatedContent); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	ranges, err := listSuggestionRanges(ctx, tx, versionID, spanID)
+	if err != nil {
+		return TextUpdateResult{}, err
+	}
+	for _, suggestionRange := range ranges {
+		newOffset, newLength := rebaseSuggestionRange(suggestionRange.offset, suggestionRange.length, offset, length, len([]rune(replacement)))
+		if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET content_offset=$2,content_length=$3 WHERE id=$1`, suggestionRange.id, newOffset, newLength); err != nil {
+			return TextUpdateResult{}, diagnostics.At(err)
+		}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE segmentation_runs SET status='stale',updated_at=now() WHERE normalization_version_id=$1 AND status IN ('processing','succeeded')`, versionID); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	if err = cancelActiveSegmentationJobs(ctx, tx, documentID); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE documents SET segmentation_processing_state='queued',updated_at=now() WHERE id=$1`, documentID); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	queued, err := createFollowingJob(ctx, tx, documentID, "segmentation")
+	if err != nil {
+		return TextUpdateResult{}, err
+	}
+	result.SegmentationJob = &queued
+	return result, nil
+}
+
+func (s *PostgresStore) UpdateSpanText(ctx context.Context, userID, documentID uuid.UUID, input TextUpdateInput) (TextUpdateResult, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+
+	var normalizationState string
+	err = tx.QueryRow(ctx, `SELECT normalization_processing_state FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&normalizationState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TextUpdateResult{}, ErrNotFound
+	}
+	if err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	var permission string
+	err = tx.QueryRow(ctx, `SELECT permission FROM document_permissions WHERE document_id=$1 AND user_id=$2 FOR SHARE`, documentID, userID).Scan(&permission)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TextUpdateResult{}, ErrNotFound
+	}
+	if err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	if !canReviewSuggestion(permission) {
+		return TextUpdateResult{}, ErrForbidden
+	}
+	if normalizationState == "queued" || normalizationState == "processing" {
+		return TextUpdateResult{}, ErrProposalConflict
+	}
+
+	var versionID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT version.id FROM normalization_versions version
+		JOIN transcription_versions transcription ON transcription.id=version.transcription_version_id
+		WHERE version.id=$1 AND version.document_id=$2 AND version.status='succeeded'
+			AND transcription.method='paddleocr'
+			AND version.id=(SELECT id FROM normalization_versions WHERE document_id=$2 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)
+		FOR UPDATE OF version`, input.NormalizationVersionID, documentID).Scan(&versionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TextUpdateResult{}, ErrProposalConflict
+	}
+	if err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	var currentContent string
+	err = tx.QueryRow(ctx, `SELECT COALESCE(sn.reviewed_content,sn.normalized_content)
+		FROM span_normalizations sn JOIN document_spans span ON span.id=sn.span_id
+		JOIN normalization_versions version ON version.id=sn.normalization_version_id
+		WHERE sn.normalization_version_id=$1 AND sn.span_id=$2 AND span.transcription_version_id=version.transcription_version_id
+		FOR UPDATE OF sn`, versionID, input.SpanID).Scan(&currentContent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TextUpdateResult{}, ErrProposalConflict
+	}
+	if err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
+	}
+	if !matchesSuggestionContent(currentContent, input.ContentOffset, input.OriginalText) {
+		return TextUpdateResult{}, ErrProposalConflict
+	}
+	result, err := applyTextReplacement(ctx, tx, documentID, versionID, input.SpanID, userID, nil,
+		"custom_replacement", currentContent, input.ContentOffset, len([]rune(input.OriginalText)), input.ReplacementText)
+	if err != nil {
+		return TextUpdateResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return TextUpdateResult{}, diagnostics.At(err)
 	}
 	return result, nil
 }
