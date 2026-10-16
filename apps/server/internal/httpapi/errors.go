@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -36,7 +37,7 @@ func writeErrorWithCause(c *gin.Context, status int, code, message string, cause
 			Int("status", status).
 			Str("code", code)
 		if cause != nil {
-			event = event.Err(cause)
+			event = event.Str("error_type", fmt.Sprintf("%T", cause))
 		}
 		event.Msg("request failed")
 	}

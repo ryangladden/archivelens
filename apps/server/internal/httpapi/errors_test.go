@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 func TestRequestIDUsesValidHeader(t *testing.T) {
@@ -64,8 +67,12 @@ func TestRequestIDReplacesInvalidHeader(t *testing.T) {
 	}
 }
 
-func TestInternalErrorLogsCauseWithoutExposingIt(t *testing.T) {
+func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
 	router := gin.New()
 	router.Use(RequestID())
 	router.GET("/failure", func(c *gin.Context) {
@@ -83,5 +90,14 @@ func TestInternalErrorLogsCauseWithoutExposingIt(t *testing.T) {
 	}
 	if !strings.Contains(response.Body.String(), "The request could not be completed.") {
 		t.Fatalf("safe internal error message missing: %s", response.Body.String())
+	}
+	if strings.Contains(logs.String(), "database secret details") {
+		t.Fatalf("internal error cause leaked in logs: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), `"error_type":"*errors.errorString"`) {
+		t.Fatalf("safe error type missing from logs: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), response.Header().Get("X-Request-ID")) {
+		t.Fatalf("request ID missing from logs: %s", logs.String())
 	}
 }
