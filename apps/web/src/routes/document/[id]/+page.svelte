@@ -18,6 +18,8 @@
   let sourceNaturalHeight = 0;
   let loading = true;
   let error = '';
+  let sessionLoading = true;
+  let sessionError = '';
   let previewError = '';
   let transcriptionError = '';
   let suggestionsError = '';
@@ -31,12 +33,25 @@
   let transcriptionScroller: HTMLDivElement;
   let synchronizingScroll = false;
 
-  onMount(async () => {
+  onMount(() => {
     scrollLocked = localStorage.getItem('archivelens.viewer-scroll-lock') !== 'unlocked';
     const rememberedFontSize = Number(localStorage.getItem('archivelens.transcription-font-size'));
     if (rememberedFontSize >= .75 && rememberedFontSize <= 1.75) transcriptionFontSize = rememberedFontSize;
-    user = await currentUser().catch(() => null);
-    if (!user) { await goto('/'); return; }
+    void loadViewer();
+  });
+
+  async function loadViewer() {
+    sessionLoading = true;
+    sessionError = '';
+    try {
+      const sessionUser = await currentUser();
+      if (!sessionUser) { await goto('/'); return; }
+      user = sessionUser;
+    } catch (reason) {
+      sessionError = formatApiError(reason, 'The document viewer could not be opened.');
+    } finally { sessionLoading = false; }
+    if (!user) return;
+
     const id = page.params.id;
     if (!id) { error = 'That document could not be found.'; loading = false; return; }
 
@@ -74,7 +89,7 @@
     } finally {
       loading = false;
     }
-  });
+  }
 
   function measurePreview(url: string): Promise<void> {
     return new Promise((resolve) => {
@@ -218,3 +233,11 @@
     {/if}
   </main>
 </AppShell>{/if}
+{#if !user}
+  <main class="library">
+    {#if sessionLoading}<p class="muted">Loading document…</p>{:else if sessionError}
+      <p class="form-message error" role="alert">{sessionError}</p>
+      <button class="button primary" type="button" onclick={loadViewer}>Try again</button>
+    {/if}
+  </main>
+{/if}
