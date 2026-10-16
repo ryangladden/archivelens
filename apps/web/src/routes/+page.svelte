@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { ApiError, currentUser, login, register, registrationAvailable, type User } from '#lib/api.ts';
+  import { ApiError, currentUser, formatApiError, login, register, registrationAvailable, type User } from '#lib/api.ts';
 
   type AuthMode = 'register' | 'login';
   let checking = true;
@@ -38,7 +38,7 @@
         : await login(email, password);
       await goto(user.password_reset_required ? '/account' : '/documents');
     } catch (error) {
-      authError = error instanceof ApiError ? error.message : 'Unable to reach Archive Lens.';
+      authError = formatApiError(error, 'Unable to reach Archive Lens.');
       if (error instanceof ApiError && error.code === 'registration_closed') {
         canRegister = false;
         authMode = 'login';
