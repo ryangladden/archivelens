@@ -228,7 +228,7 @@ func (s *Service) RetryJob(ctx context.Context, jobID uuid.UUID) error {
 		return err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return fmt.Errorf("%w: retry job: %v", ErrQueueUnavailable, err)
+		return fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)
 	}
 	return nil
 }
@@ -255,7 +255,7 @@ func (s *Service) RetryJobs(ctx context.Context, jobType string) (int, error) {
 		}
 		retried++
 		if queueErr := s.queue.EnqueueJob(ctx, queued); queueErr != nil {
-			return retried, fmt.Errorf("%w: retry jobs: %v", ErrQueueUnavailable, queueErr)
+			return retried, fmt.Errorf("%w: retry jobs: %w", ErrQueueUnavailable, queueErr)
 		}
 	}
 	return retried, nil
@@ -408,7 +408,7 @@ func (s *Service) CompleteTranscription(ctx context.Context, documentID, jobID, 
 		return QueuedJob{}, err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return queued, fmt.Errorf("%w: queue normalization: %v", ErrQueueUnavailable, err)
+		return queued, fmt.Errorf("%w: queue normalization: %w", ErrQueueUnavailable, err)
 	}
 	return queued, nil
 }
@@ -443,7 +443,7 @@ func (s *Service) CompleteNormalization(ctx context.Context, documentID, jobID, 
 		return QueuedJob{}, err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return queued, fmt.Errorf("%w: queue segmentation: %v", ErrQueueUnavailable, err)
+		return queued, fmt.Errorf("%w: queue segmentation: %w", ErrQueueUnavailable, err)
 	}
 	return queued, nil
 }
@@ -485,7 +485,7 @@ func (s *Service) UpdateState(ctx context.Context, jobID uuid.UUID, update State
 		return err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return fmt.Errorf("%w: retry job: %v", ErrQueueUnavailable, err)
+		return fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)
 	}
 	return nil
 }
@@ -620,7 +620,7 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		return QueuedJob{}, err
 	}
 	if err := s.queue.EnqueueTranscription(ctx, queued); err != nil {
-		return queued, fmt.Errorf("%w: %v", ErrQueueUnavailable, err)
+		return queued, fmt.Errorf("%w: %w", ErrQueueUnavailable, err)
 	}
 	return queued, nil
 }

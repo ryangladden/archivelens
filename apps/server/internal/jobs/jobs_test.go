@@ -108,16 +108,17 @@ func (s *jobTestStorage) Exists(_ context.Context, key string) error {
 type jobTestQueue struct {
 	enqueued  QueuedJob
 	allQueued []QueuedJob
+	queueErr  error
 }
 
 func (q *jobTestQueue) EnqueueTranscription(_ context.Context, job QueuedJob) error {
 	q.enqueued = job
-	return nil
+	return q.queueErr
 }
 func (q *jobTestQueue) EnqueueJob(_ context.Context, job QueuedJob) error {
 	q.enqueued = job
 	q.allQueued = append(q.allQueued, job)
-	return nil
+	return q.queueErr
 }
 
 func TestArtifactUploadsArePreparedAfterPageCountIsKnown(t *testing.T) {
@@ -242,6 +243,20 @@ func TestManualRetryRestartsAnExhaustedJob(t *testing.T) {
 	}
 	if queue.enqueued != queued {
 		t.Fatalf("restarted job was not enqueued: %#v", queue.enqueued)
+	}
+}
+
+func TestManualRetryPreservesQueueErrorCause(t *testing.T) {
+	queueErr := errors.New("redis unavailable")
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "normalization"}
+	service := NewService(&jobTestStore{queued: queued}, &jobTestStorage{}, &jobTestQueue{queueErr: queueErr})
+
+	err := service.RetryJob(context.Background(), queued.JobID)
+	if !errors.Is(err, ErrQueueUnavailable) {
+		t.Fatalf("retry error = %v, want ErrQueueUnavailable", err)
+	}
+	if !errors.Is(err, queueErr) {
+		t.Fatalf("retry error = %v, want underlying queue error", err)
 	}
 }
 
