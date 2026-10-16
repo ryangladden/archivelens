@@ -129,13 +129,29 @@ export class ApiError extends Error {
   }
 }
 
+async function readResponseBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function apiError(body: unknown, status: number, fallback: string): ApiError {
+  const envelope = body && typeof body === 'object' && !Array.isArray(body) ? body as ErrorEnvelope : undefined;
+  const detail = envelope?.error && typeof envelope.error === 'object' ? envelope.error : undefined;
+  const message = typeof detail?.message === 'string' && detail.message ? detail.message : fallback;
+  const code = typeof detail?.code === 'string' && detail.code ? detail.code : 'request_failed';
+  const requestId = typeof detail?.request_id === 'string' ? detail.request_id : undefined;
+  return new ApiError(message, status, code, requestId);
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const response = await fetch(path, { ...init, headers, credentials: 'include' });
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as ErrorEnvelope;
-    throw new ApiError(body.error?.message ?? 'The request could not be completed.', response.status, body.error?.code, body.error?.request_id);
+    throw apiError(await readResponseBody(response), response.status, 'The request could not be completed.');
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -227,14 +243,13 @@ export async function uploadDocument(document: Document, files: File[]): Promise
     method: 'POST',
     credentials: 'include'
   });
+  const body = completion.ok ? undefined : await readResponseBody(completion);
   // A 503 with a durable job means the upload succeeded and dispatch will be retried.
   if (completion.status === 503) {
-    const body = (await completion.json().catch(() => ({}))) as { job?: unknown };
-    if (body.job) return;
+    if (body && typeof body === 'object' && 'job' in body && body.job) return;
   }
   if (!completion.ok) {
-    const body = (await completion.json().catch(() => ({}))) as ErrorEnvelope;
-    throw new ApiError(body.error?.message ?? 'The uploaded file could not be confirmed.', completion.status, body.error?.code);
+    throw apiError(body, completion.status, 'The uploaded file could not be confirmed.');
   }
 }
 

@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { ApiError, listUsers, uploadDocument } from '../src/lib/api.ts';
+
+test('API errors retain the server code and request ID', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: { code: 'forbidden', message: 'Administrator access is required.', request_id: 'request-123' }
+  }, { status: 403 }));
+
+  await assert.rejects(listUsers(), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 403);
+    assert.equal(error.code, 'forbidden');
+    assert.equal(error.requestId, 'request-123');
+    assert.equal(error.message, 'Administrator access is required.');
+    return true;
+  });
+});
+
+test('malformed JSON error bodies use a safe fallback', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json(null, { status: 503 }));
+
+  await assert.rejects(listUsers(), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 503);
+    assert.equal(error.code, 'request_failed');
+    assert.equal(error.message, 'The request could not be completed.');
+    return true;
+  });
+});
+
+test('upload completion retains a 503 error envelope after checking for a durable job', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return calls === 1
+      ? Response.json({ items: [] })
+      : Response.json({ error: { code: 'queue_unavailable', message: 'Try again later.', request_id: 'request-456' } }, { status: 503 });
+  });
+
+  await assert.rejects(uploadDocument({ id: 'document' }, []), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.code, 'queue_unavailable');
+    assert.equal(error.message, 'Try again later.');
+    assert.equal(error.requestId, 'request-456');
+    return true;
+  });
+  assert.equal(calls, 2);
+});
+
+test('upload completion still accepts a 503 with a durable job', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return calls === 1
+      ? Response.json({ items: [] })
+      : Response.json({ job: { id: 'transcription-job' } }, { status: 503 });
+  });
+
+  await uploadDocument({ id: 'document' }, []);
+  assert.equal(calls, 2);
+});
