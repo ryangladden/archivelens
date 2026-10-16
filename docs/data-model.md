@@ -74,9 +74,11 @@ derived outputs belong in their version/run tables.
 
 Ordered originals and generated pages are stored in `artifacts`. Each row has a positive
 `page_number`; original rows retain their relative source filename and declared MIME type.
-Generated normalized-PDF, extracted-text, thumbnail, preview, and transcription-source rows
+Generated normalized-PDF, continuous-HTML, extracted-text, thumbnail, preview, and transcription-source rows
 also carry `attempt_id`. A Tika-readable PDF has an extracted-text artifact and no page preview;
 PDF.js reads the original or normalized PDF through a permission-checked artifact endpoint.
+Continuous text documents use an attempt-current, permission-checked `continuous_html` artifact
+and an extracted-text artifact, without a normalized PDF or page previews.
 Their uniqueness includes document, kind, page, and attempt so retries cannot overwrite or promote
 another attempt's partial files.
 

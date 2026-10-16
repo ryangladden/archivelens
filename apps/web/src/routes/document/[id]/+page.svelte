@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
   import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
+  import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
 
   let user: User | null = null;
@@ -14,6 +15,7 @@
   let processingLookupError = '';
   let previewUrl = '';
   let pdfUrl = '';
+  let continuousHtmlUrl = '';
   let previewPages: {page_number:number;url:string}[] = [];
   let selectedPage = 1;
   let previewNaturalWidth = 0;
@@ -89,13 +91,18 @@
           previewUrl = pages.items[0].url;
           await measurePreview(previewUrl);
         } else if (pages?.items.length === 0) {
-          const pdf = await getArtifact(id, 'pdf').catch((reason: unknown) => {
-            if (!(reason instanceof ApiError && reason.status === 404)) {
-              previewError = formatApiError(reason, 'The PDF could not be loaded.');
-            }
+          const continuous = await getArtifact(id, 'continuous_html').catch((reason: unknown) => {
+            if (!(reason instanceof ApiError && reason.status === 404)) previewError = formatApiError(reason, 'The document text could not be loaded.');
             return null;
           });
-          pdfUrl = pdf?.url ?? '';
+          continuousHtmlUrl = continuous?.url ?? '';
+          if (!continuousHtmlUrl && !previewError) {
+            const pdf = await getArtifact(id, 'pdf').catch((reason: unknown) => {
+              if (!(reason instanceof ApiError && reason.status === 404)) previewError = formatApiError(reason, 'The PDF could not be loaded.');
+              return null;
+            });
+            pdfUrl = pdf?.url ?? '';
+          }
         }
         // PDF, typed, TIFF, and HEIF originals are rendered through derived previews.
         // Their original bytes are not necessarily browser-decodable images.
@@ -247,14 +254,16 @@
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
           <div><p class="eyebrow">Document viewer</p><h2 id="viewer-title">{document.title}</h2></div>
-          <div class="viewer-actions">{#if !pdfUrl}<div class="viewer-modes" aria-label="Document view"><button class:active={mode === 'original'} type="button" onclick={() => mode = 'original'}>Original</button><button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button><button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button></div>{/if}<button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button></div>
+          <div class="viewer-actions">{#if !pdfUrl && !continuousHtmlUrl}<div class="viewer-modes" aria-label="Document view"><button class:active={mode === 'original'} type="button" onclick={() => mode = 'original'}>Original</button><button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button><button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button></div>{/if}<button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button></div>
         </div>
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
 
         <div class:with-metadata={metadataOpen} class="viewer-layout">
-          <div class="viewer-canvas" class:viewer-both={!pdfUrl && mode === 'both'}>
-            {#if pdfUrl}
+          <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'}>
+            {#if continuousHtmlUrl}
+              <ContinuousDocumentViewer url={continuousHtmlUrl} />
+            {:else if pdfUrl}
               <PdfDocumentViewer url={pdfUrl} />
             {:else}
             {#if mode !== 'transcription'}

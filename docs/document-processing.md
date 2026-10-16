@@ -28,14 +28,21 @@ sorts its relative filenames (`IMG_2` before `IMG_10`) before assigning page ord
 The backend requires the extension, declared MIME type, stored object content type, and
 detected content to agree. A generic stored content type of `application/octet-stream` is
 accepted only when the other checks agree. The worker independently validates the source
-before accepting an attempt.
+before accepting an attempt. Continuous TXT, Markdown, and RTF sources have a 16 MiB worker
+limit to bound browser-rendered HTML and parsing memory.
 
 Audio, spreadsheets, presentations, macro-enabled Word files, animated GIF, AVIF, and SVG are
 not accepted. Encrypted or password-protected documents are unsupported.
 
 ## Artifacts
 
-The artifacts stage creates a WEBP thumbnail, then selects a PDF branch:
+The artifacts stage creates a WEBP thumbnail, then selects a viewing branch:
+
+- New `.txt`, `.md`, `.markdown`, and `.rtf` uploads retain their original files and receive
+  attempt-scoped, sanitized HTML plus plain extracted text. TXT preserves line breaks, Markdown
+  renders as formatted HTML, and RTF is converted to HTML with LibreOffice. Embedded RTF media,
+  external URLs, scripts, and inline styling are removed. The browser shows this content in an
+  isolated, continuous-scroll viewer with text-size controls. These files are not converted to PDF.
 
 - PDFs and converted typed documents are sent to Apache Tika's body-text endpoint.
 - If meaningful body text is returned, the original PDF (or normalized PDF for typed documents)
@@ -44,13 +51,16 @@ The artifacts stage creates a WEBP thumbnail, then selects a PDF branch:
 - If Tika returns no meaningful text, a WEBP preview and lossless PNG transcription source are
   generated for every PDF page.
 - Image documents generate those per-page previews and transcription sources directly.
-- Typed originals are retained and converted to an attempt-scoped normalized PDF.
+- DOC, DOCX, ODT, and FODT originals are retained and converted to an attempt-scoped normalized PDF.
+
+Uploads processed before the continuous-view change keep their existing PDF representation until
+the artifact stage is retried; there is no automatic backfill.
 
 The backend dispatches the artifact job with a pre-signed URL for reading the original file. The worker validates the file before accepting the processing attempt. It obtains upload URLs from the backend as needed, writes outputs to object storage, and reports completion. Partial artifacts are retained if processing fails. The backend verifies required artifacts before marking the artifact job successful.
 
 After a successful artifact job, the backend queues a transcription job for the document.
 
-Workers normalize image orientation and alpha onto an RGB canvas. Typed documents are converted
+Workers normalize image orientation and alpha onto an RGB canvas. Paginated typed documents are converted
 with headless LibreOffice under a dedicated temporary profile and resource limits; the original
 is retained unchanged. PDF pages are rendered with PDFium for thumbnails and OCR fallbacks.
 Workers create a centered `600×370` WEBP thumbnail from page one, WEBP viewer previews bounded
@@ -69,14 +79,16 @@ attempt-scoped machine output without claiming that edits were automatically car
 
 ## Current transcription
 
-PDF and converted typed-document transcription uses Apache Tika's `/tika/text` endpoint. The
+PDF and converted paginated typed-document transcription uses Apache Tika's `/tika/text` endpoint. The
 worker accepts body text containing at least 20 alphanumeric characters; empty or metadata-only extraction
 falls back to PaddleOCR on rendered pages. Tika transport/service errors fail the artifact
 attempt retryably rather than silently treating an outage as an OCR result. Image documents and
 PDF fallback use PaddleOCR with the English model on CPU and produce visual-line spans with
 confidence, page membership, and source geometry. Tika output is divided into ordered
 `text_block` spans without visual geometry and continues through normalization and segmentation.
-Vectorization is not part of the current pipeline.
+Continuous text documents use their sanitized visible text as the extracted-text artifact and
+follow the same text-block normalization and segmentation path. Vectorization is not part of the
+current pipeline.
 
 The worker submits visual-line or Tika text-block spans in idempotent batches through the
 internal API. The schema also reserves `audio_section` spans and start/end timestamps for the

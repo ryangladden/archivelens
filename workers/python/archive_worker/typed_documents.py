@@ -31,6 +31,7 @@ _CONTENT_TYPE_ALIASES = {
 _OLE_HEADER = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _MAX_ZIP_ENTRIES = 10_000
 _MAX_UNCOMPRESSED_BYTES = 512 << 20
+_MAX_CONTINUOUS_SOURCE_BYTES = 16 << 20
 
 
 def is_typed_document(key: str) -> bool:
@@ -50,6 +51,9 @@ def validate_typed_document(path: Path, object_key: str, content_type: str) -> N
         allowed_types.add("application/zip")
     if normalized_type not in allowed_types:
         raise InvalidSource("the stored content type does not match the typed document")
+
+    if extension in (".txt", ".md", ".markdown", ".rtf") and path.stat().st_size > _MAX_CONTINUOUS_SOURCE_BYTES:
+        raise InvalidSource("continuous documents must be 16 MiB or smaller")
 
     if extension in (".txt", ".md", ".markdown"):
         _validate_utf8_text(path)
@@ -128,15 +132,34 @@ def _validate_flat_odf(path: Path) -> None:
 
 
 def convert_to_pdf(source: Path, destination: Path) -> Path:
+    conversion_source = source
+    if source.suffix.lower() in (".md", ".markdown"):
+        destination.mkdir(parents=True, exist_ok=True)
+        conversion_source = destination / "source.txt"
+        shutil.copyfile(source, conversion_source)
+
+    output = _run_conversion(conversion_source, destination, "pdf:writer_pdf_Export", ".pdf")
+    normalized = destination / "normalized.pdf"
+    if output != normalized:
+        output.replace(normalized)
+    return normalized
+
+
+def convert_rtf_to_html(source: Path, destination: Path) -> str:
+    if source.suffix.lower() != ".rtf":
+        raise InvalidSource("only RTF documents can use rich-text conversion")
+    output = _run_conversion(source, destination, "html:HTML", ".html")
+    if output.stat().st_size > 64 << 20:
+        raise InvalidSource("the rendered RTF exceeds the worker size limit")
+    return output.read_text(encoding="utf-8")
+
+
+def _run_conversion(source: Path, destination: Path, output_format: str, extension: str) -> Path:
     if shutil.which("soffice") is None:
         raise RuntimeError("LibreOffice is not installed in the worker")
     destination.mkdir(parents=True, exist_ok=True)
     profile = destination / "libreoffice-profile"
-    profile.mkdir(mode=0o700)
-    conversion_source = source
-    if source.suffix.lower() in (".md", ".markdown"):
-        conversion_source = destination / "source.txt"
-        shutil.copyfile(source, conversion_source)
+    profile.mkdir(mode=0o700, exist_ok=True)
 
     environment = {
         "HOME": str(profile),
@@ -158,10 +181,10 @@ def convert_to_pdf(source: Path, destination: Path) -> Path:
         "--norestore",
         f"-env:UserInstallation={profile.resolve().as_uri()}",
         "--convert-to",
-        "pdf:writer_pdf_Export",
+        output_format,
         "--outdir",
         str(destination),
-        str(conversion_source),
+        str(source),
     ]
     try:
         result = subprocess.run(
@@ -174,14 +197,11 @@ def convert_to_pdf(source: Path, destination: Path) -> Path:
         )
     except subprocess.TimeoutExpired as error:
         raise RuntimeError("typed document conversion timed out") from error
-    output = destination / f"{conversion_source.stem}.pdf"
+    output = destination / f"{source.stem}{extension}"
     if result.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
         message = result.stderr.decode("utf-8", "replace").strip()[-500:]
         raise RuntimeError(f"LibreOffice could not convert the document{': ' + message if message else ''}")
-    normalized = destination / "normalized.pdf"
-    if output != normalized:
-        output.replace(normalized)
-    return normalized
+    return output
 
 
 def _conversion_limits() -> None:

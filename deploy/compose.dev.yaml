@@ -27,6 +27,7 @@ services:
       - ../apps/server/migrations/000013_multi_page_documents.up.sql:/docker-entrypoint-initdb.d/013-multi-page-documents.sql:ro
       - ../apps/server/migrations/000014_normalized_pdf_artifact.up.sql:/docker-entrypoint-initdb.d/014-normalized-pdf-artifact.sql:ro
       - ../apps/server/migrations/000015_tika_text_artifact.up.sql:/docker-entrypoint-initdb.d/015-tika-text-artifact.sql:ro
+      - ../apps/server/migrations/000016_continuous_html_artifact.up.sql:/docker-entrypoint-initdb.d/016-continuous-html-artifact.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s

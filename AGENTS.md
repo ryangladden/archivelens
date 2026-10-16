@@ -30,8 +30,10 @@ The implemented visual path supports ordered images, PDFs, and typed documents:
 upload → artifacts → transcription → normalization → segmentation
 ```
 
-Artifact processing creates a thumbnail and branches for PDFs and converted typed documents.
-Typed documents are converted with headless LibreOffice to an attempt-scoped normalized PDF.
+Artifact processing creates a thumbnail and branches for PDFs, paginated typed documents,
+and continuous text documents. DOC, DOCX, ODT, and FODT are converted with headless LibreOffice
+to an attempt-scoped normalized PDF. TXT, Markdown, and RTF receive a sanitized, attempt-scoped
+HTML view and extracted text without PDF conversion; RTF uses LibreOffice HTML conversion.
 PDFs are sent to Apache Tika through `TIKA_ENDPOINT`. When Tika returns body text, the worker
 stores an attempt-scoped extracted-text artifact and only a first-page thumbnail; the browser
 uses PDF.js to view the PDF, while Tika text becomes `text_block` spans for normalization and
@@ -44,7 +46,7 @@ Normalization uses an externally managed Ollama endpoint configured with `OLLAMA
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
-`000015_tika_text_artifact.up.sql`.
+`000016_continuous_html_artifact.up.sql`.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
 

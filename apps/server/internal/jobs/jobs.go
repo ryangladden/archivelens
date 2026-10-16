@@ -348,21 +348,28 @@ func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID u
 	if !pageKinds[1]["thumbnail"] {
 		return nil, ErrInvalidArtifact
 	}
-	requiresNormalizedPDF := len(sources) == 1 && isTypedDocumentKey(sources[0].ObjectKey)
+	isContinuous := len(sources) == 1 && isContinuousDocumentKey(sources[0].ObjectKey)
+	requiresNormalizedPDF := len(sources) == 1 && isTypedDocumentKey(sources[0].ObjectKey) && !isContinuous
 	if requiresNormalizedPDF != pageKinds[1]["normalized_pdf"] {
+		return nil, ErrInvalidArtifact
+	}
+	if isContinuous != pageKinds[1]["continuous_html"] {
 		return nil, ErrInvalidArtifact
 	}
 	usesExtractedText := pageKinds[1]["extracted_text"]
 	expectedExtractedOutputs := 2
-	if requiresNormalizedPDF {
+	if requiresNormalizedPDF || isContinuous {
 		expectedExtractedOutputs++
+	}
+	if isContinuous && !usesExtractedText {
+		return nil, ErrInvalidArtifact
 	}
 	if usesExtractedText && len(outputs) != expectedExtractedOutputs {
 		return nil, ErrInvalidArtifact
 	}
 	if usesExtractedText {
 		isPDFSource := len(sources) == 1 && strings.EqualFold(path.Ext(sources[0].ObjectKey), ".pdf")
-		if (!isPDFSource && !requiresNormalizedPDF) || len(pageKinds) != 1 || pageKinds[1]["preview"] || pageKinds[1]["transcription_source"] {
+		if (!isPDFSource && !requiresNormalizedPDF && !isContinuous) || len(pageKinds) != 1 || pageKinds[1]["preview"] || pageKinds[1]["transcription_source"] {
 			return nil, ErrInvalidArtifact
 		}
 	}
@@ -388,7 +395,7 @@ func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID u
 		}
 	}
 	result := make([]SignedRequest, 0, len(outputs))
-	types := map[string][2]string{"thumbnail": {"image/webp", "webp"}, "preview": {"image/webp", "webp"}, "transcription_source": {"image/png", "png"}, "normalized_pdf": {"application/pdf", "pdf"}, "extracted_text": {"text/plain", "txt"}}
+	types := map[string][2]string{"thumbnail": {"image/webp", "webp"}, "preview": {"image/webp", "webp"}, "transcription_source": {"image/png", "png"}, "normalized_pdf": {"application/pdf", "pdf"}, "extracted_text": {"text/plain", "txt"}, "continuous_html": {"text/html", "html"}}
 	for _, output := range outputs {
 		kindType := types[output.Kind]
 		mime, ext := kindType[0], kindType[1]
@@ -400,7 +407,7 @@ func (s *Service) PrepareArtifactOutputs(ctx context.Context, jobID, attemptID u
 			return nil, ErrInvalidArtifact
 		}
 		seen[keyID] = true
-		if (output.Kind == "thumbnail" || output.Kind == "normalized_pdf" || output.Kind == "extracted_text") && output.PageNumber != 1 {
+		if (output.Kind == "thumbnail" || output.Kind == "normalized_pdf" || output.Kind == "extracted_text" || output.Kind == "continuous_html") && output.PageNumber != 1 {
 			return nil, ErrInvalidArtifact
 		}
 		key := fmt.Sprintf("documents/%s/derived/%s/%s-%04d.%s", documentID, attemptID, output.Kind, output.PageNumber, ext)
@@ -554,7 +561,7 @@ func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemp
 
 	for _, artifact := range artifacts {
 		expectedMIME := map[string]string{
-			"thumbnail": "image/webp", "preview": "image/webp", "transcription_source": "image/png", "normalized_pdf": "application/pdf", "extracted_text": "text/plain",
+			"thumbnail": "image/webp", "preview": "image/webp", "transcription_source": "image/png", "normalized_pdf": "application/pdf", "extracted_text": "text/plain", "continuous_html": "text/html",
 		}[artifact.Kind]
 		if expectedMIME == "" || artifact.MIMEType != expectedMIME {
 			return ErrInvalidArtifact
@@ -562,10 +569,10 @@ func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemp
 		if artifact.PageNumber < 1 || artifact.PageNumber > 100 {
 			return ErrInvalidArtifact
 		}
-		if (artifact.Kind == "normalized_pdf" || artifact.Kind == "extracted_text") && artifact.PageNumber != 1 {
+		if (artifact.Kind == "normalized_pdf" || artifact.Kind == "extracted_text" || artifact.Kind == "continuous_html") && artifact.PageNumber != 1 {
 			return ErrInvalidArtifact
 		}
-		extension := map[string]string{"thumbnail": "webp", "preview": "webp", "transcription_source": "png", "normalized_pdf": "pdf", "extracted_text": "txt"}[artifact.Kind]
+		extension := map[string]string{"thumbnail": "webp", "preview": "webp", "transcription_source": "png", "normalized_pdf": "pdf", "extracted_text": "txt", "continuous_html": "html"}[artifact.Kind]
 		expectedKey := fmt.Sprintf("documents/%s/derived/%s/%s-%04d.%s", documentID, attemptID, artifact.Kind, artifact.PageNumber, extension)
 		if artifact.ObjectKey != expectedKey {
 			return ErrInvalidArtifact
@@ -578,6 +585,9 @@ func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemp
 			return ErrInvalidArtifact
 		}
 		if artifact.Kind == "extracted_text" && info.Size > 64<<20 {
+			return ErrInvalidArtifact
+		}
+		if artifact.Kind == "continuous_html" && info.Size > 64<<20 {
 			return ErrInvalidArtifact
 		}
 		if artifact.Kind == "normalized_pdf" && (len(info.Prefix) < 4 || string(info.Prefix[:4]) != "%PDF") {
@@ -605,7 +615,7 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 	if _, ok := artifacts["thumbnail:1"]; !ok {
 		return QueuedJob{}, fmt.Errorf("%w: missing thumbnail", ErrInvalidArtifact)
 	}
-	if original, ok := artifacts["original:1"]; ok && isTypedDocumentKey(original) {
+	if original, ok := artifacts["original:1"]; ok && isTypedDocumentKey(original) && !isContinuousDocumentKey(original) {
 		normalized, present := artifacts["normalized_pdf:1"]
 		if !present {
 			return QueuedJob{}, fmt.Errorf("%w: missing normalized PDF", ErrInvalidArtifact)
@@ -616,16 +626,28 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		}
 	}
 	usesExtractedText := artifacts["extracted_text:1"] != ""
+	isContinuous := isContinuousDocumentKey(artifacts["original:1"])
+	if isContinuous {
+		if artifacts["continuous_html:1"] == "" || artifacts["normalized_pdf:1"] != "" {
+			return QueuedJob{}, fmt.Errorf("%w: incomplete continuous document", ErrInvalidArtifact)
+		}
+		if err := s.storage.Exists(ctx, artifacts["continuous_html:1"]); err != nil {
+			logMissingArtifact(ctx, jobID, attemptID, "continuous_html", err)
+			return QueuedJob{}, fmt.Errorf("%w: continuous HTML unavailable", ErrInvalidArtifact)
+		}
+	} else if artifacts["continuous_html:1"] != "" {
+		return QueuedJob{}, fmt.Errorf("%w: unexpected continuous HTML", ErrInvalidArtifact)
+	}
 	if usesExtractedText {
 		originalKey := artifacts["original:1"]
 		originalIsPDF := strings.EqualFold(path.Ext(originalKey), ".pdf")
 		originalIsTyped := isTypedDocumentKey(originalKey)
 		_, hasNormalizedPDF := artifacts["normalized_pdf:1"]
-		if originalKey == "" || (!originalIsPDF && !originalIsTyped) || hasNormalizedPDF != originalIsTyped {
-			return QueuedJob{}, fmt.Errorf("%w: extracted text requires a PDF source", ErrInvalidArtifact)
+		if originalKey == "" || (!originalIsPDF && !originalIsTyped) || hasNormalizedPDF != (originalIsTyped && !isContinuous) {
+			return QueuedJob{}, fmt.Errorf("%w: extracted text source is invalid", ErrInvalidArtifact)
 		}
 		expectedArtifacts := 3
-		if hasNormalizedPDF {
+		if hasNormalizedPDF || isContinuous {
 			expectedArtifacts++
 		}
 		if len(artifacts) != expectedArtifacts {
@@ -698,6 +720,15 @@ func isTypedDocumentKey(key string) bool {
 	extension := strings.ToLower(path.Ext(key))
 	switch extension {
 	case ".txt", ".md", ".markdown", ".rtf", ".doc", ".docx", ".odt", ".fodt":
+		return true
+	default:
+		return false
+	}
+}
+
+func isContinuousDocumentKey(key string) bool {
+	switch strings.ToLower(path.Ext(key)) {
+	case ".txt", ".md", ".markdown", ".rtf":
 		return true
 	default:
 		return false

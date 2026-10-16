@@ -11,13 +11,14 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Re
 from .artifacts import InvalidSource, generate_document_artifacts, generate_pdf_artifacts, validate_source
 from .backend import BackendClient, BackendError
 from .config import Settings
+from .continuous_documents import generate_continuous_artifacts, is_continuous_document
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
 from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
 from .tika_client import TikaTextExtractor
-from .typed_documents import convert_to_pdf, is_typed_document
+from .typed_documents import convert_rtf_to_html, convert_to_pdf, is_typed_document
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -279,7 +280,10 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         sources = details.sources or ([details.source] if details.source else [])
         output_directory = temporary_directory / "outputs"
         source_keys = [source.object_key for source in sources]
-        if len(source_paths) == 1 and (Path(source_keys[0]).suffix.lower() == ".pdf" or is_typed_document(source_keys[0])):
+        if len(source_paths) == 1 and is_continuous_document(source_keys[0]):
+            rtf_html = await asyncio.to_thread(convert_rtf_to_html, source_paths[0], output_directory / "conversion") if Path(source_keys[0]).suffix.lower() == ".rtf" else None
+            artifact_files = await asyncio.to_thread(generate_continuous_artifacts, source_paths[0], source_keys[0], output_directory, rtf_html)
+        elif len(source_paths) == 1 and (Path(source_keys[0]).suffix.lower() == ".pdf" or is_typed_document(source_keys[0])):
             normalized_pdf: Path | None = None
             pdf_path = source_paths[0]
             if is_typed_document(source_keys[0]):

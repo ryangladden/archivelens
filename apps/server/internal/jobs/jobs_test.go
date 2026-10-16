@@ -183,6 +183,57 @@ func TestTypedDocumentArtifactUploadsRequireNormalizedPDF(t *testing.T) {
 	}
 }
 
+func TestContinuousDocumentUploadsRequireHTMLAndExtractedText(t *testing.T) {
+	documentID := uuid.New()
+	for _, extension := range []string{"txt", "md", "markdown", "rtf"} {
+		t.Run(extension, func(t *testing.T) {
+			store := &jobTestStore{documentID: documentID, dispatchSources: []DispatchSource{{ObjectKey: fmt.Sprintf("documents/%s/original/0001.%s", documentID, extension), Kind: "original", PageNumber: 1}}}
+			service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+			base := []ArtifactOutputInput{{Kind: "thumbnail", PageNumber: 1}, {Kind: "extracted_text", PageNumber: 1}}
+			if _, err := service.PrepareArtifactOutputs(context.Background(), uuid.New(), uuid.New(), base); !errors.Is(err, ErrInvalidArtifact) {
+				t.Fatalf("missing HTML should fail: %v", err)
+			}
+			complete := append(base, ArtifactOutputInput{Kind: "continuous_html", PageNumber: 1})
+			outputs, err := service.PrepareArtifactOutputs(context.Background(), uuid.New(), uuid.New(), complete)
+			if err != nil || len(outputs) != 3 {
+				t.Fatalf("valid continuous outputs: %v, %#v", err, outputs)
+			}
+			if outputs[2].Headers["Content-Type"] != "text/html" {
+				t.Fatalf("unexpected HTML upload: %#v", outputs[2])
+			}
+			invalid := append(complete, ArtifactOutputInput{Kind: "normalized_pdf", PageNumber: 1})
+			if _, err := service.PrepareArtifactOutputs(context.Background(), uuid.New(), uuid.New(), invalid); !errors.Is(err, ErrInvalidArtifact) {
+				t.Fatalf("PDF mixed with continuous output should fail: %v", err)
+			}
+		})
+	}
+}
+
+func TestContinuousArtifactCompletionRejectsMissingHTMLWithoutQueuing(t *testing.T) {
+	documentID := uuid.New()
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: documentID, JobType: "transcription"}
+	store := &jobTestStore{documentID: documentID, queued: queued, required: map[string]string{
+		"original:1":  fmt.Sprintf("documents/%s/original/0001.rtf", documentID),
+		"thumbnail:1": "thumb", "extracted_text:1": "text", "continuous_html:1": "html",
+	}}
+	queue := &jobTestQueue{}
+	service := NewService(store, &jobTestStorage{}, queue)
+	if _, err := service.CompleteArtifactJob(context.Background(), documentID, uuid.New(), uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if queue.enqueued != queued {
+		t.Fatal("transcription job was not queued")
+	}
+	delete(store.required, "continuous_html:1")
+	queue.enqueued = QueuedJob{}
+	if _, err := service.CompleteArtifactJob(context.Background(), documentID, uuid.New(), uuid.New()); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("missing continuous HTML should fail: %v", err)
+	}
+	if queue.enqueued != (QueuedJob{}) {
+		t.Fatal("failed artifact completion queued transcription")
+	}
+}
+
 func TestRecordTranscriptionRequiresCompleteAttemptMetadata(t *testing.T) {
 	store := &jobTestStore{}
 	service := NewService(store, &jobTestStorage{}, &jobTestQueue{})

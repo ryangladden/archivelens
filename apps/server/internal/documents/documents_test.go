@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
@@ -55,8 +56,11 @@ type paginationStore struct {
 	canEditErr           error
 	canEdit              bool
 	originalArtifactsErr error
+	originalArtifacts    []Artifact
 	pagesUser            uuid.UUID
 	pagesErr             error
+	artifactUser         uuid.UUID
+	artifactErr          error
 }
 
 func (s *paginationStore) Create(_ context.Context, _ uuid.UUID, input CreateInput) (Document, error) {
@@ -77,7 +81,7 @@ func (s *paginationStore) PrepareOriginalArtifacts(context.Context, uuid.UUID) (
 	return nil, nil
 }
 func (s *paginationStore) OriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error) {
-	return nil, s.originalArtifactsErr
+	return s.originalArtifacts, s.originalArtifactsErr
 }
 func (s *paginationStore) ArtifactJob(context.Context, uuid.UUID) (Job, error) { return Job{}, nil }
 func (s *paginationStore) CompleteUploadAndCreateJob(context.Context, uuid.UUID, []platformstorage.ObjectInfo, []string) (Job, error) {
@@ -86,8 +90,12 @@ func (s *paginationStore) CompleteUploadAndCreateJob(context.Context, uuid.UUID,
 func (s *paginationStore) Processing(context.Context, uuid.UUID, uuid.UUID) ([]Job, error) {
 	return nil, nil
 }
-func (s *paginationStore) AvailableArtifact(context.Context, uuid.UUID, uuid.UUID, string) (Artifact, error) {
-	return Artifact{}, nil
+func (s *paginationStore) AvailableArtifact(_ context.Context, userID, _ uuid.UUID, kind string) (Artifact, error) {
+	s.artifactUser = userID
+	if kind != "continuous_html" {
+		return Artifact{}, ErrNotFound
+	}
+	return Artifact{ObjectKey: "private/continuous.html"}, s.artifactErr
 }
 func (s *paginationStore) AvailablePages(_ context.Context, userID uuid.UUID, _ uuid.UUID) ([]Artifact, error) {
 	s.pagesUser = userID
@@ -98,6 +106,52 @@ func (s *paginationStore) Transcription(context.Context, uuid.UUID, uuid.UUID) (
 }
 func (s *paginationStore) Suggestions(context.Context, uuid.UUID, uuid.UUID) ([]Suggestion, error) {
 	return nil, nil
+}
+
+type artifactURLStorage struct {
+	signed      bool
+	inspectInfo platformstorage.ObjectInfo
+}
+
+func (s *artifactURLStorage) PresignPut(context.Context, string, string) (string, time.Time, error) {
+	return "", time.Time{}, nil
+}
+func (s *artifactURLStorage) PresignGet(context.Context, string) (string, time.Time, error) {
+	s.signed = true
+	return "https://storage.example/continuous", time.Now(), nil
+}
+func (s *artifactURLStorage) Inspect(context.Context, string, int64) (platformstorage.ObjectInfo, error) {
+	return s.inspectInfo, nil
+}
+
+func TestContinuousArtifactURLPreservesUserAuthorization(t *testing.T) {
+	userID, documentID := uuid.New(), uuid.New()
+	store := &paginationStore{}
+	storage := &artifactURLStorage{}
+	service := NewService(store, storage, nil, 1)
+	url, _, err := service.ArtifactURL(context.Background(), userID, documentID, "continuous_html")
+	if err != nil || url == "" || store.artifactUser != userID || !storage.signed {
+		t.Fatalf("authorized artifact request failed: url=%q err=%v", url, err)
+	}
+	store.artifactErr = ErrNotFound
+	storage.signed = false
+	url, _, err = service.ArtifactURL(context.Background(), uuid.New(), documentID, "continuous_html")
+	if !errors.Is(err, ErrNotFound) || url != "" || storage.signed {
+		t.Fatalf("denied artifact request signed a URL: url=%q err=%v", url, err)
+	}
+}
+
+func TestCompleteUploadRejectsOversizedContinuousFileBeforeJobCreation(t *testing.T) {
+	store := &paginationStore{
+		canEdit:           true,
+		document:          Document{UploadState: "pending"},
+		originalArtifacts: []Artifact{{ObjectKey: "original/notes.md", Filename: "notes.md", DeclaredMIMEType: "text/markdown"}},
+	}
+	storage := &artifactURLStorage{inspectInfo: platformstorage.ObjectInfo{Size: (16 << 20) + 1}}
+	service := NewService(store, storage, nil, 250<<20)
+	if _, err := service.CompleteUpload(context.Background(), uuid.New(), uuid.New()); !errors.Is(err, ErrUploadTooLarge) {
+		t.Fatalf("oversized continuous upload should fail before job creation: %v", err)
+	}
 }
 
 func TestListUsesAllowedPaginationAndReturnsMetadata(t *testing.T) {

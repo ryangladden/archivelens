@@ -38,6 +38,7 @@
     if (incoming.length > 100) { selectedFiles=[]; uploadError='A document can contain at most 100 selected files.'; updatePreview(); return; }
     if (standalone.length > 1 || (standalone.length === 1 && incoming.length > 1)) { selectedFiles=[]; uploadError='Upload one PDF or typed document by itself, or up to 100 image files.'; updatePreview(); return; }
     if (incoming.reduce((total,file)=>total+file.size,0) > 250 * 1024 * 1024) { selectedFiles=[]; uploadError='The selected files exceed the 250 MB total limit.'; updatePreview(); return; }
+    if (incoming.some((file) => ['txt', 'md', 'markdown', 'rtf'].includes(file.name.split('.').pop()?.toLowerCase() ?? '') && file.size > 16 * 1024 * 1024)) { selectedFiles=[]; uploadError='Text, Markdown, and RTF documents must be 16 MB or smaller.'; updatePreview(); return; }
     selectedFiles = incoming;
     updatePreview();
   }
@@ -77,7 +78,7 @@
 <div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !uploadBusy) onclose(); }}>
   <div class="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title">
     <div class="modal-header"><div><p class="eyebrow">New document</p><h2 id="upload-title">Add something worth remembering</h2></div><button class="icon-button" type="button" aria-label="Close upload dialog" onclick={onclose} disabled={uploadBusy}>×</button></div>
-    <p class="muted modal-intro">Upload one PDF or typed document, up to 100 images, or a folder of images (250 MB total). Folder pages are naturally sorted by filename.</p>
+    <p class="muted modal-intro">Upload one PDF or typed document, up to 100 images, or a folder of images (250 MB total; 16 MB for text, Markdown, and RTF). Folder pages are naturally sorted by filename.</p>
     <form class="upload-form" onsubmit={(event) => { event.preventDefault(); submitUpload(); }}>
       <div class="source-pickers">
         <label class="file-drop"><input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.heic,.heif,.txt,.md,.markdown,.rtf,.doc,.docx,.odt,.fodt" onchange={(event) => selectFiles(event.currentTarget.files)} required={selectedFiles.length===0} /><span class="file-icon" aria-hidden="true">↥</span><strong>{selectedFiles.length ? `${selectedFiles.length} file${selectedFiles.length===1?'':'s'} selected` : 'Choose files'}</strong><small>PDF, Word, OpenDocument, RTF, text, Markdown, or images</small></label>

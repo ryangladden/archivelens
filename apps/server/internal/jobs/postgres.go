@@ -284,7 +284,7 @@ func (s *PostgresStore) RequiredArtifacts(ctx context.Context, jobID, attemptID 
 		SELECT a.kind || ':' || a.page_number, a.object_key FROM artifacts a
 		JOIN jobs j ON j.document_id = a.document_id
 		WHERE j.id = $1 AND j.current_attempt_id = $2
-			AND a.kind IN ('original','normalized_pdf','thumbnail','preview','transcription_source','extracted_text')
+			AND a.kind IN ('original','normalized_pdf','thumbnail','preview','transcription_source','extracted_text','continuous_html')
 			AND a.state = 'available'
 			AND ((a.kind = 'original' AND a.attempt_id IS NULL) OR (a.kind <> 'original' AND a.attempt_id=$2))`, jobID, attemptID)
 	if err != nil {

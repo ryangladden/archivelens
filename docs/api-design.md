@@ -50,6 +50,7 @@ GET    /documents/{document_id}/original
 GET    /documents/{document_id}/thumbnail
 GET    /documents/{document_id}/preview
 GET    /documents/{document_id}/pdf (original PDF or attempt-current normalized PDF)
+GET    /documents/{document_id}/continuous_html (attempt-current sanitized text view)
 GET    /documents/{document_id}/pages
 GET    /documents/{document_id}/transcription
 GET    /documents/{document_id}/suggestions

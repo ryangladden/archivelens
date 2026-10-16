@@ -250,7 +250,7 @@ export function getTranscription(documentId: string) {
   return request<Transcription>(`/api/v1/documents/${documentId}/transcription`);
 }
 
-export function getArtifact(documentId: string, kind: 'original' | 'thumbnail' | 'preview' | 'pdf') {
+export function getArtifact(documentId: string, kind: 'original' | 'thumbnail' | 'preview' | 'pdf' | 'continuous_html') {
   return request<{ url: string; expires_at: string }>(`/api/v1/documents/${documentId}/${kind}`);
 }
 export function getDocumentPages(documentId: string) { return request<{items:{page_number:number;url:string;expires_at:string}[]}>(`/api/v1/documents/${documentId}/pages`); }

@@ -1,0 +1,62 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+
+  export let url: string;
+
+  let content = '';
+  let error = '';
+  let loading = true;
+  let textScale = 1;
+  let dark = false;
+
+  onMount(() => {
+    const controller = new AbortController();
+    const root = document.documentElement;
+    const updateTheme = () => dark = root.dataset.theme === 'dark';
+    updateTheme();
+    const observer = new MutationObserver(updateTheme);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    void (async () => {
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error('continuous artifact unavailable');
+        content = await response.text();
+      } catch {
+        if (!controller.signal.aborted) error = 'The document text could not be opened. Please try again later.';
+      } finally {
+        if (!controller.signal.aborted) loading = false;
+      }
+    })();
+    return () => { controller.abort(); observer.disconnect(); };
+  });
+
+  $: source = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'"><style>
+    :root { color-scheme: ${dark ? 'dark' : 'light'}; font-family: Georgia, serif; font-size: ${Math.round(textScale * 18)}px; line-height: 1.65; color: ${dark ? '#f3f0e8' : '#263a31'}; background: ${dark ? '#171d19' : '#fffdfa'}; }
+    body { max-width: 78ch; margin: 0 auto; padding: 2.5rem 3rem 5rem; overflow-wrap: anywhere; }
+    h1,h2,h3,h4,h5,h6 { line-height: 1.25; margin: 1.5em 0 .5em; }
+    p,ul,ol,blockquote,pre,table { margin: 0 0 1em; }
+    pre { white-space: pre-wrap; font-family: inherit; }
+    code { white-space: pre-wrap; }
+    blockquote { border-left: 3px solid ${dark ? '#668f76' : '#729580'}; padding-left: 1.2em; margin-left: 0; }
+    table { border-collapse: collapse; max-width: 100%; display: block; overflow-x: auto; }
+    th,td { border: 1px solid ${dark ? '#4c5b51' : '#d4d9d0'}; padding: .4em .7em; }
+    hr { border: 0; border-top: 1px solid ${dark ? '#4c5b51' : '#d4d9d0'}; }
+    @media (max-width: 650px) { body { padding: 1.5rem; } }
+  </style></head><body>${content}</body></html>`;
+</script>
+
+<section class="continuous-viewer" aria-label="Continuous document viewer">
+  <div class="continuous-toolbar"><span>Continuous view</span><div class="size-controls" aria-label="Text size"><button type="button" aria-label="Decrease text size" disabled={textScale <= .75} onclick={() => textScale = Math.max(.75, textScale - .125)}>A−</button><span>{Math.round(textScale * 100)}%</span><button type="button" aria-label="Increase text size" disabled={textScale >= 1.75} onclick={() => textScale = Math.min(1.75, textScale + .125)}>A+</button></div></div>
+  {#if loading}<p class="viewer-status muted">Loading document text…</p>{:else if error}<p class="viewer-status form-message error" role="alert">{error}</p>{:else}<iframe title="Document text" sandbox="" srcdoc={source}></iframe>{/if}
+</section>
+
+<style>
+  .continuous-viewer { min-height: 0; height: 100%; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 1rem; overflow: hidden; background: var(--paper); }
+  .continuous-toolbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem .8rem; border-bottom: 1px solid var(--line); color: var(--ink); font-size: .85rem; font-weight: 700; }
+  .size-controls { display: flex; align-items: center; gap: .35rem; }
+  .size-controls span { min-width: 3.3rem; text-align: center; font-variant-numeric: tabular-nums; }
+  button { min-width: 2.2rem; min-height: 2.1rem; padding: .35rem .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); color: var(--ink); }
+  button:disabled { opacity: .45; }
+  iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--paper); }
+  .viewer-status { padding: 1rem; }
+</style>

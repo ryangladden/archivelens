@@ -150,6 +150,8 @@ The development Compose file mounts all current migrations into PostgreSQL initi
 a fresh volume. This does not migrate an existing volume. Existing installations must apply
 ordered migrations explicitly before starting an incompatible API version. A production
 deployment should use a dedicated migration step rather than relying on initialization mounts.
+Existing development databases need `make migrate-continuous-html-artifact` for the continuous
+text viewer. Rebuild the Python worker to install its Markdown renderer and HTML sanitizer.
 
 Infrastructure image upgrades should be tested against the supported application version. Model upgrades create new provider or derived-data versions and must not overwrite prior transcription, embedding, summary, or classification results.
 

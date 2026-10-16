@@ -142,7 +142,7 @@ func (h *DocumentHandler) Artifact(c *gin.Context) {
 		return
 	}
 	kind := c.Param("kind")
-	if kind != "original" && kind != "thumbnail" && kind != "preview" && kind != "pdf" {
+	if kind != "original" && kind != "thumbnail" && kind != "preview" && kind != "pdf" && kind != "continuous_html" {
 		writeError(c, http.StatusNotFound, "not_found", "Artifact not found.")
 		return
 	}

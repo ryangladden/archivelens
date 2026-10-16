@@ -331,7 +331,7 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, documentID uuid.UU
 			return Job{}, ErrInvalidUpload
 		}
 		total += info.Size
-		if info.Size <= 0 || total > s.maximumUpload {
+		if info.Size <= 0 || total > s.maximumUpload || (isContinuousSourceName(artifact.Filename) && info.Size > 16<<20) {
 			return Job{}, ErrUploadTooLarge
 		}
 		detected := detectSourceType(info.Prefix)
@@ -398,6 +398,15 @@ func allowedSourceTypes() map[string]string {
 		".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 		".odt":  "application/vnd.oasis.opendocument.text",
 		".fodt": "application/vnd.oasis.opendocument.text-flat-xml",
+	}
+}
+
+func isContinuousSourceName(filename string) bool {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".txt", ".md", ".markdown", ".rtf":
+		return true
+	default:
+		return false
 	}
 }
 

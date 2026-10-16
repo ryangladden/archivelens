@@ -52,10 +52,12 @@ access to the browser.
 After accepting an attempt, the worker marks it running, starts heartbeats, performs the work,
 submits results, and reports completion. After conversion and rendering determine the page count, an artifact
 worker requests attempt-scoped upload URLs from `/internal/v1/jobs/{job_id}/artifact-outputs`.
-Typed documents also request an attempt-scoped normalized PDF. Tika-readable PDFs request an
+Paginated typed documents request an attempt-scoped normalized PDF. Continuous TXT, Markdown,
+and RTF documents request `continuous_html` and `extracted_text` instead, without PDF conversion.
+Tika-readable PDFs request an
 `extracted_text` artifact and omit page previews; PDFs with no meaningful Tika body and image
 documents request contiguous preview/transcription-source pairs. The backend verifies the
-thumbnail and exactly one valid PDF text/OCR output mode before marking the stage successful.
+thumbnail and exactly one valid continuous-text/PDF-text/OCR output mode before marking the stage successful.
 Successful completion creates the next
 durable job in this order:
 

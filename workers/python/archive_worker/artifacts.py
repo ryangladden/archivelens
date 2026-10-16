@@ -7,7 +7,7 @@ from pillow_heif import register_heif_opener
 import pypdfium2 as pdfium
 
 from .errors import InvalidSource
-from .typed_documents import convert_to_pdf, is_typed_document, validate_typed_document
+from .typed_documents import is_typed_document, validate_typed_document
 
 
 Image.MAX_IMAGE_PIXELS = 100_000_000
@@ -120,19 +120,10 @@ def render_pages(sources: list[Path], object_keys: list[str]) -> list[Image.Imag
 
 def generate_document_artifacts(sources: list[Path], object_keys: list[str], destination: Path) -> list[ArtifactFile]:
     destination.mkdir(parents=True, exist_ok=True)
-    render_sources = sources
-    render_keys = object_keys
-    normalized_pdf: Path | None = None
-    if len(sources) == 1 and is_typed_document(object_keys[0]):
-        normalized_pdf = convert_to_pdf(sources[0], destination / "conversion")
-        render_sources = [normalized_pdf]
-        render_keys = ["normalized.pdf"]
-    pages = render_pages(render_sources, render_keys)
+    pages = render_pages(sources, object_keys)
     if not pages:
         raise InvalidSource("the document did not contain any pages")
     artifacts: list[ArtifactFile] = []
-    if normalized_pdf is not None:
-        artifacts.append(ArtifactFile("normalized_pdf", normalized_pdf, "application/pdf", 1))
     thumbnail_path = destination / "thumbnail.webp"
     ImageOps.fit(pages[0], THUMBNAIL_SIZE, method=Image.Resampling.LANCZOS).save(thumbnail_path, "WEBP", quality=82, method=6)
     artifacts.append(ArtifactFile("thumbnail", thumbnail_path, "image/webp", 1))
