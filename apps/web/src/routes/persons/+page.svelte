@@ -4,7 +4,7 @@
   import AppShell from '#lib/AppShell.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
-  import { ApiError, currentUser, formatApiError, getPersonPortrait, listPersons, type Person, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, getPersonPortrait, listPersons, type Person, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let persons: Person[] = [];
@@ -47,7 +47,7 @@
       persons = result.items; page = result.page; total = result.total; totalPages = result.total_pages;
       const results = await Promise.allSettled(persons.filter((person) => person.portrait_state === 'available').map(async (person) => [person.id,(await getPersonPortrait(person.id)).url] as const));
       portraits = Object.fromEntries(results.filter((result): result is PromiseFulfilledResult<readonly [string,string]> => result.status === 'fulfilled').map((result) => result.value));
-    } catch (reason) { error = reason instanceof ApiError ? reason.message : 'Persons could not be loaded.'; }
+    } catch (reason) { error = formatApiError(reason, 'Persons could not be loaded.'); }
     finally { loading = false; }
   }
   async function setPageSize(event: Event) { pageSize = Number((event.currentTarget as HTMLSelectElement).value) as typeof pageSize; localStorage.setItem('archivelens.person-page-size',String(pageSize)); page=1; await refresh(); }

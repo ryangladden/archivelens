@@ -4,7 +4,7 @@
   import AppShell from '#lib/AppShell.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
-  import { ApiError, currentUser, formatApiError, getArtifact, getPersonPortrait, listDocuments, type Document, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, getArtifact, getPersonPortrait, listDocuments, type Document, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let documents: Document[] = [];
@@ -59,7 +59,7 @@
       const portraitResults = await Promise.allSettled(uniqueAuthors.map(async (author) => [author.id, (await getPersonPortrait(author.id, 'thumbnail')).url] as const));
       authorPortraitUrls = Object.fromEntries(portraitResults.filter((result): result is PromiseFulfilledResult<readonly [string, string]> => result.status === 'fulfilled').map((result) => result.value));
     }
-    catch (err) { error = err instanceof ApiError ? err.message : 'Documents could not be loaded.'; }
+    catch (err) { error = formatApiError(err, 'Documents could not be loaded.'); }
     finally { loading = false; }
   }
 
