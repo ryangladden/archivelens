@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
 
@@ -22,7 +23,7 @@ func NewPostgresStore(db *pgxpool.Pool) *PostgresStore { return &PostgresStore{d
 func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input CreateInput) (Document, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return Document{}, err
+		return Document{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
 
@@ -41,7 +42,7 @@ func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Cre
 		input.Location, input.OriginalFilename, input.DeclaredMIMEType,
 	).Scan(documentScan(&document)...)
 	if err != nil {
-		return Document{}, err
+		return Document{}, diagnostics.At(err)
 	}
 	for index, source := range input.Sources {
 		extension := strings.ToLower(filepath.Ext(source.Filename))
@@ -50,7 +51,7 @@ func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Cre
 			(id,document_id,kind,object_key,state,page_number,source_filename,declared_mime_type)
 			VALUES ($1,$2,'original',$3,'pending',$4,$5,$6)`, uuid.New(), document.ID, key, index+1, source.Filename, source.DeclaredMIMEType)
 		if err != nil {
-			return Document{}, err
+			return Document{}, diagnostics.At(err)
 		}
 	}
 
@@ -58,10 +59,10 @@ func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Cre
 		INSERT INTO document_permissions (document_id, user_id, permission)
 		VALUES ($1, $2, 'own')`, document.ID, ownerID)
 	if err != nil {
-		return Document{}, err
+		return Document{}, diagnostics.At(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Document{}, err
+		return Document{}, diagnostics.At(err)
 	}
 	return document, nil
 }
@@ -70,7 +71,7 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, limit, offse
 	var total int
 	if err := s.db.QueryRow(ctx, `
 		SELECT count(*) FROM document_permissions WHERE user_id = $1`, userID).Scan(&total); err != nil {
-		return nil, 0, err
+		return nil, 0, diagnostics.At(err)
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT d.id, d.title, d.document_type, d.medium, d.document_date, d.location,
@@ -84,22 +85,22 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, limit, offse
 		ORDER BY d.created_at DESC, d.id
 		LIMIT $2 OFFSET $3`, userID, limit, offset)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, diagnostics.At(err)
 	}
 	defer rows.Close()
 	documents := make([]Document, 0, limit)
 	for rows.Next() {
 		var document Document
 		if err := rows.Scan(documentScan(&document)...); err != nil {
-			return nil, 0, err
+			return nil, 0, diagnostics.At(err)
 		}
 		documents = append(documents, document)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, 0, diagnostics.At(err)
 	}
 	if err := s.loadAuthors(ctx, userID, documents); err != nil {
-		return nil, 0, err
+		return nil, 0, diagnostics.At(err)
 	}
 	return documents, total, nil
 }
@@ -123,20 +124,20 @@ func (s *PostgresStore) loadAuthors(ctx context.Context, userID uuid.UUID, docum
 		WHERE association.document_id=ANY($2) AND association.role='author'
 		ORDER BY association.document_id, association.created_at, person.id`, userID, ids)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var documentID uuid.UUID
 		var author DocumentAuthor
 		if err := rows.Scan(&documentID, &author.ID, &author.FirstName, &author.LastName, &author.PortraitState); err != nil {
-			return err
+			return diagnostics.At(err)
 		}
 		if document := byID[documentID]; document != nil {
 			document.Authors = append(document.Authors, author)
 		}
 	}
-	return rows.Err()
+	return diagnostics.At(rows.Err())
 }
 
 func (s *PostgresStore) Get(ctx context.Context, userID, documentID uuid.UUID) (Document, error) {
@@ -154,7 +155,7 @@ func (s *PostgresStore) Get(ctx context.Context, userID, documentID uuid.UUID) (
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Document{}, ErrNotFound
 	}
-	return document, err
+	return document, diagnostics.At(err)
 }
 
 func (s *PostgresStore) CanEdit(ctx context.Context, userID, documentID uuid.UUID) (bool, error) {
@@ -166,12 +167,12 @@ func (s *PostgresStore) CanEdit(ctx context.Context, userID, documentID uuid.UUI
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	return allowed, err
+	return allowed, diagnostics.At(err)
 }
 
 func (s *PostgresStore) PrepareOriginalArtifacts(ctx context.Context, documentID uuid.UUID) ([]Artifact, error) {
 	if _, err := s.db.Exec(ctx, `UPDATE documents SET upload_state='pending',updated_at=now() WHERE id=$1`, documentID); err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	return s.OriginalArtifacts(ctx, documentID)
 }
@@ -179,18 +180,18 @@ func (s *PostgresStore) PrepareOriginalArtifacts(ctx context.Context, documentID
 func (s *PostgresStore) OriginalArtifacts(ctx context.Context, documentID uuid.UUID) ([]Artifact, error) {
 	rows, err := s.db.Query(ctx, `SELECT id,document_id,kind,object_key,coalesce(mime_type,''),coalesce(byte_size,0),coalesce(etag,''),state,page_number,coalesce(source_filename,''),coalesce(declared_mime_type,'') FROM artifacts WHERE document_id=$1 AND kind='original' ORDER BY page_number`, documentID)
 	if err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	defer rows.Close()
 	items := []Artifact{}
 	for rows.Next() {
 		var a Artifact
 		if err := rows.Scan(&a.ID, &a.DocumentID, &a.Kind, &a.ObjectKey, &a.MIMEType, &a.ByteSize, &a.ETag, &a.State, &a.PageNumber, &a.Filename, &a.DeclaredMIMEType); err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		items = append(items, a)
 	}
-	return items, rows.Err()
+	return items, diagnostics.At(rows.Err())
 }
 
 func (s *PostgresStore) ArtifactJob(ctx context.Context, documentID uuid.UUID) (Job, error) {
@@ -208,13 +209,13 @@ func (s *PostgresStore) ArtifactJob(ctx context.Context, documentID uuid.UUID) (
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
-	return job, err
+	return job, diagnostics.At(err)
 }
 
 func (s *PostgresStore) CompleteUploadAndCreateJob(ctx context.Context, documentID uuid.UUID, infos []platformstorage.ObjectInfo, detectedMIMEs []string) (Job, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return Job{}, err
+		return Job{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
 
@@ -231,7 +232,7 @@ func (s *PostgresStore) CompleteUploadAndCreateJob(ctx context.Context, document
 		UPDATE documents SET upload_state = 'uploaded', artifact_processing_state = 'queued',
 			updated_at = now() WHERE id = $1`, documentID)
 	if err != nil {
-		return Job{}, err
+		return Job{}, diagnostics.At(err)
 	}
 
 	job := Job{ID: uuid.New(), DocumentID: documentID, Type: "artifacts", State: "queued"}
@@ -246,7 +247,7 @@ func (s *PostgresStore) CompleteUploadAndCreateJob(ctx context.Context, document
 		job.ID, documentID, job.Type,
 	).Scan(&job.ID, &job.State, &currentAttemptID)
 	if err != nil {
-		return Job{}, err
+		return Job{}, diagnostics.At(err)
 	}
 
 	if currentAttemptID == nil {
@@ -257,22 +258,22 @@ func (s *PostgresStore) CompleteUploadAndCreateJob(ctx context.Context, document
 			job.CurrentAttemptID, job.ID,
 		).Scan(&job.AttemptNumber)
 		if err != nil {
-			return Job{}, err
+			return Job{}, diagnostics.At(err)
 		}
 		_, err = tx.Exec(ctx, `UPDATE jobs SET current_attempt_id = $2 WHERE id = $1`, job.ID, job.CurrentAttemptID)
 		if err != nil {
-			return Job{}, err
+			return Job{}, diagnostics.At(err)
 		}
 	} else {
 		job.CurrentAttemptID = *currentAttemptID
 		err = tx.QueryRow(ctx, `SELECT attempt_number FROM job_attempts WHERE id = $1`, *currentAttemptID).Scan(&job.AttemptNumber)
 		if err != nil {
-			return Job{}, err
+			return Job{}, diagnostics.At(err)
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return Job{}, err
+		return Job{}, diagnostics.At(err)
 	}
 	return job, nil
 }
@@ -287,7 +288,7 @@ func (s *PostgresStore) Processing(ctx context.Context, userID, documentID uuid.
 		WHERE j.document_id = $1 AND p.user_id = $2
 		ORDER BY j.created_at`, documentID, userID)
 	if err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	defer rows.Close()
 	result := []Job{}
@@ -296,11 +297,11 @@ func (s *PostgresStore) Processing(ctx context.Context, userID, documentID uuid.
 		if err := rows.Scan(&job.ID, &job.DocumentID, &job.Type, &job.State,
 			&job.CurrentAttemptID, &job.AttemptNumber, &job.LastHeartbeatAt,
 			&job.ErrorCode, &job.ErrorMessage); err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		result = append(result, job)
 	}
-	return result, rows.Err()
+	return result, diagnostics.At(rows.Err())
 }
 
 func (s *PostgresStore) AvailableArtifact(ctx context.Context, userID, documentID uuid.UUID, kind string) (Artifact, error) {
@@ -319,25 +320,25 @@ func (s *PostgresStore) AvailableArtifact(ctx context.Context, userID, documentI
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Artifact{}, ErrNotFound
 	}
-	return artifact, err
+	return artifact, diagnostics.At(err)
 }
 
 func (s *PostgresStore) AvailablePages(ctx context.Context, userID, documentID uuid.UUID) ([]Artifact, error) {
 	rows, err := s.db.Query(ctx, `SELECT DISTINCT ON (a.page_number) a.id,a.document_id,a.kind,a.object_key,coalesce(a.mime_type,''),coalesce(a.byte_size,0),coalesce(a.etag,''),a.state,a.page_number FROM artifacts a JOIN document_permissions p ON p.document_id=a.document_id LEFT JOIN jobs j ON j.document_id=a.document_id AND j.job_type='artifacts' AND j.state='succeeded' WHERE a.document_id=$1 AND p.user_id=$2 AND a.kind='preview' AND a.state='available' AND (a.attempt_id=j.current_attempt_id OR a.attempt_id IS NULL) ORDER BY a.page_number,(a.attempt_id IS NOT NULL) DESC,a.updated_at DESC`, documentID, userID)
 	if err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	defer rows.Close()
 	items := []Artifact{}
 	for rows.Next() {
 		var a Artifact
 		if err := rows.Scan(&a.ID, &a.DocumentID, &a.Kind, &a.ObjectKey, &a.MIMEType, &a.ByteSize, &a.ETag, &a.State, &a.PageNumber); err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		items = append(items, a)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	if len(items) == 0 {
 		return nil, ErrNotFound
@@ -361,7 +362,7 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 		return Transcription{}, ErrNotFound
 	}
 	if err != nil {
-		return Transcription{}, err
+		return Transcription{}, diagnostics.At(err)
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT s.id, s.ordinal, s.span_type, s.original_transcription, s.content,
@@ -373,7 +374,7 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 		LEFT JOIN pages p ON p.id = ps.page_id
 		WHERE v.id = $1 ORDER BY s.ordinal`, transcription.ID)
 	if err != nil {
-		return Transcription{}, err
+		return Transcription{}, diagnostics.At(err)
 	}
 	defer rows.Close()
 	transcription.Spans = []TranscriptionSpan{}
@@ -382,11 +383,11 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 		if err := rows.Scan(&span.ID, &span.Ordinal, &span.SpanType,
 			&span.OriginalTranscription, &span.Content, &span.NormalizedContent,
 			&span.Confidence, &span.PageNumber, &span.SourceGeometry); err != nil {
-			return Transcription{}, err
+			return Transcription{}, diagnostics.At(err)
 		}
 		transcription.Spans = append(transcription.Spans, span)
 	}
-	return transcription, rows.Err()
+	return transcription, diagnostics.At(rows.Err())
 }
 
 func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid.UUID) ([]Suggestion, error) {
@@ -401,25 +402,25 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 		)
 		ORDER BY suggestion.span_id,suggestion.source_offset,suggestion.id`, documentID, userID)
 	if err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	defer rows.Close()
 	items := []Suggestion{}
 	for rows.Next() {
 		var item Suggestion
 		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.SourceOffset, &item.SourceLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State); err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	if len(items) == 0 {
 		var allowed bool
 		err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM document_permissions WHERE document_id=$1 AND user_id=$2)`, documentID, userID).Scan(&allowed)
 		if err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		if !allowed {
 			return nil, ErrNotFound

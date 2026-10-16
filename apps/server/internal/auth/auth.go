@@ -83,7 +83,7 @@ func (s *Service) RegisterInitial(ctx context.Context, email, firstName, lastNam
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return User{}, "", time.Time{}, fmt.Errorf("hash password: %w", err)
+		return User{}, "", time.Time{}, diagnostics.At(fmt.Errorf("hash password: %w", err))
 	}
 	user, err := s.store.CreateInitialPasswordUser(ctx, User{
 		ID: uuid.New(), Email: email, FirstName: firstName, LastName: lastName, Role: "admin",
@@ -113,7 +113,7 @@ func (s *Service) CreateUser(ctx context.Context, actor User, email, firstName, 
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(temporaryPassword), bcrypt.DefaultCost)
 	if err != nil {
-		return User{}, fmt.Errorf("hash temporary password: %w", err)
+		return User{}, diagnostics.At(fmt.Errorf("hash temporary password: %w", err))
 	}
 	return s.store.CreateManagedPasswordUser(ctx, User{ID: uuid.New(), Email: email, FirstName: firstName, LastName: lastName, Role: "user", PasswordResetRequired: true}, hash)
 }
@@ -144,7 +144,7 @@ func (s *Service) ChangePassword(ctx context.Context, user User, currentPassword
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, diagnostics.At(err)
 	}
 	if err := s.store.UpdatePassword(ctx, user.ID, hash); err != nil {
 		return "", time.Time{}, err
@@ -203,7 +203,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 func newSessionToken() (string, []byte, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return "", nil, err
+		return "", nil, diagnostics.At(err)
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	return token, hashToken(token), nil
