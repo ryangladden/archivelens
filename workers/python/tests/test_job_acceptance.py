@@ -6,9 +6,8 @@ from unittest.mock import AsyncMock
 from fastapi import BackgroundTasks
 import pytest
 
-from archive_worker.models import ArtifactJobRequest
 from archive_worker.backend import BackendError
-from archive_worker.models import DispatchDetails
+from archive_worker.models import ArtifactJobRequest, DispatchDetails, SignedRequest
 
 
 @pytest.mark.parametrize("job_type", ["normalization", "segmentation"])
@@ -60,3 +59,35 @@ def test_normalization_classifies_backend_failures(monkeypatch, tmp_path, backen
     assert update_state.await_args.kwargs["error_code"] == (
         "normalization_failed" if retryable else "normalization_backend_rejected"
     )
+
+
+def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    source_key = "documents/document/original/source.jpg"
+    source = SignedRequest(kind="original", method="GET", url="http://storage/source", object_key=source_key, page_number=1)
+    details = DispatchDetails(job_id="job", attempt_id="single-source", document_id="document", job_type="artifacts", state="accepted", source=source)
+    directory = tmp_path / "attempt"
+    directory.mkdir()
+    source_path = directory / "source.jpg"
+    generated_keys: list[str] = []
+
+    def generate(sources, keys, destination):
+        generated_keys.extend(keys)
+        return []
+
+    async def run_inline(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(worker.asyncio, "to_thread", run_inline)
+    monkeypatch.setattr(worker, "generate_document_artifacts", generate)
+    monkeypatch.setattr(worker.backend, "update_state", AsyncMock())
+    monkeypatch.setattr(worker.backend, "prepare_artifact_outputs", AsyncMock(return_value=[]))
+    monkeypatch.setattr(worker.backend, "record_artifacts", AsyncMock())
+    monkeypatch.setattr(worker.backend, "complete_artifacts", AsyncMock())
+
+    asyncio.run(worker.process_artifacts(details, [source_path], directory))
+
+    assert generated_keys == [source_key]
+    worker.backend.complete_artifacts.assert_awaited_once()

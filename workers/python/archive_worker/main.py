@@ -250,7 +250,8 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
     try:
         await backend.update_state(details.job_id, details.attempt_id, "running")
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
-        artifact_files = await asyncio.to_thread(generate_document_artifacts, source_paths, [source.object_key for source in details.sources], temporary_directory / "outputs")
+        sources = details.sources or ([details.source] if details.source else [])
+        artifact_files = await asyncio.to_thread(generate_document_artifacts, source_paths, [source.object_key for source in sources], temporary_directory / "outputs")
         requests = await backend.prepare_artifact_outputs(details.job_id, details.attempt_id, [GeneratedArtifact(kind=item.kind,object_key="",mime_type=item.mime_type,page_number=item.page_number) for item in artifact_files])
         outputs = {(output["kind"],output["page_number"]): output for output in requests}
         generated: list[GeneratedArtifact] = []
