@@ -1,4 +1,7 @@
+import asyncio
+from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock
 
 import httpx
 
@@ -20,3 +23,25 @@ class BackendErrorTests(unittest.TestCase):
         response = httpx.Response(200, request=httpx.Request("GET", "http://backend/internal/v1/jobs"))
 
         BackendClient._require_success(response, "load job details")
+
+    def test_artifact_completion_reports_non_json_503_as_backend_error(self) -> None:
+        response = httpx.Response(503, text="service unavailable", request=httpx.Request("POST", "http://backend/internal/v1/documents/document/processing-complete"))
+        backend = BackendClient.__new__(BackendClient)
+        backend.settings = SimpleNamespace(backend_url="http://backend")
+        backend.client = SimpleNamespace(post=AsyncMock(return_value=response))
+
+        with self.assertRaises(BackendError) as raised:
+            asyncio.run(backend.complete_artifacts("document", "job", "attempt"))
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertEqual(str(raised.exception), "complete artifact processing failed (503)")
+
+    def test_artifact_completion_preserves_job_created_response(self) -> None:
+        response = httpx.Response(503, json={"job": {"id": "transcription-job"}}, request=httpx.Request("POST", "http://backend/internal/v1/documents/document/processing-complete"))
+        backend = BackendClient.__new__(BackendClient)
+        backend.settings = SimpleNamespace(backend_url="http://backend")
+        backend.client = SimpleNamespace(post=AsyncMock(return_value=response))
+
+        asyncio.run(backend.complete_artifacts("document", "job", "attempt"))
+
+        backend.client.post.assert_awaited_once()

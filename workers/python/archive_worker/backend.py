@@ -119,9 +119,11 @@ class BackendClient:
             json={"job_id": job_id, "attempt_id": attempt_id},
         )
         if response.status_code == 503:
-            body = response.json()
-            if body.get("job"):
-                return
+            try:
+                if response.json().get("job"):
+                    return
+            except ValueError:
+                pass
         self._require_success(response, "complete artifact processing")
 
     async def record_transcription(
