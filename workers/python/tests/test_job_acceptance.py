@@ -7,7 +7,7 @@ from fastapi import BackgroundTasks
 import pytest
 
 from archive_worker.backend import BackendError
-from archive_worker.models import ArtifactJobRequest, DispatchDetails, SignedRequest
+from archive_worker.models import ArtifactJobRequest, DispatchDetails, ProcessingInput, SignedRequest
 
 
 @pytest.mark.parametrize("job_type", ["normalization", "segmentation"])
@@ -81,6 +81,60 @@ def test_normalization_keeps_exception_details_out_of_logs_and_job_errors(monkey
     assert "private document text" not in reported["error_message"]
     assert "private document text" not in caplog.text
     assert "private-error" in caplog.text
+
+
+@pytest.mark.parametrize("job_type", ["artifacts", "transcription", "segmentation"])
+def test_processing_failures_do_not_report_raw_exception_text(monkeypatch, tmp_path, caplog, job_type: str) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    secret = "private document text"
+    update_state = AsyncMock(side_effect=[ValueError(secret), None])
+    monkeypatch.setattr(worker.backend, "update_state", update_state)
+    directory = tmp_path / job_type
+    directory.mkdir()
+    details = DispatchDetails(job_id="job", attempt_id=f"private-{job_type}", document_id="document", job_type=job_type, state="accepted")
+
+    if job_type == "artifacts":
+        asyncio.run(worker.process_artifacts(details, [], directory))
+    elif job_type == "transcription":
+        asyncio.run(worker.process_transcription(details, [], None, directory))
+    else:
+        asyncio.run(worker.process_segmentation(details, directory))
+
+    reported = update_state.await_args.kwargs
+    assert update_state.await_args.args[2] == "failed"
+    assert reported["retryable"] is True
+    assert reported["error_code"] == {
+        "artifacts": "artifact_processing_failed",
+        "transcription": "transcription_processing_failed",
+        "segmentation": "segmentation_failed",
+    }[job_type]
+    assert secret not in reported["error_message"]
+    assert secret not in caplog.text
+    assert details.attempt_id in caplog.text
+
+
+def test_segmentation_validation_error_does_not_expose_span_content(monkeypatch, tmp_path, caplog) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    with pytest.raises(ValueError) as raised:
+        ProcessingInput.model_validate({
+            "document_id": "document", "version_id": "version",
+            "spans": [{"id": "span", "ordinal": 0, "content": {"text": "private family history"}}],
+        })
+    monkeypatch.setattr(worker.backend, "processing_input", AsyncMock(side_effect=raised.value))
+    update_state = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", update_state)
+    directory = tmp_path / "segmentation"
+    directory.mkdir()
+    details = DispatchDetails(job_id="job", attempt_id="private-segmentation", document_id="document", job_type="segmentation", state="accepted")
+
+    asyncio.run(worker.process_segmentation(details, directory))
+
+    assert "private family history" not in update_state.await_args.kwargs["error_message"]
+    assert "private family history" not in caplog.text
 
 
 def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path) -> None:
