@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 
@@ -118,13 +119,8 @@ class BackendClient:
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/processing-complete",
             json={"job_id": job_id, "attempt_id": attempt_id},
         )
-        if response.status_code == 503:
-            try:
-                body = response.json()
-                if isinstance(body, dict) and body.get("job"):
-                    return
-            except ValueError:
-                pass
+        if response.status_code == 503 and self._has_durable_followup(response, document_id, ("transcription",)):
+            return
         self._require_success(response, "complete artifact processing")
 
     async def record_transcription(
@@ -190,14 +186,28 @@ class BackendClient:
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/processing-complete",
             json={"job_id": job_id, "attempt_id": attempt_id},
         )
-        if response.status_code == 503:
-            try:
-                body = response.json()
-                if isinstance(body, dict) and body.get("job"):
-                    return
-            except ValueError:
-                pass
+        if response.status_code == 503 and self._has_durable_followup(response, document_id, ("normalization", "segmentation")):
+            return
         self._require_success(response, "complete processing")
+
+    @staticmethod
+    def _has_durable_followup(response: httpx.Response, document_id: str, expected_job_types: tuple[str, ...]) -> bool:
+        try:
+            body = response.json()
+        except ValueError:
+            return False
+        if not isinstance(body, dict) or not isinstance(body.get("error"), dict) or body["error"].get("code") != "queue_unavailable":
+            return False
+        job = body.get("job")
+        if not isinstance(job, dict) or job.get("job_type") not in expected_job_types:
+            return False
+        if not all(isinstance(job.get(key), str) for key in ("job_id", "attempt_id", "document_id")):
+            return False
+        try:
+            job_id, attempt_id, response_document_id = (UUID(job[key]) for key in ("job_id", "attempt_id", "document_id"))
+            return all(identity.int != 0 for identity in (job_id, attempt_id, response_document_id)) and response_document_id == UUID(document_id)
+        except ValueError:
+            return False
 
     @staticmethod
     def _require_success(response: httpx.Response, operation: str) -> None:
