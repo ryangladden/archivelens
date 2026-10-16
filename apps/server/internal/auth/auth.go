@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -69,7 +70,8 @@ func NewService(store Store, sessionLifetime time.Duration) *Service {
 }
 
 func (s *Service) RegistrationAvailable(ctx context.Context) (bool, error) {
-	return s.store.RegistrationAvailable(ctx)
+	available, err := s.store.RegistrationAvailable(ctx)
+	return available, diagnostics.At(err)
 }
 
 func (s *Service) RegisterInitial(ctx context.Context, email, firstName, lastName, password string) (User, string, time.Time, error) {
@@ -154,7 +156,7 @@ func (s *Service) ChangePassword(ctx context.Context, user User, currentPassword
 func (s *Service) Login(ctx context.Context, email, password string) (User, string, time.Time, error) {
 	identity, err := s.store.PasswordIdentityByEmail(ctx, strings.TrimSpace(strings.ToLower(email)))
 	if err != nil && !errors.Is(err, ErrInvalidCredentials) {
-		return User{}, "", time.Time{}, fmt.Errorf("load password identity: %w", err)
+		return User{}, "", time.Time{}, diagnostics.At(fmt.Errorf("load password identity: %w", err))
 	}
 	hash := identity.PasswordHash
 	if errors.Is(err, ErrInvalidCredentials) {
@@ -175,7 +177,7 @@ func (s *Service) createSession(ctx context.Context, user User) (User, string, t
 	}
 	expiresAt := s.now().Add(s.sessionLifetime)
 	if err := s.store.CreateSession(ctx, user.ID, tokenHash, expiresAt); err != nil {
-		return User{}, "", time.Time{}, fmt.Errorf("create session: %w", err)
+		return User{}, "", time.Time{}, diagnostics.At(fmt.Errorf("create session: %w", err))
 	}
 	return user, token, expiresAt, nil
 }
@@ -186,7 +188,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (User, error) 
 	}
 	user, err := s.store.UserBySession(ctx, hashToken(token), s.now())
 	if err != nil {
-		return User{}, err
+		return User{}, diagnostics.At(err)
 	}
 	return user, nil
 }
@@ -195,7 +197,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if token == "" {
 		return nil
 	}
-	return s.store.DeleteSession(ctx, hashToken(token))
+	return diagnostics.At(s.store.DeleteSession(ctx, hashToken(token)))
 }
 
 func newSessionToken() (string, []byte, error) {

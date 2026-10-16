@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
 
@@ -142,7 +143,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, query string, page
 	query = strings.TrimSpace(query)
 	items, total, err := s.store.List(ctx, userID, query, limit, (page-1)*limit)
 	if err != nil {
-		return Page{}, err
+		return Page{}, diagnostics.At(err)
 	}
 	totalPages := 0
 	if total > 0 {

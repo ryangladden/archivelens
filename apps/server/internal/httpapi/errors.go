@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type errorBody struct {
@@ -62,6 +63,10 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 		event = event.Strs("code_trace", trace)
 	}
 	if cause != nil {
+		var origin *diagnostics.Origin
+		if errors.As(cause, &origin) {
+			event = event.Str("cause_origin", origin.Location())
+		}
 		outerType := fmt.Sprintf("%T", cause)
 		event = event.Str("error_type", outerType)
 		if causeType := rootErrorType(cause); causeType != outerType {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
 
@@ -217,11 +218,11 @@ type Store interface {
 func (s *Service) AdminDashboard(ctx context.Context) (AdminDashboard, error) {
 	items, err := s.store.AdminJobs(ctx, 1000)
 	if err != nil {
-		return AdminDashboard{}, err
+		return AdminDashboard{}, diagnostics.At(err)
 	}
 	statistics, err := s.store.JobStatistics(ctx)
 	if err != nil {
-		return AdminDashboard{}, err
+		return AdminDashboard{}, diagnostics.At(err)
 	}
 	return AdminDashboard{Jobs: items, Statistics: statistics}, nil
 }

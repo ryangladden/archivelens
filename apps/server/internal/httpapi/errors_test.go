@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 func TestRequestIDUsesValidHeader(t *testing.T) {
@@ -77,8 +78,9 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 	t.Cleanup(func() { log.Logger = originalLogger })
 	router := gin.New()
 	router.Use(RequestID())
+	serviceFailure := diagnostics.At(errors.New("database secret details"))
 	router.GET("/failure", func(c *gin.Context) {
-		writeInternalError(c, fmt.Errorf("load identity: %w", errors.New("database secret details")), "The request could not be completed.")
+		writeInternalError(c, fmt.Errorf("load identity: %w", serviceFailure), "The request could not be completed.")
 	})
 
 	response := httptest.NewRecorder()
@@ -98,6 +100,9 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `"error_type":"*fmt.wrapError"`) || !strings.Contains(logs.String(), `"cause_type":"*errors.errorString"`) {
 		t.Fatalf("safe outer and underlying error types missing from logs: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), `"cause_origin":"apps/server/internal/httpapi/errors_test.go:`) {
+		t.Fatalf("service error origin missing from logs: %s", logs.String())
 	}
 	if !strings.Contains(logs.String(), response.Header().Get("X-Request-ID")) {
 		t.Fatalf("request ID missing from logs: %s", logs.String())

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformqueue "github.com/ryangladden/archivelens/apps/server/internal/platform/queue"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
@@ -238,7 +239,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, page, limit int) (
 	}
 	items, total, err := s.store.List(ctx, userID, limit, (page-1)*limit)
 	if err != nil {
-		return Page{}, err
+		return Page{}, diagnostics.At(err)
 	}
 	totalPages := 0
 	if total > 0 {
