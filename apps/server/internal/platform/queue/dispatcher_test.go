@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -30,6 +32,22 @@ func TestDispatchFailureLogsSourceWithoutTaskPayloadOrErrorText(t *testing.T) {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatalf("dispatch failure log exposed %q: %s", secret, logs.String())
 		}
+	}
+}
+
+func TestWorkerResponseBodyDoesNotEnterQueueFailure(t *testing.T) {
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte("private signed URL"))
+	}))
+	t.Cleanup(worker.Close)
+	dispatcher := &Dispatcher{workerURL: worker.URL, client: worker.Client()}
+	err := dispatcher.dispatch(context.Background(), "/v1/jobs/artifacts", map[string]string{"job_id": "test"}, "artifact")
+	if !errors.Is(err, asynq.SkipRetry) || !strings.Contains(err.Error(), "422") {
+		t.Fatalf("worker rejection was not classified safely: %v", err)
+	}
+	if strings.Contains(err.Error(), "private signed URL") {
+		t.Fatalf("worker response leaked into queue error: %v", err)
 	}
 }
 

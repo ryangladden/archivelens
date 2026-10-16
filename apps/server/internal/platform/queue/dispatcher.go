@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -108,12 +107,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, endpoint string, payload any,
 		return diagnostics.At(fmt.Errorf("dispatch %s job: %w", name, err))
 	}
 	defer response.Body.Close()
-	message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 	if response.StatusCode == http.StatusAccepted {
 		return nil
 	}
 	if response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusUnprocessableEntity {
-		return diagnostics.At(fmt.Errorf("worker rejected %s job (%d): %s: %w", name, response.StatusCode, strings.TrimSpace(string(message)), asynq.SkipRetry))
+		return diagnostics.At(fmt.Errorf("worker rejected %s job (%d): %w", name, response.StatusCode, asynq.SkipRetry))
 	}
-	return diagnostics.At(fmt.Errorf("worker %s dispatch failed (%d): %s", name, response.StatusCode, strings.TrimSpace(string(message))))
+	return diagnostics.At(fmt.Errorf("worker %s dispatch failed (%d)", name, response.StatusCode))
 }
