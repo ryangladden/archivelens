@@ -163,10 +163,11 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	router.Use(RequestID())
 	jobID := uuid.New()
 	attemptID := uuid.New()
+	queueFailure := diagnostics.At(errors.New("redis secret details"))
 	router.GET("/failure", func(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"job":   gin.H{"id": jobID.String()},
-			"error": queueUnavailableError(c, "The job is durable.", jobID, attemptID),
+			"error": queueUnavailableError(c, queueFailure, "The job is durable.", jobID, attemptID),
 		})
 	})
 
@@ -194,6 +195,9 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	if !strings.Contains(logs.String(), `"job_id":"`+jobID.String()+`"`) || !strings.Contains(logs.String(), `"attempt_id":"`+attemptID.String()+`"`) {
 		t.Fatalf("queue-unavailable log does not identify the durable attempt: %s", logs.String())
 	}
+	if !strings.Contains(logs.String(), `"cause_origin":"apps/server/internal/httpapi/errors_test.go:`) || strings.Contains(logs.String(), "redis secret details") {
+		t.Fatalf("queue-unavailable log must include a safe origin: %s", logs.String())
+	}
 }
 
 func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
@@ -208,7 +212,7 @@ func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
 	router.POST("/admin/retry", func(c *gin.Context) {
 		(&AdminJobHandler{}).writeError(c, &jobs.QueueDispatchError{
 			JobID: jobID, AttemptID: attemptID,
-			Err: fmt.Errorf("%w: %w", jobs.ErrQueueUnavailable, errors.New("redis secret details")),
+			Err: fmt.Errorf("%w: %w", jobs.ErrQueueUnavailable, diagnostics.At(errors.New("redis secret details"))),
 		})
 	})
 
@@ -226,5 +230,8 @@ func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "redis secret details") || strings.Contains(response.Body.String(), "redis secret details") {
 		t.Fatalf("queue failure details leaked: log=%s response=%s", logs.String(), response.Body.String())
+	}
+	if !strings.Contains(logs.String(), `"cause_origin":"apps/server/internal/httpapi/errors_test.go:`) {
+		t.Fatalf("retry log lacks the queue error location: %s", logs.String())
 	}
 }

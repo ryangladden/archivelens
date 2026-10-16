@@ -59,10 +59,10 @@ func (h *AdminJobHandler) writeError(c *gin.Context, err error) {
 		message := "The durable retry was created and will dispatch when the queue is available."
 		var dispatchErr *jobs.QueueDispatchError
 		if errors.As(err, &dispatchErr) {
-			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, message, dispatchErr.JobID, dispatchErr.AttemptID)})
+			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, err, message, dispatchErr.JobID, dispatchErr.AttemptID)})
 			return
 		}
-		writeError(c, http.StatusServiceUnavailable, "queue_unavailable", message)
+		writeErrorWithCause(c, http.StatusServiceUnavailable, "queue_unavailable", message, err)
 	default:
 		writeInternalError(c, err, "The job could not be retried.")
 	}

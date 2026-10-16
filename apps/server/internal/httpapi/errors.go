@@ -36,8 +36,8 @@ func writeInternalError(c *gin.Context, err error, message string) {
 	writeErrorWithCause(c, http.StatusInternalServerError, "internal_error", message, err)
 }
 
-func queueUnavailableError(c *gin.Context, message string, jobID, attemptID uuid.UUID) apiError {
-	serverErrorEvent(c, http.StatusServiceUnavailable, "queue_unavailable", nil).
+func queueUnavailableError(c *gin.Context, cause error, message string, jobID, attemptID uuid.UUID) apiError {
+	serverErrorEvent(c, http.StatusServiceUnavailable, "queue_unavailable", cause).
 		Str("job_id", jobID.String()).
 		Str("attempt_id", attemptID.String()).
 		Msg("request failed")
