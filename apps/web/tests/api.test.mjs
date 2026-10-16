@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, cancelPersonPortrait, changePassword, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -40,6 +40,23 @@ test('API errors retain the server code and request ID', async (t) => {
     assert.equal(error.code, 'forbidden');
     assert.equal(error.requestId, 'request-123');
     assert.equal(error.message, 'Administrator access is required.');
+    return true;
+  });
+});
+
+test('account lookup distinguishes an expired session from a service failure', async (t) => {
+  let status = 401;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: { code: status === 401 ? 'unauthorized' : 'internal_error', message: 'The request could not be completed.', request_id: jobId }
+  }, { status }));
+
+  assert.equal(await currentUser(), null);
+  status = 503;
+  await assert.rejects(currentUser(), (reason) => {
+    assert.ok(reason instanceof ApiError);
+    assert.equal(reason.status, 503);
+    assert.equal(formatApiError(reason, 'Your account could not be loaded.'),
+      `The request could not be completed. (Request ID: ${jobId})`);
     return true;
   });
 });

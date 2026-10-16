@@ -11,8 +11,22 @@
   let busy = false;
   let error = '';
   let success = '';
+  let accountLoading = true;
+  let accountError = '';
 
-  onMount(async () => { user = await currentUser(); if (!user) goto('/'); });
+  onMount(() => { void loadAccount(); });
+
+  async function loadAccount() {
+    accountLoading = true;
+    accountError = '';
+    try {
+      const loadedUser = await currentUser();
+      if (!loadedUser) { await goto('/'); return; }
+      user = loadedUser;
+    } catch (reason) {
+      accountError = formatApiError(reason, 'Your account could not be loaded.');
+    } finally { accountLoading = false; }
+  }
 
   async function submit() {
     error = ''; success = '';
@@ -46,3 +60,11 @@
     </form></section>
   </main>
 </AppShell>{/if}
+{#if !user}
+  <main class="settings-page">
+    {#if accountLoading}<p class="muted">Loading account…</p>{:else if accountError}
+      <p class="form-message error" role="alert">{accountError}</p>
+      <button class="button primary" type="button" onclick={loadAccount}>Try again</button>
+    {/if}
+  </main>
+{/if}
