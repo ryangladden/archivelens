@@ -1,13 +1,42 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocumentProcessing, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocumentProcessing, listUsers, proposeDocumentSuggestion, reviewDocumentSuggestion, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const attemptId = '00000000-0000-4000-8000-000000000003';
+
+test('reader corrections are submitted as pending proposals', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/suggestions`);
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(init.body), {
+      normalization_version_id: attemptId, span_id: jobId, type: 'transcription_correction',
+      content_offset: 2, original_text: 'Jon', suggested_text: 'John'
+    });
+    return Response.json({ id: jobId, state: 'proposed' }, { status: 201 });
+  });
+  const result = await proposeDocumentSuggestion(documentId, {
+    normalization_version_id: attemptId, span_id: jobId, type: 'transcription_correction',
+    content_offset: 2, original_text: 'Jon', suggested_text: 'John'
+  });
+  assert.equal(result.state, 'proposed');
+});
+
+test('suggestion review sends only the selected decision', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/suggestions/${jobId}`);
+    assert.equal(init.method, 'PATCH');
+    assert.deepEqual(JSON.parse(init.body), { action: 'change', replacement_text: 'Jane' });
+    return Response.json({ suggestion_id: jobId, state: 'rejected', content: 'Jane', content_changed: true });
+  });
+  const result = await reviewDocumentSuggestion(documentId, jobId, 'change', 'Jane');
+  assert.equal(result.content, 'Jane');
+});
 
 test('portrait retry requires a new crop after the cropper is cancelled', () => {
   const personWithPortrait = { portrait_filename: 'portrait.webp' };

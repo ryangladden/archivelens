@@ -11,11 +11,11 @@ ID. See [error handling and logging](error-handling-and-logging.md).
 
 - **Documents** — browse paginated documents in card or list view and open documents.
 - **Persons** — browse Persons and relationships visible to the user.
-- **Document viewer** — show source media, transcription, metadata, and machine suggestions.
+- **Document viewer** — show source media, transcription, metadata, and reviewable suggestions.
 - **Account** — change the current user's password.
 - **Admin** — manage users and inspect queued, running, succeeded, and failed jobs.
 
-Collections, Discover/search, collaborator management, and suggestion review are planned areas.
+Collections, Discover/search, and collaborator management are planned areas.
 
 ## Lists and creation
 
@@ -45,7 +45,16 @@ when transcription is pending or failed.
 PDFs with Tika body text use a styled PDF.js viewer with page navigation, zoom, fit-width,
 selectable text, and a dark/light canvas option; the separate transcription panel is hidden.
 
-Audio navigation and interactive suggestion acceptance/rejection are planned.
+For normalized PaddleOCR documents, the sidebar always shows collapsible pending-suggestion
+groups. The Show suggestions toolbar toggle displays all non-overlapping inline markers; when
+off, selecting an item in the sidebar navigates to that page and shows only that marker. The
+inline menu identifies the suggestion type and proposed text. Editors and owners may accept,
+reject, or replace transcription suggestions. Readers may select up to 2,000 characters within
+one OCR span and submit a pending transcription correction for editor review. Person suggestions
+are visible but their review controls are reserved for a later change. The viewer refreshes
+normalized text and suggestion offsets after review.
+
+Audio navigation and interactive suggestions for non-OCR documents remain planned.
 
 ## Persons and administration
 

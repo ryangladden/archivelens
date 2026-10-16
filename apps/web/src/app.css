@@ -45,6 +45,8 @@
 :root[data-theme="dark"] .transcription-stage .transcription-underlay { opacity: .12; filter: grayscale(1) brightness(.65); }
 :root[data-theme="dark"] .transcription-outline { color: #f3f5f3; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
 :root[data-theme="dark"] .transcription-box.highlighted .transcription-outline { border-color: #d88a62; background: rgba(109, 48, 29, .78); color: #fff; }
+:root[data-theme="dark"] .inline-suggestion { background: rgba(159, 108, 47, .38); box-shadow: inset 0 -2px #e2b46f; }
+:root[data-theme="dark"] .inline-suggestion.active { background: rgba(181, 99, 54, .56); box-shadow: inset 0 -2px #f6c18e; }
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--cream); }
@@ -255,6 +257,9 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .viewer-modes button { border: 0; border-right: 1px solid var(--line); padding: .5rem .7rem; background: transparent; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
 .viewer-modes button:last-child { border-right: 0; }
 .viewer-modes button.active { background: var(--forest); color: #fff; }
+.viewer-suggestion-toggle { border: 1px solid var(--line); border-radius: .35rem; padding: .5rem .7rem; background: var(--paper); color: var(--ink); font-size: .75rem; font-weight: 700; white-space: nowrap; }
+.viewer-suggestion-toggle.active { border-color: var(--forest-light); background: var(--forest); color: #fff; }
+.viewer-suggestion-toggle:disabled { opacity: .5; }
 .viewer-layout { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; flex: 1; overflow: hidden; }
 .viewer-layout.with-metadata { grid-template-columns: minmax(0, 1fr) 15rem; }
 .viewer-canvas { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
@@ -278,6 +283,9 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .transcription-box { border: 0; pointer-events: none; }
 .transcription-box.flowing { position: relative; margin: .55rem 1rem; width: auto; height: auto; z-index: 1; }
 .transcription-outline { display: inline-block; max-width: 100%; padding: 0 .12rem; border: 1px solid transparent; font-family: Georgia, serif; line-height: 1.08; white-space: normal; overflow-wrap: anywhere; pointer-events: auto; color: var(--ink); cursor: text; }
+.inline-suggestion { display: inline; margin: 0; border: 0; border-radius: .12em; padding: 0 .025em; background: rgba(227, 188, 105, .38); box-shadow: inset 0 -2px #b97839; color: inherit; font: inherit; line-height: inherit; text-align: inherit; white-space: inherit; overflow-wrap: inherit; pointer-events: auto; user-select: text; cursor: pointer; }
+.inline-suggestion:hover, .inline-suggestion.active { background: rgba(227, 155, 95, .5); box-shadow: inset 0 -2px #a75a2d; }
+.inline-suggestion:focus-visible { outline: 2px solid var(--forest-light); outline-offset: 2px; }
 .transcription-stage { background: #faf8f1; }
 .transcription-underlay { position: absolute !important; inset: 0; opacity: .08; filter: grayscale(1); }
 .transcription-box.highlighted { z-index: 2; }
@@ -290,11 +298,6 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .metadata-panel dl { display: grid; gap: .35rem; margin: 1.5rem 0 0; }
 .metadata-panel dt { color: var(--muted); font-size: .62rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .metadata-panel dd { margin: 0 0 .65rem; color: var(--ink); font-size: .82rem; overflow-wrap: anywhere; }
-.viewer-suggestions { display: grid; gap: .65rem; margin-top: 1.25rem; }
-.viewer-suggestions article { display: grid; gap: .2rem; padding: .7rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); }
-.viewer-suggestions strong { color: var(--ink); font-size: .72rem; text-transform: capitalize; }
-.viewer-suggestions span { color: var(--ink); font-size: .78rem; overflow-wrap: anywhere; }
-.viewer-suggestions small { color: var(--muted); font-size: .66rem; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1.25rem; background: rgba(11, 18, 14, .62); backdrop-filter: blur(3px); }
 .upload-modal { width: min(100%, 46rem); max-height: min(90vh, 50rem); overflow: auto; padding: clamp(1.25rem, 4vw, 2.5rem); background: var(--paper); border: 1px solid var(--line); box-shadow: 0 25px 70px rgba(0,0,0,.25); }
 .modal-header { display: flex; justify-content: space-between; gap: 1rem; }

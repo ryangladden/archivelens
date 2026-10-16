@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
   import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
-  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
+  import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
+  import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
+  import { canReviewInlineSuggestion, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
+  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, proposeDocumentSuggestion, reviewDocumentSuggestion, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let document: Document | null = null;
@@ -39,6 +42,34 @@
   let originalScroller: HTMLDivElement;
   let transcriptionScroller: HTMLDivElement;
   let synchronizingScroll = false;
+  let metadataPanel: HTMLElement;
+  let showSuggestions = false;
+  let activeSuggestionId: string | null = null;
+  let suggestionMenuVisible = false;
+  let suggestionMenuLeft = 0;
+  let suggestionMenuTop = 0;
+  let proposalDraft: { spanId: string; offset: number; originalText: string } | null = null;
+  let proposalError = '';
+  let proposalMessage = '';
+  let reviewError = '';
+  let submittingProposal = false;
+  let reviewingSuggestion = false;
+
+  $: ocrSuggestionTools = transcription?.method === 'paddleocr' && !!transcription.normalization_version_id && !pdfUrl && !continuousHtmlUrl;
+  $: activeSuggestion = suggestions.find((suggestion) => suggestion.id === activeSuggestionId) ?? null;
+  $: suggestionLookup = suggestions.reduce((lookup, suggestion) => {
+    const entries = lookup.get(suggestion.span_id) ?? [];
+    entries.push(suggestion);
+    lookup.set(suggestion.span_id, entries);
+    return lookup;
+  }, new Map<string, DocumentSuggestion[]>());
+  $: suggestionAvailability = !transcription
+    ? 'Suggestions will be available after transcription and normalization.'
+    : transcription.method !== 'paddleocr' || pdfUrl || continuousHtmlUrl
+      ? 'Interactive suggestions are available for OCR documents.'
+      : !transcription.normalization_version_id
+        ? 'Suggestions will be available after normalization.'
+        : '';
 
   onMount(() => {
     scrollLocked = localStorage.getItem('archivelens.viewer-scroll-lock') !== 'unlocked';
@@ -114,7 +145,7 @@
             transcriptionError = formatApiError(reason, 'The transcription could not be loaded.');
             return null;
           });
-          if (document.normalization_processing_state === 'succeeded') {
+          if (transcription?.normalization_version_id) {
             suggestions = (await getDocumentSuggestions(id).catch((reason: unknown) => {
               suggestionsError = formatApiError(reason, 'Suggestions could not be loaded.');
               return { items: [] };
@@ -167,7 +198,20 @@
     previewNaturalHeight = image.naturalHeight;
   }
   function previewFailed() { previewError = `The preview image could not be loaded. ${failureReference('artifacts')}`; }
-  async function showPage(pageNumber:number) { const item=previewPages.find((candidate)=>candidate.page_number===pageNumber); if(!item)return; selectedPage=pageNumber;previewError='';previewUrl=item.url;previewNaturalWidth=0;previewNaturalHeight=0;hovered=null;await measurePreview(item.url);originalScroller?.scrollTo(0,0);transcriptionScroller?.scrollTo(0,0); }
+  async function showPage(pageNumber: number) {
+    const item = previewPages.find((candidate) => candidate.page_number === pageNumber);
+    if (!item) return;
+    closeSuggestion();
+    selectedPage = pageNumber;
+    previewError = '';
+    previewUrl = item.url;
+    previewNaturalWidth = 0;
+    previewNaturalHeight = 0;
+    hovered = null;
+    await measurePreview(item.url);
+    originalScroller?.scrollTo(0, 0);
+    transcriptionScroller?.scrollTo(0, 0);
+  }
 
   function geometry(span: { source_geometry?: unknown }) {
     let width = sourceNaturalWidth || previewNaturalWidth;
@@ -238,7 +282,155 @@
     if (document.transcription_processing_state !== 'succeeded') return 'This document has not been transcribed yet.';
     return transcriptionError || 'The transcription is unavailable.';
   }
+
+  function closeSuggestion() {
+    activeSuggestionId = null;
+    suggestionMenuVisible = false;
+    reviewError = '';
+  }
+
+  function positionSuggestionMenu() {
+    if (!activeSuggestionId || !transcriptionScroller) return;
+    const marker = transcriptionScroller.querySelector<HTMLElement>(`[data-suggestion-id="${activeSuggestionId}"]`);
+    if (!marker) { suggestionMenuVisible = false; return; }
+    const markerRect = marker.getBoundingClientRect();
+    const paneRect = transcriptionScroller.getBoundingClientRect();
+    if (markerRect.bottom < paneRect.top || markerRect.top > paneRect.bottom) {
+      suggestionMenuVisible = false;
+      return;
+    }
+    suggestionMenuLeft = Math.max(8, Math.min(markerRect.left, window.innerWidth - 312));
+    suggestionMenuTop = markerRect.bottom + 310 < window.innerHeight
+      ? markerRect.bottom + 8
+      : Math.max(8, markerRect.top - 310);
+    suggestionMenuVisible = true;
+  }
+
+  async function openSuggestion(suggestion: DocumentSuggestion, fromInline = false) {
+    if (!ocrSuggestionTools || suggestion.state !== 'proposed') return;
+    const span = transcription?.spans.find((item) => item.id === suggestion.span_id);
+    if (!span || suggestion.content_offset === null || suggestion.content_length === null || suggestion.content_length < 1) {
+      proposalError = 'This suggestion cannot be located in the current transcription.';
+      return;
+    }
+    proposalDraft = null;
+    proposalError = '';
+    proposalMessage = '';
+    reviewError = '';
+    if (mode === 'original') mode = 'both';
+    if (span.page_number !== selectedPage) await showPage(span.page_number);
+    activeSuggestionId = suggestion.id;
+    await tick();
+    const marker = transcriptionScroller?.querySelector<HTMLElement>(`[data-suggestion-id="${suggestion.id}"]`);
+    if (!marker) {
+      proposalError = 'This suggestion cannot be located in the current transcription.';
+      closeSuggestion();
+      return;
+    }
+    if (!fromInline && transcriptionScroller) {
+      const markerRect = marker.getBoundingClientRect();
+      const paneRect = transcriptionScroller.getBoundingClientRect();
+      transcriptionScroller.scrollTo({
+        top: transcriptionScroller.scrollTop + markerRect.top - paneRect.top - transcriptionScroller.clientHeight / 2,
+        behavior: 'auto'
+      });
+    }
+    await tick();
+    positionSuggestionMenu();
+  }
+
+  function captureTranscriptionSelection(event: MouseEvent) {
+    if (!ocrSuggestionTools) return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+    const range = selection.getRangeAt(0);
+    const stage = transcriptionScroller?.querySelector('.transcription-stage');
+    if (!stage || !(event.target instanceof Node) || !stage.contains(event.target)) return;
+    const containingOutline = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.transcription-outline');
+    const outline = containingOutline(range.startContainer);
+    if (!outline || outline !== containingOutline(range.endContainer)) {
+      proposalError = 'Select text within one transcription line.';
+      metadataOpen = true;
+      return;
+    }
+    const span = transcription?.spans.find((item) => item.id === outline.dataset.spanId);
+    if (!span) return;
+    const before = range.cloneRange();
+    before.selectNodeContents(outline);
+    before.setEnd(range.startContainer, range.startOffset);
+    const offset = Array.from(before.toString()).length;
+    const originalText = range.toString();
+    if (!selectedTextMatches(span.normalized_content ?? span.content, offset, originalText)) {
+      proposalError = 'Select up to 2,000 characters within one transcription line.';
+      metadataOpen = true;
+      return;
+    }
+    closeSuggestion();
+    proposalDraft = { spanId: span.id, offset, originalText };
+    proposalError = '';
+    proposalMessage = '';
+    metadataOpen = true;
+    requestAnimationFrame(() => metadataPanel?.scrollTo({ top: 0, behavior: 'smooth' }));
+  }
+
+  async function submitCorrection(replacement: string) {
+    if (!document || !transcription?.normalization_version_id || !proposalDraft || submittingProposal) return;
+    submittingProposal = true;
+    proposalError = '';
+    let saved = false;
+    try {
+      await proposeDocumentSuggestion(document.id, {
+        normalization_version_id: transcription.normalization_version_id,
+        span_id: proposalDraft.spanId,
+        type: 'transcription_correction',
+        content_offset: proposalDraft.offset,
+        original_text: proposalDraft.originalText,
+        suggested_text: replacement
+      });
+      saved = true;
+      proposalDraft = null;
+      window.getSelection()?.removeAllRanges();
+      suggestions = (await getDocumentSuggestions(document.id)).items;
+      proposalMessage = 'Suggestion submitted for editor review.';
+    } catch (reason) {
+      if (saved) proposalMessage = 'Suggestion submitted, but the list could not be refreshed. Reload to see it.';
+      else proposalError = formatApiError(reason, 'The suggestion could not be submitted.');
+    } finally {
+      submittingProposal = false;
+    }
+  }
+
+  async function reviewActiveSuggestion(action: 'accept' | 'reject' | 'change', replacement?: string) {
+    if (!document || !activeSuggestion || !canReviewInlineSuggestion(document.permission, activeSuggestion) || reviewingSuggestion) return;
+    reviewingSuggestion = true;
+    reviewError = '';
+    let saved = false;
+    try {
+      await reviewDocumentSuggestion(document.id, activeSuggestion.id, action, replacement);
+      saved = true;
+      const [updatedTranscription, updatedSuggestions] = await Promise.all([
+        getTranscription(document.id), getDocumentSuggestions(document.id)
+      ]);
+      transcription = updatedTranscription;
+      suggestions = updatedSuggestions.items;
+      closeSuggestion();
+      proposalMessage = action === 'reject' ? 'Suggestion rejected.' : 'Transcription updated.';
+    } catch (reason) {
+      if (saved) {
+        closeSuggestion();
+        proposalMessage = 'Review saved, but the text could not be refreshed. Reload to see the latest version.';
+      } else reviewError = formatApiError(reason, 'The suggestion could not be reviewed.');
+    } finally {
+      reviewingSuggestion = false;
+    }
+  }
+
+  function handleViewerKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && activeSuggestionId) closeSuggestion();
+  }
 </script>
+
+<svelte:window onresize={positionSuggestionMenu} onkeydown={handleViewerKeydown} onmouseup={captureTranscriptionSelection} />
 
 <svelte:head><title>{document ? `${document.title} · Archive Lens` : 'Document · Archive Lens'}</title></svelte:head>
 
@@ -254,7 +446,17 @@
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
           <div><p class="eyebrow">Document viewer</p><h2 id="viewer-title">{document.title}</h2></div>
-          <div class="viewer-actions">{#if !pdfUrl && !continuousHtmlUrl}<div class="viewer-modes" aria-label="Document view"><button class:active={mode === 'original'} type="button" onclick={() => mode = 'original'}>Original</button><button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button><button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button></div>{/if}<button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button></div>
+          <div class="viewer-actions">
+            {#if !pdfUrl && !continuousHtmlUrl}
+              <div class="viewer-modes" aria-label="Document view">
+                <button class:active={mode === 'original'} type="button" onclick={() => { mode = 'original'; closeSuggestion(); }}>Original</button>
+                <button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button>
+                <button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button>
+              </div>
+            {/if}
+            <button class:active={showSuggestions} class="viewer-suggestion-toggle" type="button" aria-pressed={showSuggestions} disabled={!ocrSuggestionTools} title={ocrSuggestionTools ? 'Toggle inline suggestions' : 'Available after OCR normalization'} onclick={() => { showSuggestions = !showSuggestions; requestAnimationFrame(positionSuggestionMenu); }}>Show suggestions</button>
+            <button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
+          </div>
         </div>
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
@@ -278,10 +480,23 @@
             {/if}
 
             {#if mode !== 'original'}
-              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll" bind:this={transcriptionScroller} onscroll={() => synchronizeScroll(transcriptionScroller, originalScroller)}>
+              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll" bind:this={transcriptionScroller} onscroll={() => { synchronizeScroll(transcriptionScroller, originalScroller); positionSuggestionMenu(); }}>
                 {#if previewError}<p class="form-message error" role="alert">{previewError}</p>{/if}
                 {#if transcription && previewUrl}
-                  <div class="document-stage transcription-stage" style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}>{#if !previewError}<img class="transcription-underlay" src={previewUrl} alt="" aria-hidden="true" onerror={previewFailed} />{/if}{#each transcription.spans.filter((span)=>span.page_number===selectedPage) as span}<span class:flowing={!geometry(span)} class:highlighted={mode === 'both' && hovered === span.ordinal} class="transcription-box" style={geometry(span)}><span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} class="transcription-outline" style:font-size={`${transcriptionFontSize}rem`} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>{span.normalized_content ?? span.content}</span></span>{/each}</div>
+                  <div class="document-stage transcription-stage" role="group" aria-label="Transcribed document text" style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}>
+                    {#if !previewError}<img class="transcription-underlay" src={previewUrl} alt="" aria-hidden="true" onerror={previewFailed} />{/if}
+                    {#each transcription.spans.filter((span)=>span.page_number===selectedPage) as span (span.id)}
+                      <span class:flowing={!geometry(span)} class:highlighted={mode === 'both' && hovered === span.ordinal} class="transcription-box" style={geometry(span)}>
+                        <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" style:font-size={`${transcriptionFontSize}rem`} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
+                          {#each inlineSuggestionParts(span.normalized_content ?? span.content, suggestionLookup.get(span.id) ?? [], showSuggestions, activeSuggestionId) as part}
+                            {#if part.suggestion}
+                              <span class:active={activeSuggestionId === part.suggestion.id} class="inline-suggestion" role="button" tabindex="0" data-suggestion-id={part.suggestion.id} aria-label={`Open ${part.suggestion.type === 'transcription_correction' ? 'transcription' : part.suggestion.type} suggestion for ${part.text}`} onclick={() => { if ((!window.getSelection() || window.getSelection()?.isCollapsed) && part.suggestion) void openSuggestion(part.suggestion, true); }} onkeydown={(event) => { if ((event.key === 'Enter' || event.key === ' ') && part.suggestion) { event.preventDefault(); void openSuggestion(part.suggestion, true); } }}>{part.text}</span>
+                            {:else}{part.text}{/if}
+                          {/each}
+                        </span>
+                      </span>
+                    {/each}
+                  </div>
                 {:else}<p class="viewer-status muted">{transcriptionStatus()}</p>{/if}
               </div>
               </div>
@@ -289,8 +504,49 @@
             {/if}
           </div>
 
-          {#if metadataOpen}<aside class="metadata-panel" aria-label="Document metadata"><div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div><dl><dt>File</dt><dd>{document.original_filename}</dd><dt>Type</dt><dd>{document.document_type}</dd><dt>Added</dt><dd>{formatDate(document.created_at)}</dd>{#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}{#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}{#if transcription}<dt>{transcription.method === 'tika' ? 'Text extraction' : 'OCR'}</dt><dd>{transcription.model}{#if transcription.method !== 'tika'} · English · CPU{/if}</dd>{/if}<dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd><dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd></dl>{#if suggestionsError}<p class="form-message error" role="alert">{suggestionsError}</p>{/if}{#if suggestions.length}<div class="viewer-suggestions"><p class="eyebrow">Suggestions</p>{#each suggestions as suggestion}<article><strong>{suggestion.type.replaceAll('_', ' ')}</strong><span>{suggestion.original_text} → {suggestion.suggested_text}</span><small>{suggestion.source === 'user' ? 'Reader suggestion' : `${Math.round((suggestion.confidence ?? 0) * 100)}% confidence`} · {suggestion.state}</small></article>{/each}</div>{/if}</aside>{/if}
+          {#if metadataOpen}
+            <aside class="metadata-panel" aria-label="Document metadata" bind:this={metadataPanel}>
+              <div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div>
+              <DocumentSuggestionSidebar
+                {suggestions}
+                activeId={activeSuggestionId}
+                draft={proposalDraft}
+                availableMessage={suggestionAvailability}
+                interactive={ocrSuggestionTools}
+                submitting={submittingProposal}
+                error={proposalError || suggestionsError}
+                message={proposalMessage}
+                onSelect={(suggestion) => void openSuggestion(suggestion)}
+                onSubmit={(replacement) => void submitCorrection(replacement)}
+                onCancel={() => { proposalDraft = null; proposalError = ''; window.getSelection()?.removeAllRanges(); }}
+              />
+              <dl>
+                <dt>File</dt><dd>{document.original_filename}</dd>
+                <dt>Type</dt><dd>{document.document_type}</dd>
+                <dt>Added</dt><dd>{formatDate(document.created_at)}</dd>
+                {#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}
+                {#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}
+                {#if transcription}<dt>{transcription.method === 'tika' ? 'Text extraction' : 'OCR'}</dt><dd>{transcription.model}{#if transcription.method !== 'tika'} · English · CPU{/if}</dd>{/if}
+                <dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd>
+                <dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd>
+              </dl>
+            </aside>
+          {/if}
         </div>
+        {#if activeSuggestion && suggestionMenuVisible && ocrSuggestionTools}
+          {#key activeSuggestion.id}
+            <InlineSuggestionMenu
+              suggestion={activeSuggestion}
+              canReview={canReviewInlineSuggestion(document.permission, activeSuggestion)}
+              busy={reviewingSuggestion}
+              error={reviewError}
+              left={suggestionMenuLeft}
+              top={suggestionMenuTop}
+              onClose={closeSuggestion}
+              onReview={(action, replacement) => void reviewActiveSuggestion(action, replacement)}
+            />
+          {/key}
+        {/if}
       </section>
     {/if}
   </main>

@@ -235,6 +235,28 @@ export function retryAdminJob(jobId: string) { return request<void>(`/api/v1/adm
 export function retryAdminJobs(jobType: AdminJob['job_type'] | 'all') { return request<{ retried: number }>('/api/v1/admin/jobs/retry', { method: 'POST', body: JSON.stringify({ job_type: jobType }) }); }
 export function getDocumentSuggestions(documentId: string) { return request<{ items: DocumentSuggestion[] }>(`/api/v1/documents/${documentId}/suggestions`); }
 
+export type SuggestionProposalInput = {
+  normalization_version_id: string;
+  span_id: string;
+  type: 'transcription_correction';
+  content_offset: number;
+  original_text: string;
+  suggested_text: string;
+};
+
+export function proposeDocumentSuggestion(documentId: string, input: SuggestionProposalInput) {
+  return request<{ id: string; state: 'proposed' }>(`/api/v1/documents/${documentId}/suggestions`, {
+    method: 'POST', body: JSON.stringify(input)
+  });
+}
+
+export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change', replacementText?: string) {
+  return request<{ suggestion_id: string; state: 'accepted' | 'rejected'; content: string; content_changed: boolean }>(
+    `/api/v1/documents/${documentId}/suggestions/${suggestionId}`,
+    { method: 'PATCH', body: JSON.stringify({ action, ...(action === 'change' ? { replacement_text: replacementText } : {}) }) }
+  );
+}
+
 export function listDocuments(page = 1, limit = 20): Promise<DocumentPage> {
   const query = new URLSearchParams({ page: String(page), limit: String(limit) });
   return request<DocumentPage>(`/api/v1/documents?${query}`);
