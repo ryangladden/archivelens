@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
 func TestRequestIDUsesValidHeader(t *testing.T) {
@@ -150,5 +151,38 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `"job_id":"`+jobID.String()+`"`) || !strings.Contains(logs.String(), `"attempt_id":"`+attemptID.String()+`"`) {
 		t.Fatalf("queue-unavailable log does not identify the durable attempt: %s", logs.String())
+	}
+}
+
+func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+	jobID, attemptID := uuid.New(), uuid.New()
+	router := gin.New()
+	router.Use(RequestID())
+	router.POST("/admin/retry", func(c *gin.Context) {
+		(&AdminJobHandler{}).writeError(c, &jobs.QueueDispatchError{
+			JobID: jobID, AttemptID: attemptID,
+			Err: fmt.Errorf("%w: %w", jobs.ErrQueueUnavailable, errors.New("redis secret details")),
+		})
+	})
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/admin/retry", nil))
+	var body errorBody
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode retry error: %v", err)
+	}
+	if response.Code != http.StatusServiceUnavailable || body.Error.Code != "queue_unavailable" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
+		t.Fatalf("retry response changed: status=%d body=%+v", response.Code, body)
+	}
+	if !strings.Contains(logs.String(), `"job_id":"`+jobID.String()+`"`) || !strings.Contains(logs.String(), `"attempt_id":"`+attemptID.String()+`"`) || !strings.Contains(logs.String(), body.Error.RequestID) {
+		t.Fatalf("retry log does not identify request and durable attempt: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), "redis secret details") || strings.Contains(response.Body.String(), "redis secret details") {
+		t.Fatalf("queue failure details leaked: log=%s response=%s", logs.String(), response.Body.String())
 	}
 }

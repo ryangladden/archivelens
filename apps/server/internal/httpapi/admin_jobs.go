@@ -56,7 +56,13 @@ func (h *AdminJobHandler) writeError(c *gin.Context, err error) {
 	case errors.Is(err, jobs.ErrInvalidState):
 		writeValidationError(c, map[string]string{"job_type": "Job type must be all, artifacts, transcription, normalization, or segmentation."})
 	case errors.Is(err, jobs.ErrQueueUnavailable):
-		writeError(c, http.StatusServiceUnavailable, "queue_unavailable", "The durable retry was created and will dispatch when the queue is available.")
+		message := "The durable retry was created and will dispatch when the queue is available."
+		var dispatchErr *jobs.QueueDispatchError
+		if errors.As(err, &dispatchErr) {
+			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, message, dispatchErr.JobID, dispatchErr.AttemptID)})
+			return
+		}
+		writeError(c, http.StatusServiceUnavailable, "queue_unavailable", message)
 	default:
 		writeInternalError(c, err, "The job could not be retried.")
 	}

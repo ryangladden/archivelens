@@ -138,6 +138,17 @@ type QueuedJob struct {
 	JobType    string    `json:"job_type"`
 }
 
+// QueueDispatchError identifies a durable retry that could not be dispatched.
+// The wrapped error remains available to errors.Is and errors.As.
+type QueueDispatchError struct {
+	JobID     uuid.UUID
+	AttemptID uuid.UUID
+	Err       error
+}
+
+func (e *QueueDispatchError) Error() string { return "queue dispatch unavailable" }
+func (e *QueueDispatchError) Unwrap() error { return e.Err }
+
 type AdminJob struct {
 	ID            uuid.UUID `json:"id"`
 	DocumentID    uuid.UUID `json:"document_id"`
@@ -228,7 +239,7 @@ func (s *Service) RetryJob(ctx context.Context, jobID uuid.UUID) error {
 		return err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)
+		return &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)}
 	}
 	return nil
 }
@@ -255,7 +266,7 @@ func (s *Service) RetryJobs(ctx context.Context, jobType string) (int, error) {
 		}
 		retried++
 		if queueErr := s.queue.EnqueueJob(ctx, queued); queueErr != nil {
-			return retried, fmt.Errorf("%w: retry jobs: %w", ErrQueueUnavailable, queueErr)
+			return retried, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry jobs: %w", ErrQueueUnavailable, queueErr)}
 		}
 	}
 	return retried, nil

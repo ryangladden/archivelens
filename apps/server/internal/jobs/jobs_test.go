@@ -16,6 +16,7 @@ type jobTestStore struct {
 	documentID      uuid.UUID
 	required        map[string]string
 	queued          QueuedJob
+	retryCandidates []QueuedJob
 	pending         []QueuedJob
 	recorded        bool
 	retryErr        error
@@ -85,7 +86,9 @@ func (s *jobTestStore) JobStatistics(context.Context) ([]JobStatistic, error) { 
 func (s *jobTestStore) RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, error) {
 	return uuid.New(), nil
 }
-func (s *jobTestStore) RetryCandidates(context.Context, string) ([]QueuedJob, error) { return nil, nil }
+func (s *jobTestStore) RetryCandidates(context.Context, string) ([]QueuedJob, error) {
+	return s.retryCandidates, nil
+}
 
 type jobTestStorage struct{ missing string }
 
@@ -257,6 +260,25 @@ func TestManualRetryPreservesQueueErrorCause(t *testing.T) {
 	}
 	if !errors.Is(err, queueErr) {
 		t.Fatalf("retry error = %v, want underlying queue error", err)
+	}
+	var dispatchErr *QueueDispatchError
+	if !errors.As(err, &dispatchErr) || dispatchErr.JobID != queued.JobID || dispatchErr.AttemptID != queued.AttemptID {
+		t.Fatalf("retry error does not identify queued job and attempt: %v", err)
+	}
+}
+
+func TestBulkRetryQueueErrorIdentifiesFailedAttempt(t *testing.T) {
+	queueErr := errors.New("redis unavailable")
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "normalization"}
+	service := NewService(&jobTestStore{queued: queued, retryCandidates: []QueuedJob{queued}}, &jobTestStorage{}, &jobTestQueue{queueErr: queueErr})
+
+	count, err := service.RetryJobs(context.Background(), "all")
+	if count != 1 || !errors.Is(err, ErrQueueUnavailable) || !errors.Is(err, queueErr) {
+		t.Fatalf("bulk retry = (%d, %v), want one durable retry and queue error", count, err)
+	}
+	var dispatchErr *QueueDispatchError
+	if !errors.As(err, &dispatchErr) || dispatchErr.JobID != queued.JobID || dispatchErr.AttemptID != queued.AttemptID {
+		t.Fatalf("bulk retry error does not identify failed job and attempt: %v", err)
 	}
 }
 
