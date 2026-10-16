@@ -32,7 +32,7 @@
   $: validReplacement = replacement.trim() !== '' && replacement !== originalText && Array.from(replacement).length <= 2000;
 </script>
 
-<div class="inline-correction-menu" role="dialog" aria-label="Edit selected transcription" style:left={`${left}px`} style:top={`${top}px`}>
+<div class="inline-correction-menu" data-viewer-popup role="dialog" aria-label="Edit selected transcription" style:left={`${left}px`} style:top={`${top}px`}>
   <div class="menu-heading"><strong>Edit transcription</strong><button type="button" aria-label="Close editor" onclick={onClose}>×</button></div>
   <p class="selected-text">Selected: <q>{originalText}</q></p>
   {#if spellingState === 'loading'}<p class="menu-note">Checking spelling…</p>

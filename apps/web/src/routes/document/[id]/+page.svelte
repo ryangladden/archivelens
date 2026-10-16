@@ -8,6 +8,7 @@
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
+  import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
   import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
 
@@ -525,9 +526,15 @@
     if (event.key === 'Escape' && activeSuggestionId) closeSuggestion();
     if (event.key === 'Escape' && inlineDraft) closeSelectionMenu();
   }
+
+  function dismissPopupsOnOutsidePointer(event: PointerEvent) {
+    if ((!activeSuggestionId && !inlineDraft) || !isOutsideViewerPopup(event.composedPath())) return;
+    closeSuggestion();
+    closeSelectionMenu();
+  }
 </script>
 
-<svelte:window onresize={() => { positionSuggestionMenu(); closeSelectionMenu(); }} onkeydown={handleViewerKeydown} onmouseup={captureTranscriptionSelection} ondblclick={openSelectedWordMenu} />
+<svelte:window onresize={() => { positionSuggestionMenu(); closeSelectionMenu(); }} onkeydown={handleViewerKeydown} onpointerdowncapture={dismissPopupsOnOutsidePointer} onmouseup={captureTranscriptionSelection} ondblclick={openSelectedWordMenu} />
 
 <svelte:head><title>{document ? `${document.title} · Archive Lens` : 'Document · Archive Lens'}</title></svelte:head>
 

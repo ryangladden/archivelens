@@ -56,6 +56,7 @@ locally in the browser. Readers may add a pending suggestion there; editors and 
 update the transcription immediately or add a pending suggestion. Person suggestions
 are visible but their review controls are reserved for a later change. The viewer refreshes
 normalized text and suggestion offsets after review.
+Both inline popups close when the user clicks elsewhere, while controls inside remain interactive.
 
 Audio navigation and interactive suggestions for non-OCR documents remain planned.
 

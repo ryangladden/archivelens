@@ -26,7 +26,7 @@
   }
 </script>
 
-<div class="inline-suggestion-menu" role="dialog" aria-label={`${suggestionLabel(suggestion.type)} suggestion`} style:left={`${left}px`} style:top={`${top}px`}>
+<div class="inline-suggestion-menu" data-viewer-popup role="dialog" aria-label={`${suggestionLabel(suggestion.type)} suggestion`} style:left={`${left}px`} style:top={`${top}px`}>
   <div class="menu-heading"><strong>{suggestionLabel(suggestion.type)} suggestion</strong><button bind:this={closeButton} type="button" aria-label="Close suggestion" onclick={onClose}>×</button></div>
   <p class="suggestion-text">
     {#if canReview && suggestion.type === 'transcription_correction'}Original: <q>{suggestion.original_text}</q>
