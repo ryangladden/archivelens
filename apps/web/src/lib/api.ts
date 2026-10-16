@@ -112,6 +112,7 @@ export type PersonPage = {
 export type PersonDocument = { document_id: string; title: string; role: 'author' | 'mention' };
 export type PersonRelationship = { id: string; group_id: string; person_id: string; first_name: string; last_name: string; gender: Person['gender']; portrait_state: Person['portrait_state']; relationship: string; created_at: string };
 export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
+export type DocumentJob = { id: string; job_type: AdminJob['job_type']; state: string; current_attempt_id: string };
 export type JobStatistic = { job_type: AdminJob['job_type']; state: string; count: number };
 
 type ErrorEnvelope = {
@@ -150,13 +151,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function apiError(body: unknown, status: number, fallback: string): ApiError {
+function apiError(body: unknown, response: Response, fallback: string): ApiError {
   const envelope = isRecord(body) ? body as ErrorEnvelope : undefined;
   const detail = isRecord(envelope?.error) ? envelope.error : undefined;
   const message = typeof detail?.message === 'string' && detail.message ? detail.message : fallback;
   const code = typeof detail?.code === 'string' && detail.code ? detail.code : 'request_failed';
-  const requestId = typeof detail?.request_id === 'string' ? detail.request_id : undefined;
-  return new ApiError(message, status, code, requestId);
+  const headerId = response.headers.get('X-Request-ID');
+  const bodyId = typeof detail?.request_id === 'string' ? detail.request_id : undefined;
+  const requestId = bodyId && uuidPattern.test(bodyId) ? bodyId : (headerId && uuidPattern.test(headerId) ? headerId : bodyId);
+  return new ApiError(message, response.status, code, requestId);
 }
 
 function hasDurableUploadJob(body: unknown, documentId: string): boolean {
@@ -172,13 +175,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const response = await fetch(path, { ...init, headers, credentials: 'include' });
   if (!response.ok) {
-    throw apiError(await readResponseBody(response), response.status, 'The request could not be completed.');
+    throw apiError(await readResponseBody(response), response, 'The request could not be completed.');
   }
   if (response.status === 204) return undefined as T;
   try {
     return (await response.json()) as T;
   } catch {
-    throw new ApiError('The server returned an invalid response.', response.status, 'invalid_response');
+    const requestId = response.headers.get('X-Request-ID');
+    throw new ApiError('The server returned an invalid response.', response.status, 'invalid_response', requestId && uuidPattern.test(requestId) ? requestId : undefined);
   }
 }
 
@@ -238,6 +242,10 @@ export function getDocument(documentId: string) {
   return request<Document>(`/api/v1/documents/${documentId}`);
 }
 
+export function getDocumentProcessing(documentId: string) {
+  return request<{ items: DocumentJob[] }>(`/api/v1/documents/${documentId}/processing`);
+}
+
 export function getTranscription(documentId: string) {
   return request<Transcription>(`/api/v1/documents/${documentId}/transcription`);
 }
@@ -259,8 +267,10 @@ export async function uploadDocument(document: Document, files: File[]): Promise
   if (prepared.items.length !== files.length) throw new ApiError('The prepared upload does not match the selected files.', 409, 'upload_mismatch');
   for (let start = 0; start < files.length; start += 4) {
     await Promise.all(prepared.items.slice(start, start + 4).map(async (item, offset) => {
-      const upload = await fetch(item.url, { method: item.method, headers: item.headers, body: files[start + offset] });
-      if (!upload.ok) throw new ApiError('Object storage rejected a file upload.', upload.status, 'storage_upload_failed');
+      let upload: Response;
+      try { upload = await fetch(item.url, { method: item.method, headers: item.headers, body: files[start + offset] }); }
+      catch { throw new ApiError(`The file upload could not reach storage. Give the administrator document ID ${document.id}.`, 0, 'storage_upload_failed'); }
+      if (!upload.ok) throw new ApiError(`Object storage rejected a file upload. Give the administrator document ID ${document.id}.`, upload.status, 'storage_upload_failed');
     }));
   }
 
@@ -274,7 +284,7 @@ export async function uploadDocument(document: Document, files: File[]): Promise
     if (hasDurableUploadJob(body, document.id)) return;
   }
   if (!completion.ok) {
-    throw apiError(body, completion.status, 'The uploaded file could not be confirmed.');
+    throw apiError(body, completion, 'The uploaded file could not be confirmed.');
   }
 }
 
@@ -320,11 +330,15 @@ export async function uploadPersonPortrait(person: Person, file: File, thumbnail
   const prepared = await request<{ url: string; thumbnail_url: string; method: string; headers: Record<string, string> }>(
     `/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' }
   );
-  const [upload, thumbnailUpload] = await Promise.all([
-    fetch(prepared.url, { method: prepared.method, headers: prepared.headers, body: file }),
-    fetch(prepared.thumbnail_url, { method: prepared.method, headers: prepared.headers, body: thumbnail })
-  ]);
-  if (!upload.ok || !thumbnailUpload.ok) throw new ApiError('Object storage rejected the portrait upload.', upload.ok ? thumbnailUpload.status : upload.status, 'storage_upload_failed');
+  let upload: Response;
+  let thumbnailUpload: Response;
+  try {
+    [upload, thumbnailUpload] = await Promise.all([
+      fetch(prepared.url, { method: prepared.method, headers: prepared.headers, body: file }),
+      fetch(prepared.thumbnail_url, { method: prepared.method, headers: prepared.headers, body: thumbnail })
+    ]);
+  } catch { throw new ApiError(`The portrait upload could not reach storage. Give the administrator person ID ${person.id}.`, 0, 'storage_upload_failed'); }
+  if (!upload.ok || !thumbnailUpload.ok) throw new ApiError(`Object storage rejected the portrait upload. Give the administrator person ID ${person.id}.`, upload.ok ? thumbnailUpload.status : upload.status, 'storage_upload_failed');
   await request<void>(`/api/v1/persons/${person.id}/portrait-upload-complete`, { method: 'POST' });
 }
 

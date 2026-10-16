@@ -56,7 +56,7 @@
         <div class="job-list">
           {#each items(openState) as job}
             <article class="job-row">
-              <div><strong>{job.document_title}</strong><small>{jobType(job.job_type)} · Attempt {job.attempt_number} · Updated {new Date(job.updated_at).toLocaleString()}</small>{#if job.error_message}<span>{job.error_message}</span>{/if}</div>
+              <div><strong>{job.document_title}</strong><small>{jobType(job.job_type)} · Attempt {job.attempt_number} · Updated {new Date(job.updated_at).toLocaleString()}</small><small>Job ID {job.id} · Attempt ID {job.attempt_id}</small>{#if job.error_message}<span>{job.error_message}</span>{/if}</div>
               {#if openState === 'failed'}<button class:loading={retrying === job.id} class="button quiet" type="button" disabled={!job.retryable || retrying !== ''} onclick={() => onRetryOne(job)}>{retrying === job.id ? 'Retrying…' : 'Retry'}</button>{/if}
             </article>
           {/each}

@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { logout, type User } from '#lib/api.ts';
+  import { formatApiError, logout, type User } from '#lib/api.ts';
 
   let { user, active = 'documents', allowPasswordReset = false, children }: { user: User; active?: 'documents' | 'persons' | 'collections' | 'account' | 'admin'; allowPasswordReset?: boolean; children: import('svelte').Snippet } = $props();
   let collapsed = $state(false);
   let dark = $state(false);
   let accountMenuOpen = $state(false);
+  let signOutError = $state('');
+  let signingOut = $state(false);
 
   onMount(() => {
     collapsed = localStorage.getItem('archivelens.sidebar') === 'collapsed';
@@ -27,8 +29,17 @@
   }
 
   async function signOut() {
-    await logout().catch(() => undefined);
-    await goto('/');
+    if (signingOut) return;
+    signingOut = true;
+    signOutError = '';
+    try {
+      await logout();
+      await goto('/');
+    } catch (reason) {
+      signOutError = formatApiError(reason, 'Sign out could not be completed. Please try again.');
+    } finally {
+      signingOut = false;
+    }
   }
 </script>
 
@@ -46,9 +57,9 @@
         {#if accountMenuOpen}<div class="account-menu"><a href="/account">Account settings</a>{#if user.role === 'admin'}<a href="/admin">Admin settings</a>{/if}</div>{/if}
         <button class="sidebar-account" class:active={accountMenuOpen} type="button" aria-expanded={accountMenuOpen} onclick={() => accountMenuOpen = !accountMenuOpen}><span class="avatar">{user.first_name?.[0]}{user.last_name?.[0]}</span>{#if !collapsed}<div><strong>{user.first_name} {user.last_name}</strong><small>{user.email}</small></div><span class="account-chevron" aria-hidden="true">⌃</span>{/if}</button>
       </div>
-      {#if !collapsed}<button class="side-action sign-out" type="button" onclick={signOut}><span class="nav-icon">↪</span><span>Sign out</span></button>{/if}
+      {#if !collapsed}<button class="side-action sign-out" type="button" disabled={signingOut} onclick={signOut}><span class="nav-icon">↪</span><span>{signingOut ? 'Signing out…' : 'Sign out'}</span></button>{/if}
     </div>
   </aside>
   <button class="sidebar-toggle" type="button" aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'} onclick={toggleSidebar}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
-  <div class="app-content">{@render children()}</div>
+  <div class="app-content">{#if signOutError}<p class="form-message error" role="alert">{signOutError}</p>{/if}{@render children()}</div>
 </div>

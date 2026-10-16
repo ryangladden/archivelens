@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocumentProcessing, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -114,6 +114,32 @@ test('malformed JSON error bodies use a safe fallback', async (t) => {
   });
 });
 
+test('malformed API errors retain a validated header request ID', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('private upstream response', { status: 503, headers: { 'X-Request-ID': jobId } }));
+  await assert.rejects(listUsers(), (error) => {
+    assert.equal(formatApiError(error, 'Fallback'), `The request could not be completed. (Request ID: ${jobId})`);
+    assert.ok(!error.message.includes('private upstream response'));
+    return true;
+  });
+});
+
+test('invalid body request ID falls back to a valid response header', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: { request_id: 'invalid-body-id' } }, { status: 500, headers: { 'X-Request-ID': jobId } }));
+  await assert.rejects(listUsers(), (error) => {
+    assert.equal(error.requestId, jobId);
+    return true;
+  });
+});
+
+test('document processing lookup uses the existing authorized jobs endpoint', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/processing`);
+    assert.equal(init.credentials, 'include');
+    return Response.json({ items: [{ id: jobId, current_attempt_id: attemptId, job_type: 'artifacts', state: 'failed' }] });
+  });
+  assert.equal((await getDocumentProcessing(documentId)).items[0].id, jobId);
+});
+
 test('malformed successful JSON becomes a safe API error', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('private upstream response', {
     status: 200,
@@ -127,6 +153,27 @@ test('malformed successful JSON becomes a safe API error', async (t) => {
     assert.equal(error.message, 'The server returned an invalid response.');
     assert.equal(formatApiError(error, 'Fallback'), error.message);
     assert.ok(!error.message.includes('private upstream response'));
+    return true;
+  });
+});
+
+test('invalid successful JSON retains a validated header request ID', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('not json', { status: 200, headers: { 'X-Request-ID': jobId } }));
+  await assert.rejects(listUsers(), (error) => {
+    assert.equal(error.requestId, jobId);
+    return true;
+  });
+});
+
+test('storage rejection includes the document support reference', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return calls === 1 ? Response.json({ items: [{ page_number: 1, url: 'http://storage/item', method: 'PUT', headers: {} }] }) : new Response('', { status: 503 });
+  });
+  await assert.rejects(uploadDocument({ id: documentId }, [new File(['item'], 'page.png')]), (error) => {
+    assert.equal(error.code, 'storage_upload_failed');
+    assert.ok(error.message.includes(documentId));
     return true;
   });
 });

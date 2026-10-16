@@ -3,12 +3,14 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
-  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentSuggestions, getTranscription, type Document, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
+  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let document: Document | null = null;
   let transcription: Transcription | null = null;
   let suggestions: DocumentSuggestion[] = [];
+  let processingJobs: DocumentJob[] = [];
+  let processingLookupError = '';
   let previewUrl = '';
   let previewPages: {page_number:number;url:string}[] = [];
   let selectedPage = 1;
@@ -58,6 +60,12 @@
 
     try {
       document = await getDocument(id);
+      if ([document.artifact_processing_state, document.transcription_processing_state, document.normalization_processing_state, document.segmentation_processing_state].includes('failed')) {
+        processingJobs = (await getDocumentProcessing(id).catch((reason: unknown) => {
+          processingLookupError = formatApiError(reason, 'Job details could not be loaded.');
+          return { items: [] };
+        })).items;
+      }
       if (document.artifact_processing_state === 'succeeded') {
         const [pages, source] = await Promise.all([
           getDocumentPages(id).catch((reason: unknown) => {
@@ -105,7 +113,10 @@
         previewNaturalHeight = image.naturalHeight;
         resolve();
       };
-      image.onerror = () => resolve();
+      image.onerror = () => {
+        if (previewUrl === url) previewError = `The preview image could not be loaded. ${failureReference('artifacts')}`;
+        resolve();
+      };
       image.src = url;
     });
   }
@@ -128,7 +139,8 @@
     previewNaturalWidth = image.naturalWidth;
     previewNaturalHeight = image.naturalHeight;
   }
-  async function showPage(pageNumber:number) { const item=previewPages.find((candidate)=>candidate.page_number===pageNumber); if(!item)return; selectedPage=pageNumber;previewUrl=item.url;previewNaturalWidth=0;previewNaturalHeight=0;hovered=null;await measurePreview(item.url);originalScroller?.scrollTo(0,0);transcriptionScroller?.scrollTo(0,0); }
+  function previewFailed() { previewError = `The preview image could not be loaded. ${failureReference('artifacts')}`; }
+  async function showPage(pageNumber:number) { const item=previewPages.find((candidate)=>candidate.page_number===pageNumber); if(!item)return; selectedPage=pageNumber;previewError='';previewUrl=item.url;previewNaturalWidth=0;previewNaturalHeight=0;hovered=null;await measurePreview(item.url);originalScroller?.scrollTo(0,0);transcriptionScroller?.scrollTo(0,0); }
 
   function geometry(span: { source_geometry?: unknown }) {
     let width = sourceNaturalWidth || previewNaturalWidth;
@@ -181,16 +193,21 @@
     requestAnimationFrame(() => { synchronizingScroll = false; });
   }
   function formatDate(value: string) { return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value)); }
+  function failureReference(jobType: DocumentJob['job_type']) {
+    const job = processingJobs.find((item) => item.job_type === jobType);
+    return job ? `Give the administrator job ID ${job.id} and attempt ID ${job.current_attempt_id}.` : `Give the administrator document ID ${document?.id ?? page.params.id}.`;
+  }
   function previewStatus() {
     if (!document) return '';
-    if (document.artifact_processing_state === 'failed') return 'Something went wrong while preparing this document preview.';
+    if (document.artifact_processing_state === 'failed') return `Something went wrong while preparing this document preview. ${failureReference('artifacts')}`;
     if (document.artifact_processing_state !== 'succeeded') return 'This document preview is still processing.';
     return previewError || 'The document preview is unavailable.';
   }
   function transcriptionStatus() {
     if (!document) return '';
+    if (document.artifact_processing_state === 'failed') return `Preview processing failed. ${failureReference('artifacts')}`;
     if (document.artifact_processing_state !== 'succeeded') return 'This document is still processing.';
-    if (document.transcription_processing_state === 'failed') return 'Something went wrong with the transcription.';
+    if (document.transcription_processing_state === 'failed') return `Something went wrong with the transcription. ${failureReference('transcription')}`;
     if (document.transcription_processing_state !== 'succeeded') return 'This document has not been transcribed yet.';
     return transcriptionError || 'The transcription is unavailable.';
   }
@@ -207,10 +224,13 @@
       <section class="empty-state"><p class="eyebrow">Document unavailable</p><h2>We couldn’t open this document.</h2><p class="muted">{error}</p><button class="button primary" onclick={() => goto('/documents')}>Back to documents</button></section>
     {:else if document}
       <section class="document-viewer" aria-live="polite" aria-labelledby="viewer-title">
+        {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
           <div><p class="eyebrow">Document viewer</p><h2 id="viewer-title">{document.title}</h2></div>
           <div class="viewer-actions"><div class="viewer-modes" aria-label="Document view"><button class:active={mode === 'original'} type="button" onclick={() => mode = 'original'}>Original</button><button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button><button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button></div><button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button></div>
         </div>
+        {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
+        {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
 
         <div class:with-metadata={metadataOpen} class="viewer-layout">
           <div class="viewer-canvas" class:viewer-both={mode === 'both'}>
@@ -218,8 +238,8 @@
               <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview {#if previewPages.length>1}<span>· Page {selectedPage} of {previewPages.length}</span>{/if}</p><div class="viewer-tools" aria-label="Original preview controls">{#if previewPages.length>1}<button type="button" aria-label="Previous page" disabled={selectedPage<=1} onclick={() => showPage(selectedPage-1)}>‹</button><button type="button" aria-label="Next page" disabled={selectedPage>=previewPages.length} onclick={() => showPage(selectedPage+1)}>›</button>{/if}<button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= 1} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">🔍 {Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button></div></div>
               {#if originalSourceError}<p class="form-message error" role="alert">Original file details are unavailable. {originalSourceError}</p>{/if}
               <div class="viewer-pane-scroll" bind:this={originalScroller} onscroll={() => synchronizeScroll(originalScroller, transcriptionScroller)}>
-                {#if previewUrl}
-                  <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}><img src={previewUrl} alt={`Original preview of ${document.title}, page ${selectedPage}`} onload={previewLoaded} />{#if transcription && previewNaturalWidth}{#each transcription.spans.filter((span)=>span.page_number===selectedPage) as span}<span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>{/each}{/if}</div>
+                {#if previewUrl && !previewError}
+                  <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}><img src={previewUrl} alt={`Original preview of ${document.title}, page ${selectedPage}`} onload={previewLoaded} onerror={previewFailed} />{#if transcription && previewNaturalWidth}{#each transcription.spans.filter((span)=>span.page_number===selectedPage) as span}<span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>{/each}{/if}</div>
                 {:else}<p class="viewer-status muted">{previewStatus()}</p>{/if}
               </div>
               </div>
@@ -235,7 +255,7 @@
             {/if}
           </div>
 
-          {#if metadataOpen}<aside class="metadata-panel" aria-label="Document metadata"><div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div><dl><dt>File</dt><dd>{document.original_filename}</dd><dt>Type</dt><dd>{document.document_type}</dd><dt>Added</dt><dd>{formatDate(document.created_at)}</dd>{#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}{#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}{#if transcription}<dt>OCR</dt><dd>{transcription.model} · English · CPU</dd>{/if}<dt>Normalization</dt><dd>{document.normalization_processing_state}</dd><dt>Segmentation</dt><dd>{document.segmentation_processing_state}</dd></dl>{#if suggestionsError}<p class="form-message error" role="alert">{suggestionsError}</p>{/if}{#if suggestions.length}<div class="viewer-suggestions"><p class="eyebrow">Suggestions</p>{#each suggestions as suggestion}<article><strong>{suggestion.type.replaceAll('_', ' ')}</strong><span>{suggestion.original_text} → {suggestion.suggested_text}</span><small>{Math.round(suggestion.confidence * 100)}% confidence</small></article>{/each}</div>{/if}</aside>{/if}
+          {#if metadataOpen}<aside class="metadata-panel" aria-label="Document metadata"><div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div><dl><dt>File</dt><dd>{document.original_filename}</dd><dt>Type</dt><dd>{document.document_type}</dd><dt>Added</dt><dd>{formatDate(document.created_at)}</dd>{#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}{#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}{#if transcription}<dt>OCR</dt><dd>{transcription.model} · English · CPU</dd>{/if}<dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd><dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd></dl>{#if suggestionsError}<p class="form-message error" role="alert">{suggestionsError}</p>{/if}{#if suggestions.length}<div class="viewer-suggestions"><p class="eyebrow">Suggestions</p>{#each suggestions as suggestion}<article><strong>{suggestion.type.replaceAll('_', ' ')}</strong><span>{suggestion.original_text} → {suggestion.suggested_text}</span><small>{Math.round(suggestion.confidence * 100)}% confidence</small></article>{/each}</div>{/if}</aside>{/if}
         </div>
       </section>
     {/if}
