@@ -12,6 +12,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type Dispatcher struct {
@@ -39,7 +40,7 @@ func (d *Dispatcher) Start() error {
 	mux.HandleFunc(TranscriptionJobType, d.dispatchTranscription)
 	mux.HandleFunc(NormalizationJobType, d.dispatchNormalization)
 	mux.HandleFunc(SegmentationJobType, d.dispatchSegmentation)
-	return d.server.Start(mux)
+	return diagnostics.At(d.server.Start(mux))
 }
 
 func (d *Dispatcher) dispatchNormalization(ctx context.Context, task *asynq.Task) error {
@@ -53,7 +54,7 @@ func (d *Dispatcher) dispatchSegmentation(ctx context.Context, task *asynq.Task)
 func (d *Dispatcher) dispatchProcessing(ctx context.Context, task *asynq.Task, endpoint, name string) error {
 	var payload jobs.QueuedJob
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
-		return fmt.Errorf("decode %s job: %w: %w", name, asynq.SkipRetry, err)
+		return diagnostics.At(fmt.Errorf("decode %s job: %w: %w", name, asynq.SkipRetry, err))
 	}
 	return d.dispatch(ctx, endpoint, payload, name)
 }
@@ -61,7 +62,7 @@ func (d *Dispatcher) dispatchProcessing(ctx context.Context, task *asynq.Task, e
 func (d *Dispatcher) dispatchTranscription(ctx context.Context, task *asynq.Task) error {
 	var payload jobs.QueuedJob
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
-		return fmt.Errorf("decode transcription job: %w: %w", asynq.SkipRetry, err)
+		return diagnostics.At(fmt.Errorf("decode transcription job: %w: %w", asynq.SkipRetry, err))
 	}
 	return d.dispatch(ctx, "/v1/jobs/transcription", payload, "transcription")
 }
@@ -71,7 +72,7 @@ func (d *Dispatcher) Shutdown() { d.server.Shutdown() }
 func (d *Dispatcher) dispatchArtifacts(ctx context.Context, task *asynq.Task) error {
 	var payload ArtifactJob
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
-		return fmt.Errorf("decode artifact job: %w: %w", asynq.SkipRetry, err)
+		return diagnostics.At(fmt.Errorf("decode artifact job: %w: %w", asynq.SkipRetry, err))
 	}
 	return d.dispatch(ctx, "/v1/jobs/artifacts", payload, "artifact")
 }
@@ -79,17 +80,17 @@ func (d *Dispatcher) dispatchArtifacts(ctx context.Context, task *asynq.Task) er
 func (d *Dispatcher) dispatch(ctx context.Context, endpoint string, payload any, name string) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("encode worker request: %w", err)
+		return diagnostics.At(fmt.Errorf("encode worker request: %w", err))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.workerURL+endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+d.token)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := d.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("dispatch %s job: %w", name, err)
+		return diagnostics.At(fmt.Errorf("dispatch %s job: %w", name, err))
 	}
 	defer response.Body.Close()
 	message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
@@ -97,7 +98,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, endpoint string, payload any,
 		return nil
 	}
 	if response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusUnprocessableEntity {
-		return fmt.Errorf("worker rejected %s job (%d): %s: %w", name, response.StatusCode, strings.TrimSpace(string(message)), asynq.SkipRetry)
+		return diagnostics.At(fmt.Errorf("worker rejected %s job (%d): %s: %w", name, response.StatusCode, strings.TrimSpace(string(message)), asynq.SkipRetry))
 	}
-	return fmt.Errorf("worker %s dispatch failed (%d): %s", name, response.StatusCode, strings.TrimSpace(string(message)))
+	return diagnostics.At(fmt.Errorf("worker %s dispatch failed (%d): %s", name, response.StatusCode, strings.TrimSpace(string(message))))
 }

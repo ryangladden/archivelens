@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type ObjectInfo struct {
@@ -55,7 +56,7 @@ func (c *Client) presignPut(ctx context.Context, presigner *s3.PresignClient, ke
 		Bucket: aws.String(c.bucket), Key: aws.String(key), ContentType: aws.String(contentType),
 	}, s3.WithPresignExpires(c.lifetime))
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("presign put object: %w", err)
+		return "", time.Time{}, diagnostics.At(fmt.Errorf("presign put object: %w", err))
 	}
 	return request.URL, expiresAt, nil
 }
@@ -74,7 +75,7 @@ func (c *Client) presignGet(ctx context.Context, presigner *s3.PresignClient, ke
 		Bucket: aws.String(c.bucket), Key: aws.String(key),
 	}, s3.WithPresignExpires(c.lifetime))
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("presign get object: %w", err)
+		return "", time.Time{}, diagnostics.At(fmt.Errorf("presign get object: %w", err))
 	}
 	return request.URL, expiresAt, nil
 }
@@ -82,18 +83,18 @@ func (c *Client) presignGet(ctx context.Context, presigner *s3.PresignClient, ke
 func (c *Client) Inspect(ctx context.Context, key string, prefixBytes int64) (ObjectInfo, error) {
 	head, err := c.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
 	if err != nil {
-		return ObjectInfo{}, fmt.Errorf("head object: %w", err)
+		return ObjectInfo{}, diagnostics.At(fmt.Errorf("head object: %w", err))
 	}
 	object, err := c.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(c.bucket), Key: aws.String(key), Range: aws.String(fmt.Sprintf("bytes=0-%d", prefixBytes-1)),
 	})
 	if err != nil {
-		return ObjectInfo{}, fmt.Errorf("read object prefix: %w", err)
+		return ObjectInfo{}, diagnostics.At(fmt.Errorf("read object prefix: %w", err))
 	}
 	defer object.Body.Close()
 	prefix, err := io.ReadAll(io.LimitReader(object.Body, prefixBytes))
 	if err != nil {
-		return ObjectInfo{}, fmt.Errorf("read object prefix: %w", err)
+		return ObjectInfo{}, diagnostics.At(fmt.Errorf("read object prefix: %w", err))
 	}
 	return ObjectInfo{
 		Size: aws.ToInt64(head.ContentLength), ContentType: aws.ToString(head.ContentType),
@@ -103,5 +104,5 @@ func (c *Client) Inspect(ctx context.Context, key string, prefixBytes int64) (Ob
 
 func (c *Client) Exists(ctx context.Context, key string) error {
 	_, err := c.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
-	return err
+	return diagnostics.At(err)
 }
