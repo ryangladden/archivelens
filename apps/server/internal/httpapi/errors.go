@@ -28,24 +28,29 @@ func writeInternalError(c *gin.Context, err error, message string) {
 }
 
 func queueUnavailableError(c *gin.Context, message string) apiError {
+	logServerError(c, http.StatusServiceUnavailable, "queue_unavailable", nil)
 	return apiError{Code: "queue_unavailable", Message: message, RequestID: requestID(c)}
 }
 
 func writeErrorWithCause(c *gin.Context, status int, code, message string, cause error) {
 	requestID := requestID(c)
 	if status >= 500 {
-		event := log.Error().
-			Str("request_id", requestID).
-			Str("method", c.Request.Method).
-			Str("path", c.Request.URL.Path).
-			Int("status", status).
-			Str("code", code)
-		if cause != nil {
-			event = event.Str("error_type", fmt.Sprintf("%T", cause))
-		}
-		event.Msg("request failed")
+		logServerError(c, status, code, cause)
 	}
 	c.JSON(status, errorBody{Error: apiError{Code: code, Message: message, RequestID: requestID}})
+}
+
+func logServerError(c *gin.Context, status int, code string, cause error) {
+	event := log.Error().
+		Str("request_id", requestID(c)).
+		Str("method", c.Request.Method).
+		Str("path", c.Request.URL.Path).
+		Int("status", status).
+		Str("code", code)
+	if cause != nil {
+		event = event.Str("error_type", fmt.Sprintf("%T", cause))
+	}
+	event.Msg("request failed")
 }
 
 func writeValidationError(c *gin.Context, fields map[string]string) {

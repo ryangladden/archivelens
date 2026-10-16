@@ -104,6 +104,10 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 
 func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
 	router := gin.New()
 	router.Use(RequestID())
 	router.GET("/failure", func(c *gin.Context) {
@@ -130,5 +134,8 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	}
 	if body.Error.RequestID == "" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
 		t.Fatalf("response request ID = %q, want %q", body.Error.RequestID, response.Header().Get("X-Request-ID"))
+	}
+	if !strings.Contains(logs.String(), body.Error.RequestID) || !strings.Contains(logs.String(), `"code":"queue_unavailable"`) {
+		t.Fatalf("queue-unavailable response has no matching log: %s", logs.String())
 	}
 }
