@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import PersonCropperEasy from '#lib/PersonCropperEasy.svelte';
   import { createPerson, formatApiError, uploadPersonPortrait, type Person } from '#lib/api.ts';
+  import { portraitRetryError } from './person-modal.ts';
   let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, person: Person) => void } = $props();
   let busy = $state(false);
   let step = $state('');
@@ -50,6 +51,8 @@
   async function submit() {
     const file = croppedPortrait;
     if (!createdPerson && dateOfBirth && dateOfDeath && dateOfDeath < dateOfBirth) { error = 'Date of death cannot be earlier than date of birth.'; return; }
+    const retryError = portraitRetryError(createdPerson, file);
+    if (retryError) { error = retryError; return; }
     if (selectedFiles?.length && !cropSource) { error = 'Choose a PNG, JPEG, or WebP photo.'; return; }
     if (cropSource && (!file || !portraitThumbnail)) { error = 'Finish cropping the photo before adding this Person.'; return; }
     busy = true; error = '';

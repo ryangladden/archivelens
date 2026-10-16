@@ -2,10 +2,22 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ApiError, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { portraitRetryError } from '../src/lib/person-modal.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const attemptId = '00000000-0000-4000-8000-000000000003';
+
+test('portrait retry requires a new crop after the cropper is cancelled', () => {
+  const personWithPortrait = { portrait_filename: 'portrait.webp' };
+  const personWithoutPortrait = { portrait_filename: '' };
+
+  assert.equal(portraitRetryError(personWithPortrait, undefined),
+    'Choose and crop a portrait to retry, or keep the Person without a portrait.');
+  assert.equal(portraitRetryError(personWithPortrait, new File(['portrait'], 'portrait.webp')), undefined);
+  assert.equal(portraitRetryError(personWithoutPortrait, undefined), undefined);
+  assert.equal(portraitRetryError(null, undefined), undefined);
+});
 
 test('upload error text includes a valid server request ID without exposing unrelated errors', () => {
   const fallback = 'The upload could not be completed.';
