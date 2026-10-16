@@ -4,10 +4,58 @@ import importlib
 from unittest.mock import AsyncMock
 
 from fastapi import BackgroundTasks
+from fastapi import HTTPException
 import pytest
 
 from archive_worker.backend import BackendError
 from archive_worker.models import ArtifactJobRequest, DispatchDetails, ProcessingInput, SignedRequest
+
+
+@pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation"])
+@pytest.mark.parametrize("backend_status", [409, 503])
+def test_acceptance_backend_failures_log_safe_job_context(monkeypatch, caplog, job_type: str, backend_status: int) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    job = ArtifactJobRequest(job_id="acceptance-job", attempt_id=f"acceptance-{job_type}-{backend_status}", document_id="document")
+    monkeypatch.setattr(worker.backend, "job_details", AsyncMock(side_effect=BackendError("private backend detail", backend_status)))
+    endpoint = {
+        "artifacts": worker.accept_artifact_job,
+        "transcription": worker.accept_transcription_job,
+        "normalization": worker.accept_normalization_job,
+        "segmentation": worker.accept_segmentation_job,
+    }[job_type]
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(endpoint(job, BackgroundTasks()))
+
+    assert raised.value.status_code == backend_status
+    assert job.job_id in caplog.text
+    assert job.attempt_id in caplog.text
+    assert f"BackendError ({backend_status})" in caplog.text
+    assert "private backend detail" not in caplog.text
+    assert job.attempt_id not in worker.active_attempts
+
+
+@pytest.mark.parametrize("job_type", ["normalization", "segmentation"])
+def test_text_job_rejection_logs_job_and_attempt(monkeypatch, caplog, job_type: str) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    job = ArtifactJobRequest(job_id="invalid-job", attempt_id=f"invalid-{job_type}", document_id="document")
+    details = DispatchDetails(job_id=job.job_id, attempt_id=job.attempt_id, document_id=job.document_id, job_type="artifacts", state="queued")
+    monkeypatch.setattr(worker.backend, "job_details", AsyncMock(return_value=details))
+    monkeypatch.setattr(worker.backend, "update_state", AsyncMock())
+    endpoint = worker.accept_normalization_job if job_type == "normalization" else worker.accept_segmentation_job
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(endpoint(job, BackgroundTasks()))
+
+    assert raised.value.status_code == 422
+    assert job.job_id in caplog.text
+    assert job.attempt_id in caplog.text
+    assert job_type in caplog.text
+    assert job.attempt_id not in worker.active_attempts
 
 
 @pytest.mark.parametrize("job_type", ["normalization", "segmentation"])

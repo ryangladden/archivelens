@@ -125,6 +125,7 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
+        logger.warning("could not accept artifact job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_error_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         code = status.HTTP_409_CONFLICT if error.status_code == 409 else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(error)) from error
@@ -184,6 +185,7 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
+        logger.warning("could not accept transcription job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_error_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         code = status.HTTP_409_CONFLICT if error.status_code == 409 else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(error)) from error
@@ -231,11 +233,13 @@ async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[Disp
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
         return details, temporary_directory
     except InvalidSource as error:
+        logger.warning("%s job %s attempt %s rejected: %s", job_type, job.job_id, job.attempt_id, _safe_error_summary(error))
         with suppress(Exception):
             await backend.update_state(job.job_id, job.attempt_id, "cancelled", retryable=False, error_code="invalid_job", error_message=str(error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
+        logger.warning("could not accept %s job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_error_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         code = status.HTTP_409_CONFLICT if error.status_code == 409 else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(error)) from error
