@@ -1,13 +1,37 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/hibiken/asynq"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
+
+func TestDispatchFailureLogsSourceWithoutTaskPayloadOrErrorText(t *testing.T) {
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+
+	logDispatchError(context.Background(), asynq.NewTask(ArtifactJobType, []byte("private task payload")), diagnostics.At(errors.New("private worker detail")))
+	for _, wanted := range []string{ArtifactJobType, "cause_origin", "dispatcher_test.go"} {
+		if !strings.Contains(logs.String(), wanted) {
+			t.Fatalf("missing %q from dispatch failure log: %s", wanted, logs.String())
+		}
+	}
+	for _, secret := range []string{"private task payload", "private worker detail"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Fatalf("dispatch failure log exposed %q: %s", secret, logs.String())
+		}
+	}
+}
 
 func TestMalformedTasksPreserveSkipRetryAndDecodeCause(t *testing.T) {
 	tests := []struct {

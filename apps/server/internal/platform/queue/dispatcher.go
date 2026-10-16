@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
@@ -25,13 +26,27 @@ type Dispatcher struct {
 func NewDispatcher(address, workerURL, token string) *Dispatcher {
 	return &Dispatcher{
 		server: asynq.NewServer(asynq.RedisClientOpt{Addr: address}, asynq.Config{
-			Concurrency: 4,
-			Queues:      map[string]int{"artifacts": 1, "transcription": 1, "normalization": 1, "segmentation": 1},
+			Concurrency:  4,
+			Queues:       map[string]int{"artifacts": 1, "transcription": 1, "normalization": 1, "segmentation": 1},
+			ErrorHandler: asynq.ErrorHandlerFunc(logDispatchError),
 		}),
 		workerURL: strings.TrimRight(workerURL, "/"),
 		token:     token,
 		client:    &http.Client{Timeout: 2 * time.Minute},
 	}
+}
+
+func logDispatchError(ctx context.Context, task *asynq.Task, cause error) {
+	taskID, _ := asynq.GetTaskID(ctx)
+	event := log.Error().
+		Str("task_id", taskID).
+		Str("task_type", task.Type()).
+		Str("cause_origin", diagnostics.Location(cause)).
+		Str("error_type", fmt.Sprintf("%T", cause))
+	if retryCount, ok := asynq.GetRetryCount(ctx); ok {
+		event = event.Int("retry_count", retryCount)
+	}
+	event.Msg("worker dispatch failed")
 }
 
 func (d *Dispatcher) Start() error {
