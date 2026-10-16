@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type PostgresStore struct{ db *pgxpool.Pool }
@@ -16,7 +17,7 @@ func NewPostgresStore(db *pgxpool.Pool) *PostgresStore { return &PostgresStore{d
 func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Input) (Person, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return Person{}, err
+		return Person{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
 	person := Person{ID: uuid.New()}
@@ -28,13 +29,13 @@ func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Inp
 		person.ID, input.FirstName, input.LastName, input.DateOfBirth, input.DateOfDeath,
 		nullIfEmpty(input.PortraitFilename), nullIfEmpty(input.PortraitMIMEType), input.Gender).Scan(personScan(&person)...)
 	if err != nil {
-		return Person{}, err
+		return Person{}, diagnostics.At(err)
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO person_permissions (person_id, user_id, permission) VALUES ($1,$2,'own')`, person.ID, ownerID); err != nil {
-		return Person{}, err
+		return Person{}, diagnostics.At(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return Person{}, err
+		return Person{}, diagnostics.At(err)
 	}
 	return person, nil
 }
@@ -51,7 +52,7 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, query string
 	if err := s.db.QueryRow(ctx, `
 		SELECT count(*) FROM persons p JOIN person_permissions permission ON permission.person_id=p.id
 		WHERE permission.user_id=$1 AND ($2='' OR position(lower($2) in lower(concat_ws(' ',p.first_name,p.last_name))) > 0)`, userID, query).Scan(&total); err != nil {
-		return nil, 0, err
+		return nil, 0, diagnostics.At(err)
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.date_of_death,
@@ -60,18 +61,18 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, query string
 		WHERE permission.user_id=$1 AND ($2='' OR position(lower($2) in lower(concat_ws(' ',p.first_name,p.last_name))) > 0)
 		ORDER BY p.last_name, p.first_name, p.id LIMIT $3 OFFSET $4`, userID, query, limit, offset)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, diagnostics.At(err)
 	}
 	defer rows.Close()
 	result := make([]Person, 0, limit)
 	for rows.Next() {
 		var person Person
 		if err := rows.Scan(personScan(&person)...); err != nil {
-			return nil, 0, err
+			return nil, 0, diagnostics.At(err)
 		}
 		result = append(result, person)
 	}
-	return result, total, rows.Err()
+	return result, total, diagnostics.At(rows.Err())
 }
 
 func (s *PostgresStore) Get(ctx context.Context, userID, personID uuid.UUID) (Person, error) {
@@ -84,7 +85,7 @@ func (s *PostgresStore) Get(ctx context.Context, userID, personID uuid.UUID) (Pe
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Person{}, ErrNotFound
 	}
-	return person, err
+	return person, diagnostics.At(err)
 }
 
 func (s *PostgresStore) Update(ctx context.Context, userID, personID uuid.UUID, input Input) (Person, error) {
@@ -99,13 +100,13 @@ func (s *PostgresStore) Update(ctx context.Context, userID, personID uuid.UUID, 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Person{}, ErrNotFound
 	}
-	return person, err
+	return person, diagnostics.At(err)
 }
 
 func (s *PostgresStore) Delete(ctx context.Context, userID, personID uuid.UUID) error {
 	result, err := s.db.Exec(ctx, `DELETE FROM persons p USING person_permissions permission WHERE p.id=$1 AND permission.person_id=p.id AND permission.user_id=$2 AND permission.permission='own'`, personID, userID)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
@@ -119,7 +120,7 @@ func (s *PostgresStore) PreparePortrait(ctx context.Context, userID, personID uu
 		FROM person_permissions permission
 		WHERE p.id=$1 AND permission.person_id=p.id AND permission.user_id=$2 AND permission.permission IN ('edit','share','own')`, personID, userID, key)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
@@ -152,7 +153,7 @@ func (s *PostgresStore) CancelPortrait(ctx context.Context, userID, personID uui
 			return Person{}, ErrNotFound
 		}
 	}
-	return person, err
+	return person, diagnostics.At(err)
 }
 
 func (s *PostgresStore) PortraitObjectKey(ctx context.Context, userID, personID uuid.UUID, availableOnly bool) (string, error) {
@@ -164,7 +165,7 @@ func (s *PostgresStore) PortraitObjectKey(ctx context.Context, userID, personID 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}
-	return key, err
+	return key, diagnostics.At(err)
 }
 
 func (s *PostgresStore) CompletePortrait(ctx context.Context, userID, personID uuid.UUID) error {
@@ -173,7 +174,7 @@ func (s *PostgresStore) CompletePortrait(ctx context.Context, userID, personID u
 		WHERE p.id=$1 AND permission.person_id=p.id AND permission.user_id=$2
 			AND permission.permission IN ('edit','share','own') AND p.portrait_state='pending'`, personID, userID)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
@@ -189,7 +190,7 @@ func (s *PostgresStore) AssociateDocument(ctx context.Context, userID, personID,
 		  AND EXISTS (SELECT 1 FROM document_permissions WHERE document_id=$2 AND user_id=$3 AND permission IN ('edit','share','own'))
 		ON CONFLICT (person_id, document_id) DO UPDATE SET role=EXCLUDED.role, updated_at=now()`, personID, documentID, userID, role)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	if result.RowsAffected() == 0 {
 		return ErrForbidden
@@ -204,7 +205,7 @@ func (s *PostgresStore) RemoveDocument(ctx context.Context, userID, personID, do
 			AND person_access.person_id=association.person_id AND person_access.user_id=$3 AND person_access.permission IN ('edit','share','own')
 			AND document_access.document_id=association.document_id AND document_access.user_id=$3 AND document_access.permission IN ('edit','share','own')`, personID, documentID, userID)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
@@ -215,7 +216,7 @@ func (s *PostgresStore) RemoveDocument(ctx context.Context, userID, personID, do
 func (s *PostgresStore) ListDocuments(ctx context.Context, userID, personID uuid.UUID) ([]DocumentAssociation, error) {
 	var visible bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM person_permissions WHERE person_id=$1 AND user_id=$2)`, personID, userID).Scan(&visible); err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	if !visible {
 		return nil, ErrNotFound
@@ -226,18 +227,18 @@ func (s *PostgresStore) ListDocuments(ctx context.Context, userID, personID uuid
 		JOIN document_permissions access ON access.document_id=d.id
 		WHERE association.person_id=$1 AND access.user_id=$2 ORDER BY d.created_at DESC`, personID, userID)
 	if err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	defer rows.Close()
 	result := []DocumentAssociation{}
 	for rows.Next() {
 		var item DocumentAssociation
 		if err := rows.Scan(&item.DocumentID, &item.Title, &item.Role); err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		result = append(result, item)
 	}
-	return result, rows.Err()
+	return result, diagnostics.At(rows.Err())
 }
 
 func (s *PostgresStore) ListRelationships(ctx context.Context, userID, personID uuid.UUID) ([]Relationship, error) {
@@ -250,24 +251,24 @@ func (s *PostgresStore) ListRelationships(ctx context.Context, userID, personID 
 		WHERE r.from_person_id = $1
 		ORDER BY p.last_name, p.first_name, r.id`, personID, userID)
 	if err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	defer rows.Close()
 	result := []Relationship{}
 	for rows.Next() {
 		var item Relationship
 		if err := rows.Scan(&item.ID, &item.GroupID, &item.PersonID, &item.FirstName, &item.LastName, &item.Gender, &item.PortraitState, &item.Relationship, &item.CreatedAt); err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		result = append(result, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, diagnostics.At(err)
 	}
 	if len(result) == 0 {
 		var accessible bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM person_permissions WHERE person_id=$1 AND user_id=$2)`, personID, userID).Scan(&accessible); err != nil {
-			return nil, err
+			return nil, diagnostics.At(err)
 		}
 		if !accessible {
 			return nil, ErrNotFound
@@ -279,12 +280,12 @@ func (s *PostgresStore) ListRelationships(ctx context.Context, userID, personID 
 func (s *PostgresStore) CreateRelationship(ctx context.Context, userID, fromID, toID uuid.UUID, relationship, inverse string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
 	var allowed int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM person_permissions WHERE user_id=$1 AND person_id = ANY($2::uuid[]) AND permission IN ('edit','share','own')`, userID, []uuid.UUID{fromID, toID}).Scan(&allowed); err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	if allowed != 2 {
 		return ErrForbidden
@@ -297,15 +298,15 @@ func (s *PostgresStore) CreateRelationship(ctx context.Context, userID, fromID, 
 		ON CONFLICT (from_person_id,to_person_id) DO UPDATE SET relationship=EXCLUDED.relationship, inverse_relationship=EXCLUDED.inverse_relationship, relationship_group_id=EXCLUDED.relationship_group_id, updated_at=now()`,
 		uuid.New(), groupID, fromID, toID, relationship, inverse, uuid.New())
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
-	return tx.Commit(ctx)
+	return diagnostics.At(tx.Commit(ctx))
 }
 
 func (s *PostgresStore) DeleteRelationship(ctx context.Context, userID, personID, relationshipID uuid.UUID) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
 	var groupID uuid.UUID
@@ -315,19 +316,19 @@ func (s *PostgresStore) DeleteRelationship(ctx context.Context, userID, personID
 		return ErrNotFound
 	}
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	var allowed int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM person_permissions WHERE user_id=$1 AND person_id = ANY($2::uuid[]) AND permission IN ('edit','share','own')`, userID, []uuid.UUID{fromID, toID}).Scan(&allowed); err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	if allowed != 2 {
 		return ErrForbidden
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM person_person_relationships WHERE relationship_group_id=$1`, groupID); err != nil {
-		return err
+		return diagnostics.At(err)
 	}
-	return tx.Commit(ctx)
+	return diagnostics.At(tx.Commit(ctx))
 }
 
 func personScan(person *Person) []any {

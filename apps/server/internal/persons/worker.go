@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type WorkerValidator struct {
@@ -27,17 +29,17 @@ func NewWorkerValidator(endpoint, token string) *WorkerValidator {
 func (v *WorkerValidator) Validate(ctx context.Context, sourceURL string, expectedSize int) error {
 	body, err := json.Marshal(map[string]any{"url": sourceURL, "expected_size": expectedSize})
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint+"/v1/validate/person-portrait", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return diagnostics.At(err)
 	}
 	request.Header.Set("Authorization", "Bearer "+v.token)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := v.client.Do(request)
 	if err != nil {
-		return fmt.Errorf("call portrait validator: %w", err)
+		return diagnostics.At(fmt.Errorf("call portrait validator: %w", err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNoContent {
@@ -46,5 +48,5 @@ func (v *WorkerValidator) Validate(ctx context.Context, sourceURL string, expect
 	if response.StatusCode == http.StatusUnprocessableEntity {
 		return ErrInvalidPortrait
 	}
-	return fmt.Errorf("portrait validator returned status %d", response.StatusCode)
+	return diagnostics.At(fmt.Errorf("portrait validator returned status %d", response.StatusCode))
 }

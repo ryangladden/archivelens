@@ -173,10 +173,10 @@ func (s *Service) PreparePortrait(ctx context.Context, userID, personID uuid.UUI
 	}
 	portraitURL, expiresAt, err := s.storage.PresignPut(ctx, key, person.PortraitMIMEType)
 	if err != nil {
-		return "", "", time.Time{}, err
+		return "", "", time.Time{}, diagnostics.At(err)
 	}
 	thumbnailURL, _, err := s.storage.PresignPut(ctx, thumbnailKey(personID), person.PortraitMIMEType)
-	return portraitURL, thumbnailURL, expiresAt, err
+	return portraitURL, thumbnailURL, expiresAt, diagnostics.At(err)
 }
 
 func (s *Service) CancelPortrait(ctx context.Context, userID, personID uuid.UUID) (Person, error) {
@@ -208,13 +208,13 @@ func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UU
 		return err
 	}
 	if s.validator == nil {
-		return errors.New("portrait validator is unavailable")
+		return diagnostics.At(errors.New("portrait validator is unavailable"))
 	}
 	if err := s.validator.Validate(ctx, validationURL, 512); err != nil {
 		if errors.Is(err, ErrInvalidPortrait) {
 			return err
 		}
-		return fmt.Errorf("validate portrait: %w", err)
+		return diagnostics.At(fmt.Errorf("validate portrait: %w", err))
 	}
 	thumbnail := thumbnailKey(personID)
 	thumbnailInfo, err := s.storage.Inspect(ctx, thumbnail, 512)
@@ -233,7 +233,7 @@ func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UU
 		if errors.Is(err, ErrInvalidPortrait) {
 			return err
 		}
-		return fmt.Errorf("validate portrait thumbnail: %w", err)
+		return diagnostics.At(fmt.Errorf("validate portrait thumbnail: %w", err))
 	}
 	return s.store.CompletePortrait(ctx, userID, personID)
 }
