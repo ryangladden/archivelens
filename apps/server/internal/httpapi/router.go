@@ -65,6 +65,7 @@ func NewRouter(
 	protected.PATCH("/persons/:person_id", personHandler.Update)
 	protected.DELETE("/persons/:person_id", personHandler.Delete)
 	protected.POST("/persons/:person_id/portrait-upload", personHandler.PreparePortrait)
+	protected.DELETE("/persons/:person_id/portrait-upload", personHandler.CancelPortrait)
 	protected.POST("/persons/:person_id/portrait-upload-complete", personHandler.CompletePortrait)
 	protected.GET("/persons/:person_id/portrait", personHandler.Portrait)
 	protected.GET("/persons/:person_id/documents", personHandler.ListDocuments)

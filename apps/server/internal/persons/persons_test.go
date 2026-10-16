@@ -65,6 +65,12 @@ func (s *testStore) PreparePortrait(_ context.Context, userID, _ uuid.UUID, _ st
 	}
 	return nil
 }
+func (s *testStore) CancelPortrait(_ context.Context, userID, personID uuid.UUID) (Person, error) {
+	if userID != s.allowedUser {
+		return Person{}, ErrNotFound
+	}
+	return Person{ID: personID, PortraitState: "created"}, nil
+}
 func (s *testStore) PortraitObjectKey(_ context.Context, userID, _ uuid.UUID, _ bool) (string, error) {
 	if userID != s.allowedUser {
 		return "", ErrNotFound
@@ -184,11 +190,26 @@ func TestUnauthorizedUserCannotReadOrModifyPerson(t *testing.T) {
 	if _, err := service.Update(context.Background(), outsider, personID, Input{FirstName: "Ada"}); err != ErrNotFound {
 		t.Fatalf("unauthorized update returned %v", err)
 	}
+	if _, err := service.CancelPortrait(context.Background(), outsider, personID); err != ErrNotFound {
+		t.Fatalf("unauthorized portrait cancellation returned %v", err)
+	}
 	if err := service.AssociateDocument(context.Background(), outsider, personID, uuid.New(), "author"); err != ErrForbidden {
 		t.Fatalf("unauthorized association returned %v", err)
 	}
 	if err := service.CreateRelationship(context.Background(), outsider, personID, uuid.New(), "mother"); err != ErrNotFound {
 		t.Fatalf("unauthorized relationship creation returned %v", err)
+	}
+}
+
+func TestCancelPortraitReturnsPersonWithoutPortrait(t *testing.T) {
+	owner, personID := uuid.New(), uuid.New()
+	service := NewService(&testStore{allowedUser: owner}, nil, nil, 1)
+	person, err := service.CancelPortrait(context.Background(), owner, personID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if person.ID != personID || person.PortraitState != "created" || person.PortraitFilename != "" {
+		t.Fatalf("cancel portrait returned %+v", person)
 	}
 }
 

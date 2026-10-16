@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import PersonCropperEasy from '#lib/PersonCropperEasy.svelte';
-  import { createPerson, formatApiError, uploadPersonPortrait, type Person } from '#lib/api.ts';
+  import { cancelPersonPortrait, createPerson, formatApiError, uploadPersonPortrait, type Person } from '#lib/api.ts';
   import { portraitRetryError } from './person-modal.ts';
   let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, person: Person) => void } = $props();
   let busy = $state(false);
@@ -42,10 +42,20 @@
     portraitPreview = URL.createObjectURL(portrait);
   }
 
-  function close() {
-    if (createdPerson) {
-      onsuccess(`${createdPerson.first_name} ${createdPerson.last_name}`.trim() + ' was added to Persons. Portrait upload was not confirmed.', createdPerson);
-    } else onclose();
+  async function close() {
+    if (!createdPerson) { onclose(); return; }
+    busy = true;
+    error = '';
+    step = 'Keeping Person…';
+    try {
+      const person = await cancelPersonPortrait(createdPerson.id);
+      const name = `${person.first_name} ${person.last_name}`.trim();
+      onsuccess(person.portrait_state === 'available'
+        ? `${name} was added to Persons with a portrait.`
+        : `${name} was added to Persons without a portrait.`, person);
+    } catch (reason) {
+      error = formatApiError(reason, 'The portrait could not be cleared. Try again.');
+    } finally { busy = false; step = ''; }
   }
 
   async function submit() {

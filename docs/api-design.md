@@ -53,6 +53,7 @@ GET    /persons/{person_id}
 PATCH  /persons/{person_id}
 DELETE /persons/{person_id}
 POST   /persons/{person_id}/portrait-upload
+DELETE /persons/{person_id}/portrait-upload
 POST   /persons/{person_id}/portrait-upload-complete
 GET    /persons/{person_id}/portrait
 GET    /persons/{person_id}/documents
@@ -72,6 +73,9 @@ Portrait creation is optional. When supplied, the browser uploads a 512×512 WEB
 and a 48×48 WEBP thumbnail through the two pre-signed URLs returned by
 `portrait-upload`. The completion endpoint validates both objects before making the portrait
 available. `GET /persons/{person_id}/portrait?size=thumbnail` returns the small image.
+An editor can cancel an unfinished portrait upload with `DELETE /persons/{person_id}/portrait-upload`.
+This clears the pending portrait metadata and returns the Person. If completion already made the portrait available,
+the available portrait is returned unchanged.
 
 Person relationships use the controlled taxonomy and are stored directionally. Creating a
 relationship also creates or replaces its gender-aware inverse in the same transaction;

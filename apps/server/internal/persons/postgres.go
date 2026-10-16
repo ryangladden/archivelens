@@ -127,6 +127,34 @@ func (s *PostgresStore) PreparePortrait(ctx context.Context, userID, personID uu
 	return nil
 }
 
+func (s *PostgresStore) CancelPortrait(ctx context.Context, userID, personID uuid.UUID) (Person, error) {
+	var person Person
+	err := s.db.QueryRow(ctx, `
+		UPDATE persons p SET portrait_filename=NULL, portrait_mime_type=NULL, portrait_object_key=NULL,
+			portrait_state='created', updated_at=now()
+		FROM person_permissions permission
+		WHERE p.id=$1 AND permission.person_id=p.id AND permission.user_id=$2
+			AND permission.permission IN ('edit','share','own') AND p.portrait_state <> 'available'
+		RETURNING p.id, p.first_name, p.last_name, p.date_of_birth, p.date_of_death,
+			coalesce(p.portrait_filename,''), coalesce(p.portrait_mime_type,''), p.portrait_state,
+			p.gender::text, p.created_at, p.updated_at`, personID, userID).Scan(personScan(&person)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Completion may have succeeded even if the browser lost its response.
+		// Return that portrait without deleting it or granting read-only users a write result.
+		err = s.db.QueryRow(ctx, `
+			SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.date_of_death,
+				coalesce(p.portrait_filename,''), coalesce(p.portrait_mime_type,''), p.portrait_state,
+				p.gender::text, p.created_at, p.updated_at
+			FROM persons p JOIN person_permissions permission ON permission.person_id=p.id
+			WHERE p.id=$1 AND permission.user_id=$2 AND permission.permission IN ('edit','share','own')
+				AND p.portrait_state='available'`, personID, userID).Scan(personScan(&person)...)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Person{}, ErrNotFound
+		}
+	}
+	return person, err
+}
+
 func (s *PostgresStore) PortraitObjectKey(ctx context.Context, userID, personID uuid.UUID, availableOnly bool) (string, error) {
 	var key string
 	err := s.db.QueryRow(ctx, `

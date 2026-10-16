@@ -118,6 +118,19 @@ func (h *PersonHandler) PreparePortrait(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"method": "PUT", "url": url, "thumbnail_url": thumbnailURL, "expires_at": expiresAt, "headers": gin.H{"Content-Type": person.PortraitMIMEType}})
 }
 
+func (h *PersonHandler) CancelPortrait(c *gin.Context) {
+	personID, ok := pathUUID(c, "person_id")
+	if !ok {
+		return
+	}
+	person, err := h.service.CancelPortrait(c.Request.Context(), authenticatedUser(c).ID, personID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, person)
+}
+
 func (h *PersonHandler) CompletePortrait(c *gin.Context) {
 	personID, ok := pathUUID(c, "person_id")
 	if !ok {

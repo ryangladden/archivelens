@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, cancelPersonPortrait, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
@@ -189,4 +189,21 @@ test('portrait upload can be retried for the same Person after storage failure',
   await uploadPersonPortrait(person, portrait, thumbnail);
   assert.equal(calls.filter((url) => url === `/api/v1/persons/${personId}/portrait-upload`).length, 2);
   assert.equal(calls.filter((url) => url === `/api/v1/persons/${personId}/portrait-upload-complete`).length, 1);
+});
+
+test('keeping a Person cancels the unfinished portrait with the authenticated API', async (t) => {
+  let called = false;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/persons/${documentId}/portrait-upload`);
+    assert.equal(init.method, 'DELETE');
+    assert.equal(init.credentials, 'include');
+    called = true;
+    return Response.json({ id: documentId, portrait_state: 'created', portrait_filename: '' });
+  });
+
+  const person = await cancelPersonPortrait(documentId);
+  assert.ok(called);
+  assert.equal(person.id, documentId);
+  assert.equal(person.portrait_state, 'created');
+  assert.equal(person.portrait_filename, '');
 });

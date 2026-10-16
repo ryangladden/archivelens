@@ -312,6 +312,10 @@ export function getPersonPortrait(personId: string, size: 'full' | 'thumbnail' =
   return request<{ url: string; expires_at: string }>(`/api/v1/persons/${personId}/portrait${query}`);
 }
 
+export function cancelPersonPortrait(personId: string) {
+  return request<Person>(`/api/v1/persons/${personId}/portrait-upload`, { method: 'DELETE' });
+}
+
 export async function uploadPersonPortrait(person: Person, file: File, thumbnail: File): Promise<void> {
   const prepared = await request<{ url: string; thumbnail_url: string; method: string; headers: Record<string, string> }>(
     `/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' }

@@ -79,6 +79,7 @@ type Store interface {
 	Update(context.Context, uuid.UUID, uuid.UUID, Input) (Person, error)
 	Delete(context.Context, uuid.UUID, uuid.UUID) error
 	PreparePortrait(context.Context, uuid.UUID, uuid.UUID, string) error
+	CancelPortrait(context.Context, uuid.UUID, uuid.UUID) (Person, error)
 	PortraitObjectKey(context.Context, uuid.UUID, uuid.UUID, bool) (string, error)
 	CompletePortrait(context.Context, uuid.UUID, uuid.UUID) error
 	AssociateDocument(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) error
@@ -175,6 +176,10 @@ func (s *Service) PreparePortrait(ctx context.Context, userID, personID uuid.UUI
 	}
 	thumbnailURL, _, err := s.storage.PresignPut(ctx, thumbnailKey(personID), person.PortraitMIMEType)
 	return portraitURL, thumbnailURL, expiresAt, err
+}
+
+func (s *Service) CancelPortrait(ctx context.Context, userID, personID uuid.UUID) (Person, error) {
+	return s.store.CancelPortrait(ctx, userID, personID)
 }
 
 func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UUID) error {
