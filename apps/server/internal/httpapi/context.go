@@ -5,13 +5,35 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
 )
 
 const (
 	sessionCookie = "archive_lens_session"
 	userKey       = "authenticated_user"
+	requestIDKey  = "request_id"
 )
+
+func RequestID() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		requestID := c.GetHeader("X-Request-ID")
+		if _, err := uuid.Parse(requestID); err != nil {
+			requestID = uuid.NewString()
+		}
+		c.Set(requestIDKey, requestID)
+		c.Header("X-Request-ID", requestID)
+		c.Next()
+	}
+}
+
+func requestID(c *gin.Context) string {
+	value, ok := c.Get(requestIDKey)
+	if !ok {
+		return ""
+	}
+	return value.(string)
+}
 
 func Authentication(service *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {

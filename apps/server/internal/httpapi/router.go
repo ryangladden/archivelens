@@ -19,6 +19,7 @@ func NewRouter(
 	internalToken string,
 ) *gin.Engine {
 	router := gin.New()
+	router.Use(RequestID())
 	router.Use(gin.Recovery())
 	router.GET("/health/live", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	router.GET("/health/ready", func(c *gin.Context) {
