@@ -447,21 +447,24 @@ def _safe_error_summary(error: Exception) -> str:
         error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
     )
     error_type = type(error).__name__
-    return f"{error_type} ({status_code})" if status_code is not None else error_type
+    summary = f"{error_type} ({status_code})" if status_code is not None else error_type
+    if isinstance(error, BackendError) and error.request_id:
+        summary += f" request_id={error.request_id}"
+    return summary
 
 
 def _safe_log_summary(error: Exception) -> str:
-    location = ""
+    locations: list[str] = []
     traceback = error.__traceback__
     worker_directory = Path(__file__).parent
     while traceback is not None:
         code = traceback.tb_frame.f_code
         filename = Path(code.co_filename)
         if filename.parent == worker_directory:
-            location = f"{filename.name}:{code.co_name}:{traceback.tb_lineno}"
+            locations.append(f"{filename.name}:{code.co_name}:{traceback.tb_lineno}")
         traceback = traceback.tb_next
     summary = _safe_error_summary(error)
-    return f"{summary} at {location}" if location else summary
+    return f"{summary} at {' <- '.join(locations[-8:])}" if locations else summary
 
 
 async def _heartbeat(details: DispatchDetails, stop: asyncio.Event) -> None:

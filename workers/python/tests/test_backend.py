@@ -29,6 +29,19 @@ class BackendErrorTests(unittest.TestCase):
 
         BackendClient._require_success(response, "load job details")
 
+    def test_failed_response_retains_only_valid_api_request_id(self) -> None:
+        request_id = "00000000-0000-4000-8000-000000000004"
+        response = httpx.Response(500, text="private backend detail", headers={"X-Request-ID": request_id}, request=httpx.Request("GET", "http://backend/internal/v1/jobs"))
+        with self.assertRaises(BackendError) as raised:
+            BackendClient._require_success(response, "load job details")
+        self.assertEqual(raised.exception.request_id, request_id)
+        self.assertNotIn("private backend detail", str(raised.exception))
+
+        invalid = httpx.Response(500, headers={"X-Request-ID": "private-header"}, request=httpx.Request("GET", "http://backend/internal/v1/jobs"))
+        with self.assertRaises(BackendError) as raised:
+            BackendClient._require_success(invalid, "load job details")
+        self.assertEqual(raised.exception.request_id, "")
+
     def test_artifact_completion_reports_non_json_503_as_backend_error(self) -> None:
         response = httpx.Response(503, text="service unavailable", request=httpx.Request("POST", "http://backend/internal/v1/documents/document/processing-complete"))
         backend = BackendClient.__new__(BackendClient)

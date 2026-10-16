@@ -10,9 +10,10 @@ from .models import DispatchDetails, GeneratedArtifact, NormalizedSpan, Processi
 
 
 class BackendError(RuntimeError):
-    def __init__(self, message: str, status_code: int = 0):
+    def __init__(self, message: str, status_code: int = 0, request_id: str = ""):
         super().__init__(message)
         self.status_code = status_code
+        self.request_id = request_id
 
 
 class BackendClient:
@@ -215,4 +216,9 @@ class BackendClient:
             return
         # Upstream bodies can contain internal details and are surfaced by the
         # worker's dispatch endpoints and persisted job failures.
-        raise BackendError(f"{operation} failed ({response.status_code})", response.status_code)
+        request_id = response.headers.get("X-Request-ID", "")
+        try:
+            request_id = str(UUID(request_id)) if request_id else ""
+        except ValueError:
+            request_id = ""
+        raise BackendError(f"{operation} failed ({response.status_code})", response.status_code, request_id)

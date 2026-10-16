@@ -37,6 +37,25 @@ def test_acceptance_backend_failures_log_safe_job_context(monkeypatch, caplog, j
     assert job.attempt_id not in worker.active_attempts
 
 
+def test_backend_failure_log_and_job_error_include_request_id_not_body(monkeypatch, tmp_path, caplog) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    request_id = "00000000-0000-4000-8000-000000000004"
+    monkeypatch.setattr(worker.backend, "processing_input", AsyncMock(side_effect=BackendError("private backend detail", 500, request_id)))
+    update_state = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", update_state)
+    details = DispatchDetails(job_id="job", attempt_id="attempt", document_id="document", job_type="segmentation", state="accepted")
+
+    asyncio.run(worker.process_segmentation(details, tmp_path))
+
+    assert request_id in caplog.text
+    assert request_id in update_state.await_args.kwargs["error_message"]
+    assert "main.py:process_segmentation:" in caplog.text
+    assert "private backend detail" not in caplog.text
+    assert "private backend detail" not in update_state.await_args.kwargs["error_message"]
+
+
 @pytest.mark.parametrize("job_type", ["normalization", "segmentation"])
 def test_text_job_rejection_logs_job_and_attempt(monkeypatch, caplog, job_type: str) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
