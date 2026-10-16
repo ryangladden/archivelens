@@ -63,9 +63,8 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 		event = event.Strs("code_trace", trace)
 	}
 	if cause != nil {
-		var origin *diagnostics.Origin
-		if errors.As(cause, &origin) {
-			event = event.Str("cause_origin", origin.Location())
+		if origin := diagnostics.Location(cause); origin != "" {
+			event = event.Str("cause_origin", origin)
 		}
 		outerType := fmt.Sprintf("%T", cause)
 		event = event.Str("error_type", outerType)

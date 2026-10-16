@@ -22,4 +22,7 @@ func TestAtPreservesCauseAndRecordsStaticLocation(t *testing.T) {
 	if At(wrapped) != wrapped {
 		t.Fatal("first origin should be preserved")
 	}
+	if Location(errors.New("unmarked")) != "" || Location(wrapped) != origin.Location() {
+		t.Fatal("wrapped origin lookup failed")
+	}
 }

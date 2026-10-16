@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformqueue "github.com/ryangladden/archivelens/apps/server/internal/platform/queue"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
@@ -315,7 +316,7 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, documentID uuid.UU
 	}
 	artifacts, err := s.store.OriginalArtifacts(ctx, documentID)
 	if err != nil {
-		return Job{}, ErrInvalidUpload
+		return Job{}, err
 	}
 	if len(artifacts) == 0 {
 		return Job{}, ErrInvalidUpload
@@ -326,6 +327,7 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, documentID uuid.UU
 	for _, artifact := range artifacts {
 		info, inspectErr := s.storage.Inspect(ctx, artifact.ObjectKey, 512)
 		if inspectErr != nil {
+			log.Error().Str("request_id", diagnostics.RequestID(ctx)).Str("document_id", documentID.String()).Str("cause_origin", diagnostics.Location(inspectErr)).Msg("original storage inspection failed")
 			return Job{}, ErrInvalidUpload
 		}
 		total += info.Size

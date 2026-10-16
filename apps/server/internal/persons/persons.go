@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
@@ -193,7 +194,11 @@ func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UU
 		return err
 	}
 	info, err := s.storage.Inspect(ctx, key, 512)
-	if err != nil || info.Size <= 0 {
+	if err != nil {
+		log.Error().Str("request_id", diagnostics.RequestID(ctx)).Str("person_id", personID.String()).Str("cause_origin", diagnostics.Location(err)).Str("variant", "portrait").Msg("portrait storage inspection failed")
+		return ErrInvalidPortrait
+	}
+	if info.Size <= 0 {
 		return ErrInvalidPortrait
 	}
 	if info.Size > s.maximumUpload {
@@ -218,7 +223,11 @@ func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UU
 	}
 	thumbnail := thumbnailKey(personID)
 	thumbnailInfo, err := s.storage.Inspect(ctx, thumbnail, 512)
-	if err != nil || thumbnailInfo.Size <= 0 || thumbnailInfo.Size > s.maximumUpload {
+	if err != nil {
+		log.Error().Str("request_id", diagnostics.RequestID(ctx)).Str("person_id", personID.String()).Str("cause_origin", diagnostics.Location(err)).Str("variant", "thumbnail").Msg("portrait storage inspection failed")
+		return ErrInvalidPortrait
+	}
+	if thumbnailInfo.Size <= 0 || thumbnailInfo.Size > s.maximumUpload {
 		return ErrInvalidPortrait
 	}
 	thumbnailDetected := strings.ToLower(strings.Split(http.DetectContentType(thumbnailInfo.Prefix), ";")[0])

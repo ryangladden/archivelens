@@ -18,6 +18,15 @@ func (e *Origin) Error() string    { return e.err.Error() }
 func (e *Origin) Unwrap() error    { return e.err }
 func (e *Origin) Location() string { return e.location }
 
+// Location finds the earliest recorded source site in a wrapped error.
+func Location(err error) string {
+	var origin *Origin
+	if errors.As(err, &origin) && origin != nil {
+		return origin.location
+	}
+	return ""
+}
+
 func At(err error) error {
 	if err == nil {
 		return nil

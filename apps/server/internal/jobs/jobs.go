@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
@@ -591,6 +592,7 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 			return QueuedJob{}, fmt.Errorf("%w: missing normalized PDF", ErrInvalidArtifact)
 		}
 		if err := s.storage.Exists(ctx, normalized); err != nil {
+			logMissingArtifact(ctx, jobID, attemptID, "normalized_pdf", err)
 			return QueuedJob{}, fmt.Errorf("%w: normalized PDF unavailable", ErrInvalidArtifact)
 		}
 	}
@@ -607,6 +609,7 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		}
 		for _, key := range []string{p, t} {
 			if err := s.storage.Exists(ctx, key); err != nil {
+				logMissingArtifact(ctx, jobID, attemptID, "page", err)
 				return QueuedJob{}, fmt.Errorf("%w: page object unavailable", ErrInvalidArtifact)
 			}
 		}
@@ -625,6 +628,7 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		}
 	}
 	if err := s.storage.Exists(ctx, artifacts["thumbnail:1"]); err != nil {
+		logMissingArtifact(ctx, jobID, attemptID, "thumbnail", err)
 		return QueuedJob{}, fmt.Errorf("%w: thumbnail unavailable", ErrInvalidArtifact)
 	}
 	queued, err := s.store.CompleteArtifactJob(ctx, jobID, attemptID)
@@ -635,6 +639,16 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		return queued, fmt.Errorf("%w: %w", ErrQueueUnavailable, err)
 	}
 	return queued, nil
+}
+
+func logMissingArtifact(ctx context.Context, jobID, attemptID uuid.UUID, kind string, cause error) {
+	log.Error().
+		Str("request_id", diagnostics.RequestID(ctx)).
+		Str("job_id", jobID.String()).
+		Str("attempt_id", attemptID.String()).
+		Str("artifact_kind", kind).
+		Str("cause_origin", diagnostics.Location(cause)).
+		Msg("required artifact storage check failed")
 }
 
 func isTypedDocumentKey(key string) bool {

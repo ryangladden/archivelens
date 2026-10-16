@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type Config struct {
@@ -52,22 +54,22 @@ func Load() (Config, error) {
 	}
 
 	if cfg.DatabaseURL == "" || cfg.RedisAddress == "" || cfg.S3Endpoint == "" || cfg.S3Bucket == "" {
-		return Config{}, errors.New("DATABASE_URL, VALKEY_ADDRESS, S3_ENDPOINT, and S3_BUCKET are required")
+		return Config{}, diagnostics.At(errors.New("DATABASE_URL, VALKEY_ADDRESS, S3_ENDPOINT, and S3_BUCKET are required"))
 	}
 	if cfg.S3AccessKeyID == "" || cfg.S3SecretAccessKey == "" {
-		return Config{}, errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required")
+		return Config{}, diagnostics.At(errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required"))
 	}
 	if cfg.S3PublicEndpoint == "" {
 		cfg.S3PublicEndpoint = cfg.S3Endpoint
 	}
 	if cfg.InternalServiceToken == "" {
-		return Config{}, errors.New("INTERNAL_SERVICE_TOKEN is required")
+		return Config{}, diagnostics.At(errors.New("INTERNAL_SERVICE_TOKEN is required"))
 	}
 	if cfg.WorkerServiceToken == "" {
 		cfg.WorkerServiceToken = cfg.InternalServiceToken
 	}
 	if cfg.JobReconcileInterval <= 0 {
-		return Config{}, errors.New("JOB_RECONCILE_INTERVAL must be positive")
+		return Config{}, diagnostics.At(errors.New("JOB_RECONCILE_INTERVAL must be positive"))
 	}
 	return cfg, nil
 }

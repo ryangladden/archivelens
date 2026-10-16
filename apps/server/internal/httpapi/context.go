@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 const (
@@ -23,6 +24,7 @@ func RequestID() gin.HandlerFunc {
 		}
 		c.Set(requestIDKey, requestID)
 		c.Header("X-Request-ID", requestID)
+		c.Request = c.Request.WithContext(diagnostics.WithRequestID(c.Request.Context(), requestID))
 		c.Next()
 	}
 }

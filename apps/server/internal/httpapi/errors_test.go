@@ -23,6 +23,9 @@ func TestRequestIDUsesValidHeader(t *testing.T) {
 	router := gin.New()
 	router.Use(RequestID())
 	router.GET("/failure", func(c *gin.Context) {
+		if diagnostics.RequestID(c.Request.Context()) != requestID(c) {
+			t.Errorf("request ID was not propagated to the service context")
+		}
 		writeError(c, http.StatusInternalServerError, "internal_error", "The request could not be completed.")
 	})
 

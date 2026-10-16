@@ -48,13 +48,15 @@ func TestAllowedDocumentTypesAreExplicit(t *testing.T) {
 }
 
 type paginationStore struct {
-	limit      int
-	offset     int
-	created    *CreateInput
-	document   Document
-	canEditErr error
-	pagesUser  uuid.UUID
-	pagesErr   error
+	limit                int
+	offset               int
+	created              *CreateInput
+	document             Document
+	canEditErr           error
+	canEdit              bool
+	originalArtifactsErr error
+	pagesUser            uuid.UUID
+	pagesErr             error
 }
 
 func (s *paginationStore) Create(_ context.Context, _ uuid.UUID, input CreateInput) (Document, error) {
@@ -69,13 +71,13 @@ func (s *paginationStore) Get(context.Context, uuid.UUID, uuid.UUID) (Document, 
 	return s.document, nil
 }
 func (s *paginationStore) CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
-	return false, s.canEditErr
+	return s.canEdit, s.canEditErr
 }
 func (s *paginationStore) PrepareOriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error) {
 	return nil, nil
 }
 func (s *paginationStore) OriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error) {
-	return nil, nil
+	return nil, s.originalArtifactsErr
 }
 func (s *paginationStore) ArtifactJob(context.Context, uuid.UUID) (Job, error) { return Job{}, nil }
 func (s *paginationStore) CompleteUploadAndCreateJob(context.Context, uuid.UUID, []platformstorage.ObjectInfo, []string) (Job, error) {
@@ -173,6 +175,18 @@ func TestUploadOperationsPreserveCanEditErrors(t *testing.T) {
 	}
 	if _, err := service.CompleteUpload(context.Background(), userID, documentID); !errors.Is(err, canEditErr) {
 		t.Fatalf("complete upload error = %v, want underlying can-edit error", err)
+	}
+}
+
+func TestCompleteUploadPreservesOriginalArtifactLookupFailure(t *testing.T) {
+	lookupErr := errors.New("database unavailable")
+	store := &paginationStore{
+		document: Document{UploadState: "pending"}, canEdit: true, originalArtifactsErr: lookupErr,
+	}
+	service := NewService(store, nil, nil, 1)
+	_, err := service.CompleteUpload(context.Background(), uuid.New(), uuid.New())
+	if !errors.Is(err, lookupErr) || errors.Is(err, ErrInvalidUpload) {
+		t.Fatalf("artifact lookup failure = %v, want underlying database error", err)
 	}
 }
 

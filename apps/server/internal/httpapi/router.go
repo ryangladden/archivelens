@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 func NewRouter(
@@ -24,6 +25,7 @@ func NewRouter(
 	router.GET("/health/live", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	router.GET("/health/ready", func(c *gin.Context) {
 		if err := db.Ping(c.Request.Context()); err != nil {
+			serverErrorEvent(c, http.StatusServiceUnavailable, "database_unavailable", diagnostics.At(err)).Msg("readiness check failed")
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 			return
 		}

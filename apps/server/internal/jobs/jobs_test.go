@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
 
@@ -103,7 +107,7 @@ func (s *jobTestStorage) Inspect(context.Context, string, int64) (platformstorag
 }
 func (s *jobTestStorage) Exists(_ context.Context, key string) error {
 	if key == s.missing {
-		return errors.New("missing")
+		return diagnostics.At(errors.New("private storage detail"))
 	}
 	return nil
 }
@@ -305,5 +309,30 @@ func TestCompleteArtifactJobRequiresThreeArtifactsAndQueuesTranscription(t *test
 	delete(store.required, "transcription_source:1")
 	if _, err := service.CompleteArtifactJob(context.Background(), documentID, uuid.New(), uuid.New()); !errors.Is(err, ErrInvalidArtifact) {
 		t.Fatalf("expected missing transcription source to fail, got %v", err)
+	}
+}
+
+func TestMissingRequiredArtifactLogsLocationWithoutStorageDetail(t *testing.T) {
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+
+	documentID, jobID, attemptID := uuid.New(), uuid.New(), uuid.New()
+	requestID := uuid.NewString()
+	store := &jobTestStore{documentID: documentID, required: map[string]string{
+		"thumbnail:1": "thumb", "preview:1": "preview", "transcription_source:1": "source",
+	}}
+	service := NewService(store, &jobTestStorage{missing: "thumb"}, &jobTestQueue{})
+	if _, err := service.CompleteArtifactJob(diagnostics.WithRequestID(context.Background(), requestID), documentID, jobID, attemptID); !errors.Is(err, ErrInvalidArtifact) {
+		t.Fatalf("missing thumbnail error = %v", err)
+	}
+	for _, wanted := range []string{requestID, jobID.String(), attemptID.String(), "thumbnail", "cause_origin", "jobs_test.go"} {
+		if !strings.Contains(logs.String(), wanted) {
+			t.Fatalf("missing %q from safe artifact log: %s", wanted, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "private storage detail") {
+		t.Fatalf("storage detail leaked: %s", logs.String())
 	}
 }
