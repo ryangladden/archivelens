@@ -9,7 +9,7 @@ from .models import NormalizedSpan, Suggestion, TextSpan
 
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
-PROMPT_VERSION = "archive-normalization-v1"
+PROMPT_VERSION = "archive-normalization-v2"
 TIKA_PROMPT_VERSION = "archive-normalization-tika-v1"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
@@ -129,11 +129,16 @@ class OllamaNormalizer:
             "Suggestion type must be person, relationship, or location. "
             "original_text must be an exact, contiguous substring of the input span. Do not invent facts."
         ) if tika_text else (
-            "Normalize archival OCR conservatively. Preserve meaning, names, dates, and line identity. "
-            "Return exactly one result for every span_id. Fix spacing and obvious OCR errors in normalized_content. "
-            "Suggest uncertain transcription corrections and identify persons, kinship relationships, and locations. "
-            "Suggestion type must be transcription_correction, person, relationship, or location. "
-            "original_text must be an exact, contiguous substring of the input span. Do not invent facts."
+            "Normalize archival OCR conservatively for search. Return exactly one result for every span_id; "
+            "preserve line identity, meaning, names, and dates. In normalized_content, fix only unambiguous "
+            "spacing and OCR errors. Leave uncertain text unchanged there and propose a transcription_correction "
+            "for human review instead. A correction may replace one word or a contiguous multi-word phrase "
+            "within a single span; use the shortest complete phrase needed, including spaces between its words. "
+            "For every suggestion, original_text must be an exact, contiguous substring of the input span; "
+            "suggested_text must be the full replacement for that substring, not just one changed word. "
+            "Do not split one phrase correction into overlapping suggestions, repeat unchanged text as a correction, "
+            "or invent text or facts. You may also identify persons, kinship relationships, and locations. "
+            "Suggestion type must be transcription_correction, person, relationship, or location."
         )
         response = await self.client.post(
             f"{self.endpoint}/api/chat",

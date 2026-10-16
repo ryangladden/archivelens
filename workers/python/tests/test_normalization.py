@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from archive_worker.models import TextSpan
-from archive_worker.normalization import OllamaNormalizer, map_source_range
+from archive_worker.normalization import OllamaNormalizer, PROMPT_VERSION, map_source_range
 
 
 class NormalizationTests(unittest.IsolatedAsyncioTestCase):
@@ -40,6 +40,29 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
                 result = await normalizer.normalize([source], source_method="paddleocr")
             self.assertEqual([item.type for item in result[0].suggestions], ["transcription_correction"])
             self.assertEqual((result[0].suggestions[0].content_offset, result[0].suggestions[0].content_length), (5, 3))
+        finally:
+            await normalizer.close()
+
+    async def test_ocr_prompt_and_offsets_support_multi_word_corrections(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        source = TextSpan(id="span-1", ordinal=0, content="Dear J0hn Sm1th, welcome")
+        model_result = {"spans": [{"span_id": "span-1", "normalized_content": source.content, "suggestions": [
+            {"type": "transcription_correction", "original_text": "J0hn Sm1th", "suggested_text": "John Smith", "confidence": .75},
+            {"type": "transcription_correction", "original_text": "Dear Sm1th", "suggested_text": "Dear Smith", "confidence": .8},
+        ]}]}
+        response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
+                result = await normalizer.normalize([source], source_method="paddleocr")
+                prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+            self.assertEqual(len(result[0].suggestions), 1)
+            suggestion = result[0].suggestions[0]
+            self.assertEqual((suggestion.source_offset, suggestion.source_length), (5, len("J0hn Sm1th")))
+            self.assertEqual((suggestion.content_offset, suggestion.content_length), (5, len("J0hn Sm1th")))
+            self.assertEqual(suggestion.suggested_text, "John Smith")
+            self.assertIn("contiguous multi-word phrase", prompt)
+            self.assertIn("Leave uncertain text unchanged", prompt)
+            self.assertEqual(PROMPT_VERSION, "archive-normalization-v2")
         finally:
             await normalizer.close()
 

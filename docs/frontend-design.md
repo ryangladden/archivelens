@@ -48,8 +48,8 @@ selectable text, and a dark/light canvas option; the separate transcription pane
 For normalized PaddleOCR documents, the sidebar always shows collapsible pending-suggestion
 groups. The Show suggestions toolbar toggle displays all non-overlapping inline markers; when
 off, selecting an item in the sidebar navigates to that page and shows only that marker. The
-inline menu identifies the suggestion type and proposed text. Editors and owners may accept,
-reject, or replace transcription suggestions. Readers may select up to 2,000 characters within
+inline menu titles transcription suggestions and offers Reject, the proposed replacement text,
+and Other for custom wording. Editors and owners may review these suggestions. Readers may select up to 2,000 characters within
 one OCR span and submit a pending transcription correction for editor review. Person suggestions
 are visible but their review controls are reserved for a later change. The viewer refreshes
 normalized text and suggestion offsets after review.

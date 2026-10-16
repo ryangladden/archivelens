@@ -299,10 +299,10 @@
       suggestionMenuVisible = false;
       return;
     }
-    suggestionMenuLeft = Math.max(8, Math.min(markerRect.left, window.innerWidth - 312));
-    suggestionMenuTop = markerRect.bottom + 310 < window.innerHeight
+    suggestionMenuLeft = Math.max(8, Math.min(markerRect.left, window.innerWidth - 272));
+    suggestionMenuTop = markerRect.bottom + 256 < window.innerHeight
       ? markerRect.bottom + 8
-      : Math.max(8, markerRect.top - 310);
+      : Math.max(8, markerRect.top - 256);
     suggestionMenuVisible = true;
   }
 
