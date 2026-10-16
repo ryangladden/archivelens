@@ -129,6 +129,7 @@ def test_normalization_keeps_exception_details_out_of_logs_and_job_errors(monkey
     assert "private document text" not in reported["error_message"]
     assert "private document text" not in caplog.text
     assert "private-error" in caplog.text
+    assert "main.py:process_normalization:" in caplog.text
 
 
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription", "segmentation"])
@@ -183,6 +184,7 @@ def test_segmentation_validation_error_does_not_expose_span_content(monkeypatch,
 
     assert "private family history" not in update_state.await_args.kwargs["error_message"]
     assert "private family history" not in caplog.text
+    assert "main.py:process_segmentation:" in caplog.text
 
 
 def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path) -> None:

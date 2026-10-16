@@ -70,7 +70,7 @@ async def validate_portrait(request: PortraitValidationRequest) -> Response:
         code = status.HTTP_422_UNPROCESSABLE_CONTENT if error.status_code == 422 else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(error)) from error
     except Exception as error:
-        logger.error("person portrait validation failed: %s", _safe_error_summary(error))
+        logger.error("person portrait validation failed: %s", _safe_log_summary(error))
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="portrait validation failed") from error
     finally:
         shutil.rmtree(temporary_directory, ignore_errors=True)
@@ -125,12 +125,12 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
-        logger.warning("could not accept artifact job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_error_summary(error))
+        logger.warning("could not accept artifact job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_log_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         code = status.HTTP_409_CONFLICT if error.status_code == 409 else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(error)) from error
     except Exception as error:
-        logger.error("could not accept artifact job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_error_summary(error))
+        logger.error("could not accept artifact job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_log_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="worker could not accept the job") from error
 
@@ -185,12 +185,12 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
-        logger.warning("could not accept transcription job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_error_summary(error))
+        logger.warning("could not accept transcription job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_log_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         code = status.HTTP_409_CONFLICT if error.status_code == 409 else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(error)) from error
     except Exception as error:
-        logger.error("could not accept transcription job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_error_summary(error))
+        logger.error("could not accept transcription job %s attempt %s: %s", job.job_id, job.attempt_id, _safe_log_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="worker could not accept the job") from error
 
@@ -233,18 +233,18 @@ async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[Disp
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
         return details, temporary_directory
     except InvalidSource as error:
-        logger.warning("%s job %s attempt %s rejected: %s", job_type, job.job_id, job.attempt_id, _safe_error_summary(error))
+        logger.warning("%s job %s attempt %s rejected: %s", job_type, job.job_id, job.attempt_id, _safe_log_summary(error))
         with suppress(Exception):
             await backend.update_state(job.job_id, job.attempt_id, "cancelled", retryable=False, error_code="invalid_job", error_message=str(error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except BackendError as error:
-        logger.warning("could not accept %s job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_error_summary(error))
+        logger.warning("could not accept %s job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_log_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         code = status.HTTP_409_CONFLICT if error.status_code == 409 else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(error)) from error
     except Exception as error:
-        logger.error("could not accept %s job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_error_summary(error))
+        logger.error("could not accept %s job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_log_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="worker could not accept the job") from error
 
@@ -283,7 +283,7 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         logger.info("artifact job %s completed", details.job_id)
     except Exception as error:
         failure = _safe_error_summary(error)
-        logger.error("artifact job %s attempt %s failed: %s", details.job_id, details.attempt_id, failure)
+        logger.error("artifact job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
         with suppress(Exception):
             await backend.update_state(
                 details.job_id,
@@ -315,7 +315,7 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
             try:
                 spans = await asyncio.to_thread(extract_pdf_text, pdf_path); used_pdf_text = bool(spans)
             except Exception as error:
-                logger.warning("PDFium text extraction failed; falling back to PaddleOCR: %s", _safe_error_summary(error))
+                logger.warning("PDFium text extraction failed; falling back to PaddleOCR: %s", _safe_log_summary(error))
         if not spans:
             if transcriber is None: transcriber = await asyncio.to_thread(ImageTranscriber, settings.ocr_language, settings.ocr_device)
             ordinal = 0
@@ -339,7 +339,7 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
         logger.info("transcription job %s completed with %d spans", details.job_id, len(spans))
     except Exception as error:
         failure = _safe_error_summary(error)
-        logger.error("transcription job %s attempt %s failed: %s", details.job_id, details.attempt_id, failure)
+        logger.error("transcription job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
         with suppress(Exception):
             await backend.update_state(
                 details.job_id, details.attempt_id, "failed", retryable=True,
@@ -378,7 +378,7 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         logger.info("normalization job %s completed with %d spans", details.job_id, len(source.spans))
     except Exception as error:
         failure = _safe_error_summary(error)
-        logger.error("normalization job %s attempt %s failed: %s", details.job_id, details.attempt_id, failure)
+        logger.error("normalization job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
         retryable = retryable_provider_error(error) or (
             isinstance(error, BackendError)
             and (error.status_code in (408, 429) or error.status_code >= 500)
@@ -419,7 +419,7 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
         logger.info("segmentation job %s completed with %d segments", details.job_id, len(segments))
     except Exception as error:
         failure = _safe_error_summary(error)
-        logger.error("segmentation job %s attempt %s failed: %s", details.job_id, details.attempt_id, failure)
+        logger.error("segmentation job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
         with suppress(Exception):
             await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=True, error_code="segmentation_failed", error_message=f"Segmentation failed: {failure}")
     finally:
@@ -450,6 +450,20 @@ def _safe_error_summary(error: Exception) -> str:
     return f"{error_type} ({status_code})" if status_code is not None else error_type
 
 
+def _safe_log_summary(error: Exception) -> str:
+    location = ""
+    traceback = error.__traceback__
+    worker_directory = Path(__file__).parent
+    while traceback is not None:
+        code = traceback.tb_frame.f_code
+        filename = Path(code.co_filename)
+        if filename.parent == worker_directory:
+            location = f"{filename.name}:{code.co_name}:{traceback.tb_lineno}"
+        traceback = traceback.tb_next
+    summary = _safe_error_summary(error)
+    return f"{summary} at {location}" if location else summary
+
+
 async def _heartbeat(details: DispatchDetails, stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
@@ -458,7 +472,7 @@ async def _heartbeat(details: DispatchDetails, stop: asyncio.Event) -> None:
             try:
                 await backend.heartbeat(details.job_id, details.attempt_id)
             except Exception as error:
-                logger.error("heartbeat failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_error_summary(error))
+                logger.error("heartbeat failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
 
 
 async def _release_attempt(attempt_id: str, temporary_directory: Path) -> None:
