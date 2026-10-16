@@ -12,13 +12,23 @@
   let creating = $state(false);
   let firstName = $state(''); let lastName = $state(''); let email = $state(''); let temporaryPassword = $state('');
   let jobs = $state<AdminJob[]>([]); let statistics = $state<JobStatistic[]>([]); let retrying = $state('');
+  let sessionLoading = $state(true);
+  let sessionError = $state('');
 
-  onMount(async () => {
-    user = await currentUser();
-    if (!user) { goto('/'); return; }
-    if (user.role !== 'admin') { goto('/documents'); return; }
-    await refresh();
-  });
+  onMount(() => { void loadAdmin(); });
+  async function loadAdmin() {
+    sessionLoading = true;
+    sessionError = '';
+    try {
+      const sessionUser = await currentUser();
+      if (!sessionUser) { await goto('/'); return; }
+      if (sessionUser.role !== 'admin') { await goto('/documents'); return; }
+      user = sessionUser;
+      await refresh();
+    } catch (reason) {
+      sessionError = formatApiError(reason, 'Admin settings could not be opened.');
+    } finally { sessionLoading = false; }
+  }
   async function refresh() { loading = true; error = ''; try { const [userResult, jobResult] = await Promise.all([listUsers(), getAdminJobs()]); users = userResult.items; jobs = jobResult.jobs; statistics = jobResult.statistics; } catch (reason) { error = formatApiError(reason, 'Admin data could not be loaded.'); } finally { loading = false; } }
   async function submit() {
     creating = true; error = '';
@@ -51,3 +61,11 @@
     <AdminJobsPanel {jobs} {statistics} {retrying} onRetryOne={retryOne} onRetryAll={retryAll} onRefresh={refresh} />
   </main>
 </AppShell>{/if}
+{#if !user}
+  <main class="settings-page">
+    {#if sessionLoading}<p class="muted">Loading admin settings…</p>{:else if sessionError}
+      <p class="form-message error" role="alert">{sessionError}</p>
+      <button class="button primary" type="button" onclick={loadAdmin}>Try again</button>
+    {/if}
+  </main>
+{/if}
