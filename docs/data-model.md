@@ -143,6 +143,8 @@ document_spans
 - id
 - transcription_version_id
 - ordinal
+- reading_order (numeric; presentation and segmentation order)
+- recovered_line_id → document_recovered_lines.id (nullable)
 - span_type (visual_line | text_block | audio_section)
 - original_transcription
 - content
@@ -155,10 +157,28 @@ document_spans
 - updated_at
 ```
 
-For current visual transcription, `content` is initialized from
-`original_transcription`; transcription editing is not exposed by the current API.
-`original_transcription` retains the machine-produced value. Visual spans may have geometry
-and page membership; audio spans and timestamps are schema provisions for future audio support.
+For machine visual transcription, `content` is initialized from
+`original_transcription`; direct edits update reviewed normalized content without overwriting
+the machine original. Visual spans may have geometry and page membership; audio spans and
+timestamps are schema provisions for future audio support. `ordinal` retains the machine-run
+sequence while `reading_order` allows a confirmed recovered line to sit between machine spans.
+
+```text
+document_recovered_lines
+- id
+- document_id
+- page_number
+- polygon (relative four-corner page coordinates)
+- content (user-confirmed text)
+- reading_order
+- created_by
+- created_at
+```
+
+Recovered lines remain independent of machine attempts. Each current or later transcription
+version materializes them as user-owned `document_spans` with relative polygon geometry. A line
+is inserted into the current normalization as reviewed text and causes segmentation to rebuild;
+later normalization attempts process the carried-forward line with the rest of the spans.
 
 ## Pages
 

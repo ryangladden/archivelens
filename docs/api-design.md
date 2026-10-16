@@ -53,6 +53,8 @@ GET    /documents/{document_id}/pdf (original PDF or attempt-current normalized 
 GET    /documents/{document_id}/continuous_html (attempt-current sanitized text view)
 GET    /documents/{document_id}/pages
 GET    /documents/{document_id}/transcription
+POST   /documents/{document_id}/recovered-lines/preview
+POST   /documents/{document_id}/recovered-lines
 GET    /documents/{document_id}/suggestions
 POST   /documents/{document_id}/suggestions
 PATCH  /documents/{document_id}/suggestions/{suggestion_id}
@@ -160,6 +162,17 @@ An editor or owner can apply a direct OCR text correction with
 version, verifies the selected text still matches, then records a `custom_replacement`
 modification without creating a suggestion. The change and suggestion-offset rebasing are
 atomic; dependent segmentation is queued for rebuilding.
+
+For OCR documents, `POST /api/v1/documents/{document_id}/recovered-lines/preview` accepts a
+`page_number` and four relative `[x,y]` polygon points in clockwise order. It requires edit or
+own permission and returns a draft `text` plus `transcription_version_id`; it makes no database
+change. `POST /api/v1/documents/{document_id}/recovered-lines` confirms a reviewed `content`
+with the same page/polygon/version and optional `after_span_id` on that page. The API rejects
+stale versions, wrong-page anchors, malformed polygons, and read-only access. It atomically
+adds the user-owned line and queues segmentation; a failed queue dispatch leaves the durable job
+for reconciliation and reports `segmentation_dispatch_deferred`. Repeating the same confirmation
+for the same polygon and text returns the existing span without queueing another job; a different
+line at the same corners is rejected so the user can reload and edit the existing line.
 
 The document processing view exposes the document's jobs and each job's current attempt number,
 state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is

@@ -8,9 +8,11 @@
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
+  import MissingLineSelector from '#lib/MissingLineSelector.svelte';
+  import { suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
+  import { ApiError, confirmRecoveredLine, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 
@@ -63,8 +65,17 @@
   let reviewError = '';
   let submittingProposal = false;
   let reviewingSuggestion = false;
+  let recoveringLine = false;
+  let linePoints: [number, number][] = [];
+  let lineDraft = '';
+  let lineAfterSpanId = '';
+  let lineBusy = false;
+  let lineError = '';
+  let lineMessage = '';
+  let lineReviewing = false;
 
   $: ocrSuggestionTools = transcription?.method === 'paddleocr' && !!transcription.normalization_version_id && !pdfUrl && !continuousHtmlUrl;
+  $: canRecoverLine = ocrSuggestionTools && (document?.permission === 'edit' || document?.permission === 'own') && !!previewUrl;
   $: activeSuggestion = suggestions.find((suggestion) => suggestion.id === activeSuggestionId) ?? null;
   $: suggestionLookup = suggestions.reduce((lookup, suggestion) => {
     const entries = lookup.get(suggestion.span_id) ?? [];
@@ -208,6 +219,7 @@
   }
   function previewFailed() { previewError = `The preview image could not be loaded. ${failureReference('artifacts')}`; }
   async function showPage(pageNumber: number) {
+    cancelLineRecovery();
     const item = previewPages.find((candidate) => candidate.page_number === pageNumber);
     if (!item) return;
     closeSuggestion();
@@ -235,18 +247,89 @@
         height = sourceNaturalWidth;
       }
     }
-    if (!Array.isArray(span.source_geometry) || !width || !height) return '';
-    const points = span.source_geometry.filter((point): point is number[] =>
+    const relative = span.source_geometry && typeof span.source_geometry === 'object' && !Array.isArray(span.source_geometry)
+      && 'unit' in span.source_geometry && span.source_geometry.unit === 'relative'
+      && 'points' in span.source_geometry && Array.isArray(span.source_geometry.points);
+    const sourcePoints = relative && span.source_geometry && typeof span.source_geometry === 'object' && 'points' in span.source_geometry
+      ? span.source_geometry.points : span.source_geometry;
+    if (!Array.isArray(sourcePoints) || !width || !height) return '';
+    const points = sourcePoints.filter((point): point is number[] =>
       Array.isArray(point) && point.length >= 2 && typeof point[0] === 'number' && typeof point[1] === 'number'
     );
     if (!points.length) return '';
-    const xs = points.map((point) => point[0]);
-    const ys = points.map((point) => point[1]);
+    const xs = points.map((point) => relative ? point[0] * width : point[0]);
+    const ys = points.map((point) => relative ? point[1] * height : point[1]);
     const left = Math.max(0, Math.min(...xs));
     const top = Math.max(0, Math.min(...ys));
     const right = Math.min(width, Math.max(...xs));
     const bottom = Math.min(height, Math.max(...ys));
     return `left:${left / width * 100}%;top:${top / height * 100}%;width:${Math.max(0, right - left) / width * 100}%;height:${Math.max(0, bottom - top) / height * 100}%;`;
+  }
+
+  function recoveredPolygon(span: TranscriptionSpan): string | null {
+    const geometry = span.source_geometry;
+    if (!geometry || typeof geometry !== 'object' || Array.isArray(geometry) || !('unit' in geometry) || geometry.unit !== 'relative' || !('points' in geometry) || !Array.isArray(geometry.points)) return null;
+    const points = geometry.points;
+    if (points.length !== 4 || points.some((point) => !Array.isArray(point) || point.length !== 2 || point.some((value: unknown) => typeof value !== 'number' || value < 0 || value > 1))) return null;
+    return points.map((point: number[]) => `${point[0] * 100},${point[1] * 100}`).join(' ');
+  }
+
+  function cancelLineRecovery() {
+    recoveringLine = false;
+    linePoints = [];
+    lineDraft = '';
+    lineAfterSpanId = '';
+    lineError = '';
+    lineReviewing = false;
+  }
+
+  function suggestLinePlacement(points: [number, number][]) {
+    const pageSpans = transcription?.spans.filter((span) => span.page_number === selectedPage) ?? [];
+    lineAfterSpanId = suggestedLineAnchor(pageSpans, points, sourceNaturalHeight, previewNaturalHeight);
+  }
+
+  function addLineCorner(point: [number, number]) {
+    if (linePoints.length >= 4) return;
+    linePoints = [...linePoints, point];
+    lineError = '';
+    if (linePoints.length === 4) suggestLinePlacement(linePoints);
+  }
+
+  async function transcribeSelectedLine() {
+    if (!document || !transcription || linePoints.length !== 4 || lineBusy) return;
+    lineBusy = true;
+    lineError = '';
+    try {
+      const result = await previewRecoveredLine(document.id, selectedPage, linePoints as RelativePolygon);
+      if (result.transcription_version_id !== transcription.id) throw new Error('The transcription changed. Reload the document and try again.');
+      lineDraft = result.text;
+      lineReviewing = true;
+    } catch (reason) {
+      lineError = formatApiError(reason, 'The selection could not be transcribed. Adjust the corners or enter the line manually.');
+    } finally { lineBusy = false; }
+  }
+
+  async function saveRecoveredLine() {
+    if (!document || !transcription || linePoints.length !== 4 || !lineDraft.trim() || lineBusy) return;
+    lineBusy = true;
+    lineError = '';
+    try {
+      const result = await confirmRecoveredLine(document.id, {
+        transcription_version_id: transcription.id, page_number: selectedPage,
+        polygon: linePoints as RelativePolygon, content: lineDraft.trim(),
+        ...(lineAfterSpanId ? { after_span_id: lineAfterSpanId } : {})
+      });
+      transcription = await getTranscription(document.id);
+      document = await getDocument(document.id);
+      lineMessage = result.already_exists
+        ? 'This line was already added.'
+        : result.segmentation_dispatch_deferred
+          ? 'Line added. Segmentation is queued and will resume when processing is available.'
+          : 'Line added to the transcription. Segmentation is updating.';
+      cancelLineRecovery();
+    } catch (reason) {
+      lineError = formatApiError(reason, 'The line could not be added.');
+    } finally { lineBusy = false; }
   }
 
   function hover(value: number | null) { hovered = mode === 'both' ? value : null; }
@@ -554,17 +637,36 @@
             {#if !pdfUrl && !continuousHtmlUrl}
               <div class="viewer-modes" aria-label="Document view">
                 <button class:active={mode === 'original'} type="button" onclick={() => { mode = 'original'; closeSuggestion(); closeSelectionMenu(); }}>Original</button>
-                <button class:active={mode === 'transcription'} type="button" onclick={() => mode = 'transcription'}>Transcription</button>
+                <button class:active={mode === 'transcription'} type="button" onclick={() => { cancelLineRecovery(); mode = 'transcription'; }}>Transcription</button>
                 <button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button>
               </div>
             {/if}
             <button class:active={showSuggestions} class="viewer-suggestion-toggle" type="button" aria-pressed={showSuggestions} disabled={!ocrSuggestionTools} title={ocrSuggestionTools ? 'Toggle inline suggestions' : 'Available after OCR normalization'} onclick={() => { showSuggestions = !showSuggestions; requestAnimationFrame(positionSuggestionMenu); }}>Show suggestions</button>
+            {#if canRecoverLine}<button class:active={recoveringLine} class="viewer-suggestion-toggle" type="button" aria-pressed={recoveringLine} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>{/if}
             <button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
           </div>
         </div>
         {#if proposalMessage && !metadataOpen}<p class="form-message" role="status">{proposalMessage}</p>{/if}
+        {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
+        {#if recoveringLine}
+          <section class="line-recovery-panel" aria-label="Add missing line">
+            <div><strong>Add missing line</strong><p>Click the four corners in order: top left, top right, bottom right, bottom left. {#if linePoints.length < 4}Corner {linePoints.length + 1} of 4.{:else}Review or enter the text, then place it in reading order.{/if}</p></div>
+            <div class="line-recovery-actions"><button type="button" disabled={!linePoints.length || lineBusy} onclick={() => { linePoints = linePoints.slice(0, -1); lineReviewing = false; }}>Undo corner</button><button type="button" disabled={lineBusy} onclick={() => { linePoints = []; lineDraft = ''; lineReviewing = false; lineError = ''; }}>Start over</button><button type="button" disabled={lineBusy} onclick={cancelLineRecovery}>Cancel</button></div>
+            {#if linePoints.length === 4}
+              <div class="line-recovery-fields">
+                <div class="line-recovery-actions"><button type="button" disabled={lineBusy} onclick={() => void transcribeSelectedLine()}>{lineBusy ? 'Transcribing…' : 'Transcribe selection'}</button><button type="button" disabled={lineBusy} onclick={() => { lineReviewing = true; lineDraft = ''; }}>Enter text manually</button></div>
+                {#if lineReviewing}
+                  <label>Review line text <input type="text" bind:value={lineDraft} maxlength="2000" spellcheck="true" disabled={lineBusy} /></label>
+                  <label>Place after <select bind:value={lineAfterSpanId} disabled={lineBusy}><option value="">Start of page</option>{#each transcription?.spans.filter((span) => span.page_number === selectedPage) ?? [] as span (span.id)}<option value={span.id}>{span.original_transcription.slice(0, 80)}</option>{/each}</select></label>
+                  <button class="button primary" type="button" disabled={lineBusy || !lineDraft.trim()} onclick={() => void saveRecoveredLine()}>Add line</button>
+                {/if}
+              </div>
+            {/if}
+            {#if lineError}<p class="form-message error" role="alert">{lineError}</p>{/if}
+          </section>
+        {/if}
 
         <div class:with-metadata={metadataOpen} class="viewer-layout">
           <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'}>
@@ -574,11 +676,23 @@
               <PdfDocumentViewer url={pdfUrl} />
             {:else}
             {#if mode !== 'transcription'}
-              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview {#if previewPages.length>1}<span>· Page {selectedPage} of {previewPages.length}</span>{/if}</p><div class="viewer-tools" aria-label="Original preview controls">{#if previewPages.length>1}<button type="button" aria-label="Previous page" disabled={selectedPage<=1} onclick={() => showPage(selectedPage-1)}>‹</button><button type="button" aria-label="Next page" disabled={selectedPage>=previewPages.length} onclick={() => showPage(selectedPage+1)}>›</button>{/if}<button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= 1} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">🔍 {Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button></div></div>
+              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview {#if previewPages.length>1}<span>· Page {selectedPage} of {previewPages.length}</span>{/if}</p><div class="viewer-tools" aria-label="Original preview controls">{#if previewPages.length>1}<button type="button" aria-label="Previous page" disabled={recoveringLine || selectedPage<=1} onclick={() => showPage(selectedPage-1)}>‹</button><button type="button" aria-label="Next page" disabled={recoveringLine || selectedPage>=previewPages.length} onclick={() => showPage(selectedPage+1)}>›</button>{/if}<button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= 1} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">🔍 {Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button></div></div>
               {#if originalSourceError}<p class="form-message error" role="alert">Original file details are unavailable. {originalSourceError}</p>{/if}
               <div class="viewer-pane-scroll" bind:this={originalScroller} onscroll={() => synchronizeScroll(originalScroller, transcriptionScroller)}>
                 {#if previewUrl && !previewError}
-                  <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}><img src={previewUrl} alt={`Original preview of ${document.title}, page ${selectedPage}`} onload={previewLoaded} onerror={previewFailed} />{#if transcription && previewNaturalWidth}{#each transcription.spans.filter((span)=>span.page_number===selectedPage) as span}<span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>{/each}{/if}</div>
+                  <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}>
+                    <img src={previewUrl} alt={`Original preview of ${document.title}, page ${selectedPage}`} onload={previewLoaded} onerror={previewFailed} />
+                    {#if transcription && previewNaturalWidth}
+                      {#each transcription.spans.filter((span) => span.page_number === selectedPage) as span}
+                        {#if recoveredPolygon(span)}
+                          <svg class="recovered-geometry" class:highlighted={hovered === span.ordinal} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon points={recoveredPolygon(span) ?? ''} role="presentation" onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)} /></svg>
+                        {:else}
+                          <span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>
+                        {/if}
+                      {/each}
+                    {/if}
+                    {#if recoveringLine}<MissingLineSelector points={linePoints} onPoint={addLineCorner} />{/if}
+                  </div>
                 {:else}<p class="viewer-status muted">{previewStatus()}</p>{/if}
               </div>
               </div>

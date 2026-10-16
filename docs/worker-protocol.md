@@ -49,6 +49,12 @@ It receives a short-lived pre-signed read URL and expected dimensions, validates
 portrait or thumbnail, and returns success without exposing worker credentials or storage
 access to the browser.
 
+The worker also provides authenticated `POST /v1/transcribe/line` for the Go API's missing-line
+review flow. The API sends a short-lived pre-signed `transcription_source` URL and four relative
+corner points. The worker validates the PNG, perspective-crops the selection, and returns OCR
+text only. It does not write document data; the user must confirm the draft through the public
+API before the Go backend persists it and rebuilds segmentation.
+
 After accepting an attempt, the worker marks it running, starts heartbeats, performs the work,
 submits results, and reports completion. After conversion and rendering determine the page count, an artifact
 worker requests attempt-scoped upload URLs from `/internal/v1/jobs/{job_id}/artifact-outputs`.

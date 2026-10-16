@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { suggestedLineAnchor } from '../src/lib/line-recovery.ts';
+
+const box = (top, bottom) => [[20, top], [200, top + 10], [200, bottom], [20, bottom - 10]];
+const selection = [[0.1, 0.45], [0.9, 0.45], [0.9, 0.5], [0.1, 0.5]];
+
+test('new line is placed after the preceding OCR span', () => {
+  const spans = [
+    { id: 'first', source_geometry: box(100, 150) },
+    { id: 'second', source_geometry: box(700, 750) }
+  ];
+  assert.equal(suggestedLineAnchor(spans, selection, 1000, 500), 'first');
+});
+
+test('relative recovered geometry participates in subsequent placement', () => {
+  const spans = [
+    { id: 'first', source_geometry: box(100, 150) },
+    { id: 'recovered', source_geometry: { unit: 'relative', points: [[0.1, 0.3], [0.8, 0.3], [0.8, 0.35], [0.1, 0.35]] } },
+    { id: 'last', source_geometry: box(700, 750) }
+  ];
+  assert.equal(suggestedLineAnchor(spans, selection, 1000, 500), 'recovered');
+});
+
+test('incomplete selection or unavailable geometry defaults to start of page', () => {
+  assert.equal(suggestedLineAnchor([{ id: 'plain' }], selection, 1000, 500), '');
+  assert.equal(suggestedLineAnchor([{ id: 'plain' }], selection.slice(0, 3), 1000, 500), '');
+});

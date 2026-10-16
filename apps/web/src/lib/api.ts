@@ -60,6 +60,28 @@ export type Transcription = {
   spans: TranscriptionSpan[];
 };
 
+export type RelativePolygon = [[number, number], [number, number], [number, number], [number, number]];
+
+export type RecoveredLineInput = {
+  transcription_version_id: string;
+  page_number: number;
+  polygon: RelativePolygon;
+  content: string;
+  after_span_id?: string;
+};
+
+export function previewRecoveredLine(documentId: string, pageNumber: number, polygon: RelativePolygon) {
+  return request<{ transcription_version_id: string; text: string }>(`/api/v1/documents/${documentId}/recovered-lines/preview`, {
+    method: 'POST', body: JSON.stringify({ page_number: pageNumber, polygon })
+  });
+}
+
+export function confirmRecoveredLine(documentId: string, input: RecoveredLineInput) {
+  return request<{ span_id: string; already_exists?: boolean; segmentation_dispatch_deferred?: boolean }>(`/api/v1/documents/${documentId}/recovered-lines`, {
+    method: 'POST', body: JSON.stringify(input)
+  });
+}
+
 export type DocumentInput = {
   title: string;
   document_type: string;

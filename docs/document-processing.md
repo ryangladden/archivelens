@@ -130,6 +130,23 @@ Editors and owners may also directly replace selected OCR text without first cre
 suggestion. These edits use the same version and text-anchor checks, modification audit trail,
 suggestion-offset rebasing, and segmentation rebuild as reviewed corrections.
 
+## Recovering omitted OCR lines
+
+Editors and owners can use **Add missing line** on an OCR document after normalization has
+completed. Four clockwise clicks select a quadrilateral on the current preview page: top left,
+top right, bottom right, then bottom left. The user may send that area to the authenticated Python
+worker for perspective-corrected PaddleOCR or enter text manually. OCR text is only a draft; it
+must be reviewed and confirmed before any document text changes. The user can adjust where the
+line sits in the page's reading order before confirming.
+
+The API checks edit permission, the active OCR transcription version, page, polygon, and text.
+Confirmed text is stored separately from machine output and materialized as a user-owned span in
+the active version. It is treated as already reviewed normalized text, so no extra Ollama
+suggestion is generated. Existing segmentation runs are marked stale and a new segmentation job
+is queued atomically with the line. A later machine transcription copies confirmed lines into its
+new version; prior versions and machine spans are not rewritten. If the new OCR independently
+recognizes the same line, both results remain until an editor reconciles them.
+
 The worker's portrait-validation endpoint also checks uploaded Person portraits and
 thumbnails. Each stored object is limited to 2 MiB by the Go API before its image content is
 validated by the Python worker. The Person creation UI permits a source photo up to 25 MB,
@@ -156,5 +173,6 @@ failures so configuration mistakes do not consume all automatic attempts.
 Transcription, normalization, and segmentation retain attempt and configuration provenance.
 Reprocessing creates new attempt-scoped versions and preserves the original source and earlier
 machine output. Reviewing the active normalized text makes dependent segmentation stale and queues
-a rebuild. Reprocessing does not automatically carry edits or pending user proposals onto a
-newer normalization version; earlier records remain tied to their original version.
+a rebuild. Reprocessing carries confirmed recovered lines forward, but does not automatically
+carry other edits or pending user proposals onto a newer normalization version; those earlier
+records remain tied to their original version.
