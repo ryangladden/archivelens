@@ -15,7 +15,7 @@
   let enteringOther = false;
   let replacement = '';
   let closeButton: HTMLButtonElement;
-  let replacementInput: HTMLTextAreaElement;
+  let replacementInput: HTMLInputElement;
   onMount(() => closeButton?.focus({ preventScroll: true }));
 
   async function showOther() {
@@ -36,7 +36,7 @@
     {#if enteringOther}
       <form onsubmit={(event) => { event.preventDefault(); onReview('change', replacement); }}>
         <label for="replacement-text">Other wording</label>
-        <textarea id="replacement-text" bind:this={replacementInput} bind:value={replacement} rows="2" required></textarea>
+        <input id="replacement-text" type="text" bind:this={replacementInput} bind:value={replacement} required />
         <div class="other-actions">
           <button type="submit" disabled={busy || !replacement.trim() || replacement === suggestion.suggested_text || replacement === suggestion.original_text || Array.from(replacement).length > 2000}>Save</button>
           <button type="button" disabled={busy} onclick={() => enteringOther = false}>Cancel</button>
@@ -70,6 +70,6 @@
   .menu-note { margin: .6rem 0 0; color: var(--muted); font-size: .73rem; line-height: 1.4; }
   form { display: grid; gap: .4rem; margin: 0; }
   label { color: var(--ink); font-size: .72rem; }
-  textarea { width: 100%; padding: .45rem; border: 1px solid var(--line); border-radius: .35rem; resize: vertical; background: var(--paper); color: var(--ink); font: inherit; font-size: .78rem; }
+  input { display: block; box-sizing: border-box; width: 100%; min-width: 0; padding: .45rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font: inherit; font-size: .78rem; }
   .form-message { margin: .6rem 0 0; font-size: .72rem; }
 </style>
