@@ -5,12 +5,21 @@
   import AppShell from '#lib/AppShell.svelte';
   import { createPersonRelationship, currentUser, deletePersonRelationship, formatApiError, getPerson, getPersonDocuments, getPersonPortrait, getPersonRelationships, listPersons, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
   import { relationshipRefreshError } from '#lib/person-relationship-errors.ts';
-  let user = $state<User | null>(null); let person = $state<Person | null>(null); let documents = $state<PersonDocument[]>([]); let relationships = $state<PersonRelationship[]>([]); let relationshipPortraits = $state<Record<string,string>>({}); let persons = $state<Person[]>([]); let portrait = $state(''); let loading = $state(true); let error = $state(''); let relationshipError = $state(''); let selectedPersonID = $state(''); let selectedRelationship = $state(''); let relationBusy = $state(false); let requestedPersonID = $state(''); let loadVersion = 0;
+  let user = $state<User | null>(null); let person = $state<Person | null>(null); let documents = $state<PersonDocument[]>([]); let relationships = $state<PersonRelationship[]>([]); let relationshipPortraits = $state<Record<string,string>>({}); let persons = $state<Person[]>([]); let portrait = $state(''); let loading = $state(true); let error = $state(''); let relationshipError = $state(''); let selectedPersonID = $state(''); let selectedRelationship = $state(''); let relationBusy = $state(false); let requestedPersonID = $state(''); let sessionLoading = $state(true); let sessionError = $state(''); let loadVersion = 0;
   const authored = $derived(documents.filter((item) => item.role === 'author'));
   const mentions = $derived(documents.filter((item) => item.role === 'mention'));
-  onMount(async () => {
-    user = await currentUser(); if (!user) { goto('/'); return; }
-  });
+  onMount(() => { void loadSession(); });
+  async function loadSession() {
+    sessionLoading = true;
+    sessionError = '';
+    try {
+      const sessionUser = await currentUser();
+      if (!sessionUser) { await goto('/'); return; }
+      user = sessionUser;
+    } catch (reason) {
+      sessionError = formatApiError(reason, 'This Person could not be opened.');
+    } finally { sessionLoading = false; }
+  }
   $effect(() => { const personID = page.params.id; if (!user || !personID || requestedPersonID === personID) return; void loadPerson(personID); });
   async function loadPerson(personID: string) {
     const version = ++loadVersion; requestedPersonID = personID; loading = true; error = ''; relationshipError = ''; portrait = ''; documents = []; relationships = []; relationshipPortraits = {};
@@ -75,3 +84,11 @@
       </div></div>
   {/if}
 </main></AppShell>{/if}
+{#if !user}
+  <main class="person-view-page">
+    {#if sessionLoading}<p class="muted">Loading Person…</p>{:else if sessionError}
+      <p class="form-message error" role="alert">{sessionError}</p>
+      <button class="button primary" type="button" onclick={loadSession}>Try again</button>
+    {/if}
+  </main>
+{/if}
