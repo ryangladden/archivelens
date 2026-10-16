@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
   import AdminJobsPanel from '#lib/AdminJobsPanel.svelte';
-  import { ApiError, createUser, currentUser, deleteUser, formatApiError, getAdminJobs, listUsers, retryAdminJob, retryAdminJobs, type AdminJob, type JobStatistic, type User } from '#lib/api.ts';
+  import { createUser, currentUser, deleteUser, formatApiError, getAdminJobs, listUsers, retryAdminJob, retryAdminJobs, type AdminJob, type JobStatistic, type User } from '#lib/api.ts';
 
   let user = $state<User | null>(null);
   let users = $state<User[]>([]);
@@ -19,17 +19,17 @@
     if (user.role !== 'admin') { goto('/documents'); return; }
     await refresh();
   });
-  async function refresh() { loading = true; error = ''; try { const [userResult, jobResult] = await Promise.all([listUsers(), getAdminJobs()]); users = userResult.items; jobs = jobResult.jobs; statistics = jobResult.statistics; } catch (reason) { error = reason instanceof ApiError ? reason.message : 'Admin data could not be loaded.'; } finally { loading = false; } }
+  async function refresh() { loading = true; error = ''; try { const [userResult, jobResult] = await Promise.all([listUsers(), getAdminJobs()]); users = userResult.items; jobs = jobResult.jobs; statistics = jobResult.statistics; } catch (reason) { error = formatApiError(reason, 'Admin data could not be loaded.'); } finally { loading = false; } }
   async function submit() {
     creating = true; error = '';
     try { await createUser({ email, first_name: firstName, last_name: lastName, temporary_password: temporaryPassword }); firstName=''; lastName=''; email=''; temporaryPassword=''; await refresh(); }
-    catch (reason) { error = reason instanceof ApiError ? reason.message : 'The account could not be created.'; }
+    catch (reason) { error = formatApiError(reason, 'The account could not be created.'); }
     finally { creating = false; }
   }
   async function remove(account: User) {
     if (!confirm(`Delete the account for ${account.first_name} ${account.last_name}?`)) return;
     error = '';
-    try { await deleteUser(account.id); await refresh(); } catch (reason) { error = reason instanceof ApiError ? reason.message : 'The account could not be deleted.'; }
+    try { await deleteUser(account.id); await refresh(); } catch (reason) { error = formatApiError(reason, 'The account could not be deleted.'); }
   }
   async function retryOne(job: AdminJob) { retrying=job.id;error='';try{await retryAdminJob(job.id);await refresh();}catch(reason){error=formatApiError(reason,'The job could not be retried.');}finally{retrying='';} }
   async function retryAll() { retrying='all';error='';try{await retryAdminJobs('all');await refresh();}catch(reason){error=formatApiError(reason,'The jobs could not be retried.');}finally{retrying='';} }
