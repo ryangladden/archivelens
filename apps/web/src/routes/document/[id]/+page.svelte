@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
-  import { ApiError, currentUser, getArtifact, getDocument, getDocumentPages, getDocumentSuggestions, getTranscription, type Document, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
+  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentSuggestions, getTranscription, type Document, type DocumentSuggestion, type Transcription, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let document: Document | null = null;
@@ -20,6 +20,7 @@
   let error = '';
   let previewError = '';
   let transcriptionError = '';
+  let suggestionsError = '';
   let mode: 'original' | 'transcription' | 'both' = 'both';
   let metadataOpen = true;
   let hovered: number | null = null;
@@ -61,7 +62,10 @@
             return null;
           });
           if (document.normalization_processing_state === 'succeeded') {
-            suggestions = (await getDocumentSuggestions(id).catch(() => ({ items: [] }))).items;
+            suggestions = (await getDocumentSuggestions(id).catch((reason: unknown) => {
+              suggestionsError = formatApiError(reason, 'Suggestions could not be loaded.');
+              return { items: [] };
+            })).items;
           }
         }
       }
@@ -208,7 +212,7 @@
             {/if}
           </div>
 
-          {#if metadataOpen}<aside class="metadata-panel" aria-label="Document metadata"><div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div><dl><dt>File</dt><dd>{document.original_filename}</dd><dt>Type</dt><dd>{document.document_type}</dd><dt>Added</dt><dd>{formatDate(document.created_at)}</dd>{#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}{#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}{#if transcription}<dt>OCR</dt><dd>{transcription.model} · English · CPU</dd>{/if}<dt>Normalization</dt><dd>{document.normalization_processing_state}</dd><dt>Segmentation</dt><dd>{document.segmentation_processing_state}</dd></dl>{#if suggestions.length}<div class="viewer-suggestions"><p class="eyebrow">Suggestions</p>{#each suggestions as suggestion}<article><strong>{suggestion.type.replaceAll('_', ' ')}</strong><span>{suggestion.original_text} → {suggestion.suggested_text}</span><small>{Math.round(suggestion.confidence * 100)}% confidence</small></article>{/each}</div>{/if}</aside>{/if}
+          {#if metadataOpen}<aside class="metadata-panel" aria-label="Document metadata"><div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div><dl><dt>File</dt><dd>{document.original_filename}</dd><dt>Type</dt><dd>{document.document_type}</dd><dt>Added</dt><dd>{formatDate(document.created_at)}</dd>{#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}{#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}{#if transcription}<dt>OCR</dt><dd>{transcription.model} · English · CPU</dd>{/if}<dt>Normalization</dt><dd>{document.normalization_processing_state}</dd><dt>Segmentation</dt><dd>{document.segmentation_processing_state}</dd></dl>{#if suggestionsError}<p class="form-message error" role="alert">{suggestionsError}</p>{/if}{#if suggestions.length}<div class="viewer-suggestions"><p class="eyebrow">Suggestions</p>{#each suggestions as suggestion}<article><strong>{suggestion.type.replaceAll('_', ' ')}</strong><span>{suggestion.original_text} → {suggestion.suggested_text}</span><small>{Math.round(suggestion.confidence * 100)}% confidence</small></article>{/each}</div>{/if}</aside>{/if}
         </div>
       </section>
     {/if}
