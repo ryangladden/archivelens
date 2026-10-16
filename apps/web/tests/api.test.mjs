@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, formatApiError, listUsers, retryAdminJob, uploadDocument } from '../src/lib/api.ts';
+import { ApiError, formatApiError, listUsers, retryAdminJob, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
@@ -127,4 +127,32 @@ test('upload completion rejects a durable job for another document', async (t) =
     return true;
   });
   assert.equal(calls, 2);
+});
+
+test('portrait upload can be retried for the same Person after storage failure', async (t) => {
+  const personId = documentId;
+  const calls = [];
+  let fullUploads = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url);
+    if (url === `/api/v1/persons/${personId}/portrait-upload`) {
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {} });
+    }
+    if (url === '/portrait') return new Response(null, { status: ++fullUploads === 1 ? 503 : 200 });
+    if (url === '/thumbnail') return new Response(null, { status: 200 });
+    if (url === `/api/v1/persons/${personId}/portrait-upload-complete`) return new Response(null, { status: 204 });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  const person = { id: personId };
+  const portrait = new Blob(['portrait']);
+  const thumbnail = new Blob(['thumbnail']);
+  await assert.rejects(uploadPersonPortrait(person, portrait, thumbnail), (reason) => {
+    assert.ok(reason instanceof ApiError);
+    assert.equal(reason.code, 'storage_upload_failed');
+    return true;
+  });
+  await uploadPersonPortrait(person, portrait, thumbnail);
+  assert.equal(calls.filter((url) => url === `/api/v1/persons/${personId}/portrait-upload`).length, 2);
+  assert.equal(calls.filter((url) => url === `/api/v1/persons/${personId}/portrait-upload-complete`).length, 1);
 });
