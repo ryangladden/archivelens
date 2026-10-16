@@ -3,6 +3,10 @@ import { test } from 'node:test';
 
 import { ApiError, listUsers, uploadDocument } from '../src/lib/api.ts';
 
+const documentId = '00000000-0000-4000-8000-000000000001';
+const jobId = '00000000-0000-4000-8000-000000000002';
+const attemptId = '00000000-0000-4000-8000-000000000003';
+
 test('API errors retain the server code and request ID', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     error: { code: 'forbidden', message: 'Administrator access is required.', request_id: 'request-123' }
@@ -55,9 +59,51 @@ test('upload completion still accepts a 503 with a durable job', async (t) => {
     calls += 1;
     return calls === 1
       ? Response.json({ items: [] })
-      : Response.json({ job: { id: 'transcription-job' } }, { status: 503 });
+      : Response.json({
+          error: { code: 'queue_unavailable' },
+          job: { id: jobId, current_attempt_id: attemptId, document_id: documentId, job_type: 'artifacts' }
+        }, { status: 503 });
   });
 
-  await uploadDocument({ id: 'document' }, []);
+  await uploadDocument({ id: documentId }, []);
+  assert.equal(calls, 2);
+});
+
+test('upload completion rejects a malformed durable-job marker', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return calls === 1
+      ? Response.json({ items: [] })
+      : Response.json({ error: { code: 'queue_unavailable', request_id: 'request-789' }, job: true }, { status: 503 });
+  });
+
+  await assert.rejects(uploadDocument({ id: documentId }, []), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 503);
+    assert.equal(error.code, 'queue_unavailable');
+    assert.equal(error.requestId, 'request-789');
+    return true;
+  });
+  assert.equal(calls, 2);
+});
+
+test('upload completion rejects a durable job for another document', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return calls === 1
+      ? Response.json({ items: [] })
+      : Response.json({
+          error: { code: 'queue_unavailable' },
+          job: { id: jobId, current_attempt_id: attemptId, document_id: jobId, job_type: 'artifacts' }
+        }, { status: 503 });
+  });
+
+  await assert.rejects(uploadDocument({ id: documentId }, []), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 503);
+    return true;
+  });
   assert.equal(calls, 2);
 });

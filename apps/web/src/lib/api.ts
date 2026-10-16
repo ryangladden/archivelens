@@ -118,6 +118,8 @@ type ErrorEnvelope = {
   error?: { code?: string; message?: string; fields?: Record<string, string>; request_id?: string };
 };
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -137,13 +139,25 @@ async function readResponseBody(response: Response): Promise<unknown> {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function apiError(body: unknown, status: number, fallback: string): ApiError {
-  const envelope = body && typeof body === 'object' && !Array.isArray(body) ? body as ErrorEnvelope : undefined;
-  const detail = envelope?.error && typeof envelope.error === 'object' ? envelope.error : undefined;
+  const envelope = isRecord(body) ? body as ErrorEnvelope : undefined;
+  const detail = isRecord(envelope?.error) ? envelope.error : undefined;
   const message = typeof detail?.message === 'string' && detail.message ? detail.message : fallback;
   const code = typeof detail?.code === 'string' && detail.code ? detail.code : 'request_failed';
   const requestId = typeof detail?.request_id === 'string' ? detail.request_id : undefined;
   return new ApiError(message, status, code, requestId);
+}
+
+function hasDurableUploadJob(body: unknown, documentId: string): boolean {
+  if (!isRecord(body) || !isRecord(body.error) || body.error.code !== 'queue_unavailable' || !isRecord(body.job)) return false;
+  const job = body.job;
+  return typeof job.id === 'string' && uuidPattern.test(job.id)
+    && typeof job.current_attempt_id === 'string' && uuidPattern.test(job.current_attempt_id)
+    && job.document_id === documentId && job.job_type === 'artifacts';
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -246,7 +260,7 @@ export async function uploadDocument(document: Document, files: File[]): Promise
   const body = completion.ok ? undefined : await readResponseBody(completion);
   // A 503 with a durable job means the upload succeeded and dispatch will be retried.
   if (completion.status === 503) {
-    if (body && typeof body === 'object' && 'job' in body && body.job) return;
+    if (hasDurableUploadJob(body, document.id)) return;
   }
   if (!completion.ok) {
     throw apiError(body, completion.status, 'The uploaded file could not be confirmed.');
