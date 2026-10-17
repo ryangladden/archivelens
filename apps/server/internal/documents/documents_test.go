@@ -55,6 +55,10 @@ type paginationStore struct {
 	document             Document
 	getUser              uuid.UUID
 	getErr               error
+	dateUser             uuid.UUID
+	dateValue            time.Time
+	dateCalls            int
+	dateErr              error
 	canEditErr           error
 	canEdit              bool
 	originalArtifactsErr error
@@ -76,6 +80,34 @@ func (s *paginationStore) List(_ context.Context, _ uuid.UUID, limit, offset int
 func (s *paginationStore) Get(_ context.Context, userID, _ uuid.UUID) (Document, error) {
 	s.getUser = userID
 	return s.document, s.getErr
+}
+func (s *paginationStore) SetDate(_ context.Context, userID, _ uuid.UUID, date time.Time) error {
+	s.dateCalls++
+	if s.dateErr != nil {
+		return s.dateErr
+	}
+	s.dateUser, s.dateValue = userID, date
+	return nil
+}
+
+func TestSetDateRequiresValidDateAndPreservesAuthorizationFailure(t *testing.T) {
+	owner, outsider, documentID := uuid.New(), uuid.New(), uuid.New()
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 0)
+	date := time.Date(1942, time.March, 17, 0, 0, 0, 0, time.UTC)
+	if err := service.SetDate(context.Background(), owner, documentID, date); err != nil {
+		t.Fatalf("valid date rejected: %v", err)
+	}
+	if store.dateUser != owner || !store.dateValue.Equal(date) || store.dateCalls != 1 {
+		t.Fatalf("date update not passed to store: user=%s date=%s calls=%d", store.dateUser, store.dateValue, store.dateCalls)
+	}
+	if err := service.SetDate(context.Background(), owner, documentID, time.Time{}); !errors.Is(err, ErrInvalidDate) || store.dateCalls != 1 {
+		t.Fatalf("invalid date mutated store: err=%v calls=%d", err, store.dateCalls)
+	}
+	store.dateErr = ErrNotFound
+	if err := service.SetDate(context.Background(), outsider, documentID, date); !errors.Is(err, ErrNotFound) || store.dateValue != date {
+		t.Fatalf("unauthorized date update: err=%v date=%s", err, store.dateValue)
+	}
 }
 
 func TestGetDocumentPreservesPersonVisibilityBoundary(t *testing.T) {

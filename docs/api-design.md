@@ -32,6 +32,10 @@ Associations to Persons the caller cannot read are omitted. Changing an
 association requires edit access to both the Document and Person; changing a
 Person-to-Person relationship requires edit access to both Persons.
 
+`PATCH /documents/{document_id}` currently accepts only `{"date":"YYYY-MM-DD"}`
+and requires edit, share, or own permission. Invalid dates or additional fields
+are rejected; a document outside the user's edit scope is returned as not found.
+
 The implemented public surface is:
 
 ```text
@@ -50,6 +54,7 @@ POST   /admin/jobs/{job_id}/retry
 GET    /documents
 POST   /documents
 GET    /documents/{document_id}
+PATCH  /documents/{document_id}
 POST   /documents/{document_id}/upload
 POST   /documents/{document_id}/upload-complete
 GET    /documents/{document_id}/original

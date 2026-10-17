@@ -21,6 +21,7 @@ import (
 var (
 	ErrNotFound       = errors.New("document not found")
 	ErrForbidden      = errors.New("document access forbidden")
+	ErrInvalidDate    = errors.New("invalid document date")
 	ErrInvalidUpload  = errors.New("invalid upload")
 	ErrUploadTooLarge = errors.New("upload is too large")
 )
@@ -174,6 +175,7 @@ type Store interface {
 	Create(context.Context, uuid.UUID, CreateInput) (Document, error)
 	List(context.Context, uuid.UUID, int, int) ([]Document, int, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (Document, error)
+	SetDate(context.Context, uuid.UUID, uuid.UUID, time.Time) error
 	CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	PrepareOriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error)
 	OriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error)
@@ -269,6 +271,13 @@ func (s *Service) Get(ctx context.Context, userID, documentID uuid.UUID) (Docume
 		return Document{}, err
 	}
 	return document, nil
+}
+
+func (s *Service) SetDate(ctx context.Context, userID, documentID uuid.UUID, date time.Time) error {
+	if date.IsZero() {
+		return ErrInvalidDate
+	}
+	return s.store.SetDate(ctx, userID, documentID, date)
 }
 
 func (s *Service) PrepareUpload(ctx context.Context, userID, documentID uuid.UUID) (PreparedUpload, error) {

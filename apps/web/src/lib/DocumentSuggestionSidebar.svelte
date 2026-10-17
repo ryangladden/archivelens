@@ -13,7 +13,6 @@
   export let onToggleInline: (enabled: boolean) => void;
   export let submitting: boolean;
   export let error: string;
-  export let message: string;
   export let onSelect: (suggestion: DocumentSuggestion) => void;
   export let onSubmit: (replacement: string) => void;
   export let onCancel: () => void;
@@ -50,7 +49,6 @@
     </form>
   {/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
-  {#if message}<p class="form-message" role="status">{message}</p>{/if}
 
   {#each groups as group}
     <details class="suggestion-group" open={group.type === 'transcription_correction'}>

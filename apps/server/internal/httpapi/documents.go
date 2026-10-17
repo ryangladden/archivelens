@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -110,6 +112,38 @@ func (h *DocumentHandler) Get(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, document)
+}
+
+func (h *DocumentHandler) SetDate(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Date string `json:"date"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		writeValidationError(c, map[string]string{"body": "Provide one date update."})
+		return
+	}
+	date, err := time.Parse("2006-01-02", input.Date)
+	if err != nil || date.Format("2006-01-02") != input.Date {
+		writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+		return
+	}
+	if err := h.service.SetDate(c.Request.Context(), authenticatedUser(c).ID, documentID, date); err != nil {
+		h.writeDocumentError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (h *DocumentHandler) PrepareUpload(c *gin.Context) {
@@ -342,6 +376,8 @@ func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 		writeError(c, http.StatusNotFound, "not_found", "Document not found.")
 	case errors.Is(err, documents.ErrForbidden):
 		writeError(c, http.StatusForbidden, "forbidden", "You cannot modify this document.")
+	case errors.Is(err, documents.ErrInvalidDate):
+		writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
 	case errors.Is(err, jobs.ErrForbidden):
 		writeError(c, http.StatusForbidden, "forbidden", "You need edit access to change document text or review suggestions.")
 	case errors.Is(err, jobs.ErrNotFound):

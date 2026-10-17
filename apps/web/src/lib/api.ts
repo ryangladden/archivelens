@@ -314,6 +314,10 @@ export function getDocument(documentId: string) {
   return request<Document>(`/api/v1/documents/${documentId}`);
 }
 
+export function setDocumentDate(documentId: string, date: string) {
+  return request<void>(`/api/v1/documents/${documentId}`, { method: 'PATCH', body: JSON.stringify({ date }) });
+}
+
 export function getDocumentProcessing(documentId: string) {
   return request<{ items: DocumentJob[] }>(`/api/v1/documents/${documentId}/processing`);
 }

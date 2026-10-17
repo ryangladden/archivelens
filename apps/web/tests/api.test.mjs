@@ -1,13 +1,28 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocument, getDocumentProcessing, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocument, getDocumentProcessing, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const attemptId = '00000000-0000-4000-8000-000000000003';
+
+test('document date update sends only the date and reports permission denial', async (t) => {
+  let allowed = true;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}`);
+    assert.equal(init.method, 'PATCH');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(init.body), { date: '1942-03-17' });
+    return allowed ? new Response(null, { status: 204 })
+      : Response.json({ error: { code: 'not_found', message: 'Document not found.' } }, { status: 404 });
+  });
+  assert.equal(await setDocumentDate(documentId, '1942-03-17'), undefined);
+  allowed = false;
+  await assert.rejects(setDocumentDate(documentId, '1942-03-17'), (error) => error instanceof ApiError && error.status === 404);
+});
 
 test('document person associations are read from the authorized document response', async (t) => {
   t.mock.method(globalThis, 'fetch', async (path, init) => {

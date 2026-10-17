@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -194,6 +195,21 @@ func (s *PostgresStore) CanEdit(ctx context.Context, userID, documentID uuid.UUI
 		return false, nil
 	}
 	return allowed, diagnostics.At(err)
+}
+
+func (s *PostgresStore) SetDate(ctx context.Context, userID, documentID uuid.UUID, date time.Time) error {
+	result, err := s.db.Exec(ctx, `
+		UPDATE documents document SET document_date=$3, updated_at=now()
+		FROM document_permissions access
+		WHERE document.id=$1 AND access.document_id=document.id AND access.user_id=$2
+			AND access.permission IN ('edit','share','own')`, documentID, userID, date)
+	if err != nil {
+		return diagnostics.At(err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *PostgresStore) PrepareOriginalArtifacts(ctx context.Context, documentID uuid.UUID) ([]Artifact, error) {

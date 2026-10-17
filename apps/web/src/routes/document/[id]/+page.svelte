@@ -13,7 +13,7 @@
   import { orderedLineCorners, suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, setDocumentDate, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 
@@ -62,7 +62,10 @@
   let inlineError = '';
   let inlineSaving = false;
   let proposalError = '';
-  let proposalMessage = '';
+  let dateEditing = false;
+  let dateDraft = '';
+  let dateSaving = false;
+  let dateError = '';
   let reviewError = '';
   let submittingProposal = false;
   let reviewingSuggestion = false;
@@ -80,6 +83,7 @@
 
   $: ocrSuggestionTools = transcription?.method === 'paddleocr' && !!transcription.normalization_version_id && !pdfUrl && !continuousHtmlUrl;
   $: canRecoverLine = ocrSuggestionTools && (document?.permission === 'edit' || document?.permission === 'own') && !!previewUrl;
+  $: canEditDocument = document?.permission === 'edit' || document?.permission === 'share' || document?.permission === 'own';
   $: activeSuggestion = suggestions.find((suggestion) => suggestion.id === activeSuggestionId) ?? null;
   $: suggestionLookup = suggestions.reduce((lookup, suggestion) => {
     const entries = lookup.get(suggestion.span_id) ?? [];
@@ -398,6 +402,23 @@
     requestAnimationFrame(() => { synchronizingScroll = false; });
   }
   function formatDate(value: string) { return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value)); }
+  function formatDocumentDate(value: string) {
+    return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value.slice(0, 10)}T00:00:00Z`));
+  }
+  async function saveDocumentDate() {
+    if (!document || !canEditDocument || !dateDraft || dateSaving) return;
+    dateSaving = true;
+    dateError = '';
+    try {
+      await setDocumentDate(document.id, dateDraft);
+      document = { ...document, date: dateDraft };
+      dateEditing = false;
+    } catch (reason) {
+      dateError = formatApiError(reason, 'The document date could not be saved.');
+    } finally {
+      dateSaving = false;
+    }
+  }
   function failureReference(jobType: DocumentJob['job_type']) {
     const job = processingJobs.find((item) => item.job_type === jobType);
     return job ? `Give the administrator job ID ${job.id} and attempt ID ${job.current_attempt_id}.` : `Give the administrator document ID ${document?.id ?? page.params.id}.`;
@@ -455,7 +476,6 @@
     proposalDraft = null;
     closeSelectionMenu();
     proposalError = '';
-    proposalMessage = '';
     reviewError = '';
     if (mode === 'original') mode = 'both';
     if (span.page_number !== selectedPage) await showPage(span.page_number);
@@ -516,7 +536,6 @@
     closeSelectionMenu();
     proposalDraft = selected.draft;
     proposalError = '';
-    proposalMessage = '';
     metadataOpen = true;
     requestAnimationFrame(() => metadataPanel?.querySelector<HTMLElement>('.suggestion-proposal')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   }
@@ -557,7 +576,6 @@
     closeSuggestion();
     proposalDraft = null;
     proposalError = '';
-    proposalMessage = '';
     inlineDraft = {
       ...selected.draft,
       offset: selected.draft.offset + Array.from(leadingWhitespace).length,
@@ -588,9 +606,8 @@
       proposalDraft = null;
       window.getSelection()?.removeAllRanges();
       suggestions = (await getDocumentSuggestions(document.id)).items;
-      proposalMessage = 'Suggestion submitted for editor review.';
     } catch (reason) {
-      if (saved) proposalMessage = 'Suggestion submitted, but the list could not be refreshed. Reload to see it.';
+      if (saved) proposalError = 'Suggestion submitted, but the list could not be refreshed. Reload to see it.';
       else proposalError = formatApiError(reason, 'The suggestion could not be submitted.');
     } finally {
       submittingProposal = false;
@@ -635,11 +652,11 @@
       }
       closeSelectionMenu();
       window.getSelection()?.removeAllRanges();
-      proposalMessage = action === 'update' ? 'Transcription updated.' : 'Suggestion submitted for editor review.';
     } catch (reason) {
       if (saved) {
         closeSelectionMenu();
-        proposalMessage = 'The change was saved, but the document could not be refreshed. Reload to see the latest version.';
+        proposalError = 'The change was saved, but the document could not be refreshed. Reload to see the latest version.';
+        metadataOpen = true;
       } else {
         inlineError = formatApiError(reason, action === 'update' ? 'The transcription could not be updated.' : 'The suggestion could not be submitted.');
       }
@@ -662,11 +679,11 @@
       transcription = updatedTranscription;
       suggestions = updatedSuggestions.items;
       closeSuggestion();
-      proposalMessage = action === 'reject' ? 'Suggestion rejected.' : 'Transcription updated.';
     } catch (reason) {
       if (saved) {
         closeSuggestion();
-        proposalMessage = 'Review saved, but the text could not be refreshed. Reload to see the latest version.';
+        proposalError = 'Review saved, but the text could not be refreshed. Reload to see the latest version.';
+        metadataOpen = true;
       } else reviewError = formatApiError(reason, 'The suggestion could not be reviewed.');
     } finally {
       reviewingSuggestion = false;
@@ -701,7 +718,23 @@
       <section class="document-viewer" aria-live="polite" aria-labelledby="viewer-title">
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
-          <div><p class="eyebrow">Document viewer</p><h2 id="viewer-title">{document.title}</h2></div>
+          <div class="viewer-title-block">
+            <p class="eyebrow">Document viewer</p><h2 id="viewer-title">{document.title}</h2>
+            <div class="viewer-document-meta">
+              <span class="viewer-document-type">{document.document_type.replaceAll('_', ' ')}</span>
+              {#if document.date}<span aria-hidden="true">·</span><span>{formatDocumentDate(document.date)}</span>
+              {:else if canEditDocument}
+                {#if dateEditing}
+                  <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveDocumentDate(); }}>
+                    <input type="date" aria-label="Document date" bind:value={dateDraft} required disabled={dateSaving} />
+                    <button class="text-button" type="submit" disabled={dateSaving || !dateDraft}>{dateSaving ? 'Saving…' : 'Save'}</button>
+                    <button class="text-button" type="button" disabled={dateSaving} onclick={() => { dateEditing = false; dateError = ''; }}>Cancel</button>
+                  </form>
+                {:else}<button class="viewer-add-date" type="button" onclick={() => { dateDraft = ''; dateError = ''; dateEditing = true; }}>Add a date</button>{/if}
+              {/if}
+            </div>
+            {#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
+          </div>
           <div class="viewer-actions">
             {#if !pdfUrl && !continuousHtmlUrl}
               <div class="viewer-modes" aria-label="Document view">
@@ -713,7 +746,6 @@
             <button class="text-button" type="button" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
           </div>
         </div>
-        {#if proposalMessage && !metadataOpen}<p class="form-message" role="status">{proposalMessage}</p>{/if}
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
         <div class:with-metadata={metadataOpen} class="viewer-layout">
@@ -774,6 +806,26 @@
           {#if metadataOpen}
             <aside class="metadata-panel" aria-label="Document metadata" bind:this={metadataPanel}>
               <div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" aria-label="Close details" onclick={() => { cancelLineRecovery(); metadataOpen = false; }}>×</button></div>
+              <DocumentPersonsSidebar
+                documentId={document.id}
+                persons={document.persons ?? []}
+                editable={canEditDocument}
+                onRefresh={async () => { if (document) document = await getDocument(document.id); }}
+              />
+              <DocumentSuggestionSidebar
+                {suggestions}
+                activeId={activeSuggestionId}
+                draft={proposalDraft}
+                availableMessage={suggestionAvailability}
+                interactive={ocrSuggestionTools}
+                showInline={showSuggestions}
+                onToggleInline={(enabled) => { showSuggestions = enabled; requestAnimationFrame(positionSuggestionMenu); }}
+                submitting={submittingProposal}
+                error={proposalError || suggestionsError}
+                onSelect={(suggestion) => void openSuggestion(suggestion)}
+                onSubmit={(replacement) => void submitCorrection(replacement)}
+                onCancel={() => { proposalDraft = null; proposalError = ''; window.getSelection()?.removeAllRanges(); }}
+              />
               <div class="metadata-actions" aria-label="Document actions">
                 <button class="button quiet" class:active={recoveringLine} type="button" aria-pressed={recoveringLine} disabled={!canRecoverLine} title={canRecoverLine ? 'Draw a missing OCR line' : 'Available for normalized OCR documents'} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>
                 <button class="button quiet" type="button" disabled title="Not available yet">Re-transcribe</button>
@@ -808,32 +860,8 @@
                   {/each}
                 </section>
               {/if}
-              <DocumentPersonsSidebar
-                documentId={document.id}
-                persons={document.persons ?? []}
-                editable={document.permission === 'edit' || document.permission === 'share' || document.permission === 'own'}
-                onRefresh={async () => { if (document) document = await getDocument(document.id); }}
-              />
-              <DocumentSuggestionSidebar
-                {suggestions}
-                activeId={activeSuggestionId}
-                draft={proposalDraft}
-                availableMessage={suggestionAvailability}
-                interactive={ocrSuggestionTools}
-                showInline={showSuggestions}
-                onToggleInline={(enabled) => { showSuggestions = enabled; requestAnimationFrame(positionSuggestionMenu); }}
-                submitting={submittingProposal}
-                error={proposalError || suggestionsError}
-                message={proposalMessage}
-                onSelect={(suggestion) => void openSuggestion(suggestion)}
-                onSubmit={(replacement) => void submitCorrection(replacement)}
-                onCancel={() => { proposalDraft = null; proposalError = ''; window.getSelection()?.removeAllRanges(); }}
-              />
               <dl>
-                <dt>File</dt><dd>{document.original_filename}</dd>
-                <dt>Type</dt><dd>{document.document_type}</dd>
                 <dt>Added</dt><dd>{formatDate(document.created_at)}</dd>
-                {#if document.date}<dt>Date</dt><dd>{formatDate(document.date)}</dd>{/if}
                 {#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}
                 {#if transcription}<dt>{transcription.method === 'tika' ? 'Text extraction' : 'OCR'}</dt><dd>{transcription.model}{#if transcription.method !== 'tika'} · English · CPU{/if}</dd>{/if}
                 <dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd>

@@ -13,7 +13,6 @@
   let portraits = $state<Record<string, string>>({});
   let detailsError = $state('');
   let error = $state('');
-  let message = $state('');
   let busy = $state(false);
   let addingRole = $state<'author' | 'mention' | null>(null);
   let search = $state('');
@@ -82,14 +81,13 @@
   }
   async function addPerson(person: Person) {
     if (!editable || !addingRole || busy) return;
-    busy = true; error = ''; message = '';
+    busy = true; error = '';
     let saved = false;
     try {
       await associatePersonDocument(person.id, documentId, addingRole);
       saved = true;
       await onRefresh();
       addingRole = null;
-      message = `${fullName(person)} was added.`;
     } catch (reason) {
       error = saved
         ? `Person was added, but the list could not be refreshed. ${formatApiError(reason, 'Reload the document.')}`
@@ -98,13 +96,12 @@
   }
   async function removePerson(person: DocumentPerson) {
     if (!editable || busy || !confirm(`Remove ${fullName(person)} from this document?`)) return;
-    busy = true; error = ''; message = '';
+    busy = true; error = '';
     let removed = false;
     try {
       await removePersonDocument(person.id, documentId);
       removed = true;
       await onRefresh();
-      message = `${fullName(person)} was removed.`;
     } catch (reason) {
       error = removed
         ? `Person was removed, but the list could not be refreshed. ${formatApiError(reason, 'Reload the document.')}`
@@ -122,7 +119,6 @@
   </div>
   {#if detailsError}<p class="form-message error" role="alert">{detailsError}</p>{/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
-  {#if message}<p class="form-message" role="status">{message}</p>{/if}
   {#each roleGroups as { role, heading, items }}
     <div class="person-role-group">
       <h4>{heading}</h4>
@@ -132,7 +128,7 @@
             <a class="document-person-avatar" href={`/person/${person.id}`} aria-label={`View ${fullName(person)}`}>
               {#if portraits[person.id]}<img src={portraits[person.id]} alt="" />{:else}<span aria-hidden="true">{person.first_name[0]}{person.last_name[0] ?? ''}</span>{/if}
             </a>
-            <a class="document-person-name" href={`/person/${person.id}`}>{fullName(person)}</a>
+            <a class="document-person-name" href={`/person/${person.id}`} title={fullName(person)}>{fullName(person)}</a>
             {#if editable && editing}
               <button class="document-person-remove" type="button" aria-label={`Remove ${fullName(person)} from this document`} title={`Remove ${fullName(person)}`} disabled={busy} onclick={() => void removePerson(person)}>−</button>
             {/if}
@@ -158,12 +154,12 @@
   .document-persons { display: grid; gap: .5rem; margin: .85rem 0 0; }
   .document-persons-header { display: flex; align-items: baseline; gap: .65rem; }
   h3 { margin: 0; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; font-weight: 500; }
-  h4 { margin: 0 0 .2rem; color: var(--muted); font-size: .68rem; letter-spacing: .02em; }
+  h4 { margin: 0 0 .28rem; color: var(--ink); font-size: .74rem; font-weight: 800; letter-spacing: .025em; }
   .person-role-group { min-width: 0; }
   .document-person-card { display: flex; align-items: center; min-width: 0; gap: .45rem; margin: .2rem 0; padding: .32rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); }
   .document-person-avatar { flex: 0 0 1.65rem; width: 1.65rem; height: 1.65rem; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: var(--cream); color: var(--forest-light); font-size: .55rem; font-weight: 800; text-decoration: none; }
   .document-person-avatar img { width: 100%; height: 100%; object-fit: cover; }
-  .document-person-name { min-width: 0; flex: 1; color: var(--ink); font-size: .76rem; font-weight: 750; text-decoration: none; overflow-wrap: anywhere; }
+  .document-person-name { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); font-size: .76rem; font-weight: 750; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
   .document-person-name:hover { color: var(--forest-light); text-decoration: underline; }
   .persons-edit-toggle, .add-person-link, .create-person-link { justify-self: start; border: 0; padding: .1rem 0; background: transparent; color: var(--forest-light); font-size: .7rem; font-weight: 700; }
   .persons-edit-toggle:hover, .add-person-link:hover, .create-person-link:hover { text-decoration: underline; }

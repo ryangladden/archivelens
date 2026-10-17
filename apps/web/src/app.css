@@ -253,6 +253,13 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .viewer-heading { position: sticky; z-index: 4; top: 0; padding-top: .35rem; background: var(--cream); }
 .library-heading, .viewer-heading { padding-left: 3rem; }
 .transcription-heading h2 { margin: .25rem 0 0; }
+.viewer-title-block { min-width: 0; }
+.viewer-document-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin-top: .35rem; color: var(--muted); font-size: .76rem; }
+.viewer-document-type { text-transform: capitalize; }
+.viewer-add-date { border: 0; padding: 0; background: transparent; color: var(--forest-light); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.viewer-date-form { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.viewer-date-form input { width: auto; min-height: 1.8rem; padding: .2rem .35rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--paper); color: var(--ink); font: inherit; color-scheme: light dark; }
+.viewer-date-form .text-button { padding: .2rem; font-size: .75rem; }
 .viewer-actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; justify-content: flex-end; }
 .viewer-modes { display: inline-flex; border: 1px solid var(--line); border-radius: .3rem; overflow: hidden; }
 .viewer-modes button { border: 0; border-right: 1px solid var(--line); padding: .5rem .7rem; background: transparent; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
