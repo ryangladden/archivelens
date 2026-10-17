@@ -180,6 +180,12 @@ version materializes them as user-owned `document_spans` with relative polygon g
 is inserted into the current normalization as reviewed text and causes segmentation to rebuild;
 later normalization attempts process the carried-forward line with the rest of the spans.
 
+`document_line_ocr_drafts` holds durable, per-user missing-line OCR selections before review.
+It records the source transcription version, page, canonical polygon, attempt-scoped source
+object key, queue state (`queued`, `running`, `ready`, `failed`, or `applied`), bounded attempt
+count, lease, and optional OCR text. Only the creating editor can list, dismiss, or confirm a
+draft. A draft has no effect on document spans until confirmation.
+
 ## Pages
 
 Pages are representation and navigation records, not processing boundaries.

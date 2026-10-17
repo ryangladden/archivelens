@@ -31,6 +31,7 @@ services:
       - ../apps/server/migrations/000017_reviewable_document_suggestions.up.sql:/docker-entrypoint-initdb.d/017-reviewable-document-suggestions.sql:ro
       - ../apps/server/migrations/000018_user_document_suggestions.up.sql:/docker-entrypoint-initdb.d/018-user-document-suggestions.sql:ro
       - ../apps/server/migrations/000019_recovered_document_lines.up.sql:/docker-entrypoint-initdb.d/019-recovered-document-lines.sql:ro
+      - ../apps/server/migrations/000020_line_ocr_drafts.up.sql:/docker-entrypoint-initdb.d/020-line-ocr-drafts.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s

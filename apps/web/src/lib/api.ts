@@ -68,12 +68,23 @@ export type RecoveredLineInput = {
   polygon: RelativePolygon;
   content: string;
   after_span_id?: string;
+  draft_id?: string;
 };
 
+export type LineOCRDraft = { id: string; transcription_version_id: string; page_number: number; polygon: RelativePolygon; state: 'queued' | 'running' | 'ready' | 'failed'; text?: string };
+
 export function previewRecoveredLine(documentId: string, pageNumber: number, polygon: RelativePolygon) {
-  return request<{ transcription_version_id: string; text: string }>(`/api/v1/documents/${documentId}/recovered-lines/preview`, {
+  return request<LineOCRDraft>(`/api/v1/documents/${documentId}/recovered-lines/preview`, {
     method: 'POST', body: JSON.stringify({ page_number: pageNumber, polygon })
   });
+}
+
+export function getRecoveredLineDrafts(documentId: string) {
+  return request<{items: LineOCRDraft[]}>(`/api/v1/documents/${documentId}/recovered-lines/drafts`);
+}
+
+export function deleteRecoveredLineDraft(documentId: string, draftId: string) {
+  return request<void>(`/api/v1/documents/${documentId}/recovered-lines/drafts/${draftId}`, { method: 'DELETE' });
 }
 
 export function confirmRecoveredLine(documentId: string, input: RecoveredLineInput) {

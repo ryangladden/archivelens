@@ -70,6 +70,35 @@ func (h *DocumentHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *DocumentHandler) ListRecoveredLineDrafts(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	items, err := h.recovery.Drafts(c.Request.Context(), authenticatedUser(c).ID, documentID)
+	if err != nil {
+		h.writeLineRecoveryError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *DocumentHandler) DeleteRecoveredLineDraft(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	draftID, ok := pathUUID(c, "draft_id")
+	if !ok {
+		return
+	}
+	if err := h.recovery.DeleteDraft(c.Request.Context(), authenticatedUser(c).ID, documentID, draftID); err != nil {
+		h.writeLineRecoveryError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *DocumentHandler) Get(c *gin.Context) {
 	documentID, ok := pathUUID(c, "document_id")
 	if !ok {
@@ -262,7 +291,7 @@ func (h *DocumentHandler) PreviewRecoveredLine(c *gin.Context) {
 		h.writeLineRecoveryError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, result)
+	c.JSON(http.StatusAccepted, result)
 }
 
 func (h *DocumentHandler) ConfirmRecoveredLine(c *gin.Context) {
@@ -294,6 +323,8 @@ func (h *DocumentHandler) writeLineRecoveryError(c *gin.Context, err error) {
 		writeError(c, http.StatusUnprocessableEntity, "invalid_line", "Choose four corners around one line and enter up to 2,000 characters.")
 	case errors.Is(err, jobs.ErrLineExists):
 		writeError(c, http.StatusConflict, "line_already_added", "A line already exists at these corners. Reload the document to review it.")
+	case errors.Is(err, jobs.ErrLineDraftLimit):
+		writeError(c, http.StatusConflict, "line_draft_limit", "Review your existing line drafts before requesting more transcription.")
 	case errors.Is(err, jobs.ErrInvalidArtifact):
 		writeError(c, http.StatusUnprocessableEntity, "no_line_text", "No readable text was found. Adjust the corners or enter the line manually.")
 	case errors.Is(err, jobs.ErrLineOCRUnavailable):

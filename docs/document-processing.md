@@ -133,11 +133,12 @@ suggestion-offset rebasing, and segmentation rebuild as reviewed corrections.
 ## Recovering omitted OCR lines
 
 Editors and owners can use **Add missing line** on an OCR document after normalization has
-completed. Four clockwise clicks select a quadrilateral on the current preview page: top left,
-top right, bottom right, then bottom left. The user may send that area to the authenticated Python
-worker for perspective-corrected PaddleOCR or enter text manually. OCR text is only a draft; it
-must be reviewed and confirmed before any document text changes. The user can adjust where the
-line sits in the page's reading order before confirming.
+completed. Four clicks in any order select a quadrilateral on the current preview page. The
+browser shows a live line from the last corner to the pointer. The user may queue that area for
+perspective-corrected PaddleOCR or enter text manually. Queued OCR drafts persist independently
+of the viewer, so the user can leave and later refresh, review, or dismiss them. OCR text must
+be reviewed and confirmed before any document text changes. The user can adjust where the line
+sits in the page's reading order before confirming.
 
 The API checks edit permission, the active OCR transcription version, page, polygon, and text.
 Confirmed text is stored separately from machine output and materialized as a user-owned span in

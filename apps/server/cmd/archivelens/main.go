@@ -60,6 +60,7 @@ func main() {
 		jobs.NewPostgresStore(db), objectStorage,
 		jobs.NewWorkerLineOCR(cfg.WorkerURL, cfg.WorkerServiceToken), jobQueue,
 	)
+	go processLineOCRDrafts(ctx, lineRecovery)
 	go reconcileJobs(ctx, jobService, cfg.JobReconcileInterval)
 	dispatcher := queue.NewDispatcher(cfg.RedisAddress, cfg.WorkerURL, cfg.WorkerServiceToken)
 	if err := dispatcher.Start(); err != nil {
@@ -94,6 +95,28 @@ func main() {
 	defer shutdownCancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error().Err(err).Str("cause_origin", diagnostics.Location(diagnostics.At(err))).Msg("graceful shutdown failed")
+	}
+}
+
+func processLineOCRDrafts(ctx context.Context, service *jobs.LineRecoveryService) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		processed, err := service.ProcessNextDraft(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Error().Str("cause_origin", diagnostics.Location(err)).Msg("line OCR draft processing failed")
+		}
+		if processed {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 

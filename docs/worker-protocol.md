@@ -50,10 +50,13 @@ portrait or thumbnail, and returns success without exposing worker credentials o
 access to the browser.
 
 The worker also provides authenticated `POST /v1/transcribe/line` for the Go API's missing-line
-review flow. The API sends a short-lived pre-signed `transcription_source` URL and four relative
-corner points. The worker validates the PNG, perspective-crops the selection, and returns OCR
-text only. It does not write document data; the user must confirm the draft through the public
-API before the Go backend persists it and rebuilds segmentation.
+review flow. The public API first stores a durable line-OCR draft and returns `202 Accepted`; a
+Go background processor claims it, signs a short-lived `transcription_source` URL, and sends
+four normalized relative corner points to the worker. The worker validates the PNG,
+perspective-crops the selection, and returns OCR text only. The background processor stores the
+result for later review, with bounded retries and lease recovery. The worker does not write
+document data; the user must confirm the draft before the backend changes transcription and
+rebuilds segmentation.
 
 After accepting an attempt, the worker marks it running, starts heartbeats, performs the work,
 submits results, and reports completion. After conversion and rendering determine the page count, an artifact

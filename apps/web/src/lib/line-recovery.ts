@@ -1,5 +1,13 @@
 import type { TranscriptionSpan } from './api.ts';
 
+export function orderedLineCorners(points: [number, number][]): [number, number][] {
+  if (points.length !== 4) return points;
+  const center = points.reduce((sum, point) => [sum[0] + point[0] / 4, sum[1] + point[1] / 4], [0, 0]);
+  const sorted = [...points].sort((a, b) => Math.atan2(a[1] - center[1], a[0] - center[0]) - Math.atan2(b[1] - center[1], b[0] - center[0]));
+  const start = sorted.reduce((best, point, index) => point[0] + point[1] < sorted[best][0] + sorted[best][1] ? index : best, 0);
+  return [...sorted.slice(start), ...sorted.slice(0, start)];
+}
+
 function lineCenterY(span: TranscriptionSpan, estimatedHeight: number): number | null {
   const geometry = span.source_geometry;
   if (geometry && typeof geometry === 'object' && !Array.isArray(geometry)

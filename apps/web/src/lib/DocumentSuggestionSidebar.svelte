@@ -42,8 +42,6 @@
       </div>
       <small>An editor will review this before the text changes. Maximum 2,000 characters.</small>
     </form>
-  {:else if !availableMessage}
-    <p class="suggestion-note">Select text within one transcription line to suggest a correction.</p>
   {/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
   {#if message}<p class="form-message" role="status">{message}</p>{/if}

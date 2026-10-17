@@ -54,6 +54,8 @@ GET    /documents/{document_id}/continuous_html (attempt-current sanitized text 
 GET    /documents/{document_id}/pages
 GET    /documents/{document_id}/transcription
 POST   /documents/{document_id}/recovered-lines/preview
+GET    /documents/{document_id}/recovered-lines/drafts
+DELETE /documents/{document_id}/recovered-lines/drafts/{draft_id}
 POST   /documents/{document_id}/recovered-lines
 GET    /documents/{document_id}/suggestions
 POST   /documents/{document_id}/suggestions
@@ -164,10 +166,12 @@ modification without creating a suggestion. The change and suggestion-offset reb
 atomic; dependent segmentation is queued for rebuilding.
 
 For OCR documents, `POST /api/v1/documents/{document_id}/recovered-lines/preview` accepts a
-`page_number` and four relative `[x,y]` polygon points in clockwise order. It requires edit or
-own permission and returns a draft `text` plus `transcription_version_id`; it makes no database
-change. `POST /api/v1/documents/{document_id}/recovered-lines` confirms a reviewed `content`
-with the same page/polygon/version and optional `after_span_id` on that page. The API rejects
+`page_number` and four relative `[x,y]` polygon points in any order. It requires edit or own
+permission, stores a queued OCR draft, and returns `202` with its ID, state, canonical polygon,
+page, and transcription version. `GET /recovered-lines/drafts` returns only the current editor's
+drafts; `DELETE /recovered-lines/drafts/{draft_id}` dismisses one. The browser can reload while
+OCR is running. `POST /api/v1/documents/{document_id}/recovered-lines` confirms reviewed `content`
+with the same page/polygon/version, optional `draft_id` and optional `after_span_id` on that page. The API rejects
 stale versions, wrong-page anchors, malformed polygons, and read-only access. It atomically
 adds the user-owned line and queues segmentation; a failed queue dispatch leaves the durable job
 for reconciliation and reports `segmentation_dispatch_deferred`. Repeating the same confirmation

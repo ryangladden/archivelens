@@ -18,10 +18,37 @@ type lineRecoveryTestStore struct {
 	confirmed     bool
 	confirmedLine RecoveredLineInput
 	result        RecoveredLineResult
+	draft         LinePreviewResult
+	draftInput    LinePreviewInput
+	draftCreated  bool
+	draftsErr     error
+	deleteErr     error
+	claimed       *LineOCRDraft
+	finishedText  string
+	finishRetry   bool
 }
 
 func (s *lineRecoveryTestStore) RecoverySource(context.Context, uuid.UUID, uuid.UUID, int) (LineRecoverySource, error) {
 	return s.source, s.sourceErr
+}
+
+func (s *lineRecoveryTestStore) CreateLineOCRDraft(_ context.Context, _, _ uuid.UUID, _ LineRecoverySource, input LinePreviewInput) (LinePreviewResult, error) {
+	s.draftCreated = true
+	s.draftInput = input
+	return s.draft, nil
+}
+func (s *lineRecoveryTestStore) ListLineOCRDrafts(context.Context, uuid.UUID, uuid.UUID) ([]LinePreviewResult, error) {
+	return []LinePreviewResult{s.draft}, s.draftsErr
+}
+func (s *lineRecoveryTestStore) DeleteLineOCRDraft(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+	return s.deleteErr
+}
+func (s *lineRecoveryTestStore) ClaimLineOCRDraft(context.Context) (*LineOCRDraft, error) {
+	return s.claimed, nil
+}
+func (s *lineRecoveryTestStore) FinishLineOCRDraft(_ context.Context, _, _ uuid.UUID, content string, retryable bool) error {
+	s.finishedText, s.finishRetry = content, retryable
+	return nil
 }
 
 func (s *lineRecoveryTestStore) ConfirmRecoveredLine(_ context.Context, _, _ uuid.UUID, input RecoveredLineInput) (RecoveredLineResult, error) {
@@ -33,11 +60,12 @@ func (s *lineRecoveryTestStore) ConfirmRecoveredLine(_ context.Context, _, _ uui
 type lineRecoveryTestWorker struct {
 	text   string
 	called bool
+	err    error
 }
 
 func (w *lineRecoveryTestWorker) TranscribeLine(context.Context, string, RelativePolygon) (string, error) {
 	w.called = true
-	return w.text, nil
+	return w.text, w.err
 }
 
 func TestRecoveredLinePolygonValidation(t *testing.T) {
@@ -45,14 +73,32 @@ func TestRecoveredLinePolygonValidation(t *testing.T) {
 		t.Fatal("valid skewed line was rejected")
 	}
 	for name, polygon := range map[string]RelativePolygon{
-		"crossed":  {{0.1, 0.1}, {0.8, 0.2}, {0.1, 0.2}, {0.8, 0.1}},
-		"outside":  {{-0.1, 0.1}, {0.8, 0.1}, {0.8, 0.2}, {0.1, 0.2}},
-		"tiny":     {{0.1, 0.1}, {0.101, 0.1}, {0.101, 0.101}, {0.1, 0.101}},
-		"reversed": {{0.1, 0.1}, {0.1, 0.2}, {0.8, 0.2}, {0.8, 0.1}},
+		"outside":   {{-0.1, 0.1}, {0.8, 0.1}, {0.8, 0.2}, {0.1, 0.2}},
+		"tiny":      {{0.1, 0.1}, {0.101, 0.1}, {0.101, 0.101}, {0.1, 0.101}},
+		"collinear": {{0.1, 0.1}, {0.2, 0.1}, {0.3, 0.1}, {0.4, 0.1}},
 	} {
 		if validRelativePolygon(polygon) {
 			t.Fatalf("%s polygon was accepted", name)
 		}
+	}
+}
+
+func TestRecoveredLinePolygonAcceptsAnyCornerOrder(t *testing.T) {
+	unordered := RelativePolygon{skewedLine[2], skewedLine[0], skewedLine[3], skewedLine[1]}
+	ordered, ok := normalizeRelativePolygon(unordered)
+	if !ok || ordered != skewedLine {
+		t.Fatalf("unordered corners were not normalized: %+v", ordered)
+	}
+}
+
+func TestRecoveredLineDraftAccessFailuresPropagate(t *testing.T) {
+	store := &lineRecoveryTestStore{draftsErr: ErrForbidden, deleteErr: ErrNotFound}
+	service := NewLineRecoveryService(store, &jobTestStorage{}, &lineRecoveryTestWorker{}, &jobTestQueue{})
+	if _, err := service.Drafts(context.Background(), uuid.New(), uuid.New()); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("draft list authorization failure was lost: %v", err)
+	}
+	if err := service.DeleteDraft(context.Background(), uuid.New(), uuid.New(), uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("draft deletion scope failure was lost: %v", err)
 	}
 }
 
@@ -81,12 +127,51 @@ func TestRecoveredLinePreviewRequiresAccessBeforeWorkerCall(t *testing.T) {
 
 func TestRecoveredLinePreviewReturnsDraftWithoutSaving(t *testing.T) {
 	versionID := uuid.New()
-	store := &lineRecoveryTestStore{source: LineRecoverySource{TranscriptionVersionID: versionID, ObjectKey: "documents/source.png"}}
+	store := &lineRecoveryTestStore{source: LineRecoverySource{TranscriptionVersionID: versionID, ObjectKey: "documents/source.png"}, draft: LinePreviewResult{ID: uuid.New(), TranscriptionVersionID: versionID, State: "queued"}}
 	worker := &lineRecoveryTestWorker{text: "  Dear Ada  "}
 	service := NewLineRecoveryService(store, &jobTestStorage{}, worker, &jobTestQueue{})
 	result, err := service.Preview(context.Background(), uuid.New(), uuid.New(), LinePreviewInput{PageNumber: 1, Polygon: skewedLine})
-	if err != nil || result.Text != "Dear Ada" || result.TranscriptionVersionID != versionID || store.confirmed {
+	if err != nil || result.State != "queued" || result.TranscriptionVersionID != versionID || store.confirmed || worker.called || !store.draftCreated {
 		t.Fatalf("preview changed durable text or returned the wrong draft: %+v, %v", result, err)
+	}
+}
+
+func TestRecoveredLineWorkerCompletesQueuedDraft(t *testing.T) {
+	store := &lineRecoveryTestStore{claimed: &LineOCRDraft{LinePreviewResult: LinePreviewResult{ID: uuid.New(), Polygon: skewedLine}, ObjectKey: "source.png", AttemptID: uuid.New()}}
+	worker := &lineRecoveryTestWorker{text: " Dear Ada "}
+	service := NewLineRecoveryService(store, &jobTestStorage{}, worker, &jobTestQueue{})
+	processed, err := service.ProcessNextDraft(context.Background())
+	if err != nil || !processed || !worker.called || store.finishedText != "Dear Ada" || store.finishRetry {
+		t.Fatalf("queued draft was not completed: %v, %+v", err, store)
+	}
+}
+
+func TestRecoveredLineWorkerFailsEmptyDraftWithoutRetry(t *testing.T) {
+	store := &lineRecoveryTestStore{claimed: &LineOCRDraft{LinePreviewResult: LinePreviewResult{ID: uuid.New(), Polygon: skewedLine}, ObjectKey: "source.png", AttemptID: uuid.New()}}
+	service := NewLineRecoveryService(store, &jobTestStorage{}, &lineRecoveryTestWorker{text: "  "}, &jobTestQueue{})
+	processed, err := service.ProcessNextDraft(context.Background())
+	if err != nil || !processed || store.finishedText != "" || store.finishRetry {
+		t.Fatalf("empty OCR draft was retried or stored: %v, %+v", err, store)
+	}
+}
+
+func TestRecoveredLineWorkerRetriesUnavailableProvider(t *testing.T) {
+	store := &lineRecoveryTestStore{claimed: &LineOCRDraft{LinePreviewResult: LinePreviewResult{ID: uuid.New(), Polygon: skewedLine}, ObjectKey: "source.png", AttemptID: uuid.New()}}
+	service := NewLineRecoveryService(store, &jobTestStorage{}, &lineRecoveryTestWorker{err: ErrLineOCRUnavailable}, &jobTestQueue{})
+	processed, err := service.ProcessNextDraft(context.Background())
+	if err != nil || !processed || store.finishedText != "" || !store.finishRetry {
+		t.Fatalf("provider failure was not queued for bounded retry: %v, %+v", err, store)
+	}
+}
+
+func TestRecoveredLineDraftRequiresValidID(t *testing.T) {
+	store := &lineRecoveryTestStore{}
+	service := NewLineRecoveryService(store, &jobTestStorage{}, &lineRecoveryTestWorker{}, &jobTestQueue{})
+	_, err := service.Confirm(context.Background(), uuid.New(), uuid.New(), RecoveredLineInput{
+		TranscriptionVersionID: uuid.New(), PageNumber: 1, Polygon: skewedLine, Content: "Dear Ada", DraftID: &uuid.Nil,
+	})
+	if !errors.Is(err, ErrInvalidLine) || store.confirmed {
+		t.Fatalf("invalid draft ID reached storage: %v", err)
 	}
 }
 

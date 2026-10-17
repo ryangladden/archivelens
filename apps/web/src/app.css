@@ -265,7 +265,7 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .line-recovery-panel p { margin: .2rem 0 0; color: var(--muted); font-size: .78rem; }
 .line-recovery-actions, .line-recovery-fields { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .line-recovery-fields { flex: 1 1 100%; }
-.line-recovery-actions button { border: 1px solid var(--line); border-radius: .35rem; padding: .4rem .6rem; background: var(--paper); color: var(--ink); cursor: pointer; }
+.line-recovery-actions .button, .line-recovery-fields > .button { padding: .55rem .8rem; font-size: .7rem; }
 .line-recovery-actions button:disabled { opacity: .5; cursor: default; }
 .line-recovery-fields label { display: grid; gap: .2rem; min-width: 12rem; flex: 1 1 13rem; color: var(--muted); font-size: .75rem; }
 .line-recovery-fields input, .line-recovery-fields select { box-sizing: border-box; width: 100%; min-height: 2.2rem; border: 1px solid var(--line); border-radius: .35rem; padding: .35rem .5rem; background: var(--paper); color: var(--ink); font: inherit; }

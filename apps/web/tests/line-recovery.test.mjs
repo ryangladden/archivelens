@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { suggestedLineAnchor } from '../src/lib/line-recovery.ts';
+import { orderedLineCorners, suggestedLineAnchor } from '../src/lib/line-recovery.ts';
 
 const box = (top, bottom) => [[20, top], [200, top + 10], [200, bottom], [20, bottom - 10]];
 const selection = [[0.1, 0.45], [0.9, 0.45], [0.9, 0.5], [0.1, 0.5]];
+
+test('corners can be clicked in any order without changing the selected area', () => {
+  assert.deepEqual(orderedLineCorners([selection[2], selection[0], selection[3], selection[1]]), selection);
+  assert.deepEqual(orderedLineCorners(selection.slice(0, 3)), selection.slice(0, 3));
+});
 
 test('new line is placed after the preceding OCR span', () => {
   const spans = [

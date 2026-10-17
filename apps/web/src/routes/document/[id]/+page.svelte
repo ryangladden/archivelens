@@ -9,10 +9,10 @@
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
-  import { suggestedLineAnchor } from '#lib/line-recovery.ts';
+  import { orderedLineCorners, suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { ApiError, confirmRecoveredLine, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 
@@ -73,6 +73,9 @@
   let lineError = '';
   let lineMessage = '';
   let lineReviewing = false;
+  let lineDraftId = '';
+  let lineOCRDrafts: LineOCRDraft[] = [];
+  let lineDraftsError = '';
 
   $: ocrSuggestionTools = transcription?.method === 'paddleocr' && !!transcription.normalization_version_id && !pdfUrl && !continuousHtmlUrl;
   $: canRecoverLine = ocrSuggestionTools && (document?.permission === 'edit' || document?.permission === 'own') && !!previewUrl;
@@ -170,6 +173,7 @@
               suggestionsError = formatApiError(reason, 'Suggestions could not be loaded.');
               return { items: [] };
             })).items;
+            if (document.permission === 'edit' || document.permission === 'own') await refreshLineOCRDrafts(id);
           }
         }
       }
@@ -178,6 +182,22 @@
     } finally {
       loading = false;
     }
+  }
+
+  async function refreshLineOCRDrafts(documentId: string) {
+    try {
+      lineOCRDrafts = (await getRecoveredLineDrafts(documentId)).items;
+      lineDraftsError = '';
+    } catch (reason) { lineDraftsError = formatApiError(reason, 'Line transcription drafts could not be loaded.'); }
+  }
+
+  async function dismissLineOCRDraft(draftId: string) {
+    if (!document) return;
+    try {
+      await deleteRecoveredLineDraft(document.id, draftId);
+      lineOCRDrafts = lineOCRDrafts.filter((draft) => draft.id !== draftId);
+      if (lineDraftId === draftId) cancelLineRecovery();
+    } catch (reason) { lineDraftsError = formatApiError(reason, 'The draft could not be removed.'); }
   }
 
   function measurePreview(url: string): Promise<void> {
@@ -281,6 +301,7 @@
     lineAfterSpanId = '';
     lineError = '';
     lineReviewing = false;
+    lineDraftId = '';
   }
 
   function suggestLinePlacement(points: [number, number][]) {
@@ -300,13 +321,30 @@
     lineBusy = true;
     lineError = '';
     try {
-      const result = await previewRecoveredLine(document.id, selectedPage, linePoints as RelativePolygon);
+      const result = await previewRecoveredLine(document.id, selectedPage, orderedLineCorners(linePoints) as RelativePolygon);
       if (result.transcription_version_id !== transcription.id) throw new Error('The transcription changed. Reload the document and try again.');
-      lineDraft = result.text;
-      lineReviewing = true;
+      lineOCRDrafts = [result, ...lineOCRDrafts];
+      cancelLineRecovery();
+      lineMessage = 'Line transcription queued. You can keep viewing this document and return later to review it.';
     } catch (reason) {
       lineError = formatApiError(reason, 'The selection could not be transcribed. Adjust the corners or enter the line manually.');
     } finally { lineBusy = false; }
+  }
+
+  async function reviewLineOCRDraft(draft: LineOCRDraft) {
+    if (!transcription || draft.state !== 'ready') return;
+    if (draft.transcription_version_id !== transcription.id) {
+      lineMessage = 'This draft belongs to an earlier transcription and cannot be added to the current one.';
+      return;
+    }
+    await showPage(draft.page_number);
+    linePoints = draft.polygon;
+    lineDraft = draft.text ?? '';
+    lineDraftId = draft.id;
+    suggestLinePlacement(linePoints);
+    lineReviewing = true;
+    recoveringLine = true;
+    mode = 'both';
   }
 
   async function saveRecoveredLine() {
@@ -316,8 +354,9 @@
     try {
       const result = await confirmRecoveredLine(document.id, {
         transcription_version_id: transcription.id, page_number: selectedPage,
-        polygon: linePoints as RelativePolygon, content: lineDraft.trim(),
-        ...(lineAfterSpanId ? { after_span_id: lineAfterSpanId } : {})
+        polygon: orderedLineCorners(linePoints) as RelativePolygon, content: lineDraft.trim(),
+        ...(lineAfterSpanId ? { after_span_id: lineAfterSpanId } : {}),
+        ...(lineDraftId ? { draft_id: lineDraftId } : {})
       });
       transcription = await getTranscription(document.id);
       document = await getDocument(document.id);
@@ -327,6 +366,7 @@
           ? 'Line added. Segmentation is queued and will resume when processing is available.'
           : 'Line added to the transcription. Segmentation is updating.';
       cancelLineRecovery();
+      await refreshLineOCRDrafts(document.id);
     } catch (reason) {
       lineError = formatApiError(reason, 'The line could not be added.');
     } finally { lineBusy = false; }
@@ -648,15 +688,25 @@
         </div>
         {#if proposalMessage && !metadataOpen}<p class="form-message" role="status">{proposalMessage}</p>{/if}
         {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
+        {#if lineDraftsError}<p class="form-message error" role="alert">{lineDraftsError}</p>{/if}
+        {#if canRecoverLine && lineOCRDrafts.length}
+          <section class="line-recovery-panel" aria-label="Line transcription drafts">
+            <div><strong>Line transcription drafts</strong><p>Queued selections process in the background. Reload or refresh here to check their status.</p></div>
+            <div class="line-recovery-actions"><button class="button quiet" type="button" onclick={() => document && void refreshLineOCRDrafts(document.id)}>Refresh drafts</button></div>
+            {#each lineOCRDrafts as draft (draft.id)}
+              <div class="line-recovery-actions"><span>Page {draft.page_number} · {draft.state === 'ready' ? draft.text : draft.state === 'failed' ? 'Transcription failed. Try selecting the line again or enter it manually.' : 'Transcribing…'}</span>{#if draft.state === 'ready'}<button class="button quiet" type="button" onclick={() => void reviewLineOCRDraft(draft)}>Review line</button>{/if}<button class="button quiet" type="button" onclick={() => void dismissLineOCRDraft(draft.id)}>Dismiss</button></div>
+            {/each}
+          </section>
+        {/if}
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
         {#if recoveringLine}
           <section class="line-recovery-panel" aria-label="Add missing line">
-            <div><strong>Add missing line</strong><p>Click the four corners in order: top left, top right, bottom right, bottom left. {#if linePoints.length < 4}Corner {linePoints.length + 1} of 4.{:else}Review or enter the text, then place it in reading order.{/if}</p></div>
-            <div class="line-recovery-actions"><button type="button" disabled={!linePoints.length || lineBusy} onclick={() => { linePoints = linePoints.slice(0, -1); lineReviewing = false; }}>Undo corner</button><button type="button" disabled={lineBusy} onclick={() => { linePoints = []; lineDraft = ''; lineReviewing = false; lineError = ''; }}>Start over</button><button type="button" disabled={lineBusy} onclick={cancelLineRecovery}>Cancel</button></div>
+            <div><strong>Add missing line</strong><p>Click four corners around the line in any order. {#if linePoints.length < 4}Corner {linePoints.length + 1} of 4.{:else}Review or enter the text, then place it in reading order.{/if}</p></div>
+            <div class="line-recovery-actions"><button class="button quiet" type="button" disabled={!linePoints.length || lineBusy} onclick={() => { linePoints = linePoints.slice(0, -1); lineReviewing = false; lineDraftId = ''; }}>Undo corner</button><button class="button quiet" type="button" disabled={lineBusy} onclick={() => { linePoints = []; lineDraft = ''; lineDraftId = ''; lineReviewing = false; lineError = ''; }}>Start over</button><button class="button quiet" type="button" disabled={lineBusy} onclick={cancelLineRecovery}>Cancel</button></div>
             {#if linePoints.length === 4}
               <div class="line-recovery-fields">
-                <div class="line-recovery-actions"><button type="button" disabled={lineBusy} onclick={() => void transcribeSelectedLine()}>{lineBusy ? 'Transcribing…' : 'Transcribe selection'}</button><button type="button" disabled={lineBusy} onclick={() => { lineReviewing = true; lineDraft = ''; }}>Enter text manually</button></div>
+                <div class="line-recovery-actions"><button class="button quiet" type="button" disabled={lineBusy} onclick={() => void transcribeSelectedLine()}>{lineBusy ? 'Queuing…' : 'Send to transcribe'}</button><button class="button quiet" type="button" disabled={lineBusy} onclick={() => { lineReviewing = true; lineDraft = ''; lineDraftId = ''; }}>Enter text manually</button></div>
                 {#if lineReviewing}
                   <label>Review line text <input type="text" bind:value={lineDraft} maxlength="2000" spellcheck="true" disabled={lineBusy} /></label>
                   <label>Place after <select bind:value={lineAfterSpanId} disabled={lineBusy}><option value="">Start of page</option>{#each transcription?.spans.filter((span) => span.page_number === selectedPage) ?? [] as span (span.id)}<option value={span.id}>{span.original_transcription.slice(0, 80)}</option>{/each}</select></label>

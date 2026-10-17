@@ -70,6 +70,27 @@ func (s *PostgresStore) ConfirmRecoveredLine(ctx context.Context, userID, docume
 	if !canReviewSuggestion(permission) {
 		return RecoveredLineResult{}, ErrForbidden
 	}
+	if input.DraftID != nil {
+		var draftPolygon []byte
+		var draftPage int
+		var draftVersion uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT transcription_version_id,page_number,polygon FROM document_line_ocr_drafts
+			WHERE id=$1 AND document_id=$2 AND created_by=$3 AND state='ready' FOR UPDATE`,
+			*input.DraftID, documentID, userID).Scan(&draftVersion, &draftPage, &draftPolygon)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return RecoveredLineResult{}, ErrInvalidLine
+		}
+		if err != nil {
+			return RecoveredLineResult{}, diagnostics.At(err)
+		}
+		var polygon RelativePolygon
+		if err := json.Unmarshal(draftPolygon, &polygon); err != nil {
+			return RecoveredLineResult{}, diagnostics.At(err)
+		}
+		if draftVersion != input.TranscriptionVersionID || draftPage != input.PageNumber || polygon != input.Polygon {
+			return RecoveredLineResult{}, ErrInvalidLine
+		}
+	}
 	if normalizationState != "succeeded" {
 		return RecoveredLineResult{}, ErrInvalidState
 	}
@@ -156,6 +177,14 @@ func (s *PostgresStore) ConfirmRecoveredLine(ctx context.Context, userID, docume
 		if existingContent != input.Content {
 			return RecoveredLineResult{}, ErrLineExists
 		}
+		if input.DraftID != nil {
+			if _, err = tx.Exec(ctx, `UPDATE document_line_ocr_drafts SET state='applied',updated_at=now() WHERE id=$1`, *input.DraftID); err != nil {
+				return RecoveredLineResult{}, diagnostics.At(err)
+			}
+			if err = tx.Commit(ctx); err != nil {
+				return RecoveredLineResult{}, diagnostics.At(err)
+			}
+		}
 		return RecoveredLineResult{SpanID: existingSpanID, AlreadyExists: true}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -228,6 +257,11 @@ func (s *PostgresStore) ConfirmRecoveredLine(ctx context.Context, userID, docume
 	queued, err := createFollowingJob(ctx, tx, documentID, "segmentation")
 	if err != nil {
 		return RecoveredLineResult{}, err
+	}
+	if input.DraftID != nil {
+		if _, err = tx.Exec(ctx, `UPDATE document_line_ocr_drafts SET state='applied',updated_at=now() WHERE id=$1`, *input.DraftID); err != nil {
+			return RecoveredLineResult{}, diagnostics.At(err)
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return RecoveredLineResult{}, diagnostics.At(err)
