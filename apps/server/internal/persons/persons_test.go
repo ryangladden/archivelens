@@ -196,6 +196,9 @@ func TestUnauthorizedUserCannotReadOrModifyPerson(t *testing.T) {
 	if err := service.AssociateDocument(context.Background(), outsider, personID, uuid.New(), "author"); err != ErrForbidden {
 		t.Fatalf("unauthorized association returned %v", err)
 	}
+	if err := service.RemoveDocument(context.Background(), outsider, personID, uuid.New()); err != ErrForbidden {
+		t.Fatalf("unauthorized association removal returned %v", err)
+	}
 	if err := service.CreateRelationship(context.Background(), outsider, personID, uuid.New(), "mother"); err != ErrNotFound {
 		t.Fatalf("unauthorized relationship creation returned %v", err)
 	}

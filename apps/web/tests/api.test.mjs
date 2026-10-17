@@ -1,13 +1,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocumentProcessing, listUsers, proposeDocumentSuggestion, reviewDocumentSuggestion, retryAdminJob, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocument, getDocumentProcessing, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const attemptId = '00000000-0000-4000-8000-000000000003';
+
+test('document person associations are read from the authorized document response', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}`);
+    assert.equal(init.credentials, 'include');
+    return Response.json({ id: documentId, persons: [{ id: jobId, role: 'author', first_name: 'Ada', last_name: 'Lovelace' }] });
+  });
+  assert.deepEqual((await getDocument(documentId)).persons.map((person) => person.role), ['author']);
+});
+
+test('document person edits propagate forbidden responses without claiming success', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/persons/${jobId}/documents/${documentId}`);
+    assert.equal(init.credentials, 'include');
+    assert.ok(['PUT', 'DELETE'].includes(init.method));
+    return Response.json({ error: { code: 'forbidden', message: 'Access denied.' } }, { status: 403 });
+  });
+  await assert.rejects(associatePersonDocument(jobId, documentId, 'author'), (error) => error instanceof ApiError && error.status === 403);
+  await assert.rejects(removePersonDocument(jobId, documentId), (error) => error instanceof ApiError && error.status === 403);
+});
 
 test('reader corrections are submitted as pending proposals', async (t) => {
   t.mock.method(globalThis, 'fetch', async (path, init) => {

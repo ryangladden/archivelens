@@ -155,7 +155,33 @@ func (s *PostgresStore) Get(ctx context.Context, userID, documentID uuid.UUID) (
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Document{}, ErrNotFound
 	}
-	return document, diagnostics.At(err)
+	if err != nil {
+		return Document{}, diagnostics.At(err)
+	}
+	document.Persons = []DocumentPerson{}
+	rows, err := s.db.Query(ctx, `
+		SELECT person.id, person.first_name, person.last_name, person.portrait_state, association.role
+		FROM persons_documents association
+		JOIN persons person ON person.id=association.person_id
+		JOIN person_permissions access ON access.person_id=person.id AND access.user_id=$2
+		JOIN document_permissions document_access ON document_access.document_id=association.document_id AND document_access.user_id=$2
+		WHERE association.document_id=$1
+		ORDER BY association.role, association.created_at, person.id`, documentID, userID)
+	if err != nil {
+		return Document{}, diagnostics.At(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var person DocumentPerson
+		if err := rows.Scan(&person.ID, &person.FirstName, &person.LastName, &person.PortraitState, &person.Role); err != nil {
+			return Document{}, diagnostics.At(err)
+		}
+		document.Persons = append(document.Persons, person)
+	}
+	if err := rows.Err(); err != nil {
+		return Document{}, diagnostics.At(err)
+	}
+	return document, nil
 }
 
 func (s *PostgresStore) CanEdit(ctx context.Context, userID, documentID uuid.UUID) (bool, error) {

@@ -246,7 +246,8 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .empty-frame span { width: 1.5rem; height: 1.5rem; border: 1px solid #879289; border-radius: 50%; }
 .skeleton { color: transparent; border: 0; background: linear-gradient(100deg, #e5e1d8 30%, #f1eee7 50%, #e5e1d8 70%); background-size: 300%; animation: shimmer 1.4s infinite; }
 .viewer-page { width: calc(100% - 3rem); max-width: none; height: 100%; padding-top: 1.5rem; padding-bottom: 1.5rem; display: flex; flex-direction: column; overflow: hidden; }
-.viewer-page > .back-link { margin-left: 3rem; margin-bottom: .35rem; }
+.viewer-page > .back-link { align-self: flex-start; display: inline-flex; align-items: center; gap: .35rem; margin-left: 0; margin-bottom: .35rem; line-height: 1.2; }
+.viewer-page > .back-link span:first-child { display: inline-flex; align-items: center; height: 1em; font-size: 1rem; line-height: 1; }
 .document-viewer { min-height: 0; margin-top: .35rem; padding: 0; background: transparent; border: 0; flex: 1; display: flex; flex-direction: column; }
 .transcription-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); padding-bottom: 1rem; margin-bottom: 1rem; }
 .viewer-heading { position: sticky; z-index: 4; top: 0; padding-top: .35rem; background: var(--cream); }

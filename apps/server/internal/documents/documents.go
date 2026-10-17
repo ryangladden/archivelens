@@ -44,6 +44,15 @@ type Document struct {
 	CreatedAt                    time.Time        `json:"created_at"`
 	UpdatedAt                    time.Time        `json:"updated_at"`
 	Authors                      []DocumentAuthor `json:"authors"`
+	Persons                      []DocumentPerson `json:"persons"`
+}
+
+type DocumentPerson struct {
+	ID            uuid.UUID `json:"id"`
+	FirstName     string    `json:"first_name"`
+	LastName      string    `json:"last_name"`
+	PortraitState string    `json:"portrait_state"`
+	Role          string    `json:"role"`
 }
 
 type DocumentAuthor struct {
@@ -255,7 +264,11 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, page, limit int) (
 }
 
 func (s *Service) Get(ctx context.Context, userID, documentID uuid.UUID) (Document, error) {
-	return s.store.Get(ctx, userID, documentID)
+	document, err := s.store.Get(ctx, userID, documentID)
+	if err != nil {
+		return Document{}, err
+	}
+	return document, nil
 }
 
 func (s *Service) PrepareUpload(ctx context.Context, userID, documentID uuid.UUID) (PreparedUpload, error) {

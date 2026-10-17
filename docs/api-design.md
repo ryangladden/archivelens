@@ -26,6 +26,12 @@ for classification, privacy, and support conventions.
 - `/documents` — creation, pagination, upload, artifacts, processing, transcription, and suggestions.
 - `/persons` — pagination/search, metadata, portraits, document associations, and relationships.
 
+`GET /documents/{document_id}` includes a `persons` array with each visible
+association's Person ID, name, portrait state, and `author` or `mention` role.
+Associations to Persons the caller cannot read are omitted. Changing an
+association requires edit access to both the Document and Person; changing a
+Person-to-Person relationship requires edit access to both Persons.
+
 The implemented public surface is:
 
 ```text

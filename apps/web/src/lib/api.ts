@@ -24,6 +24,15 @@ export type Document = {
   segmentation_processing_state: string;
   created_at: string;
   authors: DocumentAuthor[];
+  persons: DocumentPerson[];
+};
+
+export type DocumentPerson = {
+  id: string;
+  first_name: string;
+  last_name: string;
+  portrait_state: 'created' | 'pending' | 'available' | 'rejected';
+  role: 'author' | 'mention';
 };
 
 export type DocumentAuthor = {
@@ -424,4 +433,7 @@ export async function uploadPersonPortrait(person: Person, file: File, thumbnail
 
 export function associatePersonDocument(personId: string, documentId: string, role: 'author' | 'mention') {
   return request<void>(`/api/v1/persons/${personId}/documents/${documentId}`, { method: 'PUT', body: JSON.stringify({ role }) });
+}
+export function removePersonDocument(personId: string, documentId: string) {
+  return request<void>(`/api/v1/persons/${personId}/documents/${documentId}`, { method: 'DELETE' });
 }

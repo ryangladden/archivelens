@@ -70,14 +70,15 @@
 </section>
 
 <style>
-  .viewer-suggestions { display: grid; gap: .65rem; margin: 1.2rem 0; }
+  .viewer-suggestions { display: grid; gap: .4rem; margin: 1.2rem 0; }
   h3 { margin: 0; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; font-weight: 500; }
   .inline-visibility-toggle { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--ink); font-size: .78rem; font-weight: 700; cursor: pointer; }
   .inline-visibility-toggle:has(input:disabled) { opacity: .55; cursor: default; }
-  .inline-visibility-toggle input { appearance: none; position: relative; flex: 0 0 auto; width: 2.2rem; height: 1.25rem; margin: 0; border: 1px solid var(--line); border-radius: 99px; background: var(--cream); cursor: pointer; transition: background .15s; }
-  .inline-visibility-toggle input::before { content: ''; position: absolute; top: .16rem; left: .16rem; width: .78rem; height: .78rem; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+  .inline-visibility-toggle input { appearance: none; box-sizing: border-box; position: relative; flex: 0 0 auto; width: 2.15rem; height: 1.15rem; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 99px; background: var(--cream); cursor: pointer; transition: background .15s; }
+  .inline-visibility-toggle input::before { content: ''; position: absolute; top: 50%; left: .14rem; width: .78rem; height: .78rem; border-radius: 50%; background: var(--muted); transform: translateY(-50%); transition: transform .15s, background .15s; }
   .inline-visibility-toggle input:checked { border-color: var(--forest-light); background: var(--forest); }
-  .inline-visibility-toggle input:checked::before { transform: translateX(.94rem); background: white; }
+  :global(:root[data-theme="dark"]) .inline-visibility-toggle input:checked { background: var(--forest-light); }
+  .inline-visibility-toggle input:checked::before { transform: translate(.92rem, -50%); background: white; }
   .inline-visibility-toggle input:focus-visible { outline: 2px solid var(--forest-light); outline-offset: 2px; }
   .inline-visibility-toggle input:disabled { cursor: default; }
   .suggestion-note { margin: .2rem 0 .5rem; color: var(--muted); font-size: .76rem; line-height: 1.5; }

@@ -6,6 +6,7 @@
   import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
+  import DocumentPersonsSidebar from '#lib/DocumentPersonsSidebar.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
@@ -691,7 +692,7 @@
 
 {#if user}<AppShell {user} active="documents">
   <main class="library viewer-page">
-    <button class="back-link" type="button" onclick={() => goto('/documents')}>← Back to documents</button>
+    <button class="back-link" type="button" onclick={() => goto('/documents')}><span aria-hidden="true">←</span><span>Back to documents</span></button>
     {#if loading}
       <div class="document-viewer"><p class="muted">Loading document…</p></div>
     {:else if error}
@@ -807,6 +808,12 @@
                   {/each}
                 </section>
               {/if}
+              <DocumentPersonsSidebar
+                documentId={document.id}
+                persons={document.persons ?? []}
+                editable={document.permission === 'edit' || document.permission === 'share' || document.permission === 'own'}
+                onRefresh={async () => { if (document) document = await getDocument(document.id); }}
+              />
               <DocumentSuggestionSidebar
                 {suggestions}
                 activeId={activeSuggestionId}

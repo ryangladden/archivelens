@@ -53,6 +53,8 @@ type paginationStore struct {
 	offset               int
 	created              *CreateInput
 	document             Document
+	getUser              uuid.UUID
+	getErr               error
 	canEditErr           error
 	canEdit              bool
 	originalArtifactsErr error
@@ -71,8 +73,25 @@ func (s *paginationStore) List(_ context.Context, _ uuid.UUID, limit, offset int
 	s.limit, s.offset = limit, offset
 	return []Document{}, 41, nil
 }
-func (s *paginationStore) Get(context.Context, uuid.UUID, uuid.UUID) (Document, error) {
-	return s.document, nil
+func (s *paginationStore) Get(_ context.Context, userID, _ uuid.UUID) (Document, error) {
+	s.getUser = userID
+	return s.document, s.getErr
+}
+
+func TestGetDocumentPreservesPersonVisibilityBoundary(t *testing.T) {
+	owner := uuid.New()
+	person := DocumentPerson{ID: uuid.New(), FirstName: "Ada", Role: "author"}
+	store := &paginationStore{document: Document{Persons: []DocumentPerson{person}}}
+	service := NewService(store, nil, nil, 0)
+	got, err := service.Get(context.Background(), owner, uuid.New())
+	if err != nil || store.getUser != owner || len(got.Persons) != 1 || got.Persons[0] != person {
+		t.Fatalf("authorized document Persons: got=%+v user=%s err=%v", got.Persons, store.getUser, err)
+	}
+	store.getErr = ErrNotFound
+	got, err = service.Get(context.Background(), uuid.New(), uuid.New())
+	if !errors.Is(err, ErrNotFound) || len(got.Persons) != 0 {
+		t.Fatalf("unauthorized document leaked Persons: got=%+v err=%v", got.Persons, err)
+	}
 }
 func (s *paginationStore) CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
 	return s.canEdit, s.canEditErr
