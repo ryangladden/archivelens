@@ -1,4 +1,5 @@
 import json
+import re
 from difflib import SequenceMatcher
 from math import ceil
 
@@ -9,9 +10,35 @@ from .models import NormalizedSpan, Suggestion, TextSpan
 
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
-PROMPT_VERSION = "archive-normalization-v2"
+PROMPT_VERSION = "archive-normalization-v3"
 TIKA_PROMPT_VERSION = "archive-normalization-tika-v1"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
+
+
+def minimal_word_change(original: str, replacement: str) -> tuple[int, str, str] | None:
+    """Remove identical whole-word/separator tokens without splitting changed words."""
+    original_tokens = re.findall(r"\w+|\W+", original, flags=re.UNICODE)
+    replacement_tokens = re.findall(r"\w+|\W+", replacement, flags=re.UNICODE)
+    prefix = 0
+    while (prefix < len(original_tokens) and prefix < len(replacement_tokens)
+           and original_tokens[prefix] == replacement_tokens[prefix]):
+        prefix += 1
+    if prefix == len(original_tokens) and prefix == len(replacement_tokens):
+        return None
+    suffix = 0
+    while (suffix < len(original_tokens) - prefix and suffix < len(replacement_tokens) - prefix
+           and original_tokens[-1 - suffix] == replacement_tokens[-1 - suffix]):
+        suffix += 1
+    start = sum(map(len, original_tokens[:prefix]))
+    original_end = len(original) - sum(map(len, original_tokens[len(original_tokens) - suffix:])) if suffix else len(original)
+    replacement_start = sum(map(len, replacement_tokens[:prefix]))
+    replacement_end = len(replacement) - sum(map(len, replacement_tokens[len(replacement_tokens) - suffix:])) if suffix else len(replacement)
+    changed_original = original[start:original_end]
+    changed_replacement = replacement[replacement_start:replacement_end]
+    # The suggestion contract requires nonempty source and replacement ranges.
+    if not changed_original.strip() or not changed_replacement.strip():
+        return 0, original, replacement
+    return start, changed_original, changed_replacement
 
 
 def retryable_provider_error(error: Exception) -> bool:
@@ -179,20 +206,28 @@ class OllamaNormalizer:
                 if offset < 0:
                     continue
                 search_from = offset + len(proposed.original_text)
+                original_text = proposed.original_text
+                suggested_text = proposed.suggested_text
+                if proposed.type == "transcription_correction":
+                    change = minimal_word_change(original_text, suggested_text)
+                    if change is None:
+                        continue
+                    prefix_length, original_text, suggested_text = change
+                    offset += prefix_length
                 content_range = map_source_range(
                     span.content,
                     item.normalized_content,
                     offset,
-                    len(proposed.original_text),
+                    len(original_text),
                     alignment_opcodes,
                 )
                 if content_range is None:
                     continue
                 content_offset, content_length = content_range
                 suggestions.append(Suggestion(
-                    type=proposed.type, source_offset=offset, source_length=len(proposed.original_text),
+                    type=proposed.type, source_offset=offset, source_length=len(original_text),
                     content_offset=content_offset, content_length=content_length,
-                    original_text=proposed.original_text, suggested_text=proposed.suggested_text,
+                    original_text=original_text, suggested_text=suggested_text,
                     confidence=proposed.confidence,
                 ))
             normalized.append(NormalizedSpan(span_id=span.id, normalized_content=item.normalized_content, suggestions=suggestions))

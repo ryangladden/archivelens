@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from archive_worker.models import TextSpan
-from archive_worker.normalization import OllamaNormalizer, PROMPT_VERSION, map_source_range
+from archive_worker.normalization import OllamaNormalizer, PROMPT_VERSION, map_source_range, minimal_word_change
 
 
 class NormalizationTests(unittest.IsolatedAsyncioTestCase):
@@ -62,7 +62,7 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(suggestion.suggested_text, "John Smith")
             self.assertIn("contiguous multi-word phrase", prompt)
             self.assertIn("Leave uncertain text unchanged", prompt)
-            self.assertEqual(PROMPT_VERSION, "archive-normalization-v2")
+            self.assertEqual(PROMPT_VERSION, "archive-normalization-v3")
         finally:
             await normalizer.close()
 
@@ -72,3 +72,31 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_source_range_is_skipped_when_normalization_deletes_it(self) -> None:
         self.assertIsNone(map_source_range("left removed right", "left right", 5, 7))
+
+    async def test_ocr_suggestion_keeps_only_changed_words_and_offsets(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        source = TextSpan(id="span-1", ordinal=0, content="A litle bt upset")
+        model_result = {"spans": [{"span_id": "span-1", "normalized_content": source.content, "suggestions": [
+            {"type": "transcription_correction", "original_text": source.content,
+             "suggested_text": "A little bit upset", "confidence": .85},
+            {"type": "transcription_correction", "original_text": "upset",
+             "suggested_text": "upset", "confidence": .7},
+        ]}]}
+        response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response):
+                result = await normalizer.normalize([source])
+            self.assertEqual(len(result[0].suggestions), 1)
+            suggestion = result[0].suggestions[0]
+            self.assertEqual((suggestion.source_offset, suggestion.source_length), (2, len("litle bt")))
+            self.assertEqual((suggestion.content_offset, suggestion.content_length), (2, len("litle bt")))
+            self.assertEqual((suggestion.original_text, suggestion.suggested_text), ("litle bt", "little bit"))
+        finally:
+            await normalizer.close()
+
+    async def test_minimal_word_change_preserves_whole_words_and_skips_no_op(self) -> None:
+        self.assertEqual(minimal_word_change("A litle bt upset", "A little bit upset"), (2, "litle bt", "little bit"))
+        self.assertEqual(minimal_word_change("Dear J0hn", "Dear John"), (5, "J0hn", "John"))
+        self.assertEqual(minimal_word_change("😀 A litle bt upset", "😀 A little bit upset"), (4, "litle bt", "little bit"))
+        self.assertIsNone(minimal_word_change("unchanged", "unchanged"))
+        self.assertEqual(minimal_word_change("Hello", "Hello!"), (0, "Hello", "Hello!"))

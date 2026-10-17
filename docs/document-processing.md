@@ -109,6 +109,9 @@ location suggestions. Tika text is treated as typed source text: it may produce 
 relationship, and location suggestions, but never transcription-correction suggestions.
 Suggestions use Unicode text offsets and lengths and remain reviewable records.
 The OCR prompt permits a correction to replace a contiguous multi-word phrase within one span.
+The worker trims identical whole-word prefixes and suffixes from transcription corrections
+before storing the source and normalized-content offsets, so review highlights only the changed
+phrase even if the model repeats surrounding words.
 Uncertain corrections remain unchanged in normalized text until an editor accepts or changes
 the proposal. The OCR prompt is versioned separately from the typed-text prompt.
 
