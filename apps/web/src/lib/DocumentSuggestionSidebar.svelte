@@ -8,10 +8,11 @@
   export let draft: CorrectionDraft | null;
   export let availableMessage: string;
   export let interactive: boolean;
+  export let canUpdate: boolean;
   export let submitting: boolean;
   export let error: string;
   export let onSelect: (suggestion: DocumentSuggestion) => void;
-  export let onSubmit: (replacement: string) => void;
+  export let onSubmit: (action: 'update' | 'suggest', replacement: string) => void;
   export let onCancel: () => void;
 
   let replacement = '';
@@ -22,25 +23,27 @@
 </script>
 
 <section class="viewer-suggestions" aria-label="Transcription suggestions">
-  <h4>Transcription suggestions <span>{pending.length}</span></h4>
   {#if availableMessage}<p class="suggestion-note">{availableMessage}</p>{/if}
 
   {#if draft}
-    <form class="suggestion-proposal" onsubmit={(event) => { event.preventDefault(); onSubmit(replacement); }}>
-      <strong>Suggest a transcription change</strong>
+    <form class="suggestion-proposal" onsubmit={(event) => { event.preventDefault(); onSubmit('suggest', replacement); }}>
+      <strong>Change transcription text</strong>
       <p>Selected text: <q>{draft.originalText}</q></p>
-      <label for="suggested-transcription">Suggested text</label>
+      <label for="suggested-transcription">Replacement text</label>
       <textarea id="suggested-transcription" bind:value={replacement} rows="3" required></textarea>
       <div class="suggestion-form-actions">
-        <button type="submit" disabled={submitting || !replacement.trim() || replacement === draft.originalText || Array.from(replacement).length > 2000}>Submit suggestion</button>
+        {#if canUpdate}<button type="button" disabled={submitting || !replacement.trim() || replacement === draft.originalText || Array.from(replacement).length > 2000} onclick={() => onSubmit('update', replacement)}>Update</button>{/if}
+        <button type="submit" disabled={submitting || !replacement.trim() || replacement === draft.originalText || Array.from(replacement).length > 2000}>Suggest</button>
         <button type="button" disabled={submitting} onclick={onCancel}>Cancel</button>
       </div>
-      <small>An editor will review this before the text changes. Maximum 2,000 characters.</small>
+      <small>{canUpdate ? 'Update changes the text now; Suggest sends it for review.' : 'An editor will review this before the text changes.'} Maximum 2,000 characters.</small>
     </form>
   {/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
 
-    <div class="suggestion-group">
+  <details class="suggestion-group" open>
+    <summary>Transcription Suggestions <span>{pending.length}</span></summary>
+    <div class="suggestion-content">
       {#if pending.length}
         <div class="suggestion-items">
           {#each pending as suggestion (suggestion.id)}
@@ -52,22 +55,26 @@
         </div>
       {:else}<p class="suggestion-note">No pending transcription suggestions.</p>{/if}
     </div>
+  </details>
 </section>
 
 <style>
   .viewer-suggestions { display: grid; gap: .4rem; margin: .8rem 0; }
-  h4 { display: flex; align-items: center; justify-content: space-between; margin: 0; color: var(--ink); font-size: .76rem; font-weight: 800; }
-  h4 span { color: var(--muted); font-size: .7rem; }
   .suggestion-note { margin: .2rem 0 .5rem; color: var(--muted); font-size: .76rem; line-height: 1.5; }
   .suggestion-group { border: 1px solid var(--line); border-radius: .65rem; background: var(--paper); overflow: hidden; }
-  .suggestion-group { padding-top: .45rem; }
-  .suggestion-items { display: grid; gap: .3rem; padding: 0 .45rem .5rem; max-height: 15rem; overflow-y: auto; }
+  .suggestion-group summary { display: flex; align-items: center; gap: .35rem; padding: .5rem .65rem; color: var(--ink); font-size: .72rem; font-weight: 800; cursor: pointer; list-style: none; }
+  .suggestion-group summary::-webkit-details-marker { display: none; }
+  .suggestion-group summary::before { content: '›'; color: var(--forest-light); font-size: 1rem; }
+  .suggestion-group[open] summary::before { content: '⌄'; }
+  .suggestion-group summary span { margin-left: auto; color: var(--muted); }
+  .suggestion-content { padding: 0 .45rem .5rem; }
+  .suggestion-items { display: grid; gap: .3rem; max-height: 15rem; overflow-y: auto; }
   .suggestion-items button { display: grid; gap: .2rem; width: 100%; padding: .55rem .6rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
   .suggestion-items button:hover, .suggestion-items button.active { border-color: var(--line); background: var(--cream); }
   .suggestion-items button:disabled { cursor: default; opacity: .75; }
   .suggestion-items button span { font-size: .76rem; overflow-wrap: anywhere; }
   .suggestion-items small, .suggestion-proposal small { color: var(--muted); font-size: .68rem; }
-  .suggestion-group > .suggestion-note { padding: 0 .75rem .45rem; }
+  .suggestion-content > .suggestion-note { padding: 0 .3rem; }
   .suggestion-proposal { display: grid; gap: .5rem; margin: 0; padding: .7rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--paper); }
   .suggestion-proposal strong { color: var(--ink); font-size: .8rem; }
   .suggestion-proposal p { margin: 0; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
@@ -75,6 +82,6 @@
   textarea { width: 100%; resize: vertical; padding: .55rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--paper); color: var(--ink); font: inherit; font-size: .8rem; }
   .suggestion-form-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
   .suggestion-form-actions button { padding: .4rem .6rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font-size: .72rem; }
-  .suggestion-form-actions button:first-child { border-color: var(--forest-light); color: var(--ink); font-weight: 700; }
+  .suggestion-form-actions button:nth-last-child(2) { border-color: var(--forest-light); color: var(--ink); font-weight: 700; }
   .suggestion-form-actions button:disabled { opacity: .5; }
 </style>

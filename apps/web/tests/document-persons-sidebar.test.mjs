@@ -23,7 +23,7 @@ test('document Persons stay compact and editing controls respect view access', a
   assert.match(editor, /aria-pressed="false">Edit<\/button>/);
   assert.match(editor, /Add author/);
   assert.match(editor, /Add mention/);
-  assert.match(editor, /Suggested Persons/);
+  assert.match(editor, /Person Suggestions/);
   assert.match(editor, /Found in/);
   assert.match(editor, /title="Ada Lovelace"/);
   assert.doesNotMatch(editor, /relationship|Remove Ada Lovelace/i);

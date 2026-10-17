@@ -151,12 +151,12 @@
     </div>
   {/each}
   <details class="suggested-persons">
-    <summary>Suggested Persons <span>{suggestedPersons.length}</span></summary>
+    <summary>Person Suggestions <span>{suggestedPersons.length}</span></summary>
     {#if suggestedPersons.length}
       {#each suggestedPersons as suggestion (suggestion.id)}
         <div class="suggested-person"><strong>{suggestion.suggested_text}</strong><small>Found in “{suggestion.original_text}”</small></div>
       {/each}
-    {:else}<p>No suggested Persons yet.</p>{/if}
+    {:else}<p>No person suggestions yet.</p>{/if}
   </details>
   {/if}
 </section>

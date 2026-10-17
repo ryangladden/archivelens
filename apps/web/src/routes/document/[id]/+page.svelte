@@ -17,7 +17,7 @@
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, setDocumentDate, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, setDocumentDate, setDocumentLocation, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 
@@ -75,6 +75,10 @@
   let dateDraft = '';
   let dateSaving = false;
   let dateError = '';
+  let locationEditing = false;
+  let locationDraft = '';
+  let locationSaving = false;
+  let locationError = '';
   let reviewError = '';
   let submittingProposal = false;
   let reviewingSuggestion = false;
@@ -491,6 +495,21 @@
       dateSaving = false;
     }
   }
+  async function saveDocumentLocation() {
+    const location = locationDraft.trim();
+    if (!document || !canEditDocument || !location || locationSaving) return;
+    locationSaving = true;
+    locationError = '';
+    try {
+      await setDocumentLocation(document.id, location);
+      document = { ...document, location };
+      locationEditing = false;
+    } catch (reason) {
+      locationError = formatApiError(reason, 'The document location could not be saved.');
+    } finally {
+      locationSaving = false;
+    }
+  }
   function failureReference(jobType: DocumentJob['job_type']) {
     const job = processingJobs.find((item) => item.job_type === jobType);
     return job ? `Give the administrator job ID ${job.id} and attempt ID ${job.current_attempt_id}.` : `Give the administrator document ID ${document?.id ?? page.params.id}.`;
@@ -665,27 +684,45 @@
       : Math.max(8, selected.rect.top - 288);
   }
 
-  async function submitCorrection(replacement: string) {
+  async function submitCorrection(action: 'update' | 'suggest', replacement: string) {
     if (!document || !transcription?.normalization_version_id || !proposalDraft || submittingProposal) return;
+    if (action === 'update' && !canUpdateTranscription(document.permission)) return;
+    const draft = proposalDraft;
     submittingProposal = true;
     proposalError = '';
     let saved = false;
     try {
-      await proposeDocumentSuggestion(document.id, {
-        normalization_version_id: transcription.normalization_version_id,
-        span_id: proposalDraft.spanId,
-        type: 'transcription_correction',
-        content_offset: proposalDraft.offset,
-        original_text: proposalDraft.originalText,
-        suggested_text: replacement
-      });
+      if (action === 'update') {
+        await updateDocumentText(document.id, {
+          normalization_version_id: transcription.normalization_version_id,
+          span_id: draft.spanId,
+          content_offset: draft.offset,
+          original_text: draft.originalText,
+          replacement_text: replacement
+        });
+      } else {
+        await proposeDocumentSuggestion(document.id, {
+          normalization_version_id: transcription.normalization_version_id,
+          span_id: draft.spanId,
+          type: 'transcription_correction',
+          content_offset: draft.offset,
+          original_text: draft.originalText,
+          suggested_text: replacement
+        });
+      }
       saved = true;
       proposalDraft = null;
       window.getSelection()?.removeAllRanges();
-      suggestions = (await getDocumentSuggestions(document.id)).items;
+      if (action === 'update') {
+        const [updatedTranscription, updatedSuggestions] = await Promise.all([getTranscription(document.id), getDocumentSuggestions(document.id)]);
+        transcription = updatedTranscription;
+        suggestions = updatedSuggestions.items;
+      } else {
+        suggestions = (await getDocumentSuggestions(document.id)).items;
+      }
     } catch (reason) {
-      if (saved) proposalError = 'Suggestion submitted, but the list could not be refreshed. Reload to see it.';
-      else proposalError = formatApiError(reason, 'The suggestion could not be submitted.');
+      if (saved) proposalError = 'The change was saved, but the document could not be refreshed. Reload to see the latest version.';
+      else proposalError = formatApiError(reason, action === 'update' ? 'The transcription could not be updated.' : 'The suggestion could not be submitted.');
     } finally {
       submittingProposal = false;
     }
@@ -801,7 +838,7 @@
             <h2 id="viewer-title">{document.title}</h2>
             <div class="viewer-document-meta">
               <span class="viewer-document-type">{document.document_type.replaceAll('_', ' ')}</span>
-              {#if document.date || canEditDocument}<span class="viewer-meta-separator" aria-hidden="true">•</span>{/if}
+              <span class="viewer-meta-separator" aria-hidden="true">•</span>
               {#if document.date}<span class="viewer-document-date">{formatDocumentDate(document.date)}</span>
               {:else if canEditDocument}
                 {#if dateEditing}
@@ -811,10 +848,21 @@
                     <button class="text-button" type="button" disabled={dateSaving} onclick={() => { dateEditing = false; dateError = ''; }}>Cancel</button>
                   </form>
                 {:else}<button class="viewer-add-date" type="button" onclick={() => { dateDraft = ''; dateError = ''; dateEditing = true; }}>Add a date</button>{/if}
-              {/if}
-              {#if document.location}<span class="viewer-meta-separator" aria-hidden="true">•</span><span class="viewer-document-location">{document.location}</span>{/if}
+              {:else}<button class="viewer-add-date" type="button" disabled title="Not available yet">Suggest Date</button>{/if}
+              <span class="viewer-meta-separator" aria-hidden="true">•</span>
+              {#if document.location}<span class="viewer-document-location">{document.location}</span>
+              {:else if canEditDocument}
+                {#if locationEditing}
+                  <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveDocumentLocation(); }}>
+                    <input aria-label="Document location" bind:value={locationDraft} maxlength="255" disabled={locationSaving} required placeholder="Location" />
+                    <button class="text-button" type="submit" disabled={locationSaving || !locationDraft.trim()}>{locationSaving ? 'Saving…' : 'Save'}</button>
+                    <button class="text-button" type="button" disabled={locationSaving} onclick={() => { locationEditing = false; locationError = ''; }}>Cancel</button>
+                  </form>
+                {:else}<button class="viewer-add-date" type="button" onclick={() => { locationDraft = ''; locationError = ''; locationEditing = true; }}>Add Location</button>{/if}
+              {:else}<button class="viewer-add-date" type="button" disabled title="Not available yet">Suggest Location</button>{/if}
             </div>
             {#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
+            {#if locationError}<p class="form-message error" role="alert">{locationError}</p>{/if}
           </div>
           <div class="viewer-actions">
             {#if !pdfUrl && !continuousHtmlUrl}
@@ -929,10 +977,11 @@
                 draft={proposalDraft}
                 availableMessage={suggestionAvailability}
                 interactive={ocrSuggestionTools}
+                canUpdate={canUpdateTranscription(document.permission)}
                 submitting={submittingProposal}
                 error={proposalError || suggestionsError}
                 onSelect={(suggestion) => void openSuggestion(suggestion)}
-                onSubmit={(replacement) => void submitCorrection(replacement)}
+                onSubmit={(action, replacement) => void submitCorrection(action, replacement)}
                 onCancel={() => { proposalDraft = null; proposalError = ''; window.getSelection()?.removeAllRanges(); }}
               />
               <div class="metadata-actions" aria-label="Document actions">

@@ -32,9 +32,12 @@ Associations to Persons the caller cannot read are omitted. Changing an
 association requires edit access to both the Document and Person; changing a
 Person-to-Person relationship requires edit access to both Persons.
 
-`PATCH /documents/{document_id}` currently accepts only `{"date":"YYYY-MM-DD"}`
-and requires edit, share, or own permission. Invalid dates or additional fields
-are rejected; a document outside the user's edit scope is returned as not found.
+`PATCH /documents/{document_id}` accepts exactly one of `{"date":"YYYY-MM-DD"}`
+or `{"location":"place"}` and requires edit, share, or own permission. Empty
+locations, dates outside the calendar, oversized locations (over 255 characters),
+and additional fields are rejected; a document outside the user's edit scope is
+returned as not found. Viewer-only date and location suggestion controls are
+currently inactive.
 
 The implemented public surface is:
 

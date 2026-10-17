@@ -212,6 +212,21 @@ func (s *PostgresStore) SetDate(ctx context.Context, userID, documentID uuid.UUI
 	return nil
 }
 
+func (s *PostgresStore) SetLocation(ctx context.Context, userID, documentID uuid.UUID, location string) error {
+	result, err := s.db.Exec(ctx, `
+		UPDATE documents document SET location=$3, updated_at=now()
+		FROM document_permissions access
+		WHERE document.id=$1 AND access.document_id=document.id AND access.user_id=$2
+			AND access.permission IN ('edit','share','own')`, documentID, userID, location)
+	if err != nil {
+		return diagnostics.At(err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *PostgresStore) PrepareOriginalArtifacts(ctx context.Context, documentID uuid.UUID) ([]Artifact, error) {
 	if _, err := s.db.Exec(ctx, `UPDATE documents SET upload_state='pending',updated_at=now() WHERE id=$1`, documentID); err != nil {
 		return nil, diagnostics.At(err)

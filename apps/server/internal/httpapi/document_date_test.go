@@ -16,10 +16,12 @@ import (
 
 type dateUpdateStore struct {
 	documents.Store
-	userID uuid.UUID
-	date   time.Time
-	calls  int
-	err    error
+	userID        uuid.UUID
+	date          time.Time
+	calls         int
+	err           error
+	location      string
+	locationCalls int
 }
 
 func (s *dateUpdateStore) SetDate(_ context.Context, userID, _ uuid.UUID, date time.Time) error {
@@ -31,13 +33,22 @@ func (s *dateUpdateStore) SetDate(_ context.Context, userID, _ uuid.UUID, date t
 	return nil
 }
 
+func (s *dateUpdateStore) SetLocation(_ context.Context, userID, _ uuid.UUID, location string) error {
+	s.locationCalls++
+	if s.err != nil {
+		return s.err
+	}
+	s.userID, s.location = userID, location
+	return nil
+}
+
 func TestSetDocumentDateChecksEditScopeAndUpdatesDate(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	owner, documentID := uuid.New(), uuid.New()
 	store := &dateUpdateStore{}
 	router := gin.New()
 	router.Use(RequestID(), func(c *gin.Context) { c.Set(userKey, auth.User{ID: owner}); c.Next() })
-	router.PATCH("/documents/:document_id", NewDocumentHandler(documents.NewService(store, nil, nil, 0), nil, nil).SetDate)
+	router.PATCH("/documents/:document_id", NewDocumentHandler(documents.NewService(store, nil, nil, 0), nil, nil).UpdateMetadata)
 	request := func() *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		incoming := httptest.NewRequest(http.MethodPatch, "/documents/"+documentID.String(), strings.NewReader(`{"date":"1942-03-17"}`))
@@ -61,13 +72,21 @@ func TestSetDocumentDateRejectsInvalidBodiesBeforeMutation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(RequestID())
-	router.PATCH("/documents/:document_id", (&DocumentHandler{}).SetDate)
+	router.PATCH("/documents/:document_id", (&DocumentHandler{}).UpdateMetadata)
 	for _, body := range []string{
 		`{}`,
 		`{"date":"2026-02-30"}`,
 		`{"date":"2026-1-2"}`,
 		`{"date":"2026-01-02","title":"unexpected"}`,
 		`{"date":"2026-01-02"}{"date":"2027-01-02"}`,
+		`{"location":""}`,
+		`{"location":"   "}`,
+		`{"date":"2026-01-02","location":"Denver"}`,
+		`{"date":null,"location":"Denver"}`,
+		`{"location":"Denver","title":"unexpected"}`,
+		`{"location":null}`,
+		`{"location":42}`,
+		`{"location":"` + strings.Repeat("a", 256) + `"}`,
 	} {
 		t.Run(body, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPatch, "/documents/"+uuid.NewString(), strings.NewReader(body))
@@ -78,5 +97,28 @@ func TestSetDocumentDateRejectsInvalidBodiesBeforeMutation(t *testing.T) {
 				t.Fatalf("invalid date body returned %d: %s", response.Code, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestSetDocumentLocationChecksEditScopeAndNormalizesLocation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	owner, documentID := uuid.New(), uuid.New()
+	store := &dateUpdateStore{}
+	router := gin.New()
+	router.Use(RequestID(), func(c *gin.Context) { c.Set(userKey, auth.User{ID: owner}); c.Next() })
+	router.PATCH("/documents/:document_id", NewDocumentHandler(documents.NewService(store, nil, nil, 0), nil, nil).UpdateMetadata)
+	request := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		incoming := httptest.NewRequest(http.MethodPatch, "/documents/"+documentID.String(), strings.NewReader(`{"location":" Denver "}`))
+		incoming.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, incoming)
+		return recorder
+	}
+	if got := request(); got.Code != http.StatusNoContent || store.userID != owner || store.location != "Denver" {
+		t.Fatalf("authorized location update: response=%d user=%s location=%q", got.Code, store.userID, store.location)
+	}
+	store.err = documents.ErrNotFound
+	if got := request(); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), "not_found") || store.locationCalls != 2 || store.location != "Denver" {
+		t.Fatalf("unauthorized location update: response=%d body=%s calls=%d location=%q", got.Code, got.Body.String(), store.locationCalls, store.location)
 	}
 }

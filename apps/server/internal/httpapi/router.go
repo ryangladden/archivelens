@@ -54,7 +54,7 @@ func NewRouter(
 	protected.GET("/documents", documentHandler.List)
 	protected.POST("/documents", documentHandler.Create)
 	protected.GET("/documents/:document_id", documentHandler.Get)
-	protected.PATCH("/documents/:document_id", documentHandler.SetDate)
+	protected.PATCH("/documents/:document_id", documentHandler.UpdateMetadata)
 	protected.POST("/documents/:document_id/upload", documentHandler.PrepareUpload)
 	protected.POST("/documents/:document_id/upload-complete", documentHandler.CompleteUpload)
 	protected.GET("/documents/:document_id/processing", documentHandler.Processing)

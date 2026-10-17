@@ -19,11 +19,12 @@ import (
 )
 
 var (
-	ErrNotFound       = errors.New("document not found")
-	ErrForbidden      = errors.New("document access forbidden")
-	ErrInvalidDate    = errors.New("invalid document date")
-	ErrInvalidUpload  = errors.New("invalid upload")
-	ErrUploadTooLarge = errors.New("upload is too large")
+	ErrNotFound        = errors.New("document not found")
+	ErrForbidden       = errors.New("document access forbidden")
+	ErrInvalidDate     = errors.New("invalid document date")
+	ErrInvalidLocation = errors.New("invalid document location")
+	ErrInvalidUpload   = errors.New("invalid upload")
+	ErrUploadTooLarge  = errors.New("upload is too large")
 )
 
 type Document struct {
@@ -176,6 +177,7 @@ type Store interface {
 	List(context.Context, uuid.UUID, int, int) ([]Document, int, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (Document, error)
 	SetDate(context.Context, uuid.UUID, uuid.UUID, time.Time) error
+	SetLocation(context.Context, uuid.UUID, uuid.UUID, string) error
 	CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	PrepareOriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error)
 	OriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error)
@@ -278,6 +280,14 @@ func (s *Service) SetDate(ctx context.Context, userID, documentID uuid.UUID, dat
 		return ErrInvalidDate
 	}
 	return s.store.SetDate(ctx, userID, documentID, date)
+}
+
+func (s *Service) SetLocation(ctx context.Context, userID, documentID uuid.UUID, location string) error {
+	location = strings.TrimSpace(location)
+	if location == "" || len([]rune(location)) > 255 {
+		return ErrInvalidLocation
+	}
+	return s.store.SetLocation(ctx, userID, documentID, location)
 }
 
 func (s *Service) PrepareUpload(ctx context.Context, userID, documentID uuid.UUID) (PreparedUpload, error) {

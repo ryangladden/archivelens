@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -114,32 +115,59 @@ func (h *DocumentHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, document)
 }
 
-func (h *DocumentHandler) SetDate(c *gin.Context) {
+func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 	documentID, ok := pathUUID(c, "document_id")
 	if !ok {
 		return
 	}
 	var input struct {
-		Date string `json:"date"`
+		Date     json.RawMessage `json:"date"`
+		Location json.RawMessage `json:"location"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+		writeValidationError(c, map[string]string{"body": "Provide a date or location update."})
 		return
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		writeValidationError(c, map[string]string{"body": "Provide one date update."})
+		writeValidationError(c, map[string]string{"body": "Provide one metadata update."})
 		return
 	}
-	date, err := time.Parse("2006-01-02", input.Date)
-	if err != nil || date.Format("2006-01-02") != input.Date {
-		writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+	if (len(input.Date) == 0) == (len(input.Location) == 0) {
+		writeValidationError(c, map[string]string{"body": "Provide exactly one date or location update."})
 		return
 	}
-	if err := h.service.SetDate(c.Request.Context(), authenticatedUser(c).ID, documentID, date); err != nil {
+	var err error
+	if len(input.Date) > 0 {
+		var dateString string
+		if err := json.Unmarshal(input.Date, &dateString); err != nil || string(input.Date) == "null" {
+			writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+			return
+		}
+		var date time.Time
+		date, err = time.Parse("2006-01-02", dateString)
+		if err != nil || date.Format("2006-01-02") != dateString {
+			writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+			return
+		}
+		err = h.service.SetDate(c.Request.Context(), authenticatedUser(c).ID, documentID, date)
+	} else {
+		var location string
+		if err := json.Unmarshal(input.Location, &location); err != nil || string(input.Location) == "null" {
+			writeValidationError(c, map[string]string{"location": "Provide a location of at most 255 characters."})
+			return
+		}
+		location = strings.TrimSpace(location)
+		if location == "" || len([]rune(location)) > 255 {
+			writeValidationError(c, map[string]string{"location": "Provide a location of at most 255 characters."})
+			return
+		}
+		err = h.service.SetLocation(c.Request.Context(), authenticatedUser(c).ID, documentID, location)
+	}
+	if err != nil {
 		h.writeDocumentError(c, err)
 		return
 	}
@@ -378,6 +406,8 @@ func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 		writeError(c, http.StatusForbidden, "forbidden", "You cannot modify this document.")
 	case errors.Is(err, documents.ErrInvalidDate):
 		writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+	case errors.Is(err, documents.ErrInvalidLocation):
+		writeValidationError(c, map[string]string{"location": "Provide a location of at most 255 characters."})
 	case errors.Is(err, jobs.ErrForbidden):
 		writeError(c, http.StatusForbidden, "forbidden", "You need edit access to change document text or review suggestions.")
 	case errors.Is(err, jobs.ErrNotFound):

@@ -318,6 +318,10 @@ export function setDocumentDate(documentId: string, date: string) {
   return request<void>(`/api/v1/documents/${documentId}`, { method: 'PATCH', body: JSON.stringify({ date }) });
 }
 
+export function setDocumentLocation(documentId: string, location: string) {
+  return request<void>(`/api/v1/documents/${documentId}`, { method: 'PATCH', body: JSON.stringify({ location }) });
+}
+
 export function getDocumentProcessing(documentId: string) {
   return request<{ items: DocumentJob[] }>(`/api/v1/documents/${documentId}/processing`);
 }

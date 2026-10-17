@@ -51,18 +51,22 @@ PDFs with Tika body text use a styled PDF.js viewer with page navigation, paged 
 layout, zoom, fit-width, selectable text, and a dark/light canvas option; the separate
 transcription panel is hidden.
 
-The document heading shows type, date, and location. A reusable calendar with month and year
+The document heading shows type, date, and location. Users with edit, share, or own permission
+can add a missing date or location there; users with view-only access see inactive Suggest Date and Suggest Location
+controls until metadata suggestions are implemented. A reusable calendar with month and year
 selectors handles document and Person dates, including historical years.
 
 For normalized PaddleOCR documents, the right-hand panel has collapsible Persons and
-Transcription sections. Person suggestions sit beneath Mentions; their review controls remain
-reserved for a later change. The **Show suggestions inline** switch above the sections displays
+Transcription sections. The Person Suggestions and Transcription Suggestions lists can each be
+collapsed. Person suggestions sit beneath Mentions; their review controls remain reserved for a
+later change. The **Show suggestions inline** switch above the sections displays
 all non-overlapping inline markers; when
 off, selecting an item in the sidebar navigates to that page and shows only that marker. The
 inline menu titles transcription suggestions and offers Reject, the proposed replacement text,
 and Other for custom wording. Editors and owners may review these suggestions. Drag-selecting
-up to 2,000 characters within one OCR span opens the right-panel suggestion form; that form
-closes when the text highlight disappears. Double-clicking
+up to 2,000 characters within one OCR span opens the right-panel correction form. Readers can
+suggest a change there; editors and owners can update immediately or suggest it for review.
+The form closes when the text highlight disappears. Double-clicking
 a word opens a compact inline editor with up to five optional English spelling choices loaded
 locally in the browser. Readers may add a pending suggestion there; editors and owners may either
 update the transcription immediately or add a pending suggestion. The viewer refreshes

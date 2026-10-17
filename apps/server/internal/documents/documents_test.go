@@ -3,6 +3,7 @@ package documents
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,10 @@ type paginationStore struct {
 	dateValue            time.Time
 	dateCalls            int
 	dateErr              error
+	locationUser         uuid.UUID
+	locationValue        string
+	locationCalls        int
+	locationErr          error
 	canEditErr           error
 	canEdit              bool
 	originalArtifactsErr error
@@ -88,6 +93,35 @@ func (s *paginationStore) SetDate(_ context.Context, userID, _ uuid.UUID, date t
 	}
 	s.dateUser, s.dateValue = userID, date
 	return nil
+}
+func (s *paginationStore) SetLocation(_ context.Context, userID, _ uuid.UUID, location string) error {
+	s.locationCalls++
+	if s.locationErr != nil {
+		return s.locationErr
+	}
+	s.locationUser, s.locationValue = userID, location
+	return nil
+}
+
+func TestSetLocationValidatesAndPreservesAuthorizationFailure(t *testing.T) {
+	owner, outsider, documentID := uuid.New(), uuid.New(), uuid.New()
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 0)
+	if err := service.SetLocation(context.Background(), owner, documentID, "  Denver  "); err != nil {
+		t.Fatalf("valid location rejected: %v", err)
+	}
+	if store.locationUser != owner || store.locationValue != "Denver" || store.locationCalls != 1 {
+		t.Fatalf("location not normalized for store: user=%s location=%q calls=%d", store.locationUser, store.locationValue, store.locationCalls)
+	}
+	for _, invalid := range []string{" ", strings.Repeat("a", 256)} {
+		if err := service.SetLocation(context.Background(), owner, documentID, invalid); !errors.Is(err, ErrInvalidLocation) || store.locationCalls != 1 {
+			t.Fatalf("invalid location mutated store: err=%v calls=%d", err, store.locationCalls)
+		}
+	}
+	store.locationErr = ErrNotFound
+	if err := service.SetLocation(context.Background(), outsider, documentID, "Boulder"); !errors.Is(err, ErrNotFound) || store.locationValue != "Denver" {
+		t.Fatalf("unauthorized location update: err=%v location=%q", err, store.locationValue)
+	}
 }
 
 func TestSetDateRequiresValidDateAndPreservesAuthorizationFailure(t *testing.T) {

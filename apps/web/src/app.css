@@ -264,7 +264,9 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .viewer-document-location { color: var(--ink); font-weight: 600; }
 .viewer-meta-separator { color: var(--forest-light); font-size: .9rem; font-weight: 900; }
 .viewer-add-date { border: 0; padding: 0; background: transparent; color: var(--forest-light); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.viewer-add-date:disabled { color: var(--muted); cursor: not-allowed; text-decoration: none; }
 .viewer-date-form { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin: 0; }
+.viewer-date-form input { min-width: 9rem; max-width: 13rem; padding: .3rem .45rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font: inherit; font-size: .75rem; }
 .viewer-date-form .text-button { padding: .2rem; font-size: .75rem; }
 .viewer-actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; justify-content: flex-end; }
 .viewer-modes { display: inline-flex; border: 1px solid var(--line); border-radius: .3rem; overflow: hidden; }
