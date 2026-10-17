@@ -257,17 +257,14 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .viewer-modes button { border: 0; border-right: 1px solid var(--line); padding: .5rem .7rem; background: transparent; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
 .viewer-modes button:last-child { border-right: 0; }
 .viewer-modes button.active { background: var(--forest); color: #fff; }
-.viewer-suggestion-toggle { border: 1px solid var(--line); border-radius: .35rem; padding: .5rem .7rem; background: var(--paper); color: var(--ink); font-size: .75rem; font-weight: 700; white-space: nowrap; }
-.viewer-suggestion-toggle.active { border-color: var(--forest-light); background: var(--forest); color: #fff; }
-.viewer-suggestion-toggle:disabled { opacity: .5; }
-.line-recovery-panel { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; padding: .7rem .85rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); color: var(--ink); }
+.line-recovery-panel { display: grid; gap: .65rem; margin-top: .7rem; padding: .7rem .85rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); color: var(--ink); }
 .line-recovery-panel strong { font-family: Georgia, serif; }
 .line-recovery-panel p { margin: .2rem 0 0; color: var(--muted); font-size: .78rem; }
-.line-recovery-actions, .line-recovery-fields { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
-.line-recovery-fields { flex: 1 1 100%; }
+.line-recovery-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.line-recovery-fields { display: grid; gap: .45rem; }
 .line-recovery-actions .button, .line-recovery-fields > .button { padding: .55rem .8rem; font-size: .7rem; }
 .line-recovery-actions button:disabled { opacity: .5; cursor: default; }
-.line-recovery-fields label { display: grid; gap: .2rem; min-width: 12rem; flex: 1 1 13rem; color: var(--muted); font-size: .75rem; }
+.line-recovery-fields label { display: grid; gap: .2rem; min-width: 0; color: var(--muted); font-size: .75rem; }
 .line-recovery-fields input, .line-recovery-fields select { box-sizing: border-box; width: 100%; min-height: 2.2rem; border: 1px solid var(--line); border-radius: .35rem; padding: .35rem .5rem; background: var(--paper); color: var(--ink); font: inherit; }
 .viewer-layout { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; flex: 1; overflow: hidden; }
 .viewer-layout.with-metadata { grid-template-columns: minmax(0, 1fr) 15rem; }
@@ -307,6 +304,16 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: 0 0 0
 .metadata-header { display: flex; align-items: center; justify-content: space-between; }
 .metadata-header p { margin: 0; }
 .metadata-header .text-button { font-size: 1.3rem; line-height: 1; }
+.metadata-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; margin-top: .75rem; }
+.metadata-actions .button { min-width: 0; padding: .52rem .4rem; font-size: .68rem; text-align: center; }
+.metadata-actions .button:first-child, .metadata-actions .button:last-child { grid-column: 1 / -1; }
+.metadata-actions .button.active { border-color: var(--forest-light); background: var(--forest); color: white; }
+.metadata-actions .button:disabled { opacity: .48; cursor: not-allowed; }
+.metadata-drafts { display: grid; gap: .45rem; margin-top: .85rem; padding: .7rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); }
+.metadata-drafts-heading { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+.metadata-drafts-heading strong { color: var(--ink); font-size: .78rem; }
+.metadata-draft { display: grid; gap: .4rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+.metadata-draft p { margin: 0; color: var(--muted); font-size: .72rem; overflow-wrap: anywhere; }
 .metadata-panel dl { display: grid; gap: .35rem; margin: 1.5rem 0 0; }
 .metadata-panel dt { color: var(--muted); font-size: .62rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .metadata-panel dd { margin: 0 0 .65rem; color: var(--ink); font-size: .82rem; overflow-wrap: anywhere; }

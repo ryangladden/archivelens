@@ -35,7 +35,7 @@
 <style>
   .selection-surface { position: absolute; inset: 0; z-index: 15; width: 100%; height: 100%; padding: 0; border: 0; background: rgba(14, 86, 66, .1); cursor: crosshair; }
   .selection-surface svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-  polygon, polyline, line { fill: rgba(25, 159, 109, .2); stroke: #ffe399; stroke-width: .35; vector-effect: non-scaling-stroke; }
+  polygon, polyline, line { fill: rgba(25, 159, 109, .2); stroke: #ffe399; stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
   polyline { fill: none; }
   circle { fill: #ffe399; stroke: #164d3d; stroke-width: .15; vector-effect: non-scaling-stroke; }
   text { fill: #fff; font-size: 2px; paint-order: stroke; stroke: #164d3d; stroke-width: .35px; }

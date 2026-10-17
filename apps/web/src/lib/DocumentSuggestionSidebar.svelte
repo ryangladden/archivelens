@@ -9,6 +9,8 @@
   export let draft: CorrectionDraft | null;
   export let availableMessage: string;
   export let interactive: boolean;
+  export let showInline: boolean;
+  export let onToggleInline: (enabled: boolean) => void;
   export let submitting: boolean;
   export let error: string;
   export let message: string;
@@ -28,6 +30,10 @@
 
 <section class="viewer-suggestions" aria-label="Document suggestions">
   <h3>Suggestions</h3>
+  <label class="inline-visibility-toggle">
+    <span>Show inline</span>
+    <input type="checkbox" role="switch" checked={showInline} disabled={!interactive} onchange={(event) => onToggleInline(event.currentTarget.checked)} />
+  </label>
   {#if availableMessage}<p class="suggestion-note">{availableMessage}</p>{/if}
 
   {#if draft}
@@ -66,6 +72,14 @@
 <style>
   .viewer-suggestions { display: grid; gap: .65rem; margin: 1.2rem 0; }
   h3 { margin: 0; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; font-weight: 500; }
+  .inline-visibility-toggle { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--ink); font-size: .78rem; font-weight: 700; cursor: pointer; }
+  .inline-visibility-toggle:has(input:disabled) { opacity: .55; cursor: default; }
+  .inline-visibility-toggle input { appearance: none; position: relative; flex: 0 0 auto; width: 2.2rem; height: 1.25rem; margin: 0; border: 1px solid var(--line); border-radius: 99px; background: var(--cream); cursor: pointer; transition: background .15s; }
+  .inline-visibility-toggle input::before { content: ''; position: absolute; top: .16rem; left: .16rem; width: .78rem; height: .78rem; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+  .inline-visibility-toggle input:checked { border-color: var(--forest-light); background: var(--forest); }
+  .inline-visibility-toggle input:checked::before { transform: translateX(.94rem); background: white; }
+  .inline-visibility-toggle input:focus-visible { outline: 2px solid var(--forest-light); outline-offset: 2px; }
+  .inline-visibility-toggle input:disabled { cursor: default; }
   .suggestion-note { margin: .2rem 0 .5rem; color: var(--muted); font-size: .76rem; line-height: 1.5; }
   .suggestion-group { border: 1px solid var(--line); border-radius: .65rem; background: var(--paper); overflow: hidden; }
   summary { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .65rem .75rem; color: var(--ink); font-size: .8rem; font-weight: 700; cursor: pointer; list-style: none; }

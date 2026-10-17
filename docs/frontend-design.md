@@ -45,18 +45,22 @@ when transcription is pending or failed.
 PDFs with Tika body text use a styled PDF.js viewer with page navigation, zoom, fit-width,
 selectable text, and a dark/light canvas option; the separate transcription panel is hidden.
 
-For normalized PaddleOCR documents, the sidebar always shows collapsible pending-suggestion
-groups. The Show suggestions toolbar toggle displays all non-overlapping inline markers; when
+For normalized PaddleOCR documents, the right-hand panel always shows collapsible pending-suggestion
+groups. The **Show inline** switch beneath Suggestions displays all non-overlapping inline markers; when
 off, selecting an item in the sidebar navigates to that page and shows only that marker. The
 inline menu titles transcription suggestions and offers Reject, the proposed replacement text,
 and Other for custom wording. Editors and owners may review these suggestions. Drag-selecting
-up to 2,000 characters within one OCR span opens the right-panel suggestion form. Double-clicking
+up to 2,000 characters within one OCR span opens the right-panel suggestion form; that form
+closes when the text highlight disappears. Double-clicking
 a word opens a compact inline editor with up to five optional English spelling choices loaded
 locally in the browser. Readers may add a pending suggestion there; editors and owners may either
 update the transcription immediately or add a pending suggestion. Person suggestions
 are visible but their review controls are reserved for a later change. The viewer refreshes
 normalized text and suggestion offsets after review.
 Both inline popups close when the user clicks elsewhere, while controls inside remain interactive.
+The Details panel also contains **Add missing line**, including four-corner selection controls
+and saved OCR drafts. Re-transcribe, Re-embed, and Reset suggestions are visible but disabled
+until those workflows are implemented.
 
 Audio navigation and interactive suggestions for non-OCR documents remain planned.
 

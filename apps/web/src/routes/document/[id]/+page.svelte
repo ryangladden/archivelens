@@ -517,7 +517,34 @@
     proposalError = '';
     proposalMessage = '';
     metadataOpen = true;
-    requestAnimationFrame(() => metadataPanel?.scrollTo({ top: 0, behavior: 'smooth' }));
+    requestAnimationFrame(() => metadataPanel?.querySelector<HTMLElement>('.suggestion-proposal')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  }
+
+  function dismissProposalDraft() {
+    proposalDraft = null;
+    proposalError = '';
+  }
+
+  function clearProposalWhenSelectionEnds() {
+    if (!proposalDraft || submittingProposal) return;
+    requestAnimationFrame(() => {
+      if (!proposalDraft || submittingProposal) return;
+      const activeElement = window.document.activeElement;
+      if (activeElement instanceof Element && activeElement.closest('.suggestion-proposal')) return;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount !== 1) { dismissProposalDraft(); return; }
+      const range = selection.getRangeAt(0);
+      const outline = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest<HTMLElement>('.transcription-outline');
+      const endOutline = (range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement)?.closest<HTMLElement>('.transcription-outline');
+      if (!outline || outline !== endOutline || outline.dataset.spanId !== proposalDraft.spanId || range.toString() !== proposalDraft.originalText) {
+        dismissProposalDraft();
+        return;
+      }
+      const before = range.cloneRange();
+      before.selectNodeContents(outline);
+      before.setEnd(range.startContainer, range.startOffset);
+      if (Array.from(before.toString()).length !== proposalDraft.offset) dismissProposalDraft();
+    });
   }
 
   function openSelectedWordMenu(event: MouseEvent) {
@@ -658,6 +685,7 @@
 </script>
 
 <svelte:window onresize={() => { positionSuggestionMenu(); closeSelectionMenu(); }} onkeydown={handleViewerKeydown} onpointerdowncapture={dismissPopupsOnOutsidePointer} onmouseup={captureTranscriptionSelection} ondblclick={openSelectedWordMenu} />
+<svelte:document onselectionchange={clearProposalWhenSelectionEnds} />
 
 <svelte:head><title>{document ? `${document.title} · Archive Lens` : 'Document · Archive Lens'}</title></svelte:head>
 
@@ -681,43 +709,12 @@
                 <button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button>
               </div>
             {/if}
-            <button class:active={showSuggestions} class="viewer-suggestion-toggle" type="button" aria-pressed={showSuggestions} disabled={!ocrSuggestionTools} title={ocrSuggestionTools ? 'Toggle inline suggestions' : 'Available after OCR normalization'} onclick={() => { showSuggestions = !showSuggestions; requestAnimationFrame(positionSuggestionMenu); }}>Show suggestions</button>
-            {#if canRecoverLine}<button class:active={recoveringLine} class="viewer-suggestion-toggle" type="button" aria-pressed={recoveringLine} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>{/if}
-            <button class="text-button" type="button" onclick={() => metadataOpen = !metadataOpen}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
+            <button class="text-button" type="button" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
           </div>
         </div>
         {#if proposalMessage && !metadataOpen}<p class="form-message" role="status">{proposalMessage}</p>{/if}
-        {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
-        {#if lineDraftsError}<p class="form-message error" role="alert">{lineDraftsError}</p>{/if}
-        {#if canRecoverLine && lineOCRDrafts.length}
-          <section class="line-recovery-panel" aria-label="Line transcription drafts">
-            <div><strong>Line transcription drafts</strong><p>Queued selections process in the background. Reload or refresh here to check their status.</p></div>
-            <div class="line-recovery-actions"><button class="button quiet" type="button" onclick={() => document && void refreshLineOCRDrafts(document.id)}>Refresh drafts</button></div>
-            {#each lineOCRDrafts as draft (draft.id)}
-              <div class="line-recovery-actions"><span>Page {draft.page_number} · {draft.state === 'ready' ? draft.text : draft.state === 'failed' ? 'Transcription failed. Try selecting the line again or enter it manually.' : 'Transcribing…'}</span>{#if draft.state === 'ready'}<button class="button quiet" type="button" onclick={() => void reviewLineOCRDraft(draft)}>Review line</button>{/if}<button class="button quiet" type="button" onclick={() => void dismissLineOCRDraft(draft.id)}>Dismiss</button></div>
-            {/each}
-          </section>
-        {/if}
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
-        {#if recoveringLine}
-          <section class="line-recovery-panel" aria-label="Add missing line">
-            <div><strong>Add missing line</strong><p>Click four corners around the line in any order. {#if linePoints.length < 4}Corner {linePoints.length + 1} of 4.{:else}Review or enter the text, then place it in reading order.{/if}</p></div>
-            <div class="line-recovery-actions"><button class="button quiet" type="button" disabled={!linePoints.length || lineBusy} onclick={() => { linePoints = linePoints.slice(0, -1); lineReviewing = false; lineDraftId = ''; }}>Undo corner</button><button class="button quiet" type="button" disabled={lineBusy} onclick={() => { linePoints = []; lineDraft = ''; lineDraftId = ''; lineReviewing = false; lineError = ''; }}>Start over</button><button class="button quiet" type="button" disabled={lineBusy} onclick={cancelLineRecovery}>Cancel</button></div>
-            {#if linePoints.length === 4}
-              <div class="line-recovery-fields">
-                <div class="line-recovery-actions"><button class="button quiet" type="button" disabled={lineBusy} onclick={() => void transcribeSelectedLine()}>{lineBusy ? 'Queuing…' : 'Send to transcribe'}</button><button class="button quiet" type="button" disabled={lineBusy} onclick={() => { lineReviewing = true; lineDraft = ''; lineDraftId = ''; }}>Enter text manually</button></div>
-                {#if lineReviewing}
-                  <label>Review line text <input type="text" bind:value={lineDraft} maxlength="2000" spellcheck="true" disabled={lineBusy} /></label>
-                  <label>Place after <select bind:value={lineAfterSpanId} disabled={lineBusy}><option value="">Start of page</option>{#each transcription?.spans.filter((span) => span.page_number === selectedPage) ?? [] as span (span.id)}<option value={span.id}>{span.original_transcription.slice(0, 80)}</option>{/each}</select></label>
-                  <button class="button primary" type="button" disabled={lineBusy || !lineDraft.trim()} onclick={() => void saveRecoveredLine()}>Add line</button>
-                {/if}
-              </div>
-            {/if}
-            {#if lineError}<p class="form-message error" role="alert">{lineError}</p>{/if}
-          </section>
-        {/if}
-
         <div class:with-metadata={metadataOpen} class="viewer-layout">
           <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'}>
             {#if continuousHtmlUrl}
@@ -775,13 +772,49 @@
 
           {#if metadataOpen}
             <aside class="metadata-panel" aria-label="Document metadata" bind:this={metadataPanel}>
-              <div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" onclick={() => metadataOpen = false}>×</button></div>
+              <div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" aria-label="Close details" onclick={() => { cancelLineRecovery(); metadataOpen = false; }}>×</button></div>
+              <div class="metadata-actions" aria-label="Document actions">
+                <button class="button quiet" class:active={recoveringLine} type="button" aria-pressed={recoveringLine} disabled={!canRecoverLine} title={canRecoverLine ? 'Draw a missing OCR line' : 'Available for normalized OCR documents'} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>
+                <button class="button quiet" type="button" disabled title="Not available yet">Re-transcribe</button>
+                <button class="button quiet" type="button" disabled title="Not available yet">Re-embed</button>
+                <button class="button quiet" type="button" disabled title="Not available yet">Reset suggestions</button>
+              </div>
+              {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
+              {#if lineDraftsError}<p class="form-message error" role="alert">{lineDraftsError}</p>{/if}
+              {#if recoveringLine}
+                <section class="line-recovery-panel" aria-label="Add missing line">
+                  <strong>Click to draw the bounding box</strong>
+                  <p>{#if linePoints.length < 4}Choose corner {linePoints.length + 1} of 4 in any order.{:else}Review or enter the text, then place it in reading order.{/if}</p>
+                  <div class="line-recovery-actions"><button class="button quiet" type="button" disabled={lineBusy} onclick={() => { linePoints = []; lineDraft = ''; lineDraftId = ''; lineReviewing = false; lineError = ''; }}>Start over</button><button class="button quiet" type="button" disabled={lineBusy} onclick={cancelLineRecovery}>Cancel</button></div>
+                  {#if linePoints.length === 4}
+                    <div class="line-recovery-fields">
+                      <div class="line-recovery-actions"><button class="button quiet" type="button" disabled={lineBusy} onclick={() => void transcribeSelectedLine()}>{lineBusy ? 'Queuing…' : 'Send to transcribe'}</button><button class="button quiet" type="button" disabled={lineBusy} onclick={() => { lineReviewing = true; lineDraft = ''; lineDraftId = ''; }}>Enter text manually</button></div>
+                      {#if lineReviewing}
+                        <label>Review line text <input type="text" bind:value={lineDraft} maxlength="2000" spellcheck="true" disabled={lineBusy} /></label>
+                        <label>Place after <select bind:value={lineAfterSpanId} disabled={lineBusy}><option value="">Start of page</option>{#each transcription?.spans.filter((span) => span.page_number === selectedPage) ?? [] as span (span.id)}<option value={span.id}>{span.original_transcription.slice(0, 80)}</option>{/each}</select></label>
+                        <button class="button primary" type="button" disabled={lineBusy || !lineDraft.trim()} onclick={() => void saveRecoveredLine()}>Add line</button>
+                      {/if}
+                    </div>
+                  {/if}
+                  {#if lineError}<p class="form-message error" role="alert">{lineError}</p>{/if}
+                </section>
+              {/if}
+              {#if canRecoverLine && lineOCRDrafts.length}
+                <section class="metadata-drafts" aria-label="Line transcription drafts">
+                  <div class="metadata-drafts-heading"><strong>Line drafts</strong><button class="text-button" type="button" onclick={() => document && void refreshLineOCRDrafts(document.id)}>Refresh</button></div>
+                  {#each lineOCRDrafts as draft (draft.id)}
+                    <div class="metadata-draft"><p>Page {draft.page_number} · {draft.state === 'ready' ? draft.text : draft.state === 'failed' ? 'Transcription failed. Select the line again or enter it manually.' : 'Transcribing…'}</p><div class="line-recovery-actions">{#if draft.state === 'ready'}<button class="button quiet" type="button" onclick={() => void reviewLineOCRDraft(draft)}>Review</button>{/if}<button class="button quiet" type="button" onclick={() => void dismissLineOCRDraft(draft.id)}>Dismiss</button></div></div>
+                  {/each}
+                </section>
+              {/if}
               <DocumentSuggestionSidebar
                 {suggestions}
                 activeId={activeSuggestionId}
                 draft={proposalDraft}
                 availableMessage={suggestionAvailability}
                 interactive={ocrSuggestionTools}
+                showInline={showSuggestions}
+                onToggleInline={(enabled) => { showSuggestions = enabled; requestAnimationFrame(positionSuggestionMenu); }}
                 submitting={submittingProposal}
                 error={proposalError || suggestionsError}
                 message={proposalMessage}
