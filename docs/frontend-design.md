@@ -33,8 +33,12 @@ Person creation accepts an optional portrait. The browser crops and converts the
 
 The current visual viewer keeps the page heading and pane headings fixed while the preview and
 transcription panes scroll. It supports original-only, transcription-only, and side-by-side
-views; synchronized or independent scrolling; preview magnification; and transcription font
-size controls with line wrapping. Viewer preferences are retained in browser local storage.
+views; synchronized or independent scrolling; paged or continuous page layout; preview
+magnification and fit-width; and transcription font size controls with line wrapping. Viewer
+preferences for scroll lock and transcription size are retained in browser local storage.
+The URL fragment `#page=5` links to page five (one-based); short fragments such as `#0`
+are also accepted as zero-based page indexes. Page navigation updates the fragment without
+adding a browser-history entry.
 
 The original preview uses the OCR source geometry for source highlights. The transcription
 preserves text placement but uses tighter rendered-text hover targets rather than reusing the
@@ -42,8 +46,9 @@ source boxes. When both panes are visible, hovering either representation highli
 counterpart. Document metadata appears in a right-hand panel that users can close and reopen
 without leaving the viewer. A document preview remains available after artifact processing even
 when transcription is pending or failed.
-PDFs with Tika body text use a styled PDF.js viewer with page navigation, zoom, fit-width,
-selectable text, and a dark/light canvas option; the separate transcription panel is hidden.
+PDFs with Tika body text use a styled PDF.js viewer with page navigation, paged or continuous
+layout, zoom, fit-width, selectable text, and a dark/light canvas option; the separate
+transcription panel is hidden.
 
 For normalized PaddleOCR documents, the right-hand panel always shows collapsible pending-suggestion
 groups. The **Show inline** switch beneath Suggestions displays all non-overlapping inline markers; when

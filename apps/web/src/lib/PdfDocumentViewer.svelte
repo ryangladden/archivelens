@@ -4,6 +4,7 @@
   import type { EventBus as PDFEventBus, PDFViewer as PDFViewerAPI } from 'pdfjs-dist/web/pdf_viewer.mjs';
   import workerURL from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
   import 'pdfjs-dist/legacy/web/pdf_viewer.css';
+  import { clampPage, pageFromHash, pageHash, type PageLayout } from './viewer-pages.ts';
 
   export let url: string;
 
@@ -12,22 +13,30 @@
   let currentPage = 1;
   let pageCount = 0;
   let scale = 'page-width';
+  let pageLayout: PageLayout = 'continuous';
   let zoomPercent = '100%';
   let loading = true;
   let error = '';
   let darkCanvas = false;
   let pdfViewer: PDFViewerAPI | null = null;
+  let scrollModes: { PAGE: number; VERTICAL: number } | null = null;
   let loadingTask: PDFDocumentLoadingTask | null = null;
 
   onMount(() => {
     let disposed = false;
     let eventBus: PDFEventBus | null = null;
+    const handleHashChange = () => {
+      const requested = pageFromHash(window.location.hash);
+      if (pdfViewer && requested !== null && pageCount) goToPage(clampPage(requested, pageCount));
+    };
+    window.addEventListener('hashchange', handleHashChange);
     void (async () => {
       try {
         // The viewer reads globalThis.pdfjsLib while its module is evaluated.
         const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
         const controls = await import('pdfjs-dist/legacy/web/pdf_viewer.mjs');
         if (disposed) return;
+        scrollModes = controls.ScrollMode;
         pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
         eventBus = new controls.EventBus();
         const linkService = new controls.PDFLinkService({ eventBus });
@@ -45,10 +54,15 @@
           if (!pdfViewer) return;
           pdfViewer.currentScaleValue = 'page-width';
           pageCount = pdfViewer.pagesCount;
+          handleHashChange();
           currentPage = pdfViewer.currentPageNumber;
           loading = false;
         });
-        eventBus.on('pagechanging', (event: { pageNumber: number }) => currentPage = event.pageNumber);
+        eventBus.on('pagechanging', (event: { pageNumber: number }) => {
+          currentPage = event.pageNumber;
+          const next = pageHash(event.pageNumber);
+          if (!loading && window.location.hash !== next) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${next}`);
+        });
         eventBus.on('scalechanging', (event: { scale: number }) => zoomPercent = `${Math.round(event.scale * 100)}%`);
         const task = pdfjs.getDocument({ url });
         loadingTask = task;
@@ -68,6 +82,7 @@
     })();
     return () => {
       disposed = true;
+      window.removeEventListener('hashchange', handleHashChange);
       pdfViewer?.setDocument(null);
       void loadingTask?.destroy();
       pdfViewer = null;
@@ -89,6 +104,11 @@
     scale = 'page-width';
     pdfViewer.currentScaleValue = scale;
   }
+  function setPageLayout(layout: PageLayout) {
+    if (!pdfViewer || !scrollModes || pageLayout === layout) return;
+    pageLayout = layout;
+    pdfViewer.scrollMode = layout === 'paged' ? scrollModes.PAGE : scrollModes.VERTICAL;
+  }
 </script>
 
 <section class:dark-canvas={darkCanvas} class="pdf-document-viewer" aria-label="PDF document viewer">
@@ -101,8 +121,12 @@
     <div class="pdf-control-group">
       <button type="button" aria-label="Zoom out" title="Zoom out" onclick={() => zoom(-.15)}>−</button>
       <span class="zoom-counter" aria-live="polite">{zoomPercent}</span>
-      <button type="button" onclick={fitWidth}>Fit width</button>
       <button type="button" aria-label="Zoom in" title="Zoom in" onclick={() => zoom(.15)}>+</button>
+      <button type="button" onclick={fitWidth}>Fit width</button>
+    </div>
+    <div class="pdf-control-group" aria-label="Page layout">
+      <button type="button" class:active={pageLayout === 'paged'} aria-pressed={pageLayout === 'paged'} onclick={() => setPageLayout('paged')}>Pages</button>
+      <button type="button" class:active={pageLayout === 'continuous'} aria-pressed={pageLayout === 'continuous'} onclick={() => setPageLayout('continuous')}>Continuous</button>
     </div>
     <button class:active={darkCanvas} type="button" aria-label={`Switch to ${darkCanvas ? 'light' : 'dark'} canvas`} aria-pressed={darkCanvas} onclick={() => darkCanvas = !darkCanvas}>{darkCanvas ? 'Light canvas' : 'Dark canvas'}</button>
   </div>

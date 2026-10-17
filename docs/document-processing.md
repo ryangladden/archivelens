@@ -95,7 +95,8 @@ internal API. The schema also reserves `audio_section` spans and start/end times
 planned audio workflow, but the current worker does not produce them.
 
 Pages are representation and navigation records for the image/OCR viewer. It retrieves
-attempt-current page previews and filters OCR spans by the selected page. Tika PDF text is
+attempt-current page previews and shows OCR spans on their corresponding page, in paged or
+continuous layout. Tika PDF text is
 associated with logical page one for normalization and segmentation, while PDF.js manages the
 source PDF's own page navigation.
 

@@ -12,6 +12,8 @@
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
   import { orderedLineCorners, suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
+  import { clampPage, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
+  import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
   import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, setDocumentDate, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
@@ -28,6 +30,10 @@
   let continuousHtmlUrl = '';
   let previewPages: {page_number:number;url:string}[] = [];
   let selectedPage = 1;
+  let pageLayout: PageLayout = 'paged';
+  let pageDimensions: Record<number, { width: number; height: number }> = {};
+  let pageErrors: Record<number, boolean> = {};
+  let navigatingPage = false;
   let previewNaturalWidth = 0;
   let previewNaturalHeight = 0;
   let sourceNaturalWidth = 0;
@@ -103,8 +109,20 @@
     scrollLocked = localStorage.getItem('archivelens.viewer-scroll-lock') !== 'unlocked';
     const rememberedFontSize = Number(localStorage.getItem('archivelens.transcription-font-size'));
     if (rememberedFontSize >= .75 && rememberedFontSize <= 1.75) transcriptionFontSize = rememberedFontSize;
+    window.addEventListener('hashchange', handlePageHashChange);
     void loadViewer();
+    return () => window.removeEventListener('hashchange', handlePageHashChange);
   });
+
+  function updatePageHash(pageNumber: number) {
+    const next = pageHash(pageNumber);
+    if (window.location.hash !== next) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${next}`);
+  }
+
+  function handlePageHashChange() {
+    const requested = pageFromHash(window.location.hash);
+    if (requested !== null && previewPages.length) void showPage(clampPage(requested, previewPages.length), false);
+  }
 
   async function loadViewer() {
     sessionLoading = true;
@@ -147,8 +165,11 @@
         ]);
         if (pages?.items.length) {
           previewPages = pages.items;
-          previewUrl = pages.items[0].url;
+          const requestedPage = pageFromHash(window.location.hash);
+          selectedPage = requestedPage === null ? pages.items[0].page_number : clampPage(requestedPage, pages.items.length);
+          previewUrl = pages.items.find((item) => item.page_number === selectedPage)?.url ?? pages.items[0].url;
           await measurePreview(previewUrl);
+          pageDimensions = { [selectedPage]: { width: previewNaturalWidth, height: previewNaturalHeight } };
         } else if (pages?.items.length === 0) {
           const continuous = await getArtifact(id, 'continuous_html').catch((reason: unknown) => {
             if (!(reason instanceof ApiError && reason.status === 404)) previewError = formatApiError(reason, 'The document text could not be loaded.');
@@ -186,6 +207,10 @@
       error = formatApiError(reason, 'The document could not be loaded.');
     } finally {
       loading = false;
+      if (previewPages.length && pageLayout === 'continuous') {
+        await tick();
+        scrollToPage(selectedPage);
+      }
     }
   }
 
@@ -205,7 +230,7 @@
     } catch (reason) { lineDraftsError = formatApiError(reason, 'The draft could not be removed.'); }
   }
 
-  function measurePreview(url: string): Promise<void> {
+  function measurePreview(url: string, pageNumber = selectedPage): Promise<void> {
     return new Promise((resolve) => {
       const image = new Image();
       image.onload = () => {
@@ -214,7 +239,7 @@
         resolve();
       };
       image.onerror = () => {
-        if (previewUrl === url) previewError = `The preview image could not be loaded. ${failureReference('artifacts')}`;
+        if (previewUrl === url) previewFailed(pageNumber);
         resolve();
       };
       image.src = url;
@@ -239,11 +264,55 @@
 
   function previewLoaded(event: Event) {
     const image = event.currentTarget as HTMLImageElement;
-    previewNaturalWidth = image.naturalWidth;
-    previewNaturalHeight = image.naturalHeight;
+    const pageNumber = Number(image.dataset.pageNumber || selectedPage);
+    pageDimensions = { ...pageDimensions, [pageNumber]: { width: image.naturalWidth, height: image.naturalHeight } };
+    if (pageNumber === selectedPage) {
+      previewNaturalWidth = image.naturalWidth;
+      previewNaturalHeight = image.naturalHeight;
+    }
   }
-  function previewFailed() { previewError = `The preview image could not be loaded. ${failureReference('artifacts')}`; }
-  async function showPage(pageNumber: number) {
+  function pageAspect(pageNumber: number) {
+    const size = pageDimensions[pageNumber] ?? pageDimensions[selectedPage] ?? { width: previewNaturalWidth || 3, height: previewNaturalHeight || 4 };
+    return `${size.width} / ${size.height}`;
+  }
+  function previewFailed(pageNumber = selectedPage) {
+    if (pageLayout === 'continuous') pageErrors = { ...pageErrors, [pageNumber]: true };
+    else previewError = `The preview image could not be loaded. ${failureReference('artifacts')}`;
+  }
+  function scrollToPage(pageNumber: number) {
+    for (const scroller of [originalScroller, transcriptionScroller]) {
+      if (!scroller) continue;
+      const stage = scroller.querySelector<HTMLElement>(`[data-page-number="${pageNumber}"]`);
+      if (!stage) continue;
+      scroller.scrollTo({ top: scroller.scrollTop + stage.getBoundingClientRect().top - scroller.getBoundingClientRect().top, behavior: 'auto' });
+    }
+  }
+
+  async function setPageLayout(layout: PageLayout) {
+    if (layout === pageLayout) return;
+    cancelLineRecovery();
+    pageLayout = layout;
+    await tick();
+    if (layout === 'continuous') scrollToPage(selectedPage);
+  }
+
+  function detectScrolledPage(scroller: HTMLDivElement) {
+    if (pageLayout !== 'continuous' || recoveringLine || navigatingPage || synchronizingScroll) return;
+    const stages = [...scroller.querySelectorAll<HTMLElement>('[data-page-number]')];
+    if (!stages.length) return;
+    const top = scroller.getBoundingClientRect().top;
+    const visible = stages.findLast((stage) => stage.getBoundingClientRect().top <= top + 32) ?? stages[0];
+    const pageNumber = Number(visible.dataset.pageNumber);
+    if (pageNumber !== selectedPage) {
+      selectedPage = pageNumber;
+      previewUrl = previewPages.find((item) => item.page_number === pageNumber)?.url ?? previewUrl;
+      previewNaturalWidth = pageDimensions[pageNumber]?.width ?? 0;
+      previewNaturalHeight = pageDimensions[pageNumber]?.height ?? 0;
+      updatePageHash(pageNumber);
+    }
+  }
+
+  async function showPage(pageNumber: number, updateHash = true) {
     cancelLineRecovery();
     const item = previewPages.find((candidate) => candidate.page_number === pageNumber);
     if (!item) return;
@@ -252,43 +321,43 @@
     selectedPage = pageNumber;
     previewError = '';
     previewUrl = item.url;
-    previewNaturalWidth = 0;
-    previewNaturalHeight = 0;
+    previewNaturalWidth = pageDimensions[pageNumber]?.width ?? 0;
+    previewNaturalHeight = pageDimensions[pageNumber]?.height ?? 0;
     hovered = null;
-    await measurePreview(item.url);
-    originalScroller?.scrollTo(0, 0);
-    transcriptionScroller?.scrollTo(0, 0);
+    if (updateHash) updatePageHash(pageNumber);
+    if (pageLayout === 'continuous') {
+      navigatingPage = true;
+      if (!pageDimensions[pageNumber]) {
+        await measurePreview(item.url, pageNumber);
+        if (previewNaturalWidth && previewNaturalHeight) pageDimensions = { ...pageDimensions, [pageNumber]: { width: previewNaturalWidth, height: previewNaturalHeight } };
+      }
+      await tick();
+      scrollToPage(pageNumber);
+      requestAnimationFrame(() => { navigatingPage = false; });
+    } else {
+      await measurePreview(item.url);
+      pageDimensions = { ...pageDimensions, [pageNumber]: { width: previewNaturalWidth, height: previewNaturalHeight } };
+      originalScroller?.scrollTo(0, 0);
+      transcriptionScroller?.scrollTo(0, 0);
+    }
   }
 
-  function geometry(span: { source_geometry?: unknown }) {
-    let width = sourceNaturalWidth || previewNaturalWidth;
-    let height = sourceNaturalHeight || previewNaturalHeight;
-    if (sourceNaturalWidth && previewNaturalWidth) {
-      const previewRatio = previewNaturalWidth / previewNaturalHeight;
-      const sourceRatio = sourceNaturalWidth / sourceNaturalHeight;
-      const rotatedRatio = sourceNaturalHeight / sourceNaturalWidth;
+  function geometry(span: { source_geometry?: unknown }, pageNumber = selectedPage, transcriptionPadding = 0) {
+    const pageSize = pageDimensions[pageNumber] ?? { width: previewNaturalWidth, height: previewNaturalHeight };
+    const sourceWidth = previewPages.length === 1 ? sourceNaturalWidth : 0;
+    const sourceHeight = previewPages.length === 1 ? sourceNaturalHeight : 0;
+    let width = sourceWidth || pageSize.width;
+    let height = sourceHeight || pageSize.height;
+    if (sourceWidth && pageSize.width) {
+      const previewRatio = pageSize.width / pageSize.height;
+      const sourceRatio = sourceWidth / sourceHeight;
+      const rotatedRatio = sourceHeight / sourceWidth;
       if (Math.abs(rotatedRatio - previewRatio) < Math.abs(sourceRatio - previewRatio)) {
-        width = sourceNaturalHeight;
-        height = sourceNaturalWidth;
+        width = sourceHeight;
+        height = sourceWidth;
       }
     }
-    const relative = span.source_geometry && typeof span.source_geometry === 'object' && !Array.isArray(span.source_geometry)
-      && 'unit' in span.source_geometry && span.source_geometry.unit === 'relative'
-      && 'points' in span.source_geometry && Array.isArray(span.source_geometry.points);
-    const sourcePoints = relative && span.source_geometry && typeof span.source_geometry === 'object' && 'points' in span.source_geometry
-      ? span.source_geometry.points : span.source_geometry;
-    if (!Array.isArray(sourcePoints) || !width || !height) return '';
-    const points = sourcePoints.filter((point): point is number[] =>
-      Array.isArray(point) && point.length >= 2 && typeof point[0] === 'number' && typeof point[1] === 'number'
-    );
-    if (!points.length) return '';
-    const xs = points.map((point) => relative ? point[0] * width : point[0]);
-    const ys = points.map((point) => relative ? point[1] * height : point[1]);
-    const left = Math.max(0, Math.min(...xs));
-    const top = Math.max(0, Math.min(...ys));
-    const right = Math.min(width, Math.max(...xs));
-    const bottom = Math.min(height, Math.max(...ys));
-    return `left:${left / width * 100}%;top:${top / height * 100}%;width:${Math.max(0, right - left) / width * 100}%;height:${Math.max(0, bottom - top) / height * 100}%;`;
+    return boundingBoxStyle(span.source_geometry, width, height, transcriptionPadding);
   }
 
   function recoveredPolygon(span: TranscriptionSpan): string | null {
@@ -384,7 +453,7 @@
     if (locked) synchronizeScroll(originalScroller, transcriptionScroller);
   }
   function setOriginalZoom(value: number) {
-    originalZoom = Math.min(2.5, Math.max(1, value));
+    originalZoom = Math.min(2.5, Math.max(.5, value));
   }
   function setTranscriptionFontSize(value: number) {
     transcriptionFontSize = Math.min(1.75, Math.max(.75, value));
@@ -504,8 +573,8 @@
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
     const range = selection.getRangeAt(0);
-    const stage = transcriptionScroller?.querySelector('.transcription-stage');
-    if (!stage || !(event.target instanceof Node) || !stage.contains(event.target)) return null;
+    const stage = event.target instanceof Element ? event.target.closest('.transcription-stage') : null;
+    if (!stage || !transcriptionScroller?.contains(stage)) return null;
     const containingOutline = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.transcription-outline');
     const outline = containingOutline(range.startContainer);
     if (!outline || outline !== containingOutline(range.endContainer)) {
@@ -709,7 +778,7 @@
 
 {#if user}<AppShell {user} active="documents">
   <main class="library viewer-page">
-    <button class="back-link" type="button" onclick={() => goto('/documents')}><span aria-hidden="true">←</span><span>Back to documents</span></button>
+    <button class="back-link viewer-back-button" type="button" onclick={() => goto('/documents')}><span aria-hidden="true">←</span><span>Back to documents</span></button>
     {#if loading}
       <div class="document-viewer"><p class="muted">Loading document…</p></div>
     {:else if error}
@@ -719,10 +788,11 @@
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
           <div class="viewer-title-block">
-            <p class="eyebrow">Document viewer</p><h2 id="viewer-title">{document.title}</h2>
+            <h2 id="viewer-title">{document.title}</h2>
             <div class="viewer-document-meta">
               <span class="viewer-document-type">{document.document_type.replaceAll('_', ' ')}</span>
-              {#if document.date}<span aria-hidden="true">·</span><span>{formatDocumentDate(document.date)}</span>
+              {#if document.date || canEditDocument}<span class="viewer-meta-separator" aria-hidden="true">•</span>{/if}
+              {#if document.date}<span>{formatDocumentDate(document.date)}</span>
               {:else if canEditDocument}
                 {#if dateEditing}
                   <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveDocumentDate(); }}>
@@ -742,6 +812,17 @@
                 <button class:active={mode === 'transcription'} type="button" onclick={() => { cancelLineRecovery(); mode = 'transcription'; }}>Transcription</button>
                 <button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button>
               </div>
+              {#if previewPages.length > 1}
+                <div class="viewer-page-nav" aria-label="Page navigation">
+                  <button type="button" aria-label="Previous page" disabled={selectedPage <= 1 || recoveringLine} onclick={() => void showPage(selectedPage - 1)}>‹</button>
+                  <span aria-live="polite">{selectedPage} / {previewPages.length}</span>
+                  <button type="button" aria-label="Next page" disabled={selectedPage >= previewPages.length || recoveringLine} onclick={() => void showPage(selectedPage + 1)}>›</button>
+                </div>
+                <div class="viewer-modes" aria-label="Page layout">
+                  <button class:active={pageLayout === 'paged'} type="button" aria-pressed={pageLayout === 'paged'} onclick={() => void setPageLayout('paged')}>Pages</button>
+                  <button class:active={pageLayout === 'continuous'} type="button" aria-pressed={pageLayout === 'continuous'} onclick={() => void setPageLayout('continuous')}>Continuous</button>
+                </div>
+              {/if}
             {/if}
             <button class="text-button" type="button" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
           </div>
@@ -756,37 +837,44 @@
               <PdfDocumentViewer url={pdfUrl} />
             {:else}
             {#if mode !== 'transcription'}
-              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview {#if previewPages.length>1}<span>· Page {selectedPage} of {previewPages.length}</span>{/if}</p><div class="viewer-tools" aria-label="Original preview controls">{#if previewPages.length>1}<button type="button" aria-label="Previous page" disabled={recoveringLine || selectedPage<=1} onclick={() => showPage(selectedPage-1)}>‹</button><button type="button" aria-label="Next page" disabled={recoveringLine || selectedPage>=previewPages.length} onclick={() => showPage(selectedPage+1)}>›</button>{/if}<button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= 1} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">🔍 {Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button></div></div>
+              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview</p><div class="viewer-tools" aria-label="Original preview controls"><button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= .5} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">{Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button><button type="button" aria-label="Fit width" title="Fit width" onclick={() => setOriginalZoom(1)}>Fit width</button></div></div>
               {#if originalSourceError}<p class="form-message error" role="alert">Original file details are unavailable. {originalSourceError}</p>{/if}
-              <div class="viewer-pane-scroll" bind:this={originalScroller} onscroll={() => synchronizeScroll(originalScroller, transcriptionScroller)}>
-                {#if previewUrl && !previewError}
-                  <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}>
-                    <img src={previewUrl} alt={`Original preview of ${document.title}, page ${selectedPage}`} onload={previewLoaded} onerror={previewFailed} />
-                    {#if transcription && previewNaturalWidth}
-                      {#each transcription.spans.filter((span) => span.page_number === selectedPage) as span}
+              <div class="viewer-pane-scroll image-page-scroll" bind:this={originalScroller} onscroll={() => { detectScrolledPage(originalScroller); synchronizeScroll(originalScroller, transcriptionScroller); }}>
+                {#if previewPages.length && !previewError}
+                  {#each (pageLayout === 'continuous' ? previewPages : previewPages.filter((item) => item.page_number === selectedPage)) as previewPage (previewPage.page_number)}
+                  <div class="image-page" data-page-number={previewPage.page_number}>
+                  <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={pageAspect(previewPage.page_number)}>
+                    {#if pageErrors[previewPage.page_number]}<p class="viewer-status muted">Page {previewPage.page_number} could not be loaded.</p>
+                    {:else}<img src={previewPage.url} data-page-number={previewPage.page_number} alt={`Original preview of ${document.title}, page ${previewPage.page_number}`} onload={previewLoaded} onerror={() => previewFailed(previewPage.page_number)} loading={pageLayout === 'continuous' ? 'lazy' : 'eager'} />{/if}
+                    {#if transcription && pageDimensions[previewPage.page_number]?.width}
+                      {#each transcription.spans.filter((span) => span.page_number === previewPage.page_number) as span}
                         {#if recoveredPolygon(span)}
                           <svg class="recovered-geometry" class:highlighted={hovered === span.ordinal} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon points={recoveredPolygon(span) ?? ''} role="presentation" onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)} /></svg>
                         {:else}
-                          <span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>
+                          <span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span, previewPage.page_number)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>
                         {/if}
                       {/each}
                     {/if}
-                    {#if recoveringLine}<MissingLineSelector points={linePoints} onPoint={addLineCorner} />{/if}
+                    {#if recoveringLine && previewPage.page_number === selectedPage}<MissingLineSelector points={linePoints} onPoint={addLineCorner} />{/if}
                   </div>
+                  </div>
+                  {/each}
                 {:else}<p class="viewer-status muted">{previewStatus()}</p>{/if}
               </div>
               </div>
             {/if}
 
             {#if mode !== 'original'}
-              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll" bind:this={transcriptionScroller} onscroll={() => { synchronizeScroll(transcriptionScroller, originalScroller); positionSuggestionMenu(); closeSelectionMenu(); }}>
+              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll image-page-scroll" bind:this={transcriptionScroller} onscroll={() => { detectScrolledPage(transcriptionScroller); synchronizeScroll(transcriptionScroller, originalScroller); positionSuggestionMenu(); closeSelectionMenu(); }}>
                 {#if previewError}<p class="form-message error" role="alert">{previewError}</p>{/if}
-                {#if transcription && previewUrl}
-                  <div class="document-stage transcription-stage" role="group" aria-label="Transcribed document text" style:aspect-ratio={`${previewNaturalWidth || 4} / ${previewNaturalHeight || 3}`}>
-                    {#if !previewError}<img class="transcription-underlay" src={previewUrl} alt="" aria-hidden="true" onerror={previewFailed} />{/if}
-                    {#each transcription.spans.filter((span)=>span.page_number===selectedPage) as span (span.id)}
-                      <span class:flowing={!geometry(span)} class:highlighted={mode === 'both' && hovered === span.ordinal} class="transcription-box" style={geometry(span)}>
-                        <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" style:font-size={`${transcriptionFontSize}rem`} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
+                {#if transcription && previewPages.length}
+                  {#each (pageLayout === 'continuous' ? previewPages : previewPages.filter((item) => item.page_number === selectedPage)) as previewPage (previewPage.page_number)}
+                  <div class="image-page" data-page-number={previewPage.page_number}>
+                  <div class="document-stage transcription-stage" role="group" aria-label={`Transcribed document text, page ${previewPage.page_number}`} style:aspect-ratio={pageAspect(previewPage.page_number)}>
+                    {#if !pageErrors[previewPage.page_number]}<img class="transcription-underlay" src={previewPage.url} data-page-number={previewPage.page_number} alt="" aria-hidden="true" onload={previewLoaded} onerror={() => previewFailed(previewPage.page_number)} loading={pageLayout === 'continuous' ? 'lazy' : 'eager'} />{/if}
+                    {#each transcription.spans.filter((span)=>span.page_number===previewPage.page_number) as span (span.id)}
+                      <span class:flowing={!geometry(span, previewPage.page_number)} class:highlighted={mode === 'both' && hovered === span.ordinal} class="transcription-box" style={geometry(span, previewPage.page_number, .06)}>
+                        <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" style:font-size={`${transcriptionFontSize * 1.125}rem`} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
                           {#each inlineSuggestionParts(span.normalized_content ?? span.content, suggestionLookup.get(span.id) ?? [], showSuggestions, activeSuggestionId) as part}
                             {#if part.suggestion}
                               <span class:active={activeSuggestionId === part.suggestion.id} class="inline-suggestion" role="button" tabindex="0" data-suggestion-id={part.suggestion.id} aria-label={`Open ${part.suggestion.type === 'transcription_correction' ? 'transcription' : part.suggestion.type} suggestion for ${part.text}`} onclick={() => { if ((!window.getSelection() || window.getSelection()?.isCollapsed) && part.suggestion) void openSuggestion(part.suggestion, true); }} onkeydown={(event) => { if ((event.key === 'Enter' || event.key === ' ') && part.suggestion) { event.preventDefault(); void openSuggestion(part.suggestion, true); } }}>{part.text}</span>
@@ -796,6 +884,8 @@
                       </span>
                     {/each}
                   </div>
+                  </div>
+                  {/each}
                 {:else}<p class="viewer-status muted">{transcriptionStatus()}</p>{/if}
               </div>
               </div>
