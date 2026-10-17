@@ -34,7 +34,8 @@ Person creation accepts an optional portrait. The browser crops and converts the
 The current visual viewer keeps the page heading and pane headings fixed while the preview and
 transcription panes scroll. It supports original-only, transcription-only, and side-by-side
 views; synchronized or independent scrolling; paged or continuous page layout; preview
-magnification and fit-width; and transcription font size controls with line wrapping. Viewer
+magnification and fit-width; and transcription font size controls with line wrapping. Preview
+zoom scales the transcription page and text with the source page so their positions stay aligned. Viewer
 preferences for scroll lock and transcription size are retained in browser local storage.
 The URL fragment `#page=5` links to page five (one-based); short fragments such as `#0`
 are also accepted as zero-based page indexes. Page navigation updates the fragment without
@@ -50,8 +51,13 @@ PDFs with Tika body text use a styled PDF.js viewer with page navigation, paged 
 layout, zoom, fit-width, selectable text, and a dark/light canvas option; the separate
 transcription panel is hidden.
 
-For normalized PaddleOCR documents, the right-hand panel always shows collapsible pending-suggestion
-groups. The **Show inline** switch beneath Suggestions displays all non-overlapping inline markers; when
+The document heading shows type, date, and location. A reusable calendar with month and year
+selectors handles document and Person dates, including historical years.
+
+For normalized PaddleOCR documents, the right-hand panel has collapsible Persons and
+Transcription sections. Person suggestions sit beneath Mentions; their review controls remain
+reserved for a later change. The **Show suggestions inline** switch above the sections displays
+all non-overlapping inline markers; when
 off, selecting an item in the sidebar navigates to that page and shows only that marker. The
 inline menu titles transcription suggestions and offers Reject, the proposed replacement text,
 and Other for custom wording. Editors and owners may review these suggestions. Drag-selecting
@@ -59,11 +65,10 @@ up to 2,000 characters within one OCR span opens the right-panel suggestion form
 closes when the text highlight disappears. Double-clicking
 a word opens a compact inline editor with up to five optional English spelling choices loaded
 locally in the browser. Readers may add a pending suggestion there; editors and owners may either
-update the transcription immediately or add a pending suggestion. Person suggestions
-are visible but their review controls are reserved for a later change. The viewer refreshes
+update the transcription immediately or add a pending suggestion. The viewer refreshes
 normalized text and suggestion offsets after review.
 Both inline popups close when the user clicks elsewhere, while controls inside remain interactive.
-The Details panel also contains **Add missing line**, including four-corner selection controls
+The Transcription section also contains **Add missing line**, including four-corner selection controls
 and saved OCR drafts. Re-transcribe, Re-embed, and Reset suggestions are visible but disabled
 until those workflows are implemented.
 

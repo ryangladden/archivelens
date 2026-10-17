@@ -11,10 +11,11 @@ test('document Persons stay compact and editing controls respect view access', a
     { id: '00000000-0000-4000-8000-000000000001', first_name: 'Ada', last_name: 'Lovelace', portrait_state: 'created', role: 'author' },
     { id: '00000000-0000-4000-8000-000000000002', first_name: 'Grace', last_name: 'Hopper', portrait_state: 'created', role: 'mention' }
   ];
-  const props = { documentId: '00000000-0000-4000-8000-000000000003', persons, onRefresh: async () => {} };
+  const suggestions = [{ id: '00000000-0000-4000-8000-000000000004', type: 'person', state: 'proposed', original_text: 'A. Lovelace', suggested_text: 'Ada Lovelace' }];
+  const props = { documentId: '00000000-0000-4000-8000-000000000003', persons, suggestions, onRefresh: async () => {} };
 
   const editor = render(Sidebar, { props: { ...props, editable: true } }).body;
-  assert.match(editor, /<h3[^>]*>Persons<\/h3>/);
+  assert.match(editor, /aria-expanded="true"[^>]*>.*Persons<\/button>/);
   assert.match(editor, /Authors/);
   assert.match(editor, /Mentions/);
   assert.match(editor, /Ada Lovelace/);
@@ -22,6 +23,9 @@ test('document Persons stay compact and editing controls respect view access', a
   assert.match(editor, /aria-pressed="false">Edit<\/button>/);
   assert.match(editor, /Add author/);
   assert.match(editor, /Add mention/);
+  assert.match(editor, /Suggested Persons/);
+  assert.match(editor, /Found in/);
+  assert.match(editor, /title="Ada Lovelace"/);
   assert.doesNotMatch(editor, /relationship|Remove Ada Lovelace/i);
 
   const reader = render(Sidebar, { props: { ...props, editable: false } }).body;

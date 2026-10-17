@@ -7,6 +7,7 @@
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import DocumentPersonsSidebar from '#lib/DocumentPersonsSidebar.svelte';
+  import CalendarDateInput from '#lib/CalendarDateInput.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
@@ -14,6 +15,7 @@
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { clampPage, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
+  import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
   import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, setDocumentDate, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
@@ -48,6 +50,7 @@
   let suggestionsError = '';
   let mode: 'original' | 'transcription' | 'both' = 'both';
   let metadataOpen = true;
+  let transcriptionOpen = true;
   let hovered: number | null = null;
   let scrollLocked = true;
   let originalZoom = 1;
@@ -540,6 +543,8 @@
     const span = transcription?.spans.find((item) => item.id === suggestion.span_id);
     if (!span || suggestion.content_offset === null || suggestion.content_length === null || suggestion.content_length < 1) {
       proposalError = 'This suggestion cannot be located in the current transcription.';
+      metadataOpen = true;
+      transcriptionOpen = true;
       return;
     }
     proposalDraft = null;
@@ -553,6 +558,8 @@
     const marker = transcriptionScroller?.querySelector<HTMLElement>(`[data-suggestion-id="${suggestion.id}"]`);
     if (!marker) {
       proposalError = 'This suggestion cannot be located in the current transcription.';
+      metadataOpen = true;
+      transcriptionOpen = true;
       closeSuggestion();
       return;
     }
@@ -606,6 +613,7 @@
     proposalDraft = selected.draft;
     proposalError = '';
     metadataOpen = true;
+    transcriptionOpen = true;
     requestAnimationFrame(() => metadataPanel?.querySelector<HTMLElement>('.suggestion-proposal')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   }
 
@@ -726,6 +734,7 @@
         closeSelectionMenu();
         proposalError = 'The change was saved, but the document could not be refreshed. Reload to see the latest version.';
         metadataOpen = true;
+        transcriptionOpen = true;
       } else {
         inlineError = formatApiError(reason, action === 'update' ? 'The transcription could not be updated.' : 'The suggestion could not be submitted.');
       }
@@ -753,6 +762,7 @@
         closeSuggestion();
         proposalError = 'Review saved, but the text could not be refreshed. Reload to see the latest version.';
         metadataOpen = true;
+        transcriptionOpen = true;
       } else reviewError = formatApiError(reason, 'The suggestion could not be reviewed.');
     } finally {
       reviewingSuggestion = false;
@@ -792,16 +802,17 @@
             <div class="viewer-document-meta">
               <span class="viewer-document-type">{document.document_type.replaceAll('_', ' ')}</span>
               {#if document.date || canEditDocument}<span class="viewer-meta-separator" aria-hidden="true">•</span>{/if}
-              {#if document.date}<span>{formatDocumentDate(document.date)}</span>
+              {#if document.date}<span class="viewer-document-date">{formatDocumentDate(document.date)}</span>
               {:else if canEditDocument}
                 {#if dateEditing}
                   <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveDocumentDate(); }}>
-                    <input type="date" aria-label="Document date" bind:value={dateDraft} required disabled={dateSaving} />
+                    <CalendarDateInput id="viewer-document-date" label="Document date" bind:value={dateDraft} disabled={dateSaving} compact />
                     <button class="text-button" type="submit" disabled={dateSaving || !dateDraft}>{dateSaving ? 'Saving…' : 'Save'}</button>
                     <button class="text-button" type="button" disabled={dateSaving} onclick={() => { dateEditing = false; dateError = ''; }}>Cancel</button>
                   </form>
                 {:else}<button class="viewer-add-date" type="button" onclick={() => { dateDraft = ''; dateError = ''; dateEditing = true; }}>Add a date</button>{/if}
               {/if}
+              {#if document.location}<span class="viewer-meta-separator" aria-hidden="true">•</span><span class="viewer-document-location">{document.location}</span>{/if}
             </div>
             {#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
           </div>
@@ -818,10 +829,6 @@
                   <span aria-live="polite">{selectedPage} / {previewPages.length}</span>
                   <button type="button" aria-label="Next page" disabled={selectedPage >= previewPages.length || recoveringLine} onclick={() => void showPage(selectedPage + 1)}>›</button>
                 </div>
-                <div class="viewer-modes" aria-label="Page layout">
-                  <button class:active={pageLayout === 'paged'} type="button" aria-pressed={pageLayout === 'paged'} onclick={() => void setPageLayout('paged')}>Pages</button>
-                  <button class:active={pageLayout === 'continuous'} type="button" aria-pressed={pageLayout === 'continuous'} onclick={() => void setPageLayout('continuous')}>Continuous</button>
-                </div>
               {/if}
             {/if}
             <button class="text-button" type="button" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
@@ -830,7 +837,13 @@
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
         <div class:with-metadata={metadataOpen} class="viewer-layout">
-          <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'}>
+          <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'} class:with-page-layout={!pdfUrl && !continuousHtmlUrl && previewPages.length > 1}>
+            {#if !pdfUrl && !continuousHtmlUrl && previewPages.length > 1}
+              <div class="viewer-layout-controls"><div class="viewer-modes" aria-label="Page layout">
+                <button class:active={pageLayout === 'paged'} type="button" aria-pressed={pageLayout === 'paged'} onclick={() => void setPageLayout('paged')}>Pages</button>
+                <button class:active={pageLayout === 'continuous'} type="button" aria-pressed={pageLayout === 'continuous'} onclick={() => void setPageLayout('continuous')}>Continuous</button>
+              </div></div>
+            {/if}
             {#if continuousHtmlUrl}
               <ContinuousDocumentViewer url={continuousHtmlUrl} />
             {:else if pdfUrl}
@@ -843,7 +856,7 @@
                 {#if previewPages.length && !previewError}
                   {#each (pageLayout === 'continuous' ? previewPages : previewPages.filter((item) => item.page_number === selectedPage)) as previewPage (previewPage.page_number)}
                   <div class="image-page" data-page-number={previewPage.page_number}>
-                  <div class="document-stage" style:width={`${originalZoom * 100}%`} style:aspect-ratio={pageAspect(previewPage.page_number)}>
+                  <div class="document-stage" style:width={previewStageWidth(originalZoom)} style:aspect-ratio={pageAspect(previewPage.page_number)}>
                     {#if pageErrors[previewPage.page_number]}<p class="viewer-status muted">Page {previewPage.page_number} could not be loaded.</p>
                     {:else}<img src={previewPage.url} data-page-number={previewPage.page_number} alt={`Original preview of ${document.title}, page ${previewPage.page_number}`} onload={previewLoaded} onerror={() => previewFailed(previewPage.page_number)} loading={pageLayout === 'continuous' ? 'lazy' : 'eager'} />{/if}
                     {#if transcription && pageDimensions[previewPage.page_number]?.width}
@@ -870,11 +883,11 @@
                 {#if transcription && previewPages.length}
                   {#each (pageLayout === 'continuous' ? previewPages : previewPages.filter((item) => item.page_number === selectedPage)) as previewPage (previewPage.page_number)}
                   <div class="image-page" data-page-number={previewPage.page_number}>
-                  <div class="document-stage transcription-stage" role="group" aria-label={`Transcribed document text, page ${previewPage.page_number}`} style:aspect-ratio={pageAspect(previewPage.page_number)}>
+                  <div class="document-stage transcription-stage" role="group" aria-label={`Transcribed document text, page ${previewPage.page_number}`} style:width={previewStageWidth(originalZoom)} style:aspect-ratio={pageAspect(previewPage.page_number)}>
                     {#if !pageErrors[previewPage.page_number]}<img class="transcription-underlay" src={previewPage.url} data-page-number={previewPage.page_number} alt="" aria-hidden="true" onload={previewLoaded} onerror={() => previewFailed(previewPage.page_number)} loading={pageLayout === 'continuous' ? 'lazy' : 'eager'} />{/if}
                     {#each transcription.spans.filter((span)=>span.page_number===previewPage.page_number) as span (span.id)}
                       <span class:flowing={!geometry(span, previewPage.page_number)} class:highlighted={mode === 'both' && hovered === span.ordinal} class="transcription-box" style={geometry(span, previewPage.page_number, .06)}>
-                        <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" style:font-size={`${transcriptionFontSize * 1.125}rem`} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
+                        <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" style:font-size={scaledTranscriptionFontSize(transcriptionFontSize, originalZoom)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
                           {#each inlineSuggestionParts(span.normalized_content ?? span.content, suggestionLookup.get(span.id) ?? [], showSuggestions, activeSuggestionId) as part}
                             {#if part.suggestion}
                               <span class:active={activeSuggestionId === part.suggestion.id} class="inline-suggestion" role="button" tabindex="0" data-suggestion-id={part.suggestion.id} aria-label={`Open ${part.suggestion.type === 'transcription_correction' ? 'transcription' : part.suggestion.type} suggestion for ${part.text}`} onclick={() => { if ((!window.getSelection() || window.getSelection()?.isCollapsed) && part.suggestion) void openSuggestion(part.suggestion, true); }} onkeydown={(event) => { if ((event.key === 'Enter' || event.key === ' ') && part.suggestion) { event.preventDefault(); void openSuggestion(part.suggestion, true); } }}>{part.text}</span>
@@ -896,20 +909,26 @@
           {#if metadataOpen}
             <aside class="metadata-panel" aria-label="Document metadata" bind:this={metadataPanel}>
               <div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" aria-label="Close details" onclick={() => { cancelLineRecovery(); metadataOpen = false; }}>×</button></div>
+              <div class="metadata-suggestion-controls">
+                <label class="metadata-inline-toggle"><span>Show suggestions inline</span><input type="checkbox" role="switch" checked={showSuggestions} disabled={!ocrSuggestionTools} onchange={(event) => { showSuggestions = event.currentTarget.checked; requestAnimationFrame(positionSuggestionMenu); }} /></label>
+                <button class="button quiet" type="button" disabled title="Not available yet">Reset suggestions</button>
+              </div>
               <DocumentPersonsSidebar
                 documentId={document.id}
                 persons={document.persons ?? []}
+                {suggestions}
                 editable={canEditDocument}
                 onRefresh={async () => { if (document) document = await getDocument(document.id); }}
               />
+              <section class="metadata-transcription" aria-label="Transcription tools">
+                <h3><button type="button" class="metadata-section-toggle" aria-expanded={transcriptionOpen} onclick={() => transcriptionOpen = !transcriptionOpen}><span aria-hidden="true">{transcriptionOpen ? '⌄' : '›'}</span> Transcription</button></h3>
+                {#if transcriptionOpen}
               <DocumentSuggestionSidebar
                 {suggestions}
                 activeId={activeSuggestionId}
                 draft={proposalDraft}
                 availableMessage={suggestionAvailability}
                 interactive={ocrSuggestionTools}
-                showInline={showSuggestions}
-                onToggleInline={(enabled) => { showSuggestions = enabled; requestAnimationFrame(positionSuggestionMenu); }}
                 submitting={submittingProposal}
                 error={proposalError || suggestionsError}
                 onSelect={(suggestion) => void openSuggestion(suggestion)}
@@ -920,7 +939,6 @@
                 <button class="button quiet" class:active={recoveringLine} type="button" aria-pressed={recoveringLine} disabled={!canRecoverLine} title={canRecoverLine ? 'Draw a missing OCR line' : 'Available for normalized OCR documents'} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>
                 <button class="button quiet" type="button" disabled title="Not available yet">Re-transcribe</button>
                 <button class="button quiet" type="button" disabled title="Not available yet">Re-embed</button>
-                <button class="button quiet" type="button" disabled title="Not available yet">Reset suggestions</button>
               </div>
               {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
               {#if lineDraftsError}<p class="form-message error" role="alert">{lineDraftsError}</p>{/if}
@@ -950,13 +968,16 @@
                   {/each}
                 </section>
               {/if}
-              <dl>
-                <dt>Added</dt><dd>{formatDate(document.created_at)}</dd>
-                {#if document.location}<dt>Location</dt><dd>{document.location}</dd>{/if}
-                {#if transcription}<dt>{transcription.method === 'tika' ? 'Text extraction' : 'OCR'}</dt><dd>{transcription.model}{#if transcription.method !== 'tika'} · English · CPU{/if}</dd>{/if}
-                <dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd>
-                <dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd>
-              </dl>
+              <details class="metadata-advanced" open><summary>Advanced</summary>
+                <dl>
+                  <dt>{transcription?.method === 'tika' ? 'Text extraction model' : 'OCR model'}</dt><dd>{transcription?.model ?? 'Not available'}</dd>
+                  <dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd>
+                  <dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd>
+                  <dt>Added</dt><dd>{formatDate(document.created_at)}</dd>
+                </dl>
+              </details>
+                {/if}
+              </section>
             </aside>
           {/if}
         </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import PersonCropperEasy from '#lib/PersonCropperEasy.svelte';
+  import CalendarDateInput from '#lib/CalendarDateInput.svelte';
   import { cancelPersonPortrait, createPerson, formatApiError, uploadPersonPortrait, type Person } from '#lib/api.ts';
   import { portraitRetryError } from './person-modal.ts';
   let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, person: Person) => void } = $props();
@@ -99,7 +100,7 @@
         <div class="portrait-confirmed"><img src={portraitPreview} alt="Cropped portrait preview" /><div><strong>Portrait ready</strong><small>512 × 512 WebP</small><button class="text-button" type="button" onclick={() => { croppedPortrait=undefined; if (portraitPreview) { URL.revokeObjectURL(portraitPreview); portraitPreview=''; } }}>Adjust crop</button></div></div>
       {/if}
       <div class="field-row"><label><span class="field-label">First name</span><input bind:value={firstName} autocomplete="off" required disabled={!!createdPerson} /></label><label><span class="field-label">Last name <span class="optional">Optional</span></span><input bind:value={lastName} autocomplete="off" disabled={!!createdPerson} /></label></div>
-      <div class="field-row"><label><span class="field-label">Date of birth <span class="optional">Optional</span></span><input type="date" bind:value={dateOfBirth} disabled={!!createdPerson} /></label><label><span class="field-label">Date of death <span class="optional">Optional</span></span><input type="date" bind:value={dateOfDeath} disabled={!!createdPerson} /></label></div>
+      <div class="field-row"><div class="calendar-form-field"><span class="field-label">Date of birth <span class="optional">Optional</span></span><CalendarDateInput id="person-date-birth" label="Date of birth" bind:value={dateOfBirth} disabled={!!createdPerson} /></div><div class="calendar-form-field"><span class="field-label">Date of death <span class="optional">Optional</span></span><CalendarDateInput id="person-date-death" label="Date of death" bind:value={dateOfDeath} disabled={!!createdPerson} /></div></div>
       <label><span class="field-label">Gender <span class="optional">Optional</span></span><select bind:value={gender} disabled={!!createdPerson}><option value="unspecified">Not specified</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
       {#if error}<p class="form-message error" role="alert">{error}</p>{/if}{#if step}<p class="form-message working"><span class="spinner"></span>{step}</p>{/if}
       <div class="form-actions"><button class="button quiet" type="button" onclick={close} disabled={busy}>{createdPerson ? 'Keep Person' : 'Cancel'}</button><button class="button primary" type="submit" disabled={busy}>{busy ? 'Adding…' : createdPerson ? 'Retry portrait' : 'Add Person'}</button></div>

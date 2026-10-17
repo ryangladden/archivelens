@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import PersonMultiSelect from '#lib/PersonMultiSelect.svelte';
+  import CalendarDateInput from '#lib/CalendarDateInput.svelte';
   import { associatePersonDocument, createDocument, uploadDocument, formatApiError, type Document, type Person } from '#lib/api.ts';
   let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, document: Document) => void } = $props();
   let uploadBusy = $state(false);
@@ -87,7 +88,7 @@
       {#if selectedFiles.length > 1}<ol class="selected-pages">{#each selectedFiles as file, index}<li><span>{index+1}</span>{relativeName(file)}</li>{/each}</ol>{/if}
       {#if previewURL}<div class="upload-preview">{#if fileMIME(selectedFiles[0]) === 'application/pdf'}<iframe src={previewURL} title="Preview of the selected PDF"></iframe>{:else if fileMIME(selectedFiles[0]).startsWith('image/')}<img src={previewURL} alt="Preview of the first selected page" />{:else}<div class="typed-document-preview"><span aria-hidden="true">▤</span><strong>{selectedFiles[0].name}</strong><small>A page preview will be generated after upload.</small></div>{/if}</div>{/if}
       <div class="field-row"><label>Title<input bind:value={title} placeholder="A letter from summer 1962" required /></label><label>Document type<select bind:value={documentType}><option value="letter">Letter or correspondence</option><option value="journal">Journal page</option></select></label></div>
-      <div class="field-row"><label><span class="field-label">Date <span class="optional">Optional</span></span><input type="date" bind:value={documentDate} /></label><label><span class="field-label">Location <span class="optional">Optional</span></span><input bind:value={location} placeholder="Denver, Colorado" /></label></div>
+      <div class="field-row"><div class="calendar-form-field"><span class="field-label">Date <span class="optional">Optional</span></span><CalendarDateInput id="upload-document-date" label="Document date" bind:value={documentDate} /></div><label><span class="field-label">Location <span class="optional">Optional</span></span><input bind:value={location} placeholder="Denver, Colorado" /></label></div>
       <div class="field-row person-role-row"><PersonMultiSelect label="Authors" bind:selected={authors} excluded={mentions} onquickcreate={() => { quickCreateRole='author'; personModalOpen=true; }} /><PersonMultiSelect label="Mentions" bind:selected={mentions} excluded={authors} onquickcreate={() => { quickCreateRole='mention'; personModalOpen=true; }} /></div>
       {#if uploadError}<p class="form-message error" role="alert">{uploadError}</p>{/if}{#if uploadStep}<p class="form-message working"><span class="spinner"></span>{uploadStep}</p>{/if}
       <div class="form-actions"><button class="button quiet" type="button" onclick={onclose} disabled={uploadBusy}>Cancel</button><button class="button primary" type="submit" disabled={uploadBusy}>{uploadBusy ? 'Uploading…' : 'Add to archive'}</button></div>

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import PersonModal from './PersonModal.svelte';
-  import { associatePersonDocument, formatApiError, getPersonPortrait, listPersons, removePersonDocument, type DocumentPerson, type Person } from './api.ts';
+  import { associatePersonDocument, formatApiError, getPersonPortrait, listPersons, removePersonDocument, type DocumentPerson, type DocumentSuggestion, type Person } from './api.ts';
 
-  let { documentId, persons, editable, onRefresh }: {
+  let { documentId, persons, editable, onRefresh, suggestions = [] }: {
     documentId: string;
     persons: DocumentPerson[];
+    suggestions?: DocumentSuggestion[];
     editable: boolean;
     onRefresh: () => Promise<void>;
   } = $props();
@@ -19,6 +20,7 @@
   let candidates = $state<Person[]>([]);
   let searchError = $state('');
   let editing = $state(false);
+  let expanded = $state(true);
   let showCreate = $state(false);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let searchVersion = 0;
@@ -31,6 +33,7 @@
     { role: 'mention' as const, heading: 'Mentions', items: mentions }
   ]);
   const availableCandidates = $derived(candidates.filter((person) => !persons.some((linked) => linked.id === person.id)));
+  const suggestedPersons = $derived(suggestions.filter((suggestion) => suggestion.type === 'person' && suggestion.state === 'proposed'));
 
   $effect(() => {
     const current = persons;
@@ -112,11 +115,12 @@
 
 <section class="document-persons" aria-label="Persons associated with this document">
   <div class="document-persons-header">
-    <h3>Persons</h3>
+    <h3><button type="button" class="persons-section-toggle" aria-expanded={expanded} onclick={() => expanded = !expanded}><span aria-hidden="true">{expanded ? '⌄' : '›'}</span> Persons</button></h3>
     {#if editable}
-      <button type="button" class="persons-edit-toggle" aria-pressed={editing} onclick={() => editing = !editing}>{editing ? 'Done' : 'Edit'}</button>
+      <button type="button" class="persons-edit-toggle" aria-pressed={editing} onclick={() => { expanded = true; editing = !editing; }}>{editing ? 'Done' : 'Edit'}</button>
     {/if}
   </div>
+  {#if expanded}
   {#if detailsError}<p class="form-message error" role="alert">{detailsError}</p>{/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
   {#each roleGroups as { role, heading, items }}
@@ -146,14 +150,25 @@
       {/if}
     </div>
   {/each}
+  <details class="suggested-persons">
+    <summary>Suggested Persons <span>{suggestedPersons.length}</span></summary>
+    {#if suggestedPersons.length}
+      {#each suggestedPersons as suggestion (suggestion.id)}
+        <div class="suggested-person"><strong>{suggestion.suggested_text}</strong><small>Found in “{suggestion.original_text}”</small></div>
+      {/each}
+    {:else}<p>No suggested Persons yet.</p>{/if}
+  </details>
+  {/if}
 </section>
 
 {#if editable && showCreate}<PersonModal onclose={() => showCreate = false} onsuccess={(_message, person) => { showCreate = false; void addPerson(person); }} />{/if}
 
 <style>
   .document-persons { display: grid; gap: .5rem; margin: .85rem 0 0; }
-  .document-persons-header { display: flex; align-items: baseline; gap: .65rem; }
-  h3 { margin: 0; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; font-weight: 500; }
+  .document-persons-header { display: flex; align-items: center; gap: .65rem; }
+  h3 { margin: 0; }
+  .persons-section-toggle { display: inline-flex; align-items: center; gap: .3rem; border: 0; padding: .15rem 0; background: transparent; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; cursor: pointer; }
+  .persons-section-toggle span { width: .85rem; color: var(--forest-light); font-family: sans-serif; font-size: 1rem; font-weight: 800; }
   h4 { margin: 0 0 .28rem; color: var(--ink); font-size: .74rem; font-weight: 800; letter-spacing: .025em; }
   .person-role-group { min-width: 0; }
   .document-person-card { display: flex; align-items: center; min-width: 0; gap: .45rem; margin: .2rem 0; padding: .32rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); }
@@ -162,6 +177,7 @@
   .document-person-name { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); font-size: .76rem; font-weight: 750; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
   .document-person-name:hover { color: var(--forest-light); text-decoration: underline; }
   .persons-edit-toggle, .add-person-link, .create-person-link { justify-self: start; border: 0; padding: .1rem 0; background: transparent; color: var(--forest-light); font-size: .7rem; font-weight: 700; }
+  .persons-edit-toggle { margin-left: auto; }
   .persons-edit-toggle:hover, .add-person-link:hover, .create-person-link:hover { text-decoration: underline; }
   .document-person-remove { flex: 0 0 1.35rem; display: grid; place-items: center; width: 1.35rem; height: 1.35rem; border: 1px solid var(--line); border-radius: 50%; padding: 0; background: transparent; color: var(--clay); font-size: 1rem; font-weight: 700; line-height: 1; }
   .document-person-remove:hover { border-color: var(--clay); background: var(--cream); }
@@ -171,4 +187,14 @@
   .document-person-options { display: grid; max-height: 9rem; overflow-y: auto; }
   .document-person-options button { border: 0; padding: .3rem .4rem; background: transparent; color: var(--ink); font-size: .72rem; text-align: left; }
   .document-person-options button:hover { background: var(--paper); }
+  .suggested-persons { margin-top: .35rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+  .suggested-persons summary { display: flex; align-items: center; gap: .35rem; color: var(--ink); font-size: .72rem; font-weight: 800; cursor: pointer; list-style: none; }
+  .suggested-persons summary::-webkit-details-marker { display: none; }
+  .suggested-persons summary::before { content: '›'; color: var(--forest-light); font-size: 1rem; }
+  .suggested-persons[open] summary::before { content: '⌄'; }
+  .suggested-persons summary span { margin-left: auto; color: var(--muted); }
+  .suggested-persons p { margin: .35rem 0; color: var(--muted); font-size: .7rem; }
+  .suggested-person { display: grid; gap: .15rem; margin-top: .4rem; border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .5rem; background: var(--paper); }
+  .suggested-person strong { color: var(--ink); font-size: .72rem; }
+  .suggested-person small { color: var(--muted); font-size: .66rem; }
 </style>
