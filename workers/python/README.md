@@ -14,6 +14,8 @@ visual-line spans with page membership, confidence, and geometry.
 The worker never connects to PostgreSQL, Valkey, or RustFS with service
 credentials. After artifact completion the backend creates a durable transcription
 job, which this worker consumes through the transcription endpoint.
+`archive_worker/job_sources.py` prepares and validates downloaded artifact and
+transcription sources; the endpoints retain attempt acceptance and state transitions.
 Normalization calls the configured external Ollama endpoint and segmentation
 creates overlapping whole-span windows. Both report results through the internal
 Go API.
