@@ -3,8 +3,8 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
-  import { createPersonRelationship, currentUser, deletePersonRelationship, formatApiError, getPerson, getPersonDocuments, getPersonPortrait, getPersonRelationships, listPersons, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
-  import { relationshipRefreshError } from '#lib/person-relationship-errors.ts';
+  import { currentUser, formatApiError, getPerson, getPersonDocuments, getPersonPortrait, getPersonRelationships, listPersons, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
+  import { addPersonRelationship, loadRelationshipPortraits, removePersonRelationship } from '#lib/person-relationship-presenter.ts';
   import { relationshipOptions } from '#lib/person-relationship-options.ts';
   let user = $state<User | null>(null); let person = $state<Person | null>(null); let documents = $state<PersonDocument[]>([]); let relationships = $state<PersonRelationship[]>([]); let relationshipPortraits = $state<Record<string,string>>({}); let persons = $state<Person[]>([]); let portrait = $state(''); let loading = $state(true); let error = $state(''); let relationshipError = $state(''); let selectedPersonID = $state(''); let selectedRelationship = $state(''); let relationBusy = $state(false); let requestedPersonID = $state(''); let sessionLoading = $state(true); let sessionError = $state(''); let loadVersion = 0;
   const authored = $derived(documents.filter((item) => item.role === 'author'));
@@ -24,28 +24,23 @@
   $effect(() => { const personID = page.params.id; if (!user || !personID || requestedPersonID === personID) return; void loadPerson(personID); });
   async function loadPerson(personID: string) {
     const version = ++loadVersion; requestedPersonID = personID; loading = true; error = ''; relationshipError = ''; portrait = ''; documents = []; relationships = []; relationshipPortraits = {};
-    try { const loadedPerson = await getPerson(personID); const [documentItems, relationshipItems, people] = await Promise.all([getPersonDocuments(personID), getPersonRelationships(personID), listPersons(1, 100)]); const relatedPortraits = await loadRelationshipPortraits(relationshipItems); let portraitURL = ''; if (loadedPerson.portrait_state === 'available') portraitURL = (await getPersonPortrait(loadedPerson.id)).url; if (version !== loadVersion) return; person = loadedPerson; documents = documentItems; relationships = relationshipItems; relationshipPortraits = relatedPortraits; persons = people.items.filter((item) => item.id !== personID); portrait = portraitURL; }
+    try { const loadedPerson = await getPerson(personID); const [documentItems, relationshipItems, people] = await Promise.all([getPersonDocuments(personID), getPersonRelationships(personID), listPersons(1, 100)]); const relatedPortraits = await loadRelationshipPortraits(relationshipItems, getPersonPortrait); let portraitURL = ''; if (loadedPerson.portrait_state === 'available') portraitURL = (await getPersonPortrait(loadedPerson.id)).url; if (version !== loadVersion) return; person = loadedPerson; documents = documentItems; relationships = relationshipItems; relationshipPortraits = relatedPortraits; persons = people.items.filter((item) => item.id !== personID); portrait = portraitURL; }
     catch (reason) { if (version === loadVersion) error = formatApiError(reason, 'This Person could not be loaded.'); }
     finally { if (version === loadVersion) loading = false; }
   }
-  async function loadRelationshipPortraits(items: PersonRelationship[]) { const results = await Promise.allSettled(items.filter((item) => item.portrait_state === 'available').map(async (item) => [item.person_id, (await getPersonPortrait(item.person_id, 'thumbnail')).url] as const)); return Object.fromEntries(results.filter((result): result is PromiseFulfilledResult<readonly [string,string]> => result.status === 'fulfilled').map((result) => result.value)); }
   function formatDate(value?: string) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(value)) : 'Unknown'; }
   async function addRelationship() {
     if (!person || !selectedPersonID || !selectedRelationship) return;
     relationBusy = true;
     relationshipError = '';
-    let saved = false;
     try {
-      await createPersonRelationship(person.id, selectedPersonID, selectedRelationship);
-      saved = true;
-      selectedPersonID = '';
-      selectedRelationship = '';
-      relationships = await getPersonRelationships(person.id);
-      relationshipPortraits = await loadRelationshipPortraits(relationships);
-    } catch (reason) {
-      relationshipError = saved
-        ? relationshipRefreshError('save', reason)
-        : formatApiError(reason, 'The relationship could not be saved.');
+      const result = await addPersonRelationship(person.id, selectedPersonID, selectedRelationship);
+      if (result.status !== 'failed') {
+        selectedPersonID = '';
+        selectedRelationship = '';
+      }
+      if (result.status === 'saved') { relationships = result.relationships; relationshipPortraits = result.portraits; }
+      else relationshipError = result.message;
     } finally { relationBusy = false; }
   }
 
@@ -53,18 +48,13 @@
     if (!person || !confirm(`Remove this relationship with ${relationship.first_name} ${relationship.last_name}?`)) return;
     relationBusy = true;
     relationshipError = '';
-    let removed = false;
     try {
-      await deletePersonRelationship(person.id, relationship.id);
-      removed = true;
-      relationships = relationships.filter((item) => item.id !== relationship.id);
-      relationshipPortraits = Object.fromEntries(Object.entries(relationshipPortraits).filter(([personID]) => personID !== relationship.person_id));
-      relationships = await getPersonRelationships(person.id);
-      relationshipPortraits = await loadRelationshipPortraits(relationships);
-    } catch (reason) {
-      relationshipError = removed
-        ? relationshipRefreshError('remove', reason)
-        : formatApiError(reason, 'The relationship could not be removed.');
+      const result = await removePersonRelationship(person.id, relationship, relationships, relationshipPortraits);
+      if (result.status !== 'failed') {
+        relationships = result.relationships;
+        relationshipPortraits = result.portraits;
+      }
+      if (result.status !== 'saved') relationshipError = result.message;
     } finally { relationBusy = false; }
   }
 </script>
