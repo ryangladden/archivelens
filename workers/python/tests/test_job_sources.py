@@ -79,7 +79,7 @@ def test_transcription_text_source_is_checked_and_keeps_single_source_fallback(t
         return "text/plain"
 
     backend = SimpleNamespace(download=AsyncMock(side_effect=download))
-    image_paths, text_path = asyncio.run(download_transcription_sources(_details(source=_text_source()), backend, tmp_path))
+    image_paths, text_path = asyncio.run(download_transcription_sources(_details(source=_text_source()), backend, tmp_path, 1_000_000))
 
     assert image_paths == []
     assert text_path == tmp_path / "source-0000.txt"
@@ -92,10 +92,39 @@ def test_transcription_visual_source_is_validated(tmp_path) -> None:
         return "image/png"
 
     backend = SimpleNamespace(download=AsyncMock(side_effect=download))
-    image_paths, text_path = asyncio.run(download_transcription_sources(_details(_source(1, kind="transcription_source")), backend, tmp_path))
+    image_paths, text_path = asyncio.run(download_transcription_sources(_details(_source(1, kind="transcription_source")), backend, tmp_path, 1_000_000))
 
     assert image_paths == [tmp_path / "source-0000.png"]
     assert text_path is None
+
+
+def test_transcription_sources_reject_aggregate_size_over_limit(tmp_path) -> None:
+    async def download(_, destination):
+        Image.new("RGB", (32, 32), "white").save(destination)
+        return "image/png"
+
+    backend = SimpleNamespace(download=AsyncMock(side_effect=download))
+    first = tmp_path / "sample.png"
+    Image.new("RGB", (32, 32), "white").save(first)
+    limit = first.stat().st_size + 1
+
+    with pytest.raises(InvalidSource, match="size limit"):
+        asyncio.run(download_transcription_sources(
+            _details(_source(1, kind="transcription_source"), _source(2, kind="transcription_source")),
+            backend, tmp_path, limit,
+        ))
+
+    assert backend.download.await_count == 2
+
+
+def test_transcription_text_source_rejects_size_over_limit(tmp_path) -> None:
+    async def download(_, destination):
+        destination.write_text("Dear Ada")
+        return "text/plain"
+
+    backend = SimpleNamespace(download=AsyncMock(side_effect=download))
+    with pytest.raises(InvalidSource, match="size limit"):
+        asyncio.run(download_transcription_sources(_details(source=_text_source()), backend, tmp_path, 1))
 
 
 @pytest.mark.parametrize("sources", [(), (_text_source(method="PUT"),), (_text_source(), _source(1, kind="transcription_source"))])
@@ -109,7 +138,7 @@ def test_transcription_source_contract_rejects_missing_mixed_or_wrong_method(tmp
 
     backend = SimpleNamespace(download=AsyncMock(side_effect=download))
     with pytest.raises(InvalidSource):
-        asyncio.run(download_transcription_sources(_details(*sources), backend, tmp_path))
+        asyncio.run(download_transcription_sources(_details(*sources), backend, tmp_path, 1_000_000))
 
 
 @pytest.mark.parametrize("content_type,contents", [("text/html", b"Dear Ada"), ("text/plain", b"\xff"), ("text/plain", b"   ")])
@@ -120,7 +149,7 @@ def test_transcription_text_source_rejects_invalid_type_encoding_or_content(tmp_
 
     backend = SimpleNamespace(download=AsyncMock(side_effect=download))
     with pytest.raises(InvalidSource):
-        asyncio.run(download_transcription_sources(_details(_text_source()), backend, tmp_path))
+        asyncio.run(download_transcription_sources(_details(_text_source()), backend, tmp_path, 1_000_000))
 
 
 def test_transcription_duplicate_extracted_text_is_rejected(tmp_path) -> None:
@@ -130,5 +159,5 @@ def test_transcription_duplicate_extracted_text_is_rejected(tmp_path) -> None:
 
     backend = SimpleNamespace(download=AsyncMock(side_effect=download))
     with pytest.raises(InvalidSource, match="duplicates"):
-        asyncio.run(download_transcription_sources(_details(_text_source(1), _text_source(2)), backend, tmp_path))
+        asyncio.run(download_transcription_sources(_details(_text_source(1), _text_source(2)), backend, tmp_path, 1_000_000))
     assert backend.download.await_count == 2

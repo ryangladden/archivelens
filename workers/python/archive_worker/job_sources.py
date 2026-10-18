@@ -31,15 +31,19 @@ async def download_artifact_sources(
 
 
 async def download_transcription_sources(
-    details: DispatchDetails, backend: BackendClient, directory: Path
+    details: DispatchDetails, backend: BackendClient, directory: Path, maximum_source_bytes: int
 ) -> tuple[list[Path], Path | None]:
     source_paths: list[Path] = []
     extracted_text_path: Path | None = None
+    total_source_bytes = 0
     for index, source in enumerate(details.sources or ([details.source] if details.source else [])):
         if source.method != "GET" or source.kind not in ("transcription_source", "extracted_text"):
             raise InvalidSource("the transcription source request is invalid")
         path = directory / f"source-{index:04d}{Path(source.object_key).suffix}"
         content_type = await backend.download(source.url, path)
+        total_source_bytes += path.stat().st_size
+        if total_source_bytes > maximum_source_bytes:
+            raise InvalidSource("transcription sources exceed the worker size limit")
         if source.kind == "extracted_text":
             if extracted_text_path is not None:
                 raise InvalidSource("the extracted text request contains duplicates")
