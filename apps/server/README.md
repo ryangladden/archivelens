@@ -20,6 +20,11 @@ The implemented slice accepts supported images, PDFs, and typed documents:
 10. Transcription completion creates normalization work through external Ollama;
     segmentation then creates overlapping windows from normalized spans.
 
+The public API also supports pending user correction proposals, reviewed OCR text
+corrections, direct OCR text edits for editors/owners, and confirmed missing-line
+recovery. See the [API design](../../docs/api-design.md) for request contracts and
+authorization rules.
+
 Retryable worker failures create a new durable job attempt and are re-enqueued up
 to five attempts. The original job ID remains stable across those attempts.
 

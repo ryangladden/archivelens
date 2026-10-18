@@ -109,6 +109,8 @@ search. OCR normalization may produce transcription-correction, Person, relation
 location suggestions. Tika text is treated as typed source text: it may produce Person,
 relationship, and location suggestions, but never transcription-correction suggestions.
 Suggestions use Unicode text offsets and lengths and remain reviewable records.
+The current inline review UI handles OCR transcription corrections; applying Person,
+relationship, and location suggestions remains future work.
 The OCR prompt permits a correction to replace a contiguous multi-word phrase within one span.
 The worker trims identical whole-word prefixes and suffixes from transcription corrections
 before storing the source and normalized-content offsets, so review highlights only the changed

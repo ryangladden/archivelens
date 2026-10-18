@@ -25,18 +25,20 @@ support. Documents may have:
 The current visual workflow derives thumbnails, page previews, transcription sources or Tika
 extracted-text artifacts, visual-line or text-block spans, normalized spans, suggestions, and
 overlapping segments. Tika-readable PDFs are viewed through PDF.js. Summaries, embeddings, and
-classification results are planned.
+classification results are planned. Audio media is reserved in the schema but is not accepted by
+the current upload workflow.
 
 ### Transcription versions
 
 Transcriptions are versioned and the original output of each processing run is retained. A transcription version records the source artifact, transcription method and model version, configuration or prompt version, creation time, and processing status. New models create new versions rather than overwriting previous output.
 
 Spans belong to a transcription version. `visual_line` spans have OCR geometry, while
-`text_block` spans contain Tika-extracted PDF body text without visual geometry. The document
-identifies which version is active for
-processing and display. The current API does not expose transcription edits. When editing is
-implemented, existing user-owned text must be preserved when a new machine-generated version
-is promoted, with explicit reconciliation for conflicts.
+`text_block` spans contain Tika-extracted PDF or continuous-text body text without visual
+geometry. The document identifies which version is active for processing and display. Editors
+and owners can directly update normalized OCR text; any user with document access can submit a
+pending correction. Machine transcription and normalization remain as provenance. Confirmed
+missing OCR lines are retained as user-owned spans and carried into later transcription versions.
+Other edits and proposals are not automatically reconciled to a later normalization version.
 
 ### Persons and relationships
 
@@ -50,23 +52,25 @@ that context.
 
 ### Suggestions
 
-Suggestions are proposed changes or associations generated during processing. A suggestion should have a stable ID, document and source span reference, type, offset/length when it refers to text, proposed value, provenance, and review state (`proposed`, `accepted`, or `rejected`). Rejected suggestions remain available for restoration and do not necessarily remove normalized text used for search.
-
-Planned user edits will be stored separately from machine-produced transcription so an edit
-does not mutate the original versioned output.
+Suggestions may be produced by normalization or submitted by a user. They identify the
+document, normalization version, span, type, text range where applicable, proposal, provenance,
+and review state (`proposed`, `accepted`, or `rejected`). Rejecting a suggestion leaves text
+unchanged. Accepting or customizing a transcription correction writes an auditable span
+modification against effective normalized text, rebases other suggestion ranges, and queues
+segmentation. Machine output remains unchanged. The current UI review flow applies to OCR
+transcription corrections; applying entity suggestions to Person associations, relationships,
+locations, or Person metadata is not implemented.
 
 ## Authorization and sharing
 
 Access is currently granted directly per Document and Person. A reference to a related
 resource does not grant access to that resource. Collection permissions are planned.
 
-Permissions are cumulative:
-
-```text
-own ⟹ share, edit, read
-share ⟹ edit, read
-edit ⟹ read
-```
+Permission values are stored as one grant per resource and user. The exact allowed actions are
+checked by each API operation; in particular, proposing a document suggestion requires read
+access, while changing transcription text or reviewing a suggestion requires `edit` or `own`.
+Some metadata and association updates also accept `share`. See [API design](api-design.md) for
+the current operation-specific behavior.
 
 Current creation assigns one owner grant to each Document or Person. Public sharing and
 ownership-transfer APIs are planned. When transfer is implemented, it must preserve exactly one
@@ -75,18 +79,18 @@ effective owner and authorize the operation from the current owner.
 ### Document permissions
 
 The schema currently supports `read`, `edit`, `share`, and `own`; API authorization checks are
-performed against the protected resource. The following capability semantics guide the planned
-sharing, editing, and suggestion-mutation APIs:
+performed against the protected resource. Current document actions include:
 
-- **Read** allows viewing the document and metadata the user is permitted to see, and allows submitting change suggestions for the document or its transcription.
-- **Edit** allows updating the document, editing its transcription, and accepting or rejecting suggestions.
-- **Share** allows adding collaborators and granting permissions up to the sharer's own effective permissions.
-- **Own** includes all permissions and ownership operations.
+- **Read** allows viewing the document and submitting a pending transcription correction.
+- **Edit** allows updating transcription text and reviewing transcription suggestions.
+- **Share** is accepted by document metadata and Person-association updates; collaborator
+  management is not implemented.
+- **Own** includes the document's current edit and metadata actions.
 
 Document edit does not automatically grant edit access to associated Persons. A user who can view a document may see a limited reference to an associated Person, such as the Person's ID and name, without access to that Person's metadata or other documents.
 
-User-submitted suggestions and suggestion review are planned. They must not change document
-content directly, and acceptance or rejection will require edit permission.
+Transcription suggestion submission and review are implemented. Person, relationship, and
+location suggestion review, plus user suggestions for document date or location, remain planned.
 
 ### Person permissions
 
@@ -148,7 +152,7 @@ The complete relational schema is described in [data-model.md](data-model.md).
 - **Span** is the smallest transcribed unit. Current spans are visual lines with content,
   optional normalized text, source location, and confidence. Audio sections, timestamps, and
   user-edit behavior are reserved for future functionality.
-- **Window segment** is an overlapping group of complete lines, used for embeddings, tagging, and summaries.
+- **Window segment** is an overlapping group of complete spans. Embeddings, tagging, and summaries are planned consumers.
 - **Full text** is a planned user-facing aggregate representation.
 
 Spans should have stable IDs. Segments should reference their first and last span IDs rather than relying only on document-relative positions. Audio navigation initially uses span-level start and end timestamps rather than word-level timestamps.

@@ -333,9 +333,11 @@ person_person_relationships
 Person-to-person relationships are directional. When the relationship is symmetric or has a meaningful inverse, the reverse row is stored as part of the same transaction and linked by `relationship_group_id`. For example, a `parent` row is paired with a `child` row whose person columns are reversed.
 
 The relationship value is constrained by the `person_relationship_type` PostgreSQL enum and
-mirrored by the controlled list in the application and `query-prompt.md`. Gendered reciprocal
-values are selected from the related Person's gender where available; otherwise the paired row
-uses an explicit gender-neutral value such as `child`, `sibling`, or `spouse`.
+mirrored by the controlled list in the application. Gendered reciprocal values are selected from
+the related Person's gender where available; otherwise the paired row uses an explicit
+gender-neutral value such as `child`, `sibling`, or `spouse`. The relationship vocabulary in
+`query-prompt.md` is proposed search-parser material and must be reconciled with this enum before
+that prompt is used.
 
 User-to-Person relationships are planned and are not present in the current schema.
 

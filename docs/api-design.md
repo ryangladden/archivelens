@@ -29,8 +29,9 @@ for classification, privacy, and support conventions.
 `GET /documents/{document_id}` includes a `persons` array with each visible
 association's Person ID, name, portrait state, and `author` or `mention` role.
 Associations to Persons the caller cannot read are omitted. Changing an
-association requires edit access to both the Document and Person; changing a
-Person-to-Person relationship requires edit access to both Persons.
+association requires `edit`, `share`, or `own` permission on both the Document and
+Person; changing a Person-to-Person relationship requires the same permission on
+both Persons.
 
 `PATCH /documents/{document_id}` accepts exactly one of `{"date":"YYYY-MM-DD"}`
 or `{"location":"place"}` and requires edit, share, or own permission. Empty
@@ -74,6 +75,7 @@ POST   /documents/{document_id}/recovered-lines
 GET    /documents/{document_id}/suggestions
 POST   /documents/{document_id}/suggestions
 PATCH  /documents/{document_id}/suggestions/{suggestion_id}
+POST   /documents/{document_id}/text-edits
 GET    /documents/{document_id}/processing
 GET    /persons
 POST   /persons
@@ -199,8 +201,8 @@ not currently a public endpoint.
 ## Planned public surface
 
 The following resource groups and operations remain planned: session refresh, passkeys, OIDC,
-profile editing, transcription edits, collaborators, collections,
-search, segment retrieval, enrichment retrieval, and Person metadata suggestions. Planned
+profile editing, collaborators, collections, search, segment retrieval, enrichment retrieval,
+Person metadata suggestions, and date/location suggestions. Planned
 routes must be added to this document only when their server authorization and behavior are
 implemented.
 

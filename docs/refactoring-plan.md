@@ -1,5 +1,11 @@
 # Archive Lens Incremental Refactoring Plan
 
+> Historical implementation plan. The Go, Python, and Svelte refactor phases were reviewed in
+> [the Phase 6 report](refactor-phase6-report.md). Do not use the suggested slice order below as
+> a live backlog. Current verified issues and the next product work are in the
+> [current status and roadmap](current-status-roadmap.md) and
+> [deferred bug ledger](refactor-bug-ledger.md).
+
 ## Objective
 
 Refine the active Archive Lens codebase in small, reviewable changes that improve

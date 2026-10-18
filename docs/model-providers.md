@@ -1,6 +1,8 @@
 # Model providers
 
-Model selection is configured independently for each processing task. An installation may use different local or remote providers for OCR, embeddings, summarization, and classification.
+The planned provider design configures model selection independently for each processing task.
+An installation may use different local or remote providers for OCR, embeddings, summarization,
+and classification.
 
 ## Provider configuration
 

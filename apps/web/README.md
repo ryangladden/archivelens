@@ -1,10 +1,11 @@
 # Archive Lens web application
 
-This SvelteKit application implements account bootstrap/sign-in, document and
-Person browsing, supported document/portrait uploads through pre-signed storage
-URLs, document viewing, and administration screens. Processing now includes
-artifacts, transcription, normalization, and segmentation; search and suggestion
-review remain planned.
+This SvelteKit application implements account bootstrap/sign-in, paginated Documents
+and Persons, supported document and portrait uploads through pre-signed storage URLs,
+document viewing and metadata editing, transcription suggestions and OCR text
+corrections, missing-line recovery, and administration screens. Processing includes
+artifacts, transcription, normalization, and segmentation. Search, Person metadata
+suggestion review, and collections remain planned.
 
 The shared API client shows safe errors with a request ID when available. Direct
 storage failures use a known resource ID for support. See

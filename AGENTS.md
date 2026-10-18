@@ -7,7 +7,7 @@ Archive Lens is split into a Go control plane and Python processing workers.
 - `apps/server` is the Go API, authentication layer, job store, Asynq dispatcher, PostgreSQL client, RustFS client, and public API.
 - `apps/web` is the Svelte frontend.
 - `workers/python` contains stateless workers. Workers communicate with the Go API through authenticated internal HTTP endpoints and use pre-signed object-storage URLs. They must not connect directly to PostgreSQL, Valkey, or RustFS with service credentials.
-- `deploy/compose.dev.yaml` runs the development stack: PostgreSQL/VectorChord, Valkey, RustFS, Adminer, Valkey Admin, the API, the Python worker, and the frontend.
+- `deploy/compose.dev.yaml` runs the development stack: PostgreSQL/VectorChord, Valkey, RustFS, Tika, Adminer, Valkey Admin, the API, the Python worker, and the frontend.
 - `docs` is the architecture and protocol source of truth. Read `docs/overview.md`, `docs/document-processing.md`, `docs/worker-protocol.md`, and `docs/data-model.md` before changing processing behavior.
 
 ## Error handling and logging
@@ -42,6 +42,11 @@ transcription sources and PaddleOCR runs on CPU. Images use the per-page preview
 path. Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
 
 Normalization uses an externally managed Ollama endpoint configured with `OLLAMA_ENDPOINT`; Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping, whole-span windows from normalized text. The public transcription and suggestion endpoints are `GET /api/v1/documents/{document_id}/transcription` and `GET /api/v1/documents/{document_id}/suggestions`. Enrichment and audio remain future work.
+
+For audited feature status, confirmed deferred bugs, and the proposed delivery order, see
+[`docs/current-status-roadmap.md`](docs/current-status-roadmap.md). Keep that roadmap and
+[`docs/refactor-bug-ledger.md`](docs/refactor-bug-ledger.md) current when implementation work
+closes or adds a finding.
 
 ## Database migrations
 

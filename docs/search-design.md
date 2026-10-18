@@ -3,6 +3,10 @@
 **Planned.** Search endpoints, indexes, embeddings, and natural-language query parsing are not
 implemented in the current slice. This document records the intended design.
 
+The development database includes VectorChord, but the application does not yet generate
+embeddings or execute search queries. The proposed ranking, filters, endpoint shapes, and query
+prompt below are design material, not current API behavior.
+
 Archive Lens supports three complementary search modes.
 
 ## Public endpoint

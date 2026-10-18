@@ -1,5 +1,11 @@
 # Jev Project Design Review
 
+> Historical automated review snapshot. The report included generated and legacy files and is
+> not a current quality score or implementation checklist. Use the
+> [current status and roadmap](current-status-roadmap.md) and
+> [deferred bug ledger](refactor-bug-ledger.md) for present priorities; re-check any finding
+> against the active source before acting on it.
+
 ## Quick statistics
 
 - Files analyzed: **231**

@@ -1,5 +1,9 @@
-**Planned query parser.** Natural-language search does not currently invoke this prompt. The
-relationship vocabulary is also used as a product taxonomy, but PostgreSQL enum identifiers use
+**Planned query parser.** Natural-language search does not currently invoke this prompt. This is
+design material, not a live model or API contract. The relationship and document-type lists below
+are proposed query vocabulary and do not exactly match today's controlled lists: the app currently
+supports the relationship values in its Person relationship form and only `letter` and `journal`
+as PostgreSQL document types. Reconcile these lists with the supported schema and UI before
+implementing the parser or search endpoint. The database stores relationship identifiers in
 snake_case rather than the display spelling shown here.
 
 Interpret a user's query about narrative or biographical documents to extract information to pass to an API to query for documents that fit the specified criteria. The user may not specify all information for the query, so only fill in information that the user provides.

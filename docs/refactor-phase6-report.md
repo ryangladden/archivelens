@@ -1,5 +1,9 @@
 # Phase 6 cross-system verification
 
+> Point-in-time verification record. The current source review and implementation plan are
+> maintained in [current status and roadmap](current-status-roadmap.md) and
+> [deferred bug ledger](refactor-bug-ledger.md).
+
 Verified on 2026-10-17 against the second refactor's starting revision
 `2feb7f9` and final implementation revision `54b6bda`. That interval contains
 47 focused commits and changes 68 tracked files. This report records the checks
