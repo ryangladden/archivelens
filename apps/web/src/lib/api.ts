@@ -231,6 +231,47 @@ function isPreparedPortraitUpload(value: unknown): value is PreparedPortraitUplo
     && typeof value.method === 'string' && value.method.length > 0 && isStringRecord(value.headers);
 }
 
+function isNullableInteger(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isInteger(value));
+}
+
+function isNullableNumber(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function isTranscriptionSpan(value: unknown): value is TranscriptionSpan {
+  return isRecord(value) && typeof value.id === 'string' && Number.isInteger(value.ordinal)
+    && ['visual_line', 'text_block', 'audio_section'].includes(String(value.span_type))
+    && typeof value.original_transcription === 'string' && typeof value.content === 'string'
+    && isPositiveInteger(value.page_number)
+    && (value.normalized_content === undefined || typeof value.normalized_content === 'string')
+    && (value.confidence === undefined || (typeof value.confidence === 'number' && Number.isFinite(value.confidence)));
+}
+
+function isTranscription(value: unknown): value is Transcription {
+  return isRecord(value) && typeof value.id === 'string'
+    && (value.normalization_version_id === undefined || typeof value.normalization_version_id === 'string')
+    && typeof value.method === 'string' && typeof value.provider_type === 'string'
+    && typeof value.model === 'string' && typeof value.model_version === 'string'
+    && typeof value.configuration_version === 'string' && typeof value.status === 'string'
+    && Array.isArray(value.spans) && value.spans.every(isTranscriptionSpan);
+}
+
+function isDocumentSuggestion(value: unknown): value is DocumentSuggestion {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.span_id === 'string'
+    && ['transcription_correction', 'person', 'relationship', 'location'].includes(String(value.type))
+    && ['machine', 'user'].includes(String(value.source))
+    && isNullableInteger(value.source_offset) && isNullableInteger(value.source_length)
+    && isNullableInteger(value.content_offset) && isNullableInteger(value.content_length)
+    && typeof value.original_text === 'string' && typeof value.suggested_text === 'string'
+    && isNullableNumber(value.confidence)
+    && ['proposed', 'accepted', 'rejected'].includes(String(value.state));
+}
+
+function isSuggestionsPage(value: unknown): value is { items: DocumentSuggestion[] } {
+  return isRecord(value) && Array.isArray(value.items) && value.items.every(isDocumentSuggestion);
+}
+
 function apiError(body: unknown, response: Response, fallback: string): ApiError {
   const envelope = isRecord(body) ? body as ErrorEnvelope : undefined;
   const detail = isRecord(envelope?.error) ? envelope.error : undefined;
@@ -321,7 +362,7 @@ export function deleteUser(userId: string) {
 export function getAdminJobs() { return request<{ jobs: AdminJob[]; statistics: JobStatistic[] }>('/api/v1/admin/jobs'); }
 export function retryAdminJob(jobId: string) { return request<void>(`/api/v1/admin/jobs/${jobId}/retry`, { method: 'POST' }); }
 export function retryAdminJobs(jobType: AdminJob['job_type'] | 'all') { return request<{ retried: number }>('/api/v1/admin/jobs/retry', { method: 'POST', body: JSON.stringify({ job_type: jobType }) }); }
-export function getDocumentSuggestions(documentId: string) { return request<{ items: DocumentSuggestion[] }>(`/api/v1/documents/${documentId}/suggestions`); }
+export function getDocumentSuggestions(documentId: string) { return request<{ items: DocumentSuggestion[] }>(`/api/v1/documents/${documentId}/suggestions`, {}, isSuggestionsPage); }
 
 export type SuggestionProposalInput = {
   normalization_version_id: string;
@@ -373,7 +414,7 @@ export function getDocumentProcessing(documentId: string) {
 }
 
 export function getTranscription(documentId: string) {
-  return request<Transcription>(`/api/v1/documents/${documentId}/transcription`);
+  return request<Transcription>(`/api/v1/documents/${documentId}/transcription`, {}, isTranscription);
 }
 
 export function getArtifact(documentId: string, kind: 'original' | 'thumbnail' | 'preview' | 'pdf' | 'continuous_html') {

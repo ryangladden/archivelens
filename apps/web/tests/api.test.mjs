@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getPersonPortrait, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getTranscription, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -519,4 +519,36 @@ test('required signed-resource responses reject an unexpected no-content success
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204, headers: { 'X-Request-ID': jobId } }));
   await assert.rejects(getArtifact(documentId, 'thumbnail'), (reason) =>
     reason instanceof ApiError && reason.code === 'invalid_response' && reason.requestId === jobId);
+});
+
+test('transcription responses require usable spans while preserving valid output', async (t) => {
+  const span = {
+    id: jobId, ordinal: 1, span_type: 'visual_line', original_transcription: 'Jon', content: 'Jon', page_number: 1
+  };
+  const body = {
+    id: attemptId, method: 'paddleocr', provider_type: 'paddleocr', model: 'model',
+    model_version: '1', configuration_version: '1', status: 'succeeded', spans: [span]
+  };
+  let response = body;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(response, { headers: { 'X-Request-ID': jobId } }));
+  assert.deepEqual((await getTranscription(documentId)).spans, [span]);
+
+  response = { ...body, spans: [{ ...span, content: null }] };
+  await assert.rejects(getTranscription(documentId), (reason) =>
+    reason instanceof ApiError && reason.code === 'invalid_response' && reason.requestId === jobId);
+});
+
+test('suggestion responses reject malformed offsets before rendering inline text', async (t) => {
+  const suggestion = {
+    id: jobId, span_id: attemptId, type: 'transcription_correction', source: 'machine',
+    source_offset: null, source_length: null, content_offset: 0, content_length: 3,
+    original_text: 'Jon', suggested_text: 'John', confidence: null, state: 'proposed'
+  };
+  let response = { items: [suggestion] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(response));
+  assert.deepEqual((await getDocumentSuggestions(documentId)).items, [suggestion]);
+
+  response = { items: [{ ...suggestion, content_offset: 'zero' }] };
+  await assert.rejects(getDocumentSuggestions(documentId), (reason) =>
+    reason instanceof ApiError && reason.code === 'invalid_response');
 });
