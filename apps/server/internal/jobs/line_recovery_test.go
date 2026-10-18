@@ -1,12 +1,17 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 var skewedLine = RelativePolygon{{0.1, 0.15}, {0.8, 0.2}, {0.77, 0.28}, {0.08, 0.23}}
@@ -176,16 +181,31 @@ func TestRecoveredLineDraftRequiresValidID(t *testing.T) {
 }
 
 func TestRecoveredLineConfirmQueuesSegmentationAndPreservesDurableWrite(t *testing.T) {
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+
 	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "segmentation"}
 	store := &lineRecoveryTestStore{result: RecoveredLineResult{SpanID: uuid.New(), SegmentationJob: &queued}}
-	queue := &jobTestQueue{queueErr: errors.New("queue unavailable")}
+	queue := &jobTestQueue{queueErr: diagnostics.At(errors.New("private queue detail"))}
 	service := NewLineRecoveryService(store, &jobTestStorage{}, &lineRecoveryTestWorker{}, queue)
-	result, err := service.Confirm(context.Background(), uuid.New(), queued.DocumentID, RecoveredLineInput{
+	requestID := uuid.New().String()
+	ctx := diagnostics.WithRequestID(context.Background(), requestID)
+	result, err := service.Confirm(ctx, uuid.New(), queued.DocumentID, RecoveredLineInput{
 		TranscriptionVersionID: uuid.New(), PageNumber: 1, Polygon: skewedLine, Content: "  Dear Ada  ",
 	})
 	if err != nil || !store.confirmed || store.confirmedLine.Content != "Dear Ada" ||
 		!result.SegmentationDispatchDeferred || len(queue.allQueued) != 1 {
 		t.Fatalf("confirmed line or deferred queue was lost: %+v, %v", result, err)
+	}
+	for _, wanted := range []string{requestID, queued.DocumentID.String(), queued.JobID.String(), queued.AttemptID.String(), "cause_origin", "line_recovery_test.go"} {
+		if !strings.Contains(logs.String(), wanted) {
+			t.Fatalf("missing %q from deferred dispatch log: %s", wanted, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "private queue detail") || strings.Contains(logs.String(), "Dear Ada") {
+		t.Fatalf("deferred dispatch log exposed private content: %s", logs.String())
 	}
 }
 

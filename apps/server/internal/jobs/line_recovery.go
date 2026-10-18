@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 var (
@@ -225,6 +226,14 @@ func (s *LineRecoveryService) Confirm(ctx context.Context, userID, documentID uu
 	if result.SegmentationJob != nil {
 		if err := s.queue.EnqueueJob(ctx, *result.SegmentationJob); err != nil {
 			result.SegmentationDispatchDeferred = true
+			log.Error().
+				Str("request_id", diagnostics.RequestID(ctx)).
+				Str("document_id", documentID.String()).
+				Str("job_id", result.SegmentationJob.JobID.String()).
+				Str("attempt_id", result.SegmentationJob.AttemptID.String()).
+				Str("cause_origin", diagnostics.Location(err)).
+				Str("cause_type", diagnostics.CauseType(err)).
+				Msg("recovered line saved; segmentation dispatch deferred to reconciliation")
 		}
 	}
 	return result, nil
