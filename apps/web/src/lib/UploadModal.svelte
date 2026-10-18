@@ -3,7 +3,8 @@
   import PersonModal from '#lib/PersonModal.svelte';
   import PersonMultiSelect from '#lib/PersonMultiSelect.svelte';
   import CalendarDateInput from '#lib/CalendarDateInput.svelte';
-  import { associatePersonDocument, createDocument, uploadDocument, formatApiError, type Document, type Person } from '#lib/api.ts';
+  import { type Document, type Person } from '#lib/api.ts';
+  import { fileMIME, relativeName, selectUploadFiles, submitDocumentUpload } from '#lib/document-upload-presenter.ts';
   let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, document: Document) => void } = $props();
   let uploadBusy = $state(false);
   let uploadStep = $state('');
@@ -21,26 +22,10 @@
 
   onDestroy(() => { if (previewURL) URL.revokeObjectURL(previewURL); });
 
-  const acceptedExtensions = new Set(['jpg','jpeg','png','webp','tif','tiff','bmp','heic','heif','pdf','txt','md','markdown','rtf','doc','docx','odt','fodt']);
-  const mimeByExtension: Record<string,string> = {
-    jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',tif:'image/tiff',tiff:'image/tiff',bmp:'image/bmp',heic:'image/heic',heif:'image/heif',pdf:'application/pdf',
-    txt:'text/plain',md:'text/markdown',markdown:'text/markdown',rtf:'application/rtf',doc:'application/msword',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',odt:'application/vnd.oasis.opendocument.text',fodt:'application/vnd.oasis.opendocument.text-flat-xml'
-  };
-  const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-
-  function relativeName(file: File) { return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name; }
-  function fileMIME(file: File) { return mimeByExtension[file.name.split('.').pop()?.toLowerCase() ?? ''] || file.type || ''; }
   function selectFiles(list: FileList | null, fromDirectory = false) {
-    const incoming = Array.from(list ?? []).filter((file) => acceptedExtensions.has(file.name.split('.').pop()?.toLowerCase() ?? ''));
-    if (fromDirectory) incoming.sort((a,b) => natural.compare(relativeName(a), relativeName(b)));
-    const standalone = incoming.filter((file) => !fileMIME(file).startsWith('image/'));
-    uploadError = '';
-    if (!incoming.length) { selectedFiles=[]; uploadError='No supported document or image files were found.'; updatePreview(); return; }
-    if (incoming.length > 100) { selectedFiles=[]; uploadError='A document can contain at most 100 selected files.'; updatePreview(); return; }
-    if (standalone.length > 1 || (standalone.length === 1 && incoming.length > 1)) { selectedFiles=[]; uploadError='Upload one PDF or typed document by itself, or up to 100 image files.'; updatePreview(); return; }
-    if (incoming.reduce((total,file)=>total+file.size,0) > 250 * 1024 * 1024) { selectedFiles=[]; uploadError='The selected files exceed the 250 MB total limit.'; updatePreview(); return; }
-    if (incoming.some((file) => ['txt', 'md', 'markdown', 'rtf'].includes(file.name.split('.').pop()?.toLowerCase() ?? '') && file.size > 16 * 1024 * 1024)) { selectedFiles=[]; uploadError='Text, Markdown, and RTF documents must be 16 MB or smaller.'; updatePreview(); return; }
-    selectedFiles = incoming;
+    const result = selectUploadFiles(list, fromDirectory);
+    selectedFiles = result.files;
+    uploadError = result.error;
     updatePreview();
   }
 
@@ -53,25 +38,14 @@
   }
 
   async function submitUpload() {
-    const file = selectedFiles[0];
-    if (!file) { uploadError = 'Choose a document, one or more images, or a folder.'; return; }
     uploadBusy = true; uploadError = '';
     try {
-      uploadStep = 'Creating document record…';
-      const sources = selectedFiles.map((source) => ({ filename: relativeName(source), declared_mime_type: fileMIME(source) }));
-      const document = await createDocument({ title, document_type: documentType, medium: 'visual', date: documentDate || undefined, location: location.trim() || undefined, original_filename: sources[0].filename, declared_mime_type: sources[0].declared_mime_type, sources });
-      if (authors.length || mentions.length) {
-        uploadStep = 'Connecting Persons…';
-        await Promise.all([
-          ...authors.map((person) => associatePersonDocument(person.id, document.id, 'author')),
-          ...mentions.map((person) => associatePersonDocument(person.id, document.id, 'mention'))
-        ]);
-      }
-      uploadStep = `Uploading ${selectedFiles.length === 1 ? 'source' : `${selectedFiles.length} pages`}…`;
-      await uploadDocument(document, selectedFiles);
-      onsuccess(`${document.title} was uploaded and queued for processing.`, document);
-    } catch (error) {
-      uploadError = formatApiError(error, 'The upload could not be completed.');
+      const result = await submitDocumentUpload(
+        { files: selectedFiles, title, documentType, date: documentDate, location, authors, mentions },
+        (step) => uploadStep = step
+      );
+      if (result.status === 'uploaded') onsuccess(result.message, result.document);
+      else uploadError = result.message;
     } finally { uploadBusy = false; uploadStep = ''; }
   }
 </script>
