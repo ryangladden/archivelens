@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import replace
 import importlib
+import logging
 from unittest.mock import AsyncMock
 
 from fastapi import BackgroundTasks
@@ -221,7 +222,7 @@ def test_segmentation_validation_error_does_not_expose_span_content(monkeypatch,
     assert "main.py:process_segmentation:" in caplog.text
 
 
-def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path) -> None:
+def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path, caplog) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
     monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
     worker = importlib.import_module("archive_worker.main")
@@ -247,7 +248,31 @@ def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path) 
     monkeypatch.setattr(worker.backend, "record_artifacts", AsyncMock())
     monkeypatch.setattr(worker.backend, "complete_artifacts", AsyncMock())
 
-    asyncio.run(worker.process_artifacts(details, [source_path], directory))
+    with caplog.at_level(logging.INFO, logger="archive-worker"):
+        asyncio.run(worker.process_artifacts(details, [source_path], directory))
 
     assert generated_keys == [source_key]
     worker.backend.complete_artifacts.assert_awaited_once()
+    assert "artifact job job attempt single-source completed" in caplog.text
+
+
+@pytest.mark.parametrize("job_type", ["artifacts", "transcription"])
+def test_missing_job_sources_log_rejected_attempt(monkeypatch, caplog, job_type: str) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    job = ArtifactJobRequest(job_id="missing-source-job", attempt_id=f"missing-{job_type}", document_id="document")
+    details = DispatchDetails(job_id=job.job_id, attempt_id=job.attempt_id, document_id=job.document_id, job_type=job_type, state="queued")
+    monkeypatch.setattr(worker.backend, "job_details", AsyncMock(return_value=details))
+    update_state = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", update_state)
+    endpoint = worker.accept_artifact_job if job_type == "artifacts" else worker.accept_transcription_job
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(endpoint(job, BackgroundTasks()))
+
+    assert raised.value.status_code == 422
+    stage = "artifact" if job_type == "artifacts" else "transcription"
+    assert f"{stage} job missing-source-job attempt {job.attempt_id} rejected" in caplog.text
+    assert update_state.await_args.args[2] == "cancelled"
+    assert job.attempt_id not in worker.active_attempts

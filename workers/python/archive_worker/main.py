@@ -154,7 +154,7 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
         elif details.state not in ("accepted", "running"):
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
     except InvalidSource as error:
-        logger.warning("artifact job %s rejected: %s", job.job_id, error)
+        logger.warning("artifact job %s attempt %s rejected: %s", job.job_id, job.attempt_id, error)
         try:
             await backend.update_state(
                 job.job_id,
@@ -212,7 +212,7 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
         elif details.state not in ("accepted", "running"):
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
     except InvalidSource as error:
-        logger.warning("transcription job %s rejected: %s", job.job_id, error)
+        logger.warning("transcription job %s attempt %s rejected: %s", job.job_id, job.attempt_id, error)
         try:
             await backend.update_state(
                 job.job_id, job.attempt_id, "cancelled", retryable=False,
@@ -336,7 +336,7 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
             details.document_id, details.job_id, details.attempt_id, generated
         )
         await backend.complete_artifacts(details.document_id, details.job_id, details.attempt_id)
-        logger.info("artifact job %s completed", details.job_id)
+        logger.info("artifact job %s attempt %s completed", details.job_id, details.attempt_id)
     except Exception as error:
         await report_processing_failure(
             backend, logger, details, stage="artifact", error=error, retryable=True,
@@ -386,7 +386,7 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
                 configuration_version="body-text-v1" if used_tika_text else "english-cpu-v1",
             )
         await backend.complete_transcription(details.document_id, details.job_id, details.attempt_id)
-        logger.info("transcription job %s completed with %d spans", details.job_id, len(spans))
+        logger.info("transcription job %s attempt %s completed with %d spans", details.job_id, details.attempt_id, len(spans))
     except Exception as error:
         await report_processing_failure(
             backend, logger, details, stage="transcription", error=error, retryable=True,
@@ -431,7 +431,7 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
                 details.job_id, details.attempt_id, "failed", retryable=False,
                 error_code="ollama_not_configured", error_message="OLLAMA_ENDPOINT is not configured",
             )
-            logger.warning("normalization job %s stopped because OLLAMA_ENDPOINT is not configured", details.job_id)
+            logger.warning("normalization job %s attempt %s stopped because OLLAMA_ENDPOINT is not configured", details.job_id, details.attempt_id)
             return
         source = await backend.processing_input(details.job_id, details.attempt_id)
         normalizer = OllamaNormalizer(settings.ollama_endpoint, settings.ollama_model, settings.ollama_timeout_seconds)
@@ -441,7 +441,7 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
             prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else PROMPT_VERSION
             await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version)
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
-        logger.info("normalization job %s completed with %d spans", details.job_id, len(source.spans))
+        logger.info("normalization job %s attempt %s completed with %d spans", details.job_id, details.attempt_id, len(source.spans))
     except Exception as error:
         retryable = retryable_provider_error(error) or (
             isinstance(error, BackendError)
@@ -478,7 +478,7 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
         for start in range(0, len(segments), 100):
             await backend.record_segmentation(details.document_id, details.job_id, details.attempt_id, segments[start:start + 100], len(segments))
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
-        logger.info("segmentation job %s completed with %d segments", details.job_id, len(segments))
+        logger.info("segmentation job %s attempt %s completed with %d segments", details.job_id, details.attempt_id, len(segments))
     except Exception as error:
         await report_processing_failure(
             backend, logger, details, stage="segmentation", error=error, retryable=True,
