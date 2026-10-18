@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 from fastapi import BackgroundTasks
 from fastapi import HTTPException
+import httpx
 import pytest
 
 from archive_worker.backend import BackendError
@@ -281,6 +282,27 @@ def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path, 
     assert generated_keys == [source_key]
     worker.backend.complete_artifacts.assert_awaited_once()
     assert "artifact job job attempt single-source completed" in caplog.text
+
+
+@pytest.mark.parametrize(("provider_status", "retryable"), [(400, False), (408, True), (429, True), (503, True)])
+def test_artifact_tika_http_status_classifies_retry(monkeypatch, tmp_path, provider_status: int, retryable: bool) -> None:
+    worker = importlib.import_module("archive_worker.main")
+    source = SignedRequest(kind="original", method="GET", url="http://storage/source", object_key="documents/document/original/source.pdf", page_number=1)
+    details = DispatchDetails(job_id="job", attempt_id=f"tika-{provider_status}", document_id="document", job_type="artifacts", state="accepted", source=source)
+    request = httpx.Request("PUT", "http://tika/tika")
+    response = httpx.Response(provider_status, request=request)
+    error = httpx.HTTPStatusError("private provider response", request=request, response=response)
+    monkeypatch.setattr(worker.tika_extractor, "extract_pdf_text", AsyncMock(side_effect=error))
+    update_state = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", update_state)
+    directory = tmp_path / f"tika-{provider_status}"
+    directory.mkdir()
+
+    asyncio.run(worker.process_artifacts(details, [directory / "source.pdf"], directory))
+
+    assert update_state.await_args.args[2] == "failed"
+    assert update_state.await_args.kwargs["retryable"] is retryable
+    assert "private provider response" not in update_state.await_args.kwargs["error_message"]
 
 
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription"])

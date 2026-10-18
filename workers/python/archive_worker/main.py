@@ -6,6 +6,7 @@ import shutil
 import tempfile
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
+import httpx
 from pydantic import BaseModel
 
 from .artifacts import InvalidSource, generate_document_artifacts, generate_pdf_artifacts
@@ -346,8 +347,9 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         await backend.complete_artifacts(details.document_id, details.job_id, details.attempt_id)
         logger.info("artifact job %s attempt %s completed", details.job_id, details.attempt_id)
     except Exception as error:
+        retryable = retryable_provider_error(error) if isinstance(error, httpx.HTTPStatusError) else True
         await report_processing_failure(
-            backend, logger, details, stage="artifact", error=error, retryable=True,
+            backend, logger, details, stage="artifact", error=error, retryable=retryable,
             error_code="artifact_processing_failed", message_prefix="Artifact processing failed",
         )
     finally:
