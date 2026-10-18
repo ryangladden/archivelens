@@ -131,7 +131,7 @@ func reconcileJobs(ctx context.Context, service *jobs.Service, interval time.Dur
 	defer ticker.Stop()
 	for {
 		if err := service.Reconcile(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			safeFailureEvent(log.Error(), err).Msg("job reconciliation failed")
+			logReconciliationFailure(log.Error(), err)
 		}
 		select {
 		case <-ctx.Done():
@@ -139,4 +139,13 @@ func reconcileJobs(ctx context.Context, service *jobs.Service, interval time.Dur
 		case <-ticker.C:
 		}
 	}
+}
+
+func logReconciliationFailure(event *zerolog.Event, err error) {
+	event = safeFailureEvent(event, err)
+	var dispatchErr *jobs.QueueDispatchError
+	if errors.As(err, &dispatchErr) {
+		event = event.Str("job_id", dispatchErr.JobID.String()).Str("attempt_id", dispatchErr.AttemptID.String())
+	}
+	event.Msg("job reconciliation failed")
 }

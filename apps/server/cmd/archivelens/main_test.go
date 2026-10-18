@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
@@ -24,5 +26,20 @@ func TestSafeFailureEventKeepsCauseLocationWithoutErrorText(t *testing.T) {
 	}
 	if strings.Contains(entry, "private database connection detail") {
 		t.Fatalf("dependency error text leaked: %s", entry)
+	}
+}
+
+func TestReconciliationFailureLogsFailedAttemptWithoutQueueDetail(t *testing.T) {
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+	jobID, attemptID := uuid.New(), uuid.New()
+	err := &jobs.QueueDispatchError{JobID: jobID, AttemptID: attemptID, Err: diagnostics.At(errors.New("private queue detail"))}
+	logReconciliationFailure(logger.Error(), err)
+	entry := logs.String()
+	if !strings.Contains(entry, jobID.String()) || !strings.Contains(entry, attemptID.String()) || !strings.Contains(entry, "cause_origin") {
+		t.Fatalf("reconciliation log lacks safe failure context: %s", entry)
+	}
+	if strings.Contains(entry, "private queue detail") {
+		t.Fatalf("queue detail leaked in log: %s", entry)
 	}
 }

@@ -329,6 +329,24 @@ func TestReconcileEnqueuesEveryDurablePendingAttempt(t *testing.T) {
 	}
 }
 
+func TestReconcileQueueFailureIdentifiesAttemptAndContinues(t *testing.T) {
+	pending := []QueuedJob{
+		{JobID: uuid.New(), AttemptID: uuid.New(), JobType: "artifacts"},
+		{JobID: uuid.New(), AttemptID: uuid.New(), JobType: "transcription"},
+	}
+	queueErr := errors.New("private queue detail")
+	queue := &jobTestQueue{queueErr: queueErr}
+	service := NewService(&jobTestStore{pending: pending}, &jobTestStorage{}, queue)
+	err := service.Reconcile(context.Background())
+	var dispatchErr *QueueDispatchError
+	if !errors.Is(err, queueErr) || !errors.As(err, &dispatchErr) || dispatchErr.JobID != pending[0].JobID || dispatchErr.AttemptID != pending[0].AttemptID {
+		t.Fatalf("reconciliation error lost first failed attempt: %v", err)
+	}
+	if len(queue.allQueued) != len(pending) {
+		t.Fatalf("reconciliation attempted %d jobs, want %d", len(queue.allQueued), len(pending))
+	}
+}
+
 func TestManualRetryRestartsAnExhaustedJob(t *testing.T) {
 	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "normalization"}
 	store := &jobTestStore{queued: queued, retryErr: ErrRetryExhausted}

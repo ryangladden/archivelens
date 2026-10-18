@@ -690,12 +690,20 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("load pending jobs: %w", err)
 	}
 	var enqueueErrors []error
+	var firstFailed *QueuedJob
 	for _, job := range pending {
 		if err := s.queue.EnqueueJob(ctx, job); err != nil {
+			if firstFailed == nil {
+				failed := job
+				firstFailed = &failed
+			}
 			enqueueErrors = append(enqueueErrors, fmt.Errorf("enqueue %s: %w", job.JobID, err))
 		}
 	}
-	return errors.Join(enqueueErrors...)
+	if firstFailed != nil {
+		return &QueueDispatchError{JobID: firstFailed.JobID, AttemptID: firstFailed.AttemptID, Err: errors.Join(enqueueErrors...)}
+	}
+	return nil
 }
 
 func (s *Service) RecordArtifacts(ctx context.Context, documentID, jobID, attemptID uuid.UUID, artifacts []ArtifactInput) error {
