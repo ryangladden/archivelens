@@ -7,7 +7,7 @@
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import DocumentPersonsSidebar from '#lib/DocumentPersonsSidebar.svelte';
-  import CalendarDateInput from '#lib/CalendarDateInput.svelte';
+  import DocumentMetadataEditor from '#lib/DocumentMetadataEditor.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
@@ -17,7 +17,7 @@
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, setDocumentDate, setDocumentLocation, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 
@@ -71,14 +71,6 @@
   let inlineError = '';
   let inlineSaving = false;
   let proposalError = '';
-  let dateEditing = false;
-  let dateDraft = '';
-  let dateSaving = false;
-  let dateError = '';
-  let locationEditing = false;
-  let locationDraft = '';
-  let locationSaving = false;
-  let locationError = '';
   let reviewError = '';
   let submittingProposal = false;
   let reviewingSuggestion = false;
@@ -470,38 +462,6 @@
     requestAnimationFrame(() => { synchronizingScroll = false; });
   }
   function formatDate(value: string) { return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value)); }
-  function formatDocumentDate(value: string) {
-    return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value.slice(0, 10)}T00:00:00Z`));
-  }
-  async function saveDocumentDate() {
-    if (!document || !canEditDocument || !dateDraft || dateSaving) return;
-    dateSaving = true;
-    dateError = '';
-    try {
-      await setDocumentDate(document.id, dateDraft);
-      document = { ...document, date: dateDraft };
-      dateEditing = false;
-    } catch (reason) {
-      dateError = formatApiError(reason, 'The document date could not be saved.');
-    } finally {
-      dateSaving = false;
-    }
-  }
-  async function saveDocumentLocation() {
-    const location = locationDraft.trim();
-    if (!document || !canEditDocument || !location || locationSaving) return;
-    locationSaving = true;
-    locationError = '';
-    try {
-      await setDocumentLocation(document.id, location);
-      document = { ...document, location };
-      locationEditing = false;
-    } catch (reason) {
-      locationError = formatApiError(reason, 'The document location could not be saved.');
-    } finally {
-      locationSaving = false;
-    }
-  }
   function failureReference(jobType: DocumentJob['job_type']) {
     const job = processingJobs.find((item) => item.job_type === jobType);
     return job ? `Give the administrator job ID ${job.id} and attempt ID ${job.current_attempt_id}.` : `Give the administrator document ID ${document?.id ?? page.params.id}.`;
@@ -826,36 +786,11 @@
       <section class="document-viewer" aria-live="polite" aria-labelledby="viewer-title">
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
-          <div class="viewer-title-block">
-            <h2 id="viewer-title">{document.title}</h2>
-            <div class="viewer-document-meta">
-              <span class="viewer-document-type">{document.document_type.replaceAll('_', ' ')}</span>
-              <span class="viewer-meta-separator" aria-hidden="true">•</span>
-              {#if document.date}<span class="viewer-document-date">{formatDocumentDate(document.date)}</span>
-              {:else if canEditDocument}
-                {#if dateEditing}
-                  <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveDocumentDate(); }}>
-                    <CalendarDateInput id="viewer-document-date" label="Document date" bind:value={dateDraft} disabled={dateSaving} compact />
-                    <button class="text-button" type="submit" disabled={dateSaving || !dateDraft}>{dateSaving ? 'Saving…' : 'Save'}</button>
-                    <button class="text-button" type="button" disabled={dateSaving} onclick={() => { dateEditing = false; dateError = ''; }}>Cancel</button>
-                  </form>
-                {:else}<button class="viewer-add-date" type="button" onclick={() => { dateDraft = ''; dateError = ''; dateEditing = true; }}>Add a date</button>{/if}
-              {:else}<button class="viewer-add-date" type="button" disabled title="Not available yet">Suggest Date</button>{/if}
-              <span class="viewer-meta-separator" aria-hidden="true">•</span>
-              {#if document.location}<span class="viewer-document-location">{document.location}</span>
-              {:else if canEditDocument}
-                {#if locationEditing}
-                  <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveDocumentLocation(); }}>
-                    <input aria-label="Document location" bind:value={locationDraft} maxlength="255" disabled={locationSaving} required placeholder="Location" />
-                    <button class="text-button" type="submit" disabled={locationSaving || !locationDraft.trim()}>{locationSaving ? 'Saving…' : 'Save'}</button>
-                    <button class="text-button" type="button" disabled={locationSaving} onclick={() => { locationEditing = false; locationError = ''; }}>Cancel</button>
-                  </form>
-                {:else}<button class="viewer-add-date" type="button" onclick={() => { locationDraft = ''; locationError = ''; locationEditing = true; }}>Add Location</button>{/if}
-              {:else}<button class="viewer-add-date" type="button" disabled title="Not available yet">Suggest Location</button>{/if}
-            </div>
-            {#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
-            {#if locationError}<p class="form-message error" role="alert">{locationError}</p>{/if}
-          </div>
+          <DocumentMetadataEditor
+            {document}
+            canEdit={canEditDocument}
+            onDocumentChange={(updated) => document = updated}
+          />
           <div class="viewer-actions">
             {#if !pdfUrl && !continuousHtmlUrl}
               <div class="viewer-modes" aria-label="Document view">
