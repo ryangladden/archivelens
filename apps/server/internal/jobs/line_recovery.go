@@ -209,7 +209,13 @@ func (s *LineRecoveryService) ProcessNextDraft(ctx context.Context) (bool, error
 	} else if errors.Is(err, ErrLineOCRUnavailable) {
 		failureCode = "worker_unavailable"
 	}
-	log.Warn().Str("draft_id", draft.ID.String()).Str("failure_code", failureCode).Msg("line OCR draft attempt failed")
+	log.Warn().
+		Str("draft_id", draft.ID.String()).
+		Str("attempt_id", draft.AttemptID.String()).
+		Str("failure_code", failureCode).
+		Str("cause_origin", diagnostics.Location(err)).
+		Str("cause_type", diagnostics.CauseType(err)).
+		Msg("line OCR draft attempt failed")
 	return true, nil
 }
 

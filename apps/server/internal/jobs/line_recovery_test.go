@@ -161,11 +161,25 @@ func TestRecoveredLineWorkerFailsEmptyDraftWithoutRetry(t *testing.T) {
 }
 
 func TestRecoveredLineWorkerRetriesUnavailableProvider(t *testing.T) {
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+
 	store := &lineRecoveryTestStore{claimed: &LineOCRDraft{LinePreviewResult: LinePreviewResult{ID: uuid.New(), Polygon: skewedLine}, ObjectKey: "source.png", AttemptID: uuid.New()}}
-	service := NewLineRecoveryService(store, &jobTestStorage{}, &lineRecoveryTestWorker{err: ErrLineOCRUnavailable}, &jobTestQueue{})
+	cause := diagnostics.At(errors.New("private provider detail"))
+	service := NewLineRecoveryService(store, &jobTestStorage{}, &lineRecoveryTestWorker{err: errors.Join(ErrLineOCRUnavailable, cause)}, &jobTestQueue{})
 	processed, err := service.ProcessNextDraft(context.Background())
 	if err != nil || !processed || store.finishedText != "" || !store.finishRetry {
 		t.Fatalf("provider failure was not queued for bounded retry: %v, %+v", err, store)
+	}
+	for _, wanted := range []string{store.claimed.ID.String(), store.claimed.AttemptID.String(), "worker_unavailable", "cause_origin", "line_recovery_test.go"} {
+		if !strings.Contains(logs.String(), wanted) {
+			t.Fatalf("missing %q from line OCR failure log: %s", wanted, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "private provider detail") || strings.Contains(logs.String(), "source.png") {
+		t.Fatalf("line OCR failure log exposed private details: %s", logs.String())
 	}
 }
 
