@@ -68,7 +68,7 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 		}
 		outerType := fmt.Sprintf("%T", cause)
 		event = event.Str("error_type", outerType)
-		if causeType := rootErrorType(cause); causeType != outerType {
+		if causeType := diagnostics.CauseType(cause); causeType != outerType {
 			event = event.Str("cause_type", causeType)
 		}
 		var pgError *pgconn.PgError
@@ -115,27 +115,6 @@ func safeRecovery() gin.HandlerFunc {
 			Code: "internal_error", Message: "The request could not be completed.", RequestID: requestID(c),
 		}})
 	})
-}
-
-// rootErrorType follows wrappers without logging their messages. For errors
-// wrapping multiple causes, the last branch is the operational cause.
-func rootErrorType(err error) string {
-	for depth := 0; depth < 16; depth++ {
-		var next error
-		if joined, ok := err.(interface{ Unwrap() []error }); ok {
-			causes := joined.Unwrap()
-			if len(causes) > 0 {
-				next = causes[len(causes)-1]
-			}
-		} else {
-			next = errors.Unwrap(err)
-		}
-		if next == nil {
-			break
-		}
-		err = next
-	}
-	return fmt.Sprintf("%T", err)
 }
 
 func writeValidationError(c *gin.Context, fields map[string]string) {

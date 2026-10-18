@@ -149,9 +149,9 @@ func TestSafeRecoveryReportsRequestAndCodeLocationWithoutSecrets(t *testing.T) {
 	}
 }
 
-func TestRootErrorTypeSelectsOperationalCauseFromMultiWrap(t *testing.T) {
+func TestCauseTypeSelectsOperationalCauseFromMultiWrap(t *testing.T) {
 	queueFailure := fmt.Errorf("%w: retry job: %w", errors.New("queue unavailable"), &json.SyntaxError{})
-	if got := rootErrorType(queueFailure); got != "*json.SyntaxError" {
+	if got := diagnostics.CauseType(queueFailure); got != "*json.SyntaxError" {
 		t.Fatalf("root error type = %q, want *json.SyntaxError", got)
 	}
 }

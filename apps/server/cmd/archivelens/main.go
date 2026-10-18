@@ -29,14 +29,14 @@ func main() {
 
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatal().Err(err).Str("cause_origin", diagnostics.Location(err)).Msg("invalid configuration")
+		safeFailureEvent(log.Fatal(), err).Msg("invalid configuration")
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	db, err := database.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatal().Err(err).Str("cause_origin", diagnostics.Location(err)).Msg("database startup failed")
+		safeFailureEvent(log.Fatal(), err).Msg("database startup failed")
 	}
 	defer db.Close()
 
@@ -64,7 +64,7 @@ func main() {
 	go reconcileJobs(ctx, jobService, cfg.JobReconcileInterval)
 	dispatcher := queue.NewDispatcher(cfg.RedisAddress, cfg.WorkerURL, cfg.WorkerServiceToken)
 	if err := dispatcher.Start(); err != nil {
-		log.Fatal().Err(err).Str("cause_origin", diagnostics.Location(err)).Msg("job dispatcher startup failed")
+		safeFailureEvent(log.Fatal(), err).Msg("job dispatcher startup failed")
 	}
 	defer dispatcher.Shutdown()
 
@@ -86,7 +86,7 @@ func main() {
 	go func() {
 		log.Info().Str("configuration", cfg.String()).Msg("Archive Lens API listening")
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal().Err(err).Str("cause_origin", diagnostics.Location(diagnostics.At(err))).Msg("HTTP server stopped unexpectedly")
+			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("HTTP server stopped unexpectedly")
 		}
 	}()
 
@@ -94,8 +94,14 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer shutdownCancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Error().Err(err).Str("cause_origin", diagnostics.Location(diagnostics.At(err))).Msg("graceful shutdown failed")
+		safeFailureEvent(log.Error(), diagnostics.At(err)).Msg("graceful shutdown failed")
 	}
+}
+
+func safeFailureEvent(event *zerolog.Event, err error) *zerolog.Event {
+	return event.
+		Str("cause_origin", diagnostics.Location(err)).
+		Str("cause_type", diagnostics.CauseType(err))
 }
 
 func processLineOCRDrafts(ctx context.Context, service *jobs.LineRecoveryService) {
@@ -125,7 +131,7 @@ func reconcileJobs(ctx context.Context, service *jobs.Service, interval time.Dur
 	defer ticker.Stop()
 	for {
 		if err := service.Reconcile(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			log.Error().Err(err).Str("cause_origin", diagnostics.Location(err)).Msg("job reconciliation failed")
+			safeFailureEvent(log.Error(), err).Msg("job reconciliation failed")
 		}
 		select {
 		case <-ctx.Done():

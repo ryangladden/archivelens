@@ -27,6 +27,30 @@ func Location(err error) string {
 	return ""
 }
 
+// CauseType identifies the underlying failure without exposing its message.
+// For errors wrapping multiple causes, the final branch is the operational cause.
+func CauseType(err error) string {
+	if err == nil {
+		return ""
+	}
+	for depth := 0; depth < 16; depth++ {
+		var next error
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			causes := joined.Unwrap()
+			if len(causes) > 0 {
+				next = causes[len(causes)-1]
+			}
+		} else {
+			next = errors.Unwrap(err)
+		}
+		if next == nil {
+			break
+		}
+		err = next
+	}
+	return fmt.Sprintf("%T", err)
+}
+
 func At(err error) error {
 	if err == nil {
 		return nil
