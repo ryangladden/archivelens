@@ -17,9 +17,8 @@
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, proposeDocumentSuggestion, reviewDocumentSuggestion, updateDocumentText, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
-
-  type CorrectionDraft = { spanId: string; offset: number; originalText: string };
+  import { submitTranscriptionCorrection, reviewTranscriptionSuggestion, type CorrectionAction, type CorrectionDraft } from '#lib/document-suggestion-presenter.ts';
+  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let document: Document | null = null;
@@ -636,96 +635,63 @@
       : Math.max(8, selected.rect.top - 288);
   }
 
-  async function submitCorrection(action: 'update' | 'suggest', replacement: string) {
+  async function submitCorrection(action: CorrectionAction, replacement: string) {
     if (!document || !transcription?.normalization_version_id || !proposalDraft || submittingProposal) return;
-    if (action === 'update' && !canUpdateTranscription(document.permission)) return;
     const draft = proposalDraft;
     submittingProposal = true;
     proposalError = '';
-    let saved = false;
     try {
-      if (action === 'update') {
-        await updateDocumentText(document.id, {
-          normalization_version_id: transcription.normalization_version_id,
-          span_id: draft.spanId,
-          content_offset: draft.offset,
-          original_text: draft.originalText,
-          replacement_text: replacement
-        });
-      } else {
-        await proposeDocumentSuggestion(document.id, {
-          normalization_version_id: transcription.normalization_version_id,
-          span_id: draft.spanId,
-          type: 'transcription_correction',
-          content_offset: draft.offset,
-          original_text: draft.originalText,
-          suggested_text: replacement
-        });
+      const result = await submitTranscriptionCorrection({
+        action,
+        documentId: document.id,
+        permission: document.permission,
+        normalizationVersionId: transcription.normalization_version_id,
+        draft,
+        replacement
+      });
+      if (result.status === 'saved') {
+        proposalDraft = null;
+        window.getSelection()?.removeAllRanges();
+        if (result.transcription) transcription = result.transcription;
+        suggestions = result.suggestions;
+      } else if (result.status === 'saved-refresh-failed') {
+        proposalDraft = null;
+        window.getSelection()?.removeAllRanges();
+        proposalError = result.message;
+      } else if (result.status !== 'ignored') {
+        proposalError = result.message;
       }
-      saved = true;
-      proposalDraft = null;
-      window.getSelection()?.removeAllRanges();
-      if (action === 'update') {
-        const [updatedTranscription, updatedSuggestions] = await Promise.all([getTranscription(document.id), getDocumentSuggestions(document.id)]);
-        transcription = updatedTranscription;
-        suggestions = updatedSuggestions.items;
-      } else {
-        suggestions = (await getDocumentSuggestions(document.id)).items;
-      }
-    } catch (reason) {
-      if (saved) proposalError = 'The change was saved, but the document could not be refreshed. Reload to see the latest version.';
-      else proposalError = formatApiError(reason, action === 'update' ? 'The transcription could not be updated.' : 'The suggestion could not be submitted.');
     } finally {
       submittingProposal = false;
     }
   }
 
-  async function submitInlineCorrection(action: 'update' | 'suggest', replacement: string) {
+  async function submitInlineCorrection(action: CorrectionAction, replacement: string) {
     if (!document || !transcription?.normalization_version_id || !inlineDraft || inlineSaving) return;
-    if (action === 'update' && !canUpdateTranscription(document.permission)) return;
     const draft = inlineDraft;
     inlineSaving = true;
     inlineError = '';
-    let saved = false;
     try {
-      if (action === 'update') {
-        await updateDocumentText(document.id, {
-          normalization_version_id: transcription.normalization_version_id,
-          span_id: draft.spanId,
-          content_offset: draft.offset,
-          original_text: draft.originalText,
-          replacement_text: replacement
-        });
-      } else {
-        await proposeDocumentSuggestion(document.id, {
-          normalization_version_id: transcription.normalization_version_id,
-          span_id: draft.spanId,
-          type: 'transcription_correction',
-          content_offset: draft.offset,
-          original_text: draft.originalText,
-          suggested_text: replacement
-        });
-      }
-      saved = true;
-      if (action === 'update') {
-        const [updatedTranscription, updatedSuggestions] = await Promise.all([
-          getTranscription(document.id), getDocumentSuggestions(document.id)
-        ]);
-        transcription = updatedTranscription;
-        suggestions = updatedSuggestions.items;
-      } else {
-        suggestions = (await getDocumentSuggestions(document.id)).items;
-      }
-      closeSelectionMenu();
-      window.getSelection()?.removeAllRanges();
-    } catch (reason) {
-      if (saved) {
+      const result = await submitTranscriptionCorrection({
+        action,
+        documentId: document.id,
+        permission: document.permission,
+        normalizationVersionId: transcription.normalization_version_id,
+        draft,
+        replacement
+      });
+      if (result.status === 'saved') {
+        if (result.transcription) transcription = result.transcription;
+        suggestions = result.suggestions;
         closeSelectionMenu();
-        proposalError = 'The change was saved, but the document could not be refreshed. Reload to see the latest version.';
+        window.getSelection()?.removeAllRanges();
+      } else if (result.status === 'saved-refresh-failed') {
+        closeSelectionMenu();
+        proposalError = result.message;
         metadataOpen = true;
         transcriptionOpen = true;
-      } else {
-        inlineError = formatApiError(reason, action === 'update' ? 'The transcription could not be updated.' : 'The suggestion could not be submitted.');
+      } else if (result.status === 'failed') {
+        inlineError = result.message;
       }
     } finally {
       inlineSaving = false;
@@ -733,26 +699,29 @@
   }
 
   async function reviewActiveSuggestion(action: 'accept' | 'reject' | 'change', replacement?: string) {
-    if (!document || !activeSuggestion || !canReviewInlineSuggestion(document.permission, activeSuggestion) || reviewingSuggestion) return;
+    if (!document || !activeSuggestion || reviewingSuggestion) return;
     reviewingSuggestion = true;
     reviewError = '';
-    let saved = false;
     try {
-      await reviewDocumentSuggestion(document.id, activeSuggestion.id, action, replacement);
-      saved = true;
-      const [updatedTranscription, updatedSuggestions] = await Promise.all([
-        getTranscription(document.id), getDocumentSuggestions(document.id)
-      ]);
-      transcription = updatedTranscription;
-      suggestions = updatedSuggestions.items;
-      closeSuggestion();
-    } catch (reason) {
-      if (saved) {
+      const result = await reviewTranscriptionSuggestion({
+        documentId: document.id,
+        permission: document.permission,
+        suggestion: activeSuggestion,
+        action,
+        replacement
+      });
+      if (result.status === 'saved') {
+        if (result.transcription) transcription = result.transcription;
+        suggestions = result.suggestions;
         closeSuggestion();
-        proposalError = 'Review saved, but the text could not be refreshed. Reload to see the latest version.';
+      } else if (result.status === 'saved-refresh-failed') {
+        closeSuggestion();
+        proposalError = result.message;
         metadataOpen = true;
         transcriptionOpen = true;
-      } else reviewError = formatApiError(reason, 'The suggestion could not be reviewed.');
+      } else if (result.status === 'failed') {
+        reviewError = result.message;
+      }
     } finally {
       reviewingSuggestion = false;
     }

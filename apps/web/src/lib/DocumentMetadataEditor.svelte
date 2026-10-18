@@ -1,6 +1,7 @@
 <script lang="ts">
   import CalendarDateInput from '#lib/CalendarDateInput.svelte';
-  import { formatApiError, setDocumentDate, setDocumentLocation, type Document } from '#lib/api.ts';
+  import type { Document } from '#lib/api.ts';
+  import { formatDocumentDate, saveDocumentDate, saveDocumentLocation } from '#lib/document-metadata-presenter.ts';
 
   let { document, canEdit, onDocumentChange }: {
     document: Document;
@@ -17,36 +18,35 @@
   let locationSaving = $state(false);
   let locationError = $state('');
 
-  function formatDocumentDate(value: string) {
-    return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value.slice(0, 10)}T00:00:00Z`));
-  }
-
   async function saveDate() {
-    if (!canEdit || !dateDraft || dateSaving) return;
+    if (dateSaving) return;
     dateSaving = true;
     dateError = '';
     try {
-      await setDocumentDate(document.id, dateDraft);
-      onDocumentChange({ ...document, date: dateDraft });
-      dateEditing = false;
-    } catch (reason) {
-      dateError = formatApiError(reason, 'The document date could not be saved.');
+      const result = await saveDocumentDate(document, dateDraft, canEdit);
+      if (result.status === 'saved') {
+        onDocumentChange(result.document);
+        dateEditing = false;
+      } else if (result.status === 'failed') {
+        dateError = result.message;
+      }
     } finally {
       dateSaving = false;
     }
   }
 
   async function saveLocation() {
-    const location = locationDraft.trim();
-    if (!canEdit || !location || locationSaving) return;
+    if (locationSaving) return;
     locationSaving = true;
     locationError = '';
     try {
-      await setDocumentLocation(document.id, location);
-      onDocumentChange({ ...document, location });
-      locationEditing = false;
-    } catch (reason) {
-      locationError = formatApiError(reason, 'The document location could not be saved.');
+      const result = await saveDocumentLocation(document, locationDraft, canEdit);
+      if (result.status === 'saved') {
+        onDocumentChange(result.document);
+        locationEditing = false;
+      } else if (result.status === 'failed') {
+        locationError = result.message;
+      }
     } finally {
       locationSaving = false;
     }
