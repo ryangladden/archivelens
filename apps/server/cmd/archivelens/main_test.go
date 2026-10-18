@@ -43,3 +43,18 @@ func TestReconciliationFailureLogsFailedAttemptWithoutQueueDetail(t *testing.T) 
 		t.Fatalf("queue detail leaked in log: %s", entry)
 	}
 }
+
+func TestLineOCRPersistenceFailureLogsDraftWithoutDatabaseDetail(t *testing.T) {
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+	draftID, attemptID := uuid.New(), uuid.New()
+	err := &jobs.LineDraftPersistenceError{DraftID: draftID, AttemptID: attemptID, Err: diagnostics.At(errors.New("private database detail"))}
+	logLineOCRFailure(logger.Error(), err)
+	entry := logs.String()
+	if !strings.Contains(entry, draftID.String()) || !strings.Contains(entry, attemptID.String()) || !strings.Contains(entry, "cause_origin") {
+		t.Fatalf("line OCR log lacks safe failure context: %s", entry)
+	}
+	if strings.Contains(entry, "private database detail") {
+		t.Fatalf("database detail leaked in log: %s", entry)
+	}
+}

@@ -31,6 +31,7 @@ type lineRecoveryTestStore struct {
 	claimed       *LineOCRDraft
 	finishedText  string
 	finishRetry   bool
+	finishErr     error
 }
 
 func (s *lineRecoveryTestStore) RecoverySource(context.Context, uuid.UUID, uuid.UUID, int) (LineRecoverySource, error) {
@@ -53,7 +54,7 @@ func (s *lineRecoveryTestStore) ClaimLineOCRDraft(context.Context) (*LineOCRDraf
 }
 func (s *lineRecoveryTestStore) FinishLineOCRDraft(_ context.Context, _, _ uuid.UUID, content string, retryable bool) error {
 	s.finishedText, s.finishRetry = content, retryable
-	return nil
+	return s.finishErr
 }
 
 func (s *lineRecoveryTestStore) ConfirmRecoveredLine(_ context.Context, _, _ uuid.UUID, input RecoveredLineInput) (RecoveredLineResult, error) {
@@ -148,6 +149,20 @@ func TestRecoveredLineWorkerCompletesQueuedDraft(t *testing.T) {
 	processed, err := service.ProcessNextDraft(context.Background())
 	if err != nil || !processed || !worker.called || store.finishedText != "Dear Ada" || store.finishRetry {
 		t.Fatalf("queued draft was not completed: %v, %+v", err, store)
+	}
+}
+
+func TestRecoveredLineDraftPersistenceFailuresIdentifyAttempt(t *testing.T) {
+	for _, worker := range []*lineRecoveryTestWorker{{text: "Dear Ada"}, {err: ErrLineOCRUnavailable}} {
+		cause := errors.New("private database detail")
+		claimed := &LineOCRDraft{LinePreviewResult: LinePreviewResult{ID: uuid.New(), Polygon: skewedLine}, ObjectKey: "source.png", AttemptID: uuid.New()}
+		store := &lineRecoveryTestStore{claimed: claimed, finishErr: cause}
+		service := NewLineRecoveryService(store, &jobTestStorage{}, worker, &jobTestQueue{})
+		processed, err := service.ProcessNextDraft(context.Background())
+		var persistenceErr *LineDraftPersistenceError
+		if !processed || !errors.Is(err, cause) || !errors.As(err, &persistenceErr) || persistenceErr.DraftID != claimed.ID || persistenceErr.AttemptID != claimed.AttemptID {
+			t.Fatalf("draft persistence failure lost attempt: processed=%t err=%v", processed, err)
+		}
 	}
 }
 

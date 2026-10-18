@@ -113,7 +113,7 @@ func processLineOCRDrafts(ctx context.Context, service *jobs.LineRecoveryService
 		}
 		processed, err := service.ProcessNextDraft(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
-			log.Error().Str("cause_origin", diagnostics.Location(err)).Msg("line OCR draft processing failed")
+			logLineOCRFailure(log.Error(), err)
 		}
 		if processed {
 			continue
@@ -124,6 +124,15 @@ func processLineOCRDrafts(ctx context.Context, service *jobs.LineRecoveryService
 		case <-ticker.C:
 		}
 	}
+}
+
+func logLineOCRFailure(event *zerolog.Event, err error) {
+	event = safeFailureEvent(event, err)
+	var persistenceErr *jobs.LineDraftPersistenceError
+	if errors.As(err, &persistenceErr) {
+		event = event.Str("draft_id", persistenceErr.DraftID.String()).Str("attempt_id", persistenceErr.AttemptID.String())
+	}
+	event.Msg("line OCR draft processing failed")
 }
 
 func reconcileJobs(ctx context.Context, service *jobs.Service, interval time.Duration) {

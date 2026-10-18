@@ -20,6 +20,16 @@ var (
 	ErrLineDraftLimit     = errors.New("too many line OCR drafts")
 )
 
+// LineDraftPersistenceError identifies a draft whose completion could not be saved.
+type LineDraftPersistenceError struct {
+	DraftID   uuid.UUID
+	AttemptID uuid.UUID
+	Err       error
+}
+
+func (e *LineDraftPersistenceError) Error() string { return "line OCR draft completion failed" }
+func (e *LineDraftPersistenceError) Unwrap() error { return e.Err }
+
 // RelativePolygon accepts corners in any click order. Normalize before storage or OCR.
 type RelativePolygon [4][2]float64
 
@@ -196,12 +206,15 @@ func (s *LineRecoveryService) ProcessNextDraft(ctx context.Context) (bool, error
 		}
 		if err == nil {
 			err = s.store.FinishLineOCRDraft(ctx, draft.ID, draft.AttemptID, content, false)
-			return true, err
+			if err != nil {
+				return true, &LineDraftPersistenceError{DraftID: draft.ID, AttemptID: draft.AttemptID, Err: err}
+			}
+			return true, nil
 		}
 	}
 	finishErr := s.store.FinishLineOCRDraft(ctx, draft.ID, draft.AttemptID, "", !errors.Is(err, ErrInvalidArtifact))
 	if finishErr != nil {
-		return true, finishErr
+		return true, &LineDraftPersistenceError{DraftID: draft.ID, AttemptID: draft.AttemptID, Err: finishErr}
 	}
 	failureCode := "storage_unavailable"
 	if errors.Is(err, ErrInvalidArtifact) {
