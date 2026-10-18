@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -29,17 +30,17 @@ func main() {
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(*password), bcrypt.DefaultCost)
 	if err != nil {
-		fail(err)
+		fail("hash password", diagnostics.At(err))
 	}
 	ctx := context.Background()
 	db, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
-		fail(err)
+		fail("connect to database", diagnostics.At(err))
 	}
 	defer db.Close()
 	tx, err := db.Begin(ctx)
 	if err != nil {
-		fail(err)
+		fail("begin user creation", diagnostics.At(err))
 	}
 	defer tx.Rollback(ctx)
 	userID := uuid.New()
@@ -47,21 +48,25 @@ func main() {
 		INSERT INTO users (id, email, first_name, last_name, role) VALUES ($1,$2,$3,$4,'admin')`,
 		userID, strings.ToLower(strings.TrimSpace(*email)), strings.TrimSpace(*firstName), strings.TrimSpace(*lastName))
 	if err != nil {
-		fail(err)
+		fail("create user", diagnostics.At(err))
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO auth_methods (id, user_id, method, password_hash) VALUES ($1,$2,'password',$3)`,
 		uuid.New(), userID, hash)
 	if err != nil {
-		fail(err)
+		fail("create password authentication", diagnostics.At(err))
 	}
 	if err := tx.Commit(ctx); err != nil {
-		fail(err)
+		fail("commit user creation", diagnostics.At(err))
 	}
 	fmt.Printf("created user %s\n", userID)
 }
 
-func fail(err error) {
-	fmt.Fprintln(os.Stderr, err)
+func fail(operation string, err error) {
+	fmt.Fprintln(os.Stderr, failureMessage(operation, err))
 	os.Exit(1)
+}
+
+func failureMessage(operation string, err error) string {
+	return fmt.Sprintf("user creation failed during %s (cause_type=%s, cause_origin=%s)", operation, diagnostics.CauseType(err), diagnostics.Location(err))
 }
