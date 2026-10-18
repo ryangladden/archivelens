@@ -103,7 +103,10 @@ func (s *PostgresStore) DispatchSources(ctx context.Context, jobID, attemptID uu
 	var artifactAttempt *uuid.UUID
 	if jobType == "transcription" {
 		if err := s.db.QueryRow(ctx, `SELECT current_attempt_id FROM jobs WHERE document_id=$1 AND job_type='artifacts' AND state='succeeded' ORDER BY updated_at DESC LIMIT 1`, documentID).Scan(&artifactAttempt); err != nil {
-			return uuid.Nil, "", "", nil, ErrNotFound
+			if errors.Is(err, pgx.ErrNoRows) {
+				return uuid.Nil, "", "", nil, ErrNotFound
+			}
+			return uuid.Nil, "", "", nil, diagnostics.At(err)
 		}
 		var hasExtractedText bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM artifacts WHERE document_id=$1 AND kind='extracted_text' AND attempt_id=$2 AND state='available')`, documentID, artifactAttempt).Scan(&hasExtractedText); err != nil {

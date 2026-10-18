@@ -115,6 +115,44 @@ func TestInternalErrorLogsTypeWithoutExposingCause(t *testing.T) {
 	}
 }
 
+func TestInternalJobLookupDistinguishesMissingFromDatabaseFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+	router := gin.New()
+	router.Use(RequestID())
+	router.GET("/missing", func(c *gin.Context) { (&InternalJobHandler{}).writeJobError(c, jobs.ErrNotFound) })
+	router.GET("/database", func(c *gin.Context) {
+		(&InternalJobHandler{}).writeJobError(c, diagnostics.At(errors.New("private database detail")))
+	})
+	for _, tc := range []struct {
+		path   string
+		status int
+		code   string
+	}{
+		{"/missing", http.StatusNotFound, "not_found"},
+		{"/database", http.StatusInternalServerError, "internal_error"},
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		var body errorBody
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != tc.status || body.Error.Code != tc.code || body.Error.RequestID != response.Header().Get("X-Request-ID") {
+			t.Fatalf("%s: status=%d body=%+v", tc.path, response.Code, body)
+		}
+		if strings.Contains(response.Body.String(), "private database detail") {
+			t.Fatal("database detail leaked in response")
+		}
+	}
+	if !strings.Contains(logs.String(), `"cause_origin":"apps/server/internal/httpapi/errors_test.go:`) || strings.Contains(logs.String(), "private database detail") {
+		t.Fatalf("database failure log must contain safe origin only: %s", logs.String())
+	}
+}
+
 func TestSafeRecoveryReportsRequestAndCodeLocationWithoutSecrets(t *testing.T) {
 	gin.SetMode(gin.DebugMode)
 	t.Cleanup(func() { gin.SetMode(gin.TestMode) })
