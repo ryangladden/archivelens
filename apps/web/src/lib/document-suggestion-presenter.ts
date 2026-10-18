@@ -33,6 +33,11 @@ const correctionDependencies: CorrectionDependencies = {
   getSuggestions: getDocumentSuggestions
 };
 
+function refreshFailureMessage(message: string, reason: unknown): string {
+  const detail = formatApiError(reason, '');
+  return detail ? `${message} ${detail}` : message;
+}
+
 export async function submitTranscriptionCorrection(
   input: {
     action: CorrectionAction;
@@ -79,7 +84,7 @@ export async function submitTranscriptionCorrection(
     if (saved) {
       return {
         status: 'saved-refresh-failed',
-        message: 'The change was saved, but the document could not be refreshed. Reload to see the latest version.'
+        message: refreshFailureMessage('The change was saved, but the document could not be refreshed. Reload to see the latest version.', reason)
       };
     }
     return {
@@ -128,7 +133,7 @@ export async function reviewTranscriptionSuggestion(
     if (saved) {
       return {
         status: 'saved-refresh-failed',
-        message: 'Review saved, but the text could not be refreshed. Reload to see the latest version.'
+        message: refreshFailureMessage('Review saved, but the text could not be refreshed. Reload to see the latest version.', reason)
       };
     }
     return { status: 'failed', message: formatApiError(reason, 'The suggestion could not be reviewed.') };

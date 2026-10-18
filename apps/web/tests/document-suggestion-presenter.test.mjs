@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { reviewTranscriptionSuggestion, submitTranscriptionCorrection } from '../src/lib/document-suggestion-presenter.ts';
+import { ApiError } from '../src/lib/api.ts';
 
 const draft = { spanId: 'span-1', offset: 3, originalText: 'Jon' };
 const transcription = { id: 'transcription-1', spans: [] };
@@ -74,6 +75,20 @@ test('presenter distinguishes a saved correction from a failed refresh', async (
   assert.doesNotMatch(result.message, /network detail/);
 });
 
+test('saved correction refresh failures retain a safe server request ID', async () => {
+  const requestId = '00000000-0000-4000-8000-000000000001';
+  const result = await submitTranscriptionCorrection({
+    action: 'update', documentId: 'document-1', permission: 'edit',
+    normalizationVersionId: 'normalization-1', draft, replacement: 'John'
+  }, correctionDependencies({ getSuggestions: async () => {
+    throw new ApiError('The request could not be completed.', 503, 'internal_error', requestId);
+  } }));
+
+  assert.equal(result.status, 'saved-refresh-failed');
+  assert.match(result.message, /change was saved/i);
+  assert.match(result.message, new RegExp(requestId));
+});
+
 test('presenter returns a safe failure when the correction request is rejected', async () => {
   const result = await submitTranscriptionCorrection({
     action: 'suggest', documentId: 'document-1', permission: 'read',
@@ -124,4 +139,19 @@ test('presenter reviews an allowed correction and refreshes the document view', 
     ['suggestions', 'document-1']
   ]);
   assert.deepEqual(result, { status: 'saved', transcription, suggestions });
+});
+
+test('saved review refresh failures retain a safe server request ID', async () => {
+  const requestId = '00000000-0000-4000-8000-000000000002';
+  const result = await reviewTranscriptionSuggestion({
+    documentId: 'document-1', permission: 'edit', suggestion: suggestions[0], action: 'accept'
+  }, {
+    review: async () => {},
+    getTranscription: async () => { throw new ApiError('The request could not be completed.', 503, 'internal_error', requestId); },
+    getSuggestions: async () => ({ items: suggestions })
+  });
+
+  assert.equal(result.status, 'saved-refresh-failed');
+  assert.match(result.message, /Review saved/i);
+  assert.match(result.message, new RegExp(requestId));
 });
