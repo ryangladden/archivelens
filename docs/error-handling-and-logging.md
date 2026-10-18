@@ -52,7 +52,7 @@ content, credentials, or implementation details to users. See
   Reject invalid sources before accepting an attempt where possible. Preserve
   exception causes with `raise ... from error` when translating exceptions.
 - Log at the job/attempt boundary with operation, job ID, attempt ID, and a safe
-  exception summary. The worker's `_safe_log_summary` includes exception type,
+  exception summary. The worker's `job_reporting.safe_log_summary` includes exception type,
   safe status/request ID when available, and bounded worker source locations;
   it does not include exception text or traceback arguments. A backend
   `X-Request-ID` is accepted only if it parses as a UUID. Do not log upstream

@@ -5,7 +5,6 @@ from pathlib import Path
 import shutil
 import tempfile
 
-import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
 from pydantic import BaseModel
 
@@ -16,6 +15,7 @@ from .continuous_documents import generate_continuous_artifacts, is_continuous_d
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .job_sources import download_artifact_sources, download_transcription_sources
+from .job_reporting import report_processing_failure, safe_log_summary as _safe_log_summary
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
 from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
@@ -338,19 +338,10 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         await backend.complete_artifacts(details.document_id, details.job_id, details.attempt_id)
         logger.info("artifact job %s completed", details.job_id)
     except Exception as error:
-        failure = _safe_error_summary(error)
-        logger.error("artifact job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        try:
-            await backend.update_state(
-                details.job_id,
-                details.attempt_id,
-                "failed",
-                retryable=True,
-                error_code="artifact_processing_failed",
-                error_message=f"Artifact processing failed: {failure}",
-            )
-        except Exception as report_error:
-            logger.error("could not record artifact failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
+        await report_processing_failure(
+            backend, logger, details, stage="artifact", error=error, retryable=True,
+            error_code="artifact_processing_failed", message_prefix="Artifact processing failed",
+        )
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:
@@ -397,15 +388,10 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
         await backend.complete_transcription(details.document_id, details.job_id, details.attempt_id)
         logger.info("transcription job %s completed with %d spans", details.job_id, len(spans))
     except Exception as error:
-        failure = _safe_error_summary(error)
-        logger.error("transcription job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        try:
-            await backend.update_state(
-                details.job_id, details.attempt_id, "failed", retryable=True,
-                error_code="transcription_processing_failed", error_message=f"Transcription failed: {failure}",
-            )
-        except Exception as report_error:
-            logger.error("could not record transcription failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
+        await report_processing_failure(
+            backend, logger, details, stage="transcription", error=error, retryable=True,
+            error_code="transcription_processing_failed", message_prefix="Transcription failed",
+        )
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:
@@ -457,8 +443,6 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("normalization job %s completed with %d spans", details.job_id, len(source.spans))
     except Exception as error:
-        failure = _safe_error_summary(error)
-        logger.error("normalization job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
         retryable = retryable_provider_error(error) or (
             isinstance(error, BackendError)
             and (error.status_code in (408, 429) or error.status_code >= 500)
@@ -466,14 +450,10 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         error_code = "normalization_failed" if retryable else (
             "normalization_backend_rejected" if isinstance(error, BackendError) else "normalization_provider_rejected"
         )
-        try:
-            await backend.update_state(
-                details.job_id, details.attempt_id, "failed", retryable=retryable,
-                error_code=error_code,
-                error_message=f"Normalization failed: {failure}",
-            )
-        except Exception as report_error:
-            logger.error("could not record normalization failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
+        await report_processing_failure(
+            backend, logger, details, stage="normalization", error=error, retryable=retryable,
+            error_code=error_code, message_prefix="Normalization failed",
+        )
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:
@@ -500,12 +480,10 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("segmentation job %s completed with %d segments", details.job_id, len(segments))
     except Exception as error:
-        failure = _safe_error_summary(error)
-        logger.error("segmentation job %s attempt %s failed: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        try:
-            await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=True, error_code="segmentation_failed", error_message=f"Segmentation failed: {failure}")
-        except Exception as report_error:
-            logger.error("could not record segmentation failure for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(report_error))
+        await report_processing_failure(
+            backend, logger, details, stage="segmentation", error=error, retryable=True,
+            error_code="segmentation_failed", message_prefix="Segmentation failed",
+        )
     finally:
         heartbeat_stop.set()
         if heartbeat_task is not None:
@@ -513,32 +491,6 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
             with suppress(asyncio.CancelledError):
                 await heartbeat_task
         await _release_attempt(details.attempt_id, temporary_directory)
-
-
-def _safe_error_summary(error: Exception) -> str:
-    status_code = (
-        error.status_code if isinstance(error, BackendError) else
-        error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
-    )
-    error_type = type(error).__name__
-    summary = f"{error_type} ({status_code})" if status_code is not None else error_type
-    if isinstance(error, BackendError) and error.request_id:
-        summary += f" request_id={error.request_id}"
-    return summary
-
-
-def _safe_log_summary(error: Exception) -> str:
-    locations: list[str] = []
-    traceback = error.__traceback__
-    worker_directory = Path(__file__).parent
-    while traceback is not None:
-        code = traceback.tb_frame.f_code
-        filename = Path(code.co_filename)
-        if filename.parent == worker_directory:
-            locations.append(f"{filename.name}:{code.co_name}:{traceback.tb_lineno}")
-        traceback = traceback.tb_next
-    summary = _safe_error_summary(error)
-    return f"{summary} at {' <- '.join(locations[-8:])}" if locations else summary
 
 
 async def _heartbeat(details: DispatchDetails, stop: asyncio.Event) -> None:

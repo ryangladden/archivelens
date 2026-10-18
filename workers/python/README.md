@@ -27,3 +27,6 @@ and thumbnail contents.
 Worker failures are recorded on durable attempts with explicit retryability;
 safe logs include job/attempt identifiers and worker code locations. See
 [error handling and logging](../../docs/error-handling-and-logging.md).
+`archive_worker/job_reporting.py` owns the shared safe summary and durable
+failure-reporting path; each processor still chooses its own retryability and
+error code.
