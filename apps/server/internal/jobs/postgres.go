@@ -399,6 +399,17 @@ func (s *PostgresStore) CompleteArtifactJob(ctx context.Context, jobID, attemptI
 	return queued, nil
 }
 
+const upsertTranscriptionSpanSQL = `
+	INSERT INTO document_spans
+		(id, transcription_version_id, ordinal, reading_order, span_type, original_transcription, content, confidence, source_geometry)
+	VALUES ($1,$2,$3,$3::integer,$4,$5,$5,$6,$7)
+	ON CONFLICT (transcription_version_id, ordinal) DO UPDATE SET
+		original_transcription = EXCLUDED.original_transcription,
+		confidence = EXCLUDED.confidence,
+		source_geometry = EXCLUDED.source_geometry,
+		updated_at = now()
+	RETURNING id`
+
 func (s *PostgresStore) RecordTranscription(ctx context.Context, documentID, jobID, attemptID uuid.UUID, input TranscriptionInput) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -456,16 +467,7 @@ func (s *PostgresStore) RecordTranscription(ctx context.Context, documentID, job
 			return diagnostics.At(fmt.Errorf("marshal span geometry: %w", err))
 		}
 		var spanID uuid.UUID
-		err = tx.QueryRow(ctx, `
-			INSERT INTO document_spans
-				(id, transcription_version_id, ordinal, reading_order, span_type, original_transcription, content, confidence, source_geometry)
-			VALUES ($1,$2,$3,$3,$4,$5,$5,$6,$7)
-			ON CONFLICT (transcription_version_id, ordinal) DO UPDATE SET
-				original_transcription = EXCLUDED.original_transcription,
-				confidence = EXCLUDED.confidence,
-				source_geometry = EXCLUDED.source_geometry,
-				updated_at = now()
-			RETURNING id`, uuid.New(), versionID, span.Ordinal, span.SpanType,
+		err = tx.QueryRow(ctx, upsertTranscriptionSpanSQL, uuid.New(), versionID, span.Ordinal, span.SpanType,
 			span.OriginalTranscription, span.Confidence, geometry).Scan(&spanID)
 		if err != nil {
 			return diagnostics.At(err)

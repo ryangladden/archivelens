@@ -28,12 +28,18 @@ type apiError struct {
 	RequestID string            `json:"request_id,omitempty"`
 }
 
+type errorLogIDs struct {
+	DocumentID uuid.UUID
+	JobID      uuid.UUID
+	AttemptID  uuid.UUID
+}
+
 func writeError(c *gin.Context, status int, code, message string) {
 	writeErrorWithCause(c, status, code, message, nil)
 }
 
-func writeInternalError(c *gin.Context, err error, message string) {
-	writeErrorWithCause(c, http.StatusInternalServerError, "internal_error", message, err)
+func writeInternalError(c *gin.Context, err error, message string, ids ...errorLogIDs) {
+	writeErrorWithCause(c, http.StatusInternalServerError, "internal_error", message, err, ids...)
 }
 
 func queueUnavailableError(c *gin.Context, cause error, message string, jobID, attemptID uuid.UUID) apiError {
@@ -44,10 +50,22 @@ func queueUnavailableError(c *gin.Context, cause error, message string, jobID, a
 	return apiError{Code: "queue_unavailable", Message: message, RequestID: requestID(c)}
 }
 
-func writeErrorWithCause(c *gin.Context, status int, code, message string, cause error) {
+func writeErrorWithCause(c *gin.Context, status int, code, message string, cause error, ids ...errorLogIDs) {
 	requestID := requestID(c)
 	if status >= 500 {
-		serverErrorEvent(c, status, code, cause).Msg("request failed")
+		event := serverErrorEvent(c, status, code, cause)
+		if len(ids) > 0 {
+			if ids[0].DocumentID != uuid.Nil {
+				event = event.Str("document_id", ids[0].DocumentID.String())
+			}
+			if ids[0].JobID != uuid.Nil {
+				event = event.Str("job_id", ids[0].JobID.String())
+			}
+			if ids[0].AttemptID != uuid.Nil {
+				event = event.Str("attempt_id", ids[0].AttemptID.String())
+			}
+		}
+		event.Msg("request failed")
 	}
 	c.JSON(status, errorBody{Error: apiError{Code: code, Message: message, RequestID: requestID}})
 }
@@ -74,6 +92,9 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 		var pgError *pgconn.PgError
 		if errors.As(cause, &pgError) {
 			event = event.Str("sql_state", pgError.Code)
+			if pgError.Position > 0 {
+				event = event.Int("sql_position", int(pgError.Position))
+			}
 		}
 		var netError *net.OpError
 		if errors.As(cause, &netError) {

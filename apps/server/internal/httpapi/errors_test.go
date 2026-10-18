@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
@@ -150,6 +151,55 @@ func TestInternalJobLookupDistinguishesMissingFromDatabaseFailure(t *testing.T) 
 	}
 	if !strings.Contains(logs.String(), `"cause_origin":"apps/server/internal/httpapi/errors_test.go:`) || strings.Contains(logs.String(), "private database detail") {
 		t.Fatalf("database failure log must contain safe origin only: %s", logs.String())
+	}
+}
+
+func TestInternalJobDatabaseFailureLogsSafeIdentifiersAndSQLPosition(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+	documentID, jobID, attemptID := uuid.New(), uuid.New(), uuid.New()
+	router := gin.New()
+	router.Use(RequestID())
+	router.POST("/internal/v1/documents/:document_id/transcription", func(c *gin.Context) {
+		cause := diagnostics.At(&pgconn.PgError{
+			Code: "42P08", Position: 184, Message: "private document content",
+		})
+		(&InternalJobHandler{}).writeJobError(c, cause, errorLogIDs{
+			DocumentID: documentID, JobID: jobID, AttemptID: attemptID,
+		})
+	})
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost,
+		"/internal/v1/documents/"+documentID.String()+"/transcription", nil))
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", response.Code)
+	}
+	var body errorBody
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Code != "internal_error" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
+		t.Fatalf("unsafe or untraceable response: %+v", body)
+	}
+	for _, expected := range []string{
+		`"document_id":"` + documentID.String() + `"`,
+		`"job_id":"` + jobID.String() + `"`,
+		`"attempt_id":"` + attemptID.String() + `"`,
+		`"sql_state":"42P08"`,
+		`"sql_position":184`,
+		body.Error.RequestID,
+		`"cause_origin":"apps/server/internal/httpapi/errors_test.go:`,
+	} {
+		if !strings.Contains(logs.String(), expected) {
+			t.Fatalf("missing safe diagnostic %q: %s", expected, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "private document content") || strings.Contains(response.Body.String(), "private document content") {
+		t.Fatalf("database message leaked: log=%s response=%s", logs.String(), response.Body.String())
 	}
 }
 

@@ -33,10 +33,12 @@ content, credentials, or implementation details to users. See
 - Translate errors once at the HTTP boundary. For 5xx responses, emit a
   structured event with `request_id`, method, route template, status, and error
   code. When available, include `cause_origin`, `code_trace` (application file,
-  line, and function only), error types, SQLSTATE, network operation, or timeout/
-  cancellation category. Panic recovery logs the panic type and code trace and
-  returns a generic 500. Startup, queue-dispatch, and readiness failures have
-  equivalent safe operational logs.
+  line, and function only), error types, SQLSTATE, SQL statement position,
+  network operation, or timeout/cancellation category. Internal job failures
+  also include validated document, job, and attempt IDs when available. Panic
+  recovery logs the panic type and code trace and returns a generic 500.
+  Startup, queue-dispatch, and readiness failures have equivalent safe
+  operational logs.
 - A lower-level operational failure mapped to a client error, such as an invalid
   stored upload or portrait, still needs a safe diagnostic event with its
   request/resource ID and cause origin. Avoid duplicate routine logs for

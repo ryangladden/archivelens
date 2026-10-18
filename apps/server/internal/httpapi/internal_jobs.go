@@ -27,7 +27,7 @@ func (h *InternalJobHandler) Get(c *gin.Context) {
 	}
 	details, err := h.service.DispatchDetails(c.Request.Context(), jobID, attemptID)
 	if err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{JobID: jobID, AttemptID: attemptID})
 		return
 	}
 	c.JSON(http.StatusOK, details)
@@ -44,7 +44,7 @@ func (h *InternalJobHandler) UpdateState(c *gin.Context) {
 		return
 	}
 	if err := h.service.UpdateState(c.Request.Context(), jobID, update); err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{JobID: jobID, AttemptID: update.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -63,7 +63,7 @@ func (h *InternalJobHandler) Heartbeat(c *gin.Context) {
 		return
 	}
 	if err := h.service.Heartbeat(c.Request.Context(), jobID, input.AttemptID); err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{JobID: jobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -84,7 +84,7 @@ func (h *InternalJobHandler) PrepareArtifactOutputs(c *gin.Context) {
 	}
 	outputs, err := h.service.PrepareArtifactOutputs(c.Request.Context(), jobID, input.AttemptID, input.Outputs)
 	if err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{JobID: jobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": outputs})
@@ -105,7 +105,7 @@ func (h *InternalJobHandler) RecordArtifacts(c *gin.Context) {
 		return
 	}
 	if err := h.service.RecordArtifacts(c.Request.Context(), documentID, input.JobID, input.AttemptID, input.Artifacts); err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -133,7 +133,7 @@ func (h *InternalJobHandler) CompleteArtifacts(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -154,7 +154,7 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 	}
 	jobType, err := h.service.JobType(c.Request.Context(), input.JobID, input.AttemptID)
 	if err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	var queued jobs.QueuedJob
@@ -175,7 +175,7 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -192,7 +192,7 @@ func (h *InternalJobHandler) RecordTranscription(c *gin.Context) {
 		return
 	}
 	if err := h.service.RecordTranscription(c.Request.Context(), documentID, input.JobID, input.AttemptID, input); err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -212,7 +212,7 @@ func (h *InternalJobHandler) CompleteTranscription(c *gin.Context) {
 		return
 	}
 	if _, err := h.service.CompleteTranscription(c.Request.Context(), documentID, input.JobID, input.AttemptID); err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -230,7 +230,7 @@ func (h *InternalJobHandler) ProcessingInput(c *gin.Context) {
 	}
 	input, err := h.service.ProcessingInput(c.Request.Context(), jobID, attemptID)
 	if err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{JobID: jobID, AttemptID: attemptID})
 		return
 	}
 	c.JSON(http.StatusOK, input)
@@ -247,7 +247,7 @@ func (h *InternalJobHandler) RecordNormalization(c *gin.Context) {
 		return
 	}
 	if err := h.service.RecordNormalization(c.Request.Context(), documentID, input.JobID, input.AttemptID, input); err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -264,13 +264,13 @@ func (h *InternalJobHandler) RecordSegmentation(c *gin.Context) {
 		return
 	}
 	if err := h.service.RecordSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID, input); err != nil {
-		h.writeJobError(c, err)
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
-func (h *InternalJobHandler) writeJobError(c *gin.Context, err error) {
+func (h *InternalJobHandler) writeJobError(c *gin.Context, err error, ids ...errorLogIDs) {
 	switch {
 	case errors.Is(err, jobs.ErrQueueUnavailable):
 		message := "The failed attempt was recorded and its durable retry will dispatch when the queue is available."
@@ -279,7 +279,7 @@ func (h *InternalJobHandler) writeJobError(c *gin.Context, err error) {
 			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, err, message, dispatchErr.JobID, dispatchErr.AttemptID)})
 			return
 		}
-		writeErrorWithCause(c, http.StatusServiceUnavailable, "queue_unavailable", message, err)
+		writeErrorWithCause(c, http.StatusServiceUnavailable, "queue_unavailable", message, err, ids...)
 	case errors.Is(err, jobs.ErrStaleAttempt):
 		writeError(c, http.StatusConflict, "stale_attempt", "This attempt is no longer current.")
 	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrInvalidArtifact):
@@ -287,6 +287,6 @@ func (h *InternalJobHandler) writeJobError(c *gin.Context, err error) {
 	case errors.Is(err, jobs.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "Job not found.")
 	default:
-		writeInternalError(c, err, "The worker result could not be recorded.")
+		writeInternalError(c, err, "The worker result could not be recorded.", ids...)
 	}
 }
