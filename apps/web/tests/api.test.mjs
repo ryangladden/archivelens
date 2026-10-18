@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getTranscription, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -550,5 +550,26 @@ test('suggestion responses reject malformed offsets before rendering inline text
 
   response = { items: [{ ...suggestion, content_offset: 'zero' }] };
   await assert.rejects(getDocumentSuggestions(documentId), (reason) =>
+    reason instanceof ApiError && reason.code === 'invalid_response');
+});
+
+test('line draft endpoints validate geometry and state before presenting drafts', async (t) => {
+  const polygon = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.2], [0.1, 0.2]];
+  const draft = { id: jobId, transcription_version_id: attemptId, page_number: 1, polygon, state: 'ready', text: 'A line' };
+  let body = { items: [draft] };
+  t.mock.method(globalThis, 'fetch', async (path) => Response.json(path.endsWith('/preview') ? draft : body,
+    { headers: { 'X-Request-ID': documentId } }));
+
+  assert.deepEqual((await getRecoveredLineDrafts(documentId)).items, [draft]);
+  assert.deepEqual(await previewRecoveredLine(documentId, 1, polygon), draft);
+
+  body = { items: [{ ...draft, polygon: [[0, 0], [1, 0], [1, 'bad'], [0, 1]] }] };
+  await assert.rejects(getRecoveredLineDrafts(documentId), (reason) =>
+    reason instanceof ApiError && reason.code === 'invalid_response' && reason.requestId === documentId);
+});
+
+test('line preview rejects an incomplete successful response', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ id: jobId, state: 'ready' }));
+  await assert.rejects(previewRecoveredLine(documentId, 1, [[0, 0], [1, 0], [1, 1], [0, 1]]), (reason) =>
     reason instanceof ApiError && reason.code === 'invalid_response');
 });

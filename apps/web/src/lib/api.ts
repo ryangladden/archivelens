@@ -85,11 +85,11 @@ export type LineOCRDraft = { id: string; transcription_version_id: string; page_
 export function previewRecoveredLine(documentId: string, pageNumber: number, polygon: RelativePolygon) {
   return request<LineOCRDraft>(`/api/v1/documents/${documentId}/recovered-lines/preview`, {
     method: 'POST', body: JSON.stringify({ page_number: pageNumber, polygon })
-  });
+  }, isLineOCRDraft);
 }
 
 export function getRecoveredLineDrafts(documentId: string) {
-  return request<{items: LineOCRDraft[]}>(`/api/v1/documents/${documentId}/recovered-lines/drafts`);
+  return request<{ items: LineOCRDraft[] }>(`/api/v1/documents/${documentId}/recovered-lines/drafts`, {}, isLineOCRDraftPage);
 }
 
 export function deleteRecoveredLineDraft(documentId: string, draftId: string) {
@@ -270,6 +270,23 @@ function isDocumentSuggestion(value: unknown): value is DocumentSuggestion {
 
 function isSuggestionsPage(value: unknown): value is { items: DocumentSuggestion[] } {
   return isRecord(value) && Array.isArray(value.items) && value.items.every(isDocumentSuggestion);
+}
+
+function isRelativePolygon(value: unknown): value is RelativePolygon {
+  return Array.isArray(value) && value.length === 4 && value.every((point) =>
+    Array.isArray(point) && point.length === 2 && point.every((coordinate) =>
+      typeof coordinate === 'number' && Number.isFinite(coordinate) && coordinate >= 0 && coordinate <= 1));
+}
+
+function isLineOCRDraft(value: unknown): value is LineOCRDraft {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.transcription_version_id === 'string'
+    && isPositiveInteger(value.page_number) && isRelativePolygon(value.polygon)
+    && ['queued', 'running', 'ready', 'failed'].includes(String(value.state))
+    && (value.text === undefined || typeof value.text === 'string');
+}
+
+function isLineOCRDraftPage(value: unknown): value is { items: LineOCRDraft[] } {
+  return isRecord(value) && Array.isArray(value.items) && value.items.every(isLineOCRDraft);
 }
 
 function apiError(body: unknown, response: Response, fallback: string): ApiError {
