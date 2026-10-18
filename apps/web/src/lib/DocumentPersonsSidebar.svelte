@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import PersonModal from './PersonModal.svelte';
-  import { associatePersonDocument, formatApiError, getPersonPortrait, listPersons, removePersonDocument, type DocumentPerson, type DocumentSuggestion, type Person } from './api.ts';
+  import { formatApiError, getPersonPortrait, listPersons, type DocumentPerson, type DocumentSuggestion, type Person } from './api.ts';
+  import { addDocumentPerson, removeDocumentPerson } from './document-persons-presenter.ts';
 
   let { documentId, persons, editable, onRefresh, suggestions = [] }: {
     documentId: string;
@@ -85,30 +86,18 @@
   async function addPerson(person: Person) {
     if (!editable || !addingRole || busy) return;
     busy = true; error = '';
-    let saved = false;
     try {
-      await associatePersonDocument(person.id, documentId, addingRole);
-      saved = true;
-      await onRefresh();
-      addingRole = null;
-    } catch (reason) {
-      error = saved
-        ? `Person was added, but the list could not be refreshed. ${formatApiError(reason, 'Reload the document.')}`
-        : formatApiError(reason, 'The Person could not be added.');
+      const result = await addDocumentPerson(person.id, documentId, addingRole, onRefresh);
+      if (result.status === 'saved') addingRole = null;
+      else error = result.message;
     } finally { busy = false; }
   }
   async function removePerson(person: DocumentPerson) {
     if (!editable || busy || !confirm(`Remove ${fullName(person)} from this document?`)) return;
     busy = true; error = '';
-    let removed = false;
     try {
-      await removePersonDocument(person.id, documentId);
-      removed = true;
-      await onRefresh();
-    } catch (reason) {
-      error = removed
-        ? `Person was removed, but the list could not be refreshed. ${formatApiError(reason, 'Reload the document.')}`
-        : formatApiError(reason, 'The Person could not be removed.');
+      const result = await removeDocumentPerson(person.id, documentId, onRefresh);
+      if (result.status === 'failed') error = result.message;
     } finally { busy = false; }
   }
 </script>
