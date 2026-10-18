@@ -78,7 +78,10 @@ The backend monitors the Asynq queue and dispatches queued jobs to the matching 
 A periodic reconciler redispatches durable queued jobs, including jobs that could not be
 enqueued during a temporary Valkey outage. The backend owns durable job state and attempt
 records. A retry reuses the stable job ID, creates a new attempt ID, and uses a distinct queue
-task ID.
+task ID. If dispatch of a retry created by a worker's failed-state update is unavailable,
+the state-update endpoint returns `503 queue_unavailable` with a request ID. The failed
+attempt and new retry remain durable; operators can use the request ID to find the job and
+attempt IDs in server logs.
 
 ## Reliability
 
