@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getDocument, getDocumentProcessing, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getPersonPortrait, listUsers, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -474,4 +474,49 @@ test('keeping a Person cancels the unfinished portrait with the authenticated AP
   assert.equal(person.id, documentId);
   assert.equal(person.portrait_state, 'created');
   assert.equal(person.portrait_filename, '');
+});
+
+test('malformed document upload preparation fails before contacting object storage', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return Response.json({ items: [{ page_number: 1, url: 'https://storage/private', method: 'PUT', headers: { 'Content-Type': 42 } }] },
+      { headers: { 'X-Request-ID': jobId } });
+  });
+  await assert.rejects(uploadDocument({ id: documentId }, [new File(['image'], 'page.png')]), (reason) => {
+    assert.equal(reason.code, 'invalid_response');
+    assert.equal(reason.requestId, jobId);
+    assert.equal(formatApiError(reason, 'Fallback'), `The server returned an invalid response. (Request ID: ${jobId})`);
+    assert.ok(!reason.message.includes('https://storage/private'));
+    return true;
+  });
+  assert.equal(calls, 1);
+});
+
+test('malformed portrait upload preparation fails before uploading either image', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: ['invalid'] });
+  });
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])),
+    (reason) => reason instanceof ApiError && reason.code === 'invalid_response');
+  assert.equal(calls, 1);
+});
+
+test('preview and portrait responses require their signed URL shape', async (t) => {
+  let body = { items: [{ page_number: 'one', url: '/preview', expires_at: 'soon' }] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(body));
+  await assert.rejects(getDocumentPages(documentId), (reason) => reason instanceof ApiError && reason.code === 'invalid_response');
+  body = { url: '', expires_at: 'soon' };
+  await assert.rejects(getArtifact(documentId, 'thumbnail'), (reason) => reason instanceof ApiError && reason.code === 'invalid_response');
+  await assert.rejects(getPersonPortrait(documentId), (reason) => reason instanceof ApiError && reason.code === 'invalid_response');
+  body = { items: [{ page_number: 1, url: '/preview', expires_at: 'soon' }] };
+  assert.equal((await getDocumentPages(documentId)).items[0].url, '/preview');
+});
+
+test('required signed-resource responses reject an unexpected no-content success', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204, headers: { 'X-Request-ID': jobId } }));
+  await assert.rejects(getArtifact(documentId, 'thumbnail'), (reason) =>
+    reason instanceof ApiError && reason.code === 'invalid_response' && reason.requestId === jobId);
 });

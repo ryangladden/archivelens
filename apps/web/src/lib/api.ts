@@ -195,6 +195,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === 'string');
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+type SignedResource = { url: string; expires_at: string };
+type PreviewPage = { page_number: number; url: string; expires_at: string };
+type PreparedDocumentUpload = { items: { page_number: number; url: string; method: string; headers: Record<string, string> }[] };
+type PreparedPortraitUpload = { url: string; thumbnail_url: string; method: string; headers: Record<string, string> };
+
+function isSignedResource(value: unknown): value is SignedResource {
+  return isRecord(value) && typeof value.url === 'string' && value.url.length > 0
+    && typeof value.expires_at === 'string';
+}
+
+function isPreviewPages(value: unknown): value is { items: PreviewPage[] } {
+  return isRecord(value) && Array.isArray(value.items) && value.items.every((item) =>
+    isRecord(item) && isPositiveInteger(item.page_number) && isSignedResource(item));
+}
+
+function isPreparedDocumentUpload(value: unknown): value is PreparedDocumentUpload {
+  return isRecord(value) && Array.isArray(value.items) && value.items.every((item) =>
+    isRecord(item) && isPositiveInteger(item.page_number)
+    && typeof item.url === 'string' && item.url.length > 0
+    && typeof item.method === 'string' && item.method.length > 0 && isStringRecord(item.headers));
+}
+
+function isPreparedPortraitUpload(value: unknown): value is PreparedPortraitUpload {
+  return isRecord(value) && typeof value.url === 'string' && value.url.length > 0
+    && typeof value.thumbnail_url === 'string' && value.thumbnail_url.length > 0
+    && typeof value.method === 'string' && value.method.length > 0 && isStringRecord(value.headers);
+}
+
 function apiError(body: unknown, response: Response, fallback: string): ApiError {
   const envelope = isRecord(body) ? body as ErrorEnvelope : undefined;
   const detail = isRecord(envelope?.error) ? envelope.error : undefined;
@@ -214,19 +250,29 @@ function hasDurableUploadJob(body: unknown, documentId: string): boolean {
     && job.document_id === documentId && job.job_type === 'artifacts';
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+function invalidResponse(response: Response): ApiError {
+  const requestId = response.headers.get('X-Request-ID');
+  return new ApiError('The server returned an invalid response.', response.status, 'invalid_response',
+    requestId && uuidPattern.test(requestId) ? requestId : undefined);
+}
+
+async function request<T>(path: string, init: RequestInit = {}, validate?: (body: unknown) => body is T): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const response = await fetch(path, { ...init, headers, credentials: 'include' });
   if (!response.ok) {
     throw apiError(await readResponseBody(response), response, 'The request could not be completed.');
   }
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) {
+    if (validate) throw invalidResponse(response);
+    return undefined as T;
+  }
   try {
-    return (await response.json()) as T;
+    const body: unknown = await response.json();
+    if (validate && !validate(body)) throw new Error('invalid response shape');
+    return body as T;
   } catch {
-    const requestId = response.headers.get('X-Request-ID');
-    throw new ApiError('The server returned an invalid response.', response.status, 'invalid_response', requestId && uuidPattern.test(requestId) ? requestId : undefined);
+    throw invalidResponse(response);
   }
 }
 
@@ -331,18 +377,18 @@ export function getTranscription(documentId: string) {
 }
 
 export function getArtifact(documentId: string, kind: 'original' | 'thumbnail' | 'preview' | 'pdf' | 'continuous_html') {
-  return request<{ url: string; expires_at: string }>(`/api/v1/documents/${documentId}/${kind}`);
+  return request<SignedResource>(`/api/v1/documents/${documentId}/${kind}`, {}, isSignedResource);
 }
-export function getDocumentPages(documentId: string) { return request<{items:{page_number:number;url:string;expires_at:string}[]}>(`/api/v1/documents/${documentId}/pages`); }
+export function getDocumentPages(documentId: string) { return request<{ items: PreviewPage[] }>(`/api/v1/documents/${documentId}/pages`, {}, isPreviewPages); }
 
 export function createDocument(input: DocumentInput) {
   return request<Document>('/api/v1/documents', { method: 'POST', body: JSON.stringify(input) });
 }
 
 export async function uploadDocument(document: Document, files: File[]): Promise<void> {
-  let prepared: { items: { page_number: number; url: string; method: string; headers: Record<string, string> }[] };
+  let prepared: PreparedDocumentUpload;
   try {
-    prepared = await request(`/api/v1/documents/${document.id}/upload`, { method: 'POST' });
+    prepared = await request(`/api/v1/documents/${document.id}/upload`, { method: 'POST' }, isPreparedDocumentUpload);
   } catch (reason) {
     if (reason instanceof ApiError) throw reason;
     throw new ApiError(`Upload preparation could not be verified. Give the administrator document ID ${document.id}.`, 0, 'upload_preparation_unknown');
@@ -407,7 +453,7 @@ export function updatePerson(personId: string, input: PersonInput) {
 
 export function getPersonPortrait(personId: string, size: 'full' | 'thumbnail' = 'full') {
   const query = size === 'thumbnail' ? '?size=thumbnail' : '';
-  return request<{ url: string; expires_at: string }>(`/api/v1/persons/${personId}/portrait${query}`);
+  return request<SignedResource>(`/api/v1/persons/${personId}/portrait${query}`, {}, isSignedResource);
 }
 
 export function cancelPersonPortrait(personId: string) {
@@ -415,9 +461,9 @@ export function cancelPersonPortrait(personId: string) {
 }
 
 export async function uploadPersonPortrait(person: Person, file: File, thumbnail: File): Promise<void> {
-  let prepared: { url: string; thumbnail_url: string; method: string; headers: Record<string, string> };
+  let prepared: PreparedPortraitUpload;
   try {
-    prepared = await request(`/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' });
+    prepared = await request(`/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' }, isPreparedPortraitUpload);
   } catch (reason) {
     if (reason instanceof ApiError) throw reason;
     throw new ApiError(`Portrait preparation could not be verified. Give the administrator person ID ${person.id}.`, 0, 'upload_preparation_unknown');
