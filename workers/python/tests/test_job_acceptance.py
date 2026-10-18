@@ -13,6 +13,33 @@ from archive_worker.models import ArtifactJobRequest, DispatchDetails, Processin
 
 
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation"])
+def test_directory_failure_releases_attempt_and_reports_safe_error(monkeypatch, caplog, job_type: str) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    job = ArtifactJobRequest(job_id="disk-job", attempt_id=f"disk-{job_type}", document_id="document")
+    monkeypatch.setattr(worker.tempfile, "mkdtemp", lambda **_: (_ for _ in ()).throw(OSError("private disk path")))
+    job_details = AsyncMock()
+    monkeypatch.setattr(worker.backend, "job_details", job_details)
+    endpoint = {
+        "artifacts": worker.accept_artifact_job,
+        "transcription": worker.accept_transcription_job,
+        "normalization": worker.accept_normalization_job,
+        "segmentation": worker.accept_segmentation_job,
+    }[job_type]
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(endpoint(job, BackgroundTasks()))
+
+    assert raised.value.status_code == 503
+    assert raised.value.detail == "worker could not accept the job"
+    assert job.attempt_id not in worker.active_attempts
+    job_details.assert_not_awaited()
+    assert job.job_id in caplog.text and job.attempt_id in caplog.text
+    assert "private disk path" not in caplog.text
+
+
+@pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation"])
 @pytest.mark.parametrize("backend_status", [409, 503])
 def test_acceptance_backend_failures_log_safe_job_context(monkeypatch, caplog, job_type: str, backend_status: int) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")

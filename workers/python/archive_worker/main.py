@@ -131,13 +131,10 @@ async def transcribe_selected_line(request: LineTranscriptionRequest) -> dict[st
     dependencies=[Depends(authenticate)],
 )
 async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -> Response:
+    temporary_directory = await _begin_attempt(job, "artifacts")
+    if temporary_directory is None:
+        return Response(status_code=status.HTTP_202_ACCEPTED)
     attempt_key = job.attempt_id
-    async with active_lock:
-        if attempt_key in active_attempts:
-            return Response(status_code=status.HTTP_202_ACCEPTED)
-        active_attempts.add(attempt_key)
-
-    temporary_directory = Path(tempfile.mkdtemp(prefix="archivelens-artifacts-"))
     source_paths: list[Path] = []
     try:
         details = await backend.job_details(job.job_id, job.attempt_id)
@@ -188,13 +185,10 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
     dependencies=[Depends(authenticate)],
 )
 async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -> Response:
+    temporary_directory = await _begin_attempt(job, "transcription")
+    if temporary_directory is None:
+        return Response(status_code=status.HTTP_202_ACCEPTED)
     attempt_key = job.attempt_id
-    async with active_lock:
-        if attempt_key in active_attempts:
-            return Response(status_code=status.HTTP_202_ACCEPTED)
-        active_attempts.add(attempt_key)
-
-    temporary_directory = Path(tempfile.mkdtemp(prefix="archivelens-transcription-"))
     source_paths: list[Path] = []
     extracted_text_path: Path | None = None
     try:
@@ -255,12 +249,10 @@ async def accept_segmentation_job(job: ArtifactJobRequest, tasks: BackgroundTask
 
 
 async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[DispatchDetails, Path] | None:
+    temporary_directory = await _begin_attempt(job, job_type)
+    if temporary_directory is None:
+        return None
     attempt_key = job.attempt_id
-    async with active_lock:
-        if attempt_key in active_attempts:
-            return None
-        active_attempts.add(attempt_key)
-    temporary_directory = Path(tempfile.mkdtemp(prefix=f"archivelens-{job_type}-"))
     try:
         details = await backend.job_details(job.job_id, job.attempt_id)
         if details.job_type != job_type or details.document_id != job.document_id or details.job_id != job.job_id or details.attempt_id != job.attempt_id or details.source is not None:
@@ -286,6 +278,20 @@ async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[Disp
     except Exception as error:
         logger.error("could not accept %s job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_log_summary(error))
         await _release_attempt(attempt_key, temporary_directory)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="worker could not accept the job") from error
+
+
+async def _begin_attempt(job: ArtifactJobRequest, job_type: str) -> Path | None:
+    async with active_lock:
+        if job.attempt_id in active_attempts:
+            return None
+        active_attempts.add(job.attempt_id)
+    try:
+        return Path(tempfile.mkdtemp(prefix=f"archivelens-{job_type}-"))
+    except Exception as error:
+        async with active_lock:
+            active_attempts.discard(job.attempt_id)
+        logger.error("could not prepare %s job %s attempt %s: %s", job_type, job.job_id, job.attempt_id, _safe_log_summary(error))
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="worker could not accept the job") from error
 
 
