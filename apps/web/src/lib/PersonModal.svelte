@@ -2,8 +2,8 @@
   import { onDestroy } from 'svelte';
   import PersonCropperEasy from '#lib/PersonCropperEasy.svelte';
   import CalendarDateInput from '#lib/CalendarDateInput.svelte';
-  import { cancelPersonPortrait, createPerson, formatApiError, uploadPersonPortrait, type Person } from '#lib/api.ts';
-  import { portraitRetryError } from './person-modal.ts';
+  import { type Person } from '#lib/api.ts';
+  import { keepPersonWithoutPortrait, portraitFileError, submitPersonCreation } from './person-creation-presenter.ts';
   let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, person: Person) => void } = $props();
   let busy = $state(false);
   let step = $state('');
@@ -32,8 +32,8 @@
     portraitThumbnail = undefined;
     if (portraitPreview) { URL.revokeObjectURL(portraitPreview); portraitPreview = ''; }
     if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { error = 'Choose a PNG, JPEG, or WebP photo.'; return; }
-    if (file.size > 25 * 1024 * 1024) { error = 'Choose a photo smaller than 25 MB.'; return; }
+    const invalid = portraitFileError(file);
+    if (invalid) { error = invalid; return; }
     cropSource = file;
   }
 
@@ -49,40 +49,22 @@
     error = '';
     step = 'Keeping Person…';
     try {
-      const person = await cancelPersonPortrait(createdPerson.id);
-      const name = `${person.first_name} ${person.last_name}`.trim();
-      onsuccess(person.portrait_state === 'available'
-        ? `${name} was added to Persons with a portrait.`
-        : `${name} was added to Persons without a portrait.`, person);
-    } catch (reason) {
-      error = formatApiError(reason, 'The portrait could not be cleared. Try again.');
+      const result = await keepPersonWithoutPortrait(createdPerson.id);
+      if (result.status === 'kept') onsuccess(result.message, result.person);
+      else error = result.message;
     } finally { busy = false; step = ''; }
   }
 
   async function submit() {
-    const file = croppedPortrait;
-    if (!createdPerson && dateOfBirth && dateOfDeath && dateOfDeath < dateOfBirth) { error = 'Date of death cannot be earlier than date of birth.'; return; }
-    const retryError = portraitRetryError(createdPerson, file);
-    if (retryError) { error = retryError; return; }
-    if (selectedFiles?.length && !cropSource) { error = 'Choose a PNG, JPEG, or WebP photo.'; return; }
-    if (cropSource && (!file || !portraitThumbnail)) { error = 'Finish cropping the photo before adding this Person.'; return; }
     busy = true; error = '';
     try {
-      let person = createdPerson;
-      if (!person) {
-        step = 'Creating Person…';
-        person = await createPerson({ first_name: firstName, last_name: lastName, date_of_birth: dateOfBirth || undefined, date_of_death: dateOfDeath || undefined, gender, portrait_filename: file ? 'portrait.webp' : undefined, portrait_mime_type: file ? 'image/webp' : undefined });
-        createdPerson = person;
-      }
-      if (file && portraitThumbnail) {
-        step = 'Uploading portrait…';
-        await uploadPersonPortrait(person, file, portraitThumbnail);
-      }
-      onsuccess(`${person.first_name} ${person.last_name}`.trim() + ' was added to Persons.', person);
-    } catch (reason) {
-      error = createdPerson
-        ? `Person was added, but the portrait upload was not confirmed. Try again or keep the Person without a portrait. ${formatApiError(reason, 'The portrait could not be uploaded.')}`
-        : formatApiError(reason, 'The Person could not be created.');
+      const result = await submitPersonCreation({
+        createdPerson, firstName, lastName, dateOfBirth, dateOfDeath, gender,
+        selectedFileCount: selectedFiles?.length ?? 0, cropSource,
+        portrait: croppedPortrait, thumbnail: portraitThumbnail
+      }, (nextStep) => step = nextStep);
+      if (result.status === 'created') { createdPerson = result.person; onsuccess(result.message, result.person); }
+      else { createdPerson = result.createdPerson; error = result.message; }
     } finally { busy = false; step = ''; }
   }
 </script>
