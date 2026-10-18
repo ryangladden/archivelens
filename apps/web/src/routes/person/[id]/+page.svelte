@@ -3,8 +3,9 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
-  import { currentUser, formatApiError, getPerson, getPersonDocuments, getPersonPortrait, getPersonRelationships, listPersons, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
-  import { addPersonRelationship, loadRelationshipPortraits, removePersonRelationship } from '#lib/person-relationship-presenter.ts';
+  import { currentUser, formatApiError, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
+  import { loadPersonDetail } from '#lib/person-detail-presenter.ts';
+  import { addPersonRelationship, removePersonRelationship } from '#lib/person-relationship-presenter.ts';
   import { relationshipOptions } from '#lib/person-relationship-options.ts';
   let user = $state<User | null>(null); let person = $state<Person | null>(null); let documents = $state<PersonDocument[]>([]); let relationships = $state<PersonRelationship[]>([]); let relationshipPortraits = $state<Record<string,string>>({}); let persons = $state<Person[]>([]); let portrait = $state(''); let loading = $state(true); let error = $state(''); let relationshipError = $state(''); let selectedPersonID = $state(''); let selectedRelationship = $state(''); let relationBusy = $state(false); let requestedPersonID = $state(''); let sessionLoading = $state(true); let sessionError = $state(''); let loadVersion = 0;
   const authored = $derived(documents.filter((item) => item.role === 'author'));
@@ -24,7 +25,16 @@
   $effect(() => { const personID = page.params.id; if (!user || !personID || requestedPersonID === personID) return; void loadPerson(personID); });
   async function loadPerson(personID: string) {
     const version = ++loadVersion; requestedPersonID = personID; loading = true; error = ''; relationshipError = ''; portrait = ''; documents = []; relationships = []; relationshipPortraits = {};
-    try { const loadedPerson = await getPerson(personID); const [documentItems, relationshipItems, people] = await Promise.all([getPersonDocuments(personID), getPersonRelationships(personID), listPersons(1, 100)]); const relatedPortraits = await loadRelationshipPortraits(relationshipItems, getPersonPortrait); let portraitURL = ''; if (loadedPerson.portrait_state === 'available') portraitURL = (await getPersonPortrait(loadedPerson.id)).url; if (version !== loadVersion) return; person = loadedPerson; documents = documentItems; relationships = relationshipItems; relationshipPortraits = relatedPortraits; persons = people.items.filter((item) => item.id !== personID); portrait = portraitURL; }
+    try {
+      const detail = await loadPersonDetail(personID);
+      if (version !== loadVersion) return;
+      person = detail.person;
+      documents = detail.documents;
+      relationships = detail.relationships;
+      relationshipPortraits = detail.relationshipPortraits;
+      persons = detail.persons;
+      portrait = detail.portrait;
+    }
     catch (reason) { if (version === loadVersion) error = formatApiError(reason, 'This Person could not be loaded.'); }
     finally { if (version === loadVersion) loading = false; }
   }
