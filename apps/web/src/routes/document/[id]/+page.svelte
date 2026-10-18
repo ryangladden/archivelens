@@ -13,13 +13,14 @@
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
   import { recoveredPolygonPoints, suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { addRecoveredLine, lineDraftReviewStatus, loadLineOCRDrafts, removeLineOCRDraft, requestLineTranscription } from '#lib/document-line-recovery-presenter.ts';
+  import { loadDocumentViewerData } from '#lib/document-viewer-presenter.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { clampPage, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
   import { submitTranscriptionCorrection, reviewTranscriptionSuggestion, type CorrectionAction, type CorrectionDraft } from '#lib/document-suggestion-presenter.ts';
-  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, getDocument, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let document: Document | null = null;
@@ -142,65 +143,32 @@
     if (!id) { error = 'That document could not be found.'; loading = false; return; }
 
     try {
-      document = await getDocument(id);
-      if ([document.artifact_processing_state, document.transcription_processing_state, document.normalization_processing_state, document.segmentation_processing_state].includes('failed')) {
-        processingJobs = (await getDocumentProcessing(id).catch((reason: unknown) => {
-          processingLookupError = formatApiError(reason, 'Job details could not be loaded.');
-          return { items: [] };
-        })).items;
+      const viewerData = await loadDocumentViewerData(id);
+      document = viewerData.document;
+      processingJobs = viewerData.processingJobs;
+      processingLookupError = viewerData.processingLookupError;
+      previewPages = viewerData.previewPages?.map(({ page_number, url }) => ({ page_number, url })) ?? [];
+      previewError = viewerData.previewError;
+      originalSourceError = viewerData.originalSourceError;
+      continuousHtmlUrl = viewerData.continuousHtmlUrl;
+      pdfUrl = viewerData.pdfUrl;
+      transcription = viewerData.transcription;
+      transcriptionError = viewerData.transcriptionError;
+      suggestions = viewerData.suggestions;
+      suggestionsError = viewerData.suggestionsError;
+      lineOCRDrafts = viewerData.lineOCRDrafts;
+      lineDraftsError = viewerData.lineDraftsError;
+
+      if (previewPages.length) {
+        const requestedPage = pageFromHash(window.location.hash);
+        selectedPage = requestedPage === null ? previewPages[0].page_number : clampPage(requestedPage, previewPages.length);
+        previewUrl = previewPages.find((item) => item.page_number === selectedPage)?.url ?? previewPages[0].url;
+        await measurePreview(previewUrl);
+        pageDimensions = { [selectedPage]: { width: previewNaturalWidth, height: previewNaturalHeight } };
       }
-      if (document.artifact_processing_state === 'succeeded') {
-        const [pages, source] = await Promise.all([
-          getDocumentPages(id).catch((reason: unknown) => {
-            previewError = formatApiError(reason, 'The document preview could not be loaded.');
-            return null;
-          }),
-          getArtifact(id, 'original').catch((reason: unknown) => {
-            if (!(reason instanceof ApiError && reason.status === 404)) {
-              originalSourceError = formatApiError(reason, 'The original file could not be checked.');
-            }
-            return null;
-          })
-        ]);
-        if (pages?.items.length) {
-          previewPages = pages.items;
-          const requestedPage = pageFromHash(window.location.hash);
-          selectedPage = requestedPage === null ? pages.items[0].page_number : clampPage(requestedPage, pages.items.length);
-          previewUrl = pages.items.find((item) => item.page_number === selectedPage)?.url ?? pages.items[0].url;
-          await measurePreview(previewUrl);
-          pageDimensions = { [selectedPage]: { width: previewNaturalWidth, height: previewNaturalHeight } };
-        } else if (pages?.items.length === 0) {
-          const continuous = await getArtifact(id, 'continuous_html').catch((reason: unknown) => {
-            if (!(reason instanceof ApiError && reason.status === 404)) previewError = formatApiError(reason, 'The document text could not be loaded.');
-            return null;
-          });
-          continuousHtmlUrl = continuous?.url ?? '';
-          if (!continuousHtmlUrl && !previewError) {
-            const pdf = await getArtifact(id, 'pdf').catch((reason: unknown) => {
-              if (!(reason instanceof ApiError && reason.status === 404)) previewError = formatApiError(reason, 'The PDF could not be loaded.');
-              return null;
-            });
-            pdfUrl = pdf?.url ?? '';
-          }
-        }
-        // PDF, typed, TIFF, and HEIF originals are rendered through derived previews.
-        // Their original bytes are not necessarily browser-decodable images.
-        if (source && ['image/jpeg', 'image/png', 'image/webp'].includes(document.declared_mime_type)) {
-          await measureSource(source.url, id);
-        }
-        if (document.transcription_processing_state === 'succeeded') {
-          transcription = await getTranscription(id).catch((reason: unknown) => {
-            transcriptionError = formatApiError(reason, 'The transcription could not be loaded.');
-            return null;
-          });
-          if (transcription?.normalization_version_id) {
-            suggestions = (await getDocumentSuggestions(id).catch((reason: unknown) => {
-              suggestionsError = formatApiError(reason, 'Suggestions could not be loaded.');
-              return { items: [] };
-            })).items;
-            if (document.permission === 'edit' || document.permission === 'own') await refreshLineOCRDrafts(id);
-          }
-        }
+
+      if (viewerData.originalSource && ['image/jpeg', 'image/png', 'image/webp'].includes(document.declared_mime_type)) {
+        await measureSource(viewerData.originalSource.url, id);
       }
     } catch (reason) {
       error = formatApiError(reason, 'The document could not be loaded.');
