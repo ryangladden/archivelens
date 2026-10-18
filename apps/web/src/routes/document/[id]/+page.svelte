@@ -11,14 +11,15 @@
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
-  import { orderedLineCorners, recoveredPolygonPoints, suggestedLineAnchor } from '#lib/line-recovery.ts';
+  import { recoveredPolygonPoints, suggestedLineAnchor } from '#lib/line-recovery.ts';
+  import { addRecoveredLine, lineDraftReviewStatus, loadLineOCRDrafts, removeLineOCRDraft, requestLineTranscription } from '#lib/document-line-recovery-presenter.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { clampPage, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
   import { submitTranscriptionCorrection, reviewTranscriptionSuggestion, type CorrectionAction, type CorrectionDraft } from '#lib/document-suggestion-presenter.ts';
-  import { ApiError, confirmRecoveredLine, currentUser, deleteRecoveredLineDraft, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getRecoveredLineDrafts, getTranscription, previewRecoveredLine, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type RelativePolygon, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { ApiError, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getTranscription, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let document: Document | null = null;
@@ -213,19 +214,24 @@
   }
 
   async function refreshLineOCRDrafts(documentId: string) {
-    try {
-      lineOCRDrafts = (await getRecoveredLineDrafts(documentId)).items;
+    const result = await loadLineOCRDrafts(documentId);
+    if (result.status === 'success') {
+      lineOCRDrafts = result.drafts;
       lineDraftsError = '';
-    } catch (reason) { lineDraftsError = formatApiError(reason, 'Line transcription drafts could not be loaded.'); }
+    } else {
+      lineDraftsError = result.message;
+    }
   }
 
   async function dismissLineOCRDraft(draftId: string) {
     if (!document) return;
-    try {
-      await deleteRecoveredLineDraft(document.id, draftId);
-      lineOCRDrafts = lineOCRDrafts.filter((draft) => draft.id !== draftId);
+    const result = await removeLineOCRDraft(document.id, draftId, lineOCRDrafts);
+    if (result.status === 'success') {
+      lineOCRDrafts = result.drafts;
       if (lineDraftId === draftId) cancelLineRecovery();
-    } catch (reason) { lineDraftsError = formatApiError(reason, 'The draft could not be removed.'); }
+    } else {
+      lineDraftsError = result.message;
+    }
   }
 
   function measurePreview(url: string, pageNumber = selectedPage): Promise<void> {
@@ -385,19 +391,27 @@
     lineBusy = true;
     lineError = '';
     try {
-      const result = await previewRecoveredLine(document.id, selectedPage, orderedLineCorners(linePoints) as RelativePolygon);
-      if (result.transcription_version_id !== transcription.id) throw new Error('The transcription changed. Reload the document and try again.');
-      lineOCRDrafts = [result, ...lineOCRDrafts];
-      cancelLineRecovery();
-      lineMessage = 'Line transcription queued. You can keep viewing this document and return later to review it.';
-    } catch (reason) {
-      lineError = formatApiError(reason, 'The selection could not be transcribed. Adjust the corners or enter the line manually.');
+      const result = await requestLineTranscription({
+        documentId: document.id,
+        transcriptionId: transcription.id,
+        pageNumber: selectedPage,
+        points: linePoints
+      });
+      if (result.status === 'success') {
+        lineOCRDrafts = [result.draft, ...lineOCRDrafts];
+        cancelLineRecovery();
+        lineMessage = 'Line transcription queued. You can keep viewing this document and return later to review it.';
+      } else if (result.status === 'failed') {
+        lineError = result.message;
+      }
     } finally { lineBusy = false; }
   }
 
   async function reviewLineOCRDraft(draft: LineOCRDraft) {
-    if (!transcription || draft.state !== 'ready') return;
-    if (draft.transcription_version_id !== transcription.id) {
+    if (!transcription) return;
+    const status = lineDraftReviewStatus(draft, transcription.id);
+    if (status === 'not-ready') return;
+    if (status === 'stale') {
       lineMessage = 'This draft belongs to an earlier transcription and cannot be added to the current one.';
       return;
     }
@@ -416,23 +430,24 @@
     lineBusy = true;
     lineError = '';
     try {
-      const result = await confirmRecoveredLine(document.id, {
-        transcription_version_id: transcription.id, page_number: selectedPage,
-        polygon: orderedLineCorners(linePoints) as RelativePolygon, content: lineDraft.trim(),
-        ...(lineAfterSpanId ? { after_span_id: lineAfterSpanId } : {}),
-        ...(lineDraftId ? { draft_id: lineDraftId } : {})
+      const result = await addRecoveredLine({
+        documentId: document.id,
+        transcriptionId: transcription.id,
+        pageNumber: selectedPage,
+        points: linePoints,
+        content: lineDraft,
+        afterSpanId: lineAfterSpanId,
+        draftId: lineDraftId
       });
-      transcription = await getTranscription(document.id);
-      document = await getDocument(document.id);
-      lineMessage = result.already_exists
-        ? 'This line was already added.'
-        : result.segmentation_dispatch_deferred
-          ? 'Line added. Segmentation is queued and will resume when processing is available.'
-          : 'Line added to the transcription. Segmentation is updating.';
-      cancelLineRecovery();
-      await refreshLineOCRDrafts(document.id);
-    } catch (reason) {
-      lineError = formatApiError(reason, 'The line could not be added.');
+      if (result.status === 'success') {
+        transcription = result.transcription;
+        document = result.document;
+        lineMessage = result.message;
+        cancelLineRecovery();
+        await refreshLineOCRDrafts(document.id);
+      } else if (result.status === 'failed') {
+        lineError = result.message;
+      }
     } finally { lineBusy = false; }
   }
 
