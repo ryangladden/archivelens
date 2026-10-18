@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
+  import LibraryPageHeading from '#lib/LibraryPageHeading.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import { currentUser, formatApiError, getPersonPortrait, listPersons, type Person, type User } from '#lib/api.ts';
@@ -62,7 +63,10 @@
 <svelte:head><title>Persons · Archive Lens</title></svelte:head>
 {#if user}<AppShell {user} active="persons">
   <main class="library">
-    <div class="library-heading"><div><p class="eyebrow">Your archive</p><h1>Persons</h1></div><div class="heading-actions"><button class="button quiet" onclick={() => documentModalOpen=true}><span aria-hidden="true">＋</span> Add document</button><button class="button primary" onclick={() => modalOpen=true}><span aria-hidden="true">＋</span> Add Person</button></div></div>
+    <LibraryPageHeading title="Persons">
+      <button class="button quiet" onclick={() => documentModalOpen=true}><span aria-hidden="true">＋</span> Add document</button>
+      <button class="button primary" onclick={() => modalOpen=true}><span aria-hidden="true">＋</span> Add Person</button>
+    </LibraryPageHeading>
     {#if loading}<div class="person-grid" aria-label="Loading Persons">{#each [1,2,3,4] as item}<div class="person-card skeleton" aria-hidden="true">{item}</div>{/each}</div>
     {:else if error}<section class="empty-state"><p class="eyebrow">Something went wrong</p><h2>We couldn’t open Persons.</h2><p class="muted">{error}</p><button class="button primary" onclick={refresh}>Try again</button></section>
     {:else if persons.length === 0}<section class="empty-state"><div class="empty-person" aria-hidden="true">♙</div><p class="eyebrow">Connect the archive</p><h2>No Persons yet.</h2><p class="muted">Add a Person to associate them with documents as an author or mention.</p><button class="button primary" onclick={() => modalOpen=true}>Add your first Person</button></section>

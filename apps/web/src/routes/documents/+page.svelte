@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
+  import LibraryPageHeading from '#lib/LibraryPageHeading.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
   import { currentUser, formatApiError, getArtifact, getPersonPortrait, listDocuments, type Document, type User } from '#lib/api.ts';
@@ -95,7 +96,10 @@
 {#if user}
   <AppShell {user} active="documents">
     <main class="library">
-      <div class="library-heading"><div><p class="eyebrow">Your archive</p><h1>Documents</h1></div><div class="heading-actions"><button class="button primary" onclick={() => uploadOpen = true}><span aria-hidden="true">＋</span> Add document</button><button class="button quiet" onclick={() => personOpen = true}><span aria-hidden="true">＋</span> Add Person</button></div></div>
+      <LibraryPageHeading title="Documents">
+        <button class="button primary" onclick={() => uploadOpen = true}><span aria-hidden="true">＋</span> Add document</button>
+        <button class="button quiet" onclick={() => personOpen = true}><span aria-hidden="true">＋</span> Add Person</button>
+      </LibraryPageHeading>
       {#if loading}<div class="document-grid" aria-label="Loading documents">{#each [1, 2, 3] as item}<div class="document-card skeleton" aria-hidden="true">{item}</div>{/each}</div>
       {:else if error}<section class="empty-state"><p class="eyebrow">Something went wrong</p><h2>We couldn’t open your archive.</h2><p class="muted">{error}</p><button class="button primary" onclick={refreshDocuments}>Try again</button></section>
       {:else if documents.length === 0}<section class="empty-state"><div class="empty-frame"><span></span></div><p class="eyebrow">The first page is yours</p><h2>Your archive is ready.</h2><p class="muted">Add a scanned letter or journal page to begin building its story.</p><button class="button primary" onclick={() => uploadOpen = true}>Add your first document</button></section>
