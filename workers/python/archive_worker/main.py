@@ -9,10 +9,10 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Re
 import httpx
 from pydantic import BaseModel
 
-from .artifacts import InvalidSource, generate_document_artifacts, generate_pdf_artifacts
+from .artifacts import InvalidSource
+from .artifact_generation import generate_artifact_files
 from .backend import BackendClient, BackendError
 from .config import Settings
-from .continuous_documents import generate_continuous_artifacts, is_continuous_document
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .job_sources import download_artifact_sources, download_transcription_sources
@@ -22,7 +22,6 @@ from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
 from .tika_client import TikaTextExtractor
-from .typed_documents import convert_rtf_to_html, convert_to_pdf, is_typed_document
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -307,21 +306,7 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         sources = details.sources or ([details.source] if details.source else [])
         output_directory = temporary_directory / "outputs"
         source_keys = [source.object_key for source in sources]
-        if len(source_paths) == 1 and is_continuous_document(source_keys[0]):
-            rtf_html = await asyncio.to_thread(convert_rtf_to_html, source_paths[0], output_directory / "conversion") if Path(source_keys[0]).suffix.lower() == ".rtf" else None
-            artifact_files = await asyncio.to_thread(generate_continuous_artifacts, source_paths[0], source_keys[0], output_directory, rtf_html)
-        elif len(source_paths) == 1 and (Path(source_keys[0]).suffix.lower() == ".pdf" or is_typed_document(source_keys[0])):
-            normalized_pdf: Path | None = None
-            pdf_path = source_paths[0]
-            if is_typed_document(source_keys[0]):
-                normalized_pdf = await asyncio.to_thread(convert_to_pdf, source_paths[0], output_directory / "conversion")
-                pdf_path = normalized_pdf
-            tika_text = await tika_extractor.extract_pdf_text(pdf_path)
-            artifact_files = await asyncio.to_thread(
-                generate_pdf_artifacts, pdf_path, output_directory, normalized_pdf, tika_text or None
-            )
-        else:
-            artifact_files = await asyncio.to_thread(generate_document_artifacts, source_paths, source_keys, output_directory)
+        artifact_files = await generate_artifact_files(source_paths, source_keys, output_directory, tika_extractor)
         requests = await backend.prepare_artifact_outputs(details.job_id, details.attempt_id, [GeneratedArtifact(kind=item.kind,object_key="",mime_type=item.mime_type,page_number=item.page_number) for item in artifact_files])
         outputs = {(output["kind"],output["page_number"]): output for output in requests}
         generated: list[GeneratedArtifact] = []

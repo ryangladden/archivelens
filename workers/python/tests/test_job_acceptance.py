@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from archive_worker.backend import BackendError
+from archive_worker import artifact_generation
 from archive_worker.models import ArtifactJobRequest, DispatchDetails, ProcessingInput, SignedRequest
 
 
@@ -297,7 +298,7 @@ def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path, 
         return function(*args)
 
     monkeypatch.setattr(worker.asyncio, "to_thread", run_inline)
-    monkeypatch.setattr(worker, "generate_document_artifacts", generate)
+    monkeypatch.setattr(artifact_generation, "generate_document_artifacts", generate)
     monkeypatch.setattr(worker.backend, "update_state", AsyncMock())
     monkeypatch.setattr(worker.backend, "prepare_artifact_outputs", AsyncMock(return_value=[]))
     monkeypatch.setattr(worker.backend, "record_artifacts", AsyncMock())
