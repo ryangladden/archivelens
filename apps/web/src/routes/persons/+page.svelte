@@ -5,7 +5,8 @@
   import LibraryPageHeading from '#lib/LibraryPageHeading.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
-  import { currentUser, formatApiError, getPersonPortrait, listPersons, type Person, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, type Person, type User } from '#lib/api.ts';
+  import { loadPersonList, personLifeDates } from '#lib/person-list-presenter.ts';
 
   let user: User | null = null;
   let persons: Person[] = [];
@@ -44,20 +45,13 @@
   async function refresh() {
     loading = true; error = '';
     try {
-      const result = await listPersons(page,pageSize);
-      persons = result.items; page = result.page; total = result.total; totalPages = result.total_pages;
-      const results = await Promise.allSettled(persons.filter((person) => person.portrait_state === 'available').map(async (person) => [person.id,(await getPersonPortrait(person.id)).url] as const));
-      portraits = Object.fromEntries(results.filter((result): result is PromiseFulfilledResult<readonly [string,string]> => result.status === 'fulfilled').map((result) => result.value));
+      const result = await loadPersonList(page, pageSize);
+      persons = result.page.items; page = result.page.page; total = result.page.total; totalPages = result.page.total_pages;
+      portraits = result.portraitUrls;
     } catch (reason) { error = formatApiError(reason, 'Persons could not be loaded.'); }
     finally { loading = false; }
   }
   async function setPageSize(event: Event) { pageSize = Number((event.currentTarget as HTMLSelectElement).value) as typeof pageSize; localStorage.setItem('archivelens.person-page-size',String(pageSize)); page=1; await refresh(); }
-  function lifeDates(person: Person) {
-    const year = (value?: string) => value ? new Date(value).getUTCFullYear() : '';
-    const birth = year(person.date_of_birth); const death = year(person.date_of_death);
-    if (!birth && !death) return 'Dates unknown';
-    return `${birth || '?'}–${death || ''}`;
-  }
 </script>
 
 <svelte:head><title>Persons · Archive Lens</title></svelte:head>
@@ -72,7 +66,7 @@
     {:else if persons.length === 0}<section class="empty-state"><div class="empty-person" aria-hidden="true">♙</div><p class="eyebrow">Connect the archive</p><h2>No Persons yet.</h2><p class="muted">Add a Person to associate them with documents as an author or mention.</p><button class="button primary" onclick={() => modalOpen=true}>Add your first Person</button></section>
     {:else}
       <div class="document-meta"><span>{total} {total === 1 ? 'Person' : 'Persons'}</span><div class="list-controls"><label class="page-size">Per page <select bind:value={pageSize} onchange={setPageSize}><option value={10}>10</option><option value={20}>20</option><option value={30}>30</option><option value={50}>50</option><option value={75}>75</option><option value={100}>100</option></select></label><button class="text-button" onclick={refresh}>Refresh</button></div></div>
-      <section class="person-grid" aria-label="Persons">{#each persons as person}<button class="person-card person-card-button" type="button" onclick={() => goto(`/person/${person.id}`)}><div class="person-portrait">{#if portraits[person.id]}<img src={portraits[person.id]} alt="Portrait of {person.first_name} {person.last_name}" />{:else}<span aria-hidden="true">{person.first_name[0]}{person.last_name[0] ?? ''}</span>{/if}</div><h2>{person.first_name} {person.last_name}</h2><p>{lifeDates(person)}</p></button>{/each}</section>
+      <section class="person-grid" aria-label="Persons">{#each persons as person}<button class="person-card person-card-button" type="button" onclick={() => goto(`/person/${person.id}`)}><div class="person-portrait">{#if portraits[person.id]}<img src={portraits[person.id]} alt="Portrait of {person.first_name} {person.last_name}" />{:else}<span aria-hidden="true">{person.first_name[0]}{person.last_name[0] ?? ''}</span>{/if}</div><h2>{person.first_name} {person.last_name}</h2><p>{personLifeDates(person)}</p></button>{/each}</section>
       {#if totalPages > 1}<nav class="pagination" aria-label="Person pages"><button class="button quiet" disabled={page<=1} onclick={async()=>{page--;await refresh();}}>Previous</button><span>Page {page} of {totalPages}</span><button class="button quiet" disabled={page>=totalPages} onclick={async()=>{page++;await refresh();}}>Next</button></nav>{/if}
     {/if}
   </main>
