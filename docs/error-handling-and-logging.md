@@ -74,6 +74,12 @@ content, credentials, or implementation details to users. See
   server's safe message and valid request ID, or a safe fallback when the
   response is malformed or the error is not an `ApiError`. Never display raw
   exception objects, response bodies, tokens, or presigned URLs.
+- TypeScript response types are not runtime validation. Check the shape of
+  response fields before using security-sensitive signed URLs, upload
+  preparation, or viewer data that drives client workflows. An unexpected
+  successful payload is an `invalid_response` `ApiError`; preserve a valid
+  `X-Request-ID` for support and do not echo malformed response content.
+  Reserve 204 success for endpoints whose contract has no response body.
 - Direct object-storage uploads may fail without an API request ID. When known,
   show the affected document or Person ID so support can find the operation;
   do not invent a request ID. Do not imply an uncertain upload confirmation
