@@ -672,7 +672,7 @@ func (s *Service) UpdateState(ctx context.Context, jobID uuid.UUID, update State
 		return err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)
+		return &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)}
 	}
 	return nil
 }

@@ -272,6 +272,14 @@ func (h *InternalJobHandler) RecordSegmentation(c *gin.Context) {
 
 func (h *InternalJobHandler) writeJobError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, jobs.ErrQueueUnavailable):
+		message := "The failed attempt was recorded and its durable retry will dispatch when the queue is available."
+		var dispatchErr *jobs.QueueDispatchError
+		if errors.As(err, &dispatchErr) {
+			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, err, message, dispatchErr.JobID, dispatchErr.AttemptID)})
+			return
+		}
+		writeErrorWithCause(c, http.StatusServiceUnavailable, "queue_unavailable", message, err)
 	case errors.Is(err, jobs.ErrStaleAttempt):
 		writeError(c, http.StatusConflict, "stale_attempt", "This attempt is no longer current.")
 	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrInvalidArtifact):

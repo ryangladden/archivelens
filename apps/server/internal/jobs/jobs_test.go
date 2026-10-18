@@ -363,6 +363,23 @@ func TestManualRetryPreservesQueueErrorCause(t *testing.T) {
 	}
 }
 
+func TestFailedStateKeepsDurableRetryIdentityWhenDispatchFails(t *testing.T) {
+	queueErr := errors.New("private queue detail")
+	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "transcription"}
+	store := &jobTestStore{queued: queued}
+	queue := &jobTestQueue{queueErr: queueErr}
+	service := NewService(store, &jobTestStorage{}, queue)
+	retryable := true
+	err := service.UpdateState(context.Background(), queued.JobID, StateUpdate{AttemptID: uuid.New(), State: "failed", Retryable: &retryable})
+	var dispatchErr *QueueDispatchError
+	if !errors.Is(err, ErrQueueUnavailable) || !errors.Is(err, queueErr) || !errors.As(err, &dispatchErr) {
+		t.Fatalf("failed state did not preserve queue failure: %v", err)
+	}
+	if dispatchErr.JobID != queued.JobID || dispatchErr.AttemptID != queued.AttemptID || queue.enqueued != queued {
+		t.Fatalf("durable retry identity lost: error=%+v enqueued=%+v", dispatchErr, queue.enqueued)
+	}
+}
+
 func TestBulkRetryQueueErrorIdentifiesFailedAttempt(t *testing.T) {
 	queueErr := errors.New("redis unavailable")
 	queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "normalization"}

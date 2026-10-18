@@ -276,3 +276,35 @@ func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
 		t.Fatalf("retry log lacks the queue error location: %s", logs.String())
 	}
 }
+
+func TestInternalRetryQueueFailureReturns503AndLogsAttempt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+	jobID, attemptID := uuid.New(), uuid.New()
+	router := gin.New()
+	router.Use(RequestID())
+	router.POST("/internal/retry", func(c *gin.Context) {
+		(&InternalJobHandler{}).writeJobError(c, &jobs.QueueDispatchError{
+			JobID: jobID, AttemptID: attemptID,
+			Err: fmt.Errorf("%w: %w", jobs.ErrQueueUnavailable, diagnostics.At(errors.New("private queue detail"))),
+		})
+	})
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/internal/retry", nil))
+	var body errorBody
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusServiceUnavailable || body.Error.Code != "queue_unavailable" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
+		t.Fatalf("status=%d body=%+v", response.Code, body)
+	}
+	if !strings.Contains(body.Error.Message, "recorded") || !strings.Contains(logs.String(), jobID.String()) || !strings.Contains(logs.String(), attemptID.String()) || !strings.Contains(logs.String(), body.Error.RequestID) {
+		t.Fatalf("saved retry identity missing: body=%+v logs=%s", body, logs.String())
+	}
+	if strings.Contains(response.Body.String(), "private queue detail") || strings.Contains(logs.String(), "private queue detail") {
+		t.Fatal("queue detail leaked")
+	}
+}
