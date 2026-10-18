@@ -15,6 +15,7 @@ from .config import Settings
 from .continuous_documents import generate_continuous_artifacts, is_continuous_document
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
+from .job_sources import download_artifact_sources
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
 from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
@@ -147,14 +148,7 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
             or details.attempt_id != job.attempt_id
         ):
             raise InvalidSource("job dispatch details do not match the request")
-        _validate_dispatch_contract(details)
-        for index, source in enumerate(details.sources or ([details.source] if details.source else [])):
-            source_path = temporary_directory / f"source-{index:04d}{Path(source.object_key).suffix}"
-            content_type = await backend.download(source.url, source_path)
-            await asyncio.to_thread(validate_source, source_path, source.object_key, content_type)
-            source_paths.append(source_path)
-        if sum(path.stat().st_size for path in source_paths) > settings.maximum_source_bytes:
-            raise InvalidSource("document sources exceed the worker size limit")
+        source_paths = await download_artifact_sources(details, backend, temporary_directory, settings.maximum_source_bytes)
         if details.state in ("queued", "dispatching"):
             await backend.update_state(job.job_id, job.attempt_id, "accepted")
         elif details.state not in ("accepted", "running"):
@@ -540,16 +534,6 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
             with suppress(asyncio.CancelledError):
                 await heartbeat_task
         await _release_attempt(details.attempt_id, temporary_directory)
-
-
-def _validate_dispatch_contract(details: DispatchDetails) -> None:
-    sources = details.sources or ([details.source] if details.source else [])
-    if not sources:
-        raise InvalidSource("the source request is missing")
-    if any(source.method != "GET" or source.kind != "original" for source in sources):
-        raise InvalidSource("a source request is invalid")
-    if [source.page_number for source in sources] != list(range(1, len(sources) + 1)):
-        raise InvalidSource("source pages are not contiguous")
 
 
 def _safe_error_summary(error: Exception) -> str:
