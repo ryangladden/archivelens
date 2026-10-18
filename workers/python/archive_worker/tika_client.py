@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Callable
 
 import httpx
 
@@ -12,15 +13,21 @@ _MINIMUM_ALPHANUMERIC_CHARACTERS = 20
 
 
 class TikaTextExtractor:
-    def __init__(self, endpoint: str, timeout_seconds: float):
+    def __init__(
+        self,
+        endpoint: str,
+        timeout_seconds: float,
+        client_factory: Callable[..., httpx.AsyncClient] | None = None,
+    ):
         self.endpoint = endpoint
         self.timeout_seconds = timeout_seconds
+        self._client_factory = client_factory or httpx.AsyncClient
 
     async def extract_pdf_text(self, pdf_path: Path) -> str:
         if not self.endpoint:
             raise RuntimeError("TIKA_ENDPOINT is not configured")
         timeout = httpx.Timeout(self.timeout_seconds, connect=10.0)
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        async with self._client_factory(timeout=timeout, follow_redirects=False) as client:
             async with client.stream(
                 "PUT",
                 self.endpoint,
