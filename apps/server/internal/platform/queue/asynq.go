@@ -36,35 +36,11 @@ func New(address string) *Client {
 func (c *Client) Close() error { return diagnostics.At(c.client.Close()) }
 
 func (c *Client) EnqueueArtifact(ctx context.Context, job ArtifactJob) error {
-	payload, err := json.Marshal(job)
-	if err != nil {
-		return diagnostics.At(fmt.Errorf("marshal artifact job: %w", err))
-	}
-	_, err = c.client.EnqueueContext(ctx, asynq.NewTask(ArtifactJobType, payload),
-		asynq.MaxRetry(5), asynq.Queue("artifacts"), asynq.TaskID(job.AttemptID.String()))
-	if errors.Is(err, asynq.ErrTaskIDConflict) {
-		return nil
-	}
-	if err != nil {
-		return diagnostics.At(fmt.Errorf("enqueue artifact job: %w", err))
-	}
-	return nil
+	return c.enqueue(ctx, ArtifactJobType, "artifacts", "artifact", job.AttemptID, job)
 }
 
 func (c *Client) EnqueueTranscription(ctx context.Context, job jobs.QueuedJob) error {
-	payload, err := json.Marshal(job)
-	if err != nil {
-		return diagnostics.At(fmt.Errorf("marshal transcription job: %w", err))
-	}
-	_, err = c.client.EnqueueContext(ctx, asynq.NewTask(TranscriptionJobType, payload),
-		asynq.MaxRetry(5), asynq.Queue("transcription"), asynq.TaskID(job.AttemptID.String()))
-	if errors.Is(err, asynq.ErrTaskIDConflict) {
-		return nil
-	}
-	if err != nil {
-		return diagnostics.At(fmt.Errorf("enqueue transcription job: %w", err))
-	}
-	return nil
+	return c.enqueue(ctx, TranscriptionJobType, "transcription", "transcription", job.AttemptID, job)
 }
 
 func (c *Client) EnqueueJob(ctx context.Context, job jobs.QueuedJob) error {
@@ -74,25 +50,25 @@ func (c *Client) EnqueueJob(ctx context.Context, job jobs.QueuedJob) error {
 	case "artifacts":
 		return c.EnqueueArtifact(ctx, ArtifactJob{JobID: job.JobID, AttemptID: job.AttemptID, DocumentID: job.DocumentID})
 	case "normalization":
-		return c.enqueueProcessing(ctx, NormalizationJobType, "normalization", job)
+		return c.enqueue(ctx, NormalizationJobType, "normalization", "normalization", job.AttemptID, job)
 	case "segmentation":
-		return c.enqueueProcessing(ctx, SegmentationJobType, "segmentation", job)
+		return c.enqueue(ctx, SegmentationJobType, "segmentation", "segmentation", job.AttemptID, job)
 	default:
 		return diagnostics.At(fmt.Errorf("unsupported retry job type %q", job.JobType))
 	}
 }
 
-func (c *Client) enqueueProcessing(ctx context.Context, taskType, queueName string, job jobs.QueuedJob) error {
+func (c *Client) enqueue(ctx context.Context, taskType, queueName, name string, attemptID uuid.UUID, job any) error {
 	payload, err := json.Marshal(job)
 	if err != nil {
-		return diagnostics.At(fmt.Errorf("marshal %s job: %w", queueName, err))
+		return diagnostics.At(fmt.Errorf("marshal %s job: %w", name, err))
 	}
-	_, err = c.client.EnqueueContext(ctx, asynq.NewTask(taskType, payload), asynq.MaxRetry(5), asynq.Queue(queueName), asynq.TaskID(job.AttemptID.String()))
+	_, err = c.client.EnqueueContext(ctx, asynq.NewTask(taskType, payload), asynq.MaxRetry(5), asynq.Queue(queueName), asynq.TaskID(attemptID.String()))
 	if errors.Is(err, asynq.ErrTaskIDConflict) {
 		return nil
 	}
 	if err != nil {
-		return diagnostics.At(fmt.Errorf("enqueue %s job: %w", queueName, err))
+		return diagnostics.At(fmt.Errorf("enqueue %s job: %w", name, err))
 	}
 	return nil
 }
