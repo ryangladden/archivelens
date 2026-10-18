@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
@@ -42,6 +43,22 @@ func logDispatchError(ctx context.Context, task *asynq.Task, cause error) {
 		Str("task_type", task.Type()).
 		Str("cause_origin", diagnostics.Location(cause)).
 		Str("error_type", fmt.Sprintf("%T", cause))
+	var identifiers struct {
+		JobID      uuid.UUID `json:"job_id"`
+		AttemptID  uuid.UUID `json:"attempt_id"`
+		DocumentID uuid.UUID `json:"document_id"`
+	}
+	if err := json.Unmarshal(task.Payload(), &identifiers); err == nil {
+		if identifiers.JobID != uuid.Nil {
+			event = event.Str("job_id", identifiers.JobID.String())
+		}
+		if identifiers.AttemptID != uuid.Nil {
+			event = event.Str("attempt_id", identifiers.AttemptID.String())
+		}
+		if identifiers.DocumentID != uuid.Nil {
+			event = event.Str("document_id", identifiers.DocumentID.String())
+		}
+	}
 	if retryCount, ok := asynq.GetRetryCount(ctx); ok {
 		event = event.Int("retry_count", retryCount)
 	}

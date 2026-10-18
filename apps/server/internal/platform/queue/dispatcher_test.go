@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -32,6 +33,28 @@ func TestDispatchFailureLogsSourceWithoutTaskPayloadOrErrorText(t *testing.T) {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatalf("dispatch failure log exposed %q: %s", secret, logs.String())
 		}
+	}
+}
+
+func TestDispatchFailureLogsDurableIdentifiers(t *testing.T) {
+	var logs bytes.Buffer
+	originalLogger := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = originalLogger })
+
+	jobID, attemptID, documentID := uuid.New(), uuid.New(), uuid.New()
+	payload, err := json.Marshal(ArtifactJob{JobID: jobID, AttemptID: attemptID, DocumentID: documentID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logDispatchError(context.Background(), asynq.NewTask(ArtifactJobType, payload), diagnostics.At(errors.New("private worker detail")))
+	for _, wanted := range []string{jobID.String(), attemptID.String(), documentID.String()} {
+		if !strings.Contains(logs.String(), wanted) {
+			t.Fatalf("missing durable identifier %q from dispatch failure log: %s", wanted, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "private worker detail") {
+		t.Fatalf("dispatch failure log exposed worker detail: %s", logs.String())
 	}
 }
 
