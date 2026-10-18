@@ -1,4 +1,4 @@
-"""Prepare artifact-job sources before accepting a worker attempt."""
+"""Prepare downloaded sources before accepting a worker attempt."""
 
 import asyncio
 from pathlib import Path
@@ -28,3 +28,33 @@ async def download_artifact_sources(
     if sum(path.stat().st_size for path in paths) > maximum_source_bytes:
         raise InvalidSource("document sources exceed the worker size limit")
     return paths
+
+
+async def download_transcription_sources(
+    details: DispatchDetails, backend: BackendClient, directory: Path
+) -> tuple[list[Path], Path | None]:
+    source_paths: list[Path] = []
+    extracted_text_path: Path | None = None
+    for index, source in enumerate(details.sources or ([details.source] if details.source else [])):
+        if source.method != "GET" or source.kind not in ("transcription_source", "extracted_text"):
+            raise InvalidSource("the transcription source request is invalid")
+        path = directory / f"source-{index:04d}{Path(source.object_key).suffix}"
+        content_type = await backend.download(source.url, path)
+        if source.kind == "extracted_text":
+            if extracted_text_path is not None:
+                raise InvalidSource("the extracted text request contains duplicates")
+            if content_type not in ("text/plain", "", "application/octet-stream"):
+                raise InvalidSource("the extracted text content type is invalid")
+            try:
+                extracted_text_path = path
+                text = path.read_text(encoding="utf-8-sig").replace("\x00", "").strip()
+            except (OSError, UnicodeError) as error:
+                raise InvalidSource("the extracted text artifact is unreadable") from error
+            if not text or not any(character.isalnum() for character in text):
+                raise InvalidSource("the extracted text artifact is empty")
+        else:
+            await asyncio.to_thread(validate_source, path, source.object_key, content_type)
+            source_paths.append(path)
+    if bool(extracted_text_path) == bool(source_paths):
+        raise InvalidSource("the transcription source request is invalid")
+    return source_paths, extracted_text_path

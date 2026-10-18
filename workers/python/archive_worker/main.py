@@ -9,13 +9,13 @@ import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
 from pydantic import BaseModel
 
-from .artifacts import InvalidSource, generate_document_artifacts, generate_pdf_artifacts, validate_source
+from .artifacts import InvalidSource, generate_document_artifacts, generate_pdf_artifacts
 from .backend import BackendClient, BackendError
 from .config import Settings
 from .continuous_documents import generate_continuous_artifacts, is_continuous_document
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
-from .job_sources import download_artifact_sources
+from .job_sources import download_artifact_sources, download_transcription_sources
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
 from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
@@ -206,28 +206,7 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
             or details.attempt_id != job.attempt_id
         ):
             raise InvalidSource("job dispatch details do not match the request")
-        for index, source in enumerate(details.sources or ([details.source] if details.source else [])):
-            if source.method != "GET" or source.kind not in ("transcription_source", "extracted_text"):
-                raise InvalidSource("the transcription source request is invalid")
-            path = temporary_directory / f"source-{index:04d}{Path(source.object_key).suffix}"
-            content_type = await backend.download(source.url, path)
-            if source.kind == "extracted_text":
-                if extracted_text_path is not None:
-                    raise InvalidSource("the extracted text request contains duplicates")
-                if content_type not in ("text/plain", "", "application/octet-stream"):
-                    raise InvalidSource("the extracted text content type is invalid")
-                try:
-                    extracted_text_path = path
-                    text = path.read_text(encoding="utf-8-sig").replace("\x00", "").strip()
-                except (OSError, UnicodeError) as error:
-                    raise InvalidSource("the extracted text artifact is unreadable") from error
-                if not text or not any(character.isalnum() for character in text):
-                    raise InvalidSource("the extracted text artifact is empty")
-            else:
-                await asyncio.to_thread(validate_source, path, source.object_key, content_type)
-                source_paths.append(path)
-        if bool(extracted_text_path) == bool(source_paths):
-            raise InvalidSource("the transcription source request is invalid")
+        source_paths, extracted_text_path = await download_transcription_sources(details, backend, temporary_directory)
         if details.state in ("queued", "dispatching"):
             await backend.update_state(job.job_id, job.attempt_id, "accepted")
         elif details.state not in ("accepted", "running"):

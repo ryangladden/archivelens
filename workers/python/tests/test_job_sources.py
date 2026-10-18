@@ -7,7 +7,7 @@ import pytest
 
 from archive_worker.artifacts import InvalidSource
 from archive_worker.backend import BackendError
-from archive_worker.job_sources import download_artifact_sources
+from archive_worker.job_sources import download_artifact_sources, download_transcription_sources
 from archive_worker.models import DispatchDetails, SignedRequest
 
 
@@ -64,3 +64,71 @@ def test_artifact_source_download_failure_is_preserved(tmp_path) -> None:
     with pytest.raises(BackendError) as raised:
         asyncio.run(download_artifact_sources(_details(_source(1)), backend, tmp_path, 1_000_000))
     assert raised.value is failure
+
+
+def _text_source(page: int = 1, method: str = "GET") -> SignedRequest:
+    return SignedRequest(
+        kind="extracted_text", method=method, url=f"http://storage/text-{page}",
+        object_key=f"documents/document/extracted-text-{page}.txt", page_number=page,
+    )
+
+
+def test_transcription_text_source_is_checked_and_keeps_single_source_fallback(tmp_path) -> None:
+    async def download(_, destination):
+        destination.write_bytes(b"\xef\xbb\xbfDear\x00 Ada  ")
+        return "text/plain"
+
+    backend = SimpleNamespace(download=AsyncMock(side_effect=download))
+    image_paths, text_path = asyncio.run(download_transcription_sources(_details(source=_text_source()), backend, tmp_path))
+
+    assert image_paths == []
+    assert text_path == tmp_path / "source-0000.txt"
+    backend.download.assert_awaited_once()
+
+
+def test_transcription_visual_source_is_validated(tmp_path) -> None:
+    async def download(_, destination):
+        Image.new("RGB", (32, 32), "white").save(destination)
+        return "image/png"
+
+    backend = SimpleNamespace(download=AsyncMock(side_effect=download))
+    image_paths, text_path = asyncio.run(download_transcription_sources(_details(_source(1, kind="transcription_source")), backend, tmp_path))
+
+    assert image_paths == [tmp_path / "source-0000.png"]
+    assert text_path is None
+
+
+@pytest.mark.parametrize("sources", [(), (_text_source(method="PUT"),), (_text_source(), _source(1, kind="transcription_source"))])
+def test_transcription_source_contract_rejects_missing_mixed_or_wrong_method(tmp_path, sources) -> None:
+    async def download(_, destination):
+        if destination.suffix == ".txt":
+            destination.write_text("Dear Ada")
+            return "text/plain"
+        Image.new("RGB", (32, 32), "white").save(destination)
+        return "image/png"
+
+    backend = SimpleNamespace(download=AsyncMock(side_effect=download))
+    with pytest.raises(InvalidSource):
+        asyncio.run(download_transcription_sources(_details(*sources), backend, tmp_path))
+
+
+@pytest.mark.parametrize("content_type,contents", [("text/html", b"Dear Ada"), ("text/plain", b"\xff"), ("text/plain", b"   ")])
+def test_transcription_text_source_rejects_invalid_type_encoding_or_content(tmp_path, content_type, contents) -> None:
+    async def download(_, destination):
+        destination.write_bytes(contents)
+        return content_type
+
+    backend = SimpleNamespace(download=AsyncMock(side_effect=download))
+    with pytest.raises(InvalidSource):
+        asyncio.run(download_transcription_sources(_details(_text_source()), backend, tmp_path))
+
+
+def test_transcription_duplicate_extracted_text_is_rejected(tmp_path) -> None:
+    async def download(_, destination):
+        destination.write_text("Dear Ada")
+        return "text/plain"
+
+    backend = SimpleNamespace(download=AsyncMock(side_effect=download))
+    with pytest.raises(InvalidSource, match="duplicates"):
+        asyncio.run(download_transcription_sources(_details(_text_source(1), _text_source(2)), backend, tmp_path))
+    assert backend.download.await_count == 2
