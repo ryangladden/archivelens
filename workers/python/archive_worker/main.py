@@ -470,9 +470,13 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
             heartbeat_task.cancel()
             with suppress(asyncio.CancelledError):
                 await heartbeat_task
-        if normalizer is not None:
-            await normalizer.close()
-        await _release_attempt(details.attempt_id, temporary_directory)
+        try:
+            if normalizer is not None:
+                await normalizer.close()
+        except Exception as error:
+            logger.error("normalizer cleanup failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
+        finally:
+            await _release_attempt(details.attempt_id, temporary_directory)
 
 
 async def process_segmentation(details: DispatchDetails, temporary_directory: Path) -> None:

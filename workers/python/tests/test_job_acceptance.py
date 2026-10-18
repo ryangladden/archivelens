@@ -180,6 +180,33 @@ def test_normalization_keeps_exception_details_out_of_logs_and_job_errors(monkey
     assert "main.py:process_normalization:" in caplog.text
 
 
+def test_normalization_close_failure_still_releases_attempt(monkeypatch, tmp_path, caplog) -> None:
+    worker = importlib.import_module("archive_worker.main")
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, ollama_endpoint="http://ollama"))
+    normalizer = type("NormalizerStub", (), {})()
+    normalizer.model_version = AsyncMock(return_value="test-version")
+    normalizer.close = AsyncMock(side_effect=OSError("private socket detail"))
+    monkeypatch.setattr(worker, "OllamaNormalizer", lambda *_: normalizer)
+    monkeypatch.setattr(worker.backend, "processing_input", AsyncMock(return_value=ProcessingInput(
+        document_id="document", version_id="version", source_method="paddleocr", spans=[]
+    )))
+    complete = AsyncMock()
+    monkeypatch.setattr(worker.backend, "complete_processing", complete)
+    monkeypatch.setattr(worker.backend, "update_state", AsyncMock())
+    details = DispatchDetails(job_id="job", attempt_id="close-failure", document_id="document", job_type="normalization", state="accepted")
+    directory = tmp_path / "close-failure"
+    directory.mkdir()
+    worker.active_attempts.add(details.attempt_id)
+
+    asyncio.run(worker.process_normalization(details, directory))
+
+    complete.assert_awaited_once()
+    assert details.attempt_id not in worker.active_attempts
+    assert not directory.exists()
+    assert "normalizer cleanup failed for job job attempt close-failure" in caplog.text
+    assert "private socket detail" not in caplog.text
+
+
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription", "segmentation"])
 def test_processing_failures_do_not_report_raw_exception_text(monkeypatch, tmp_path, caplog, job_type: str) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
