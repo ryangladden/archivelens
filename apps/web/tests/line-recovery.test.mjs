@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { orderedLineCorners, suggestedLineAnchor } from '../src/lib/line-recovery.ts';
+import { orderedLineCorners, recoveredPolygonPoints, suggestedLineAnchor } from '../src/lib/line-recovery.ts';
 
 const box = (top, bottom) => [[20, top], [200, top + 10], [200, bottom], [20, bottom - 10]];
 const selection = [[0.1, 0.45], [0.9, 0.45], [0.9, 0.5], [0.1, 0.5]];
@@ -26,6 +26,22 @@ test('relative recovered geometry participates in subsequent placement', () => {
     { id: 'last', source_geometry: box(700, 750) }
   ];
   assert.equal(suggestedLineAnchor(spans, selection, 1000, 500), 'recovered');
+});
+
+test('relative recovered geometry becomes percentage polygon coordinates', () => {
+  assert.equal(recoveredPolygonPoints({
+    unit: 'relative',
+    points: [[0.1, 0.2], [0.9, 0.2], [0.9, 0.4], [0.1, 0.4]]
+  }), '10,20 90,20 90,40 10,40');
+});
+
+test('invalid recovered geometry is not rendered', () => {
+  assert.equal(recoveredPolygonPoints(null), null);
+  assert.equal(recoveredPolygonPoints([[0.1, 0.2], [0.9, 0.2], [0.9, 0.4], [0.1, 0.4]]), null);
+  assert.equal(recoveredPolygonPoints({ unit: 'pixels', points: [[0, 0], [1, 0], [1, 1], [0, 1]] }), null);
+  assert.equal(recoveredPolygonPoints({ unit: 'relative', points: [[0, 0], [1, 0], [1, 1]] }), null);
+  assert.equal(recoveredPolygonPoints({ unit: 'relative', points: [[0, 0], [1, 0], [1, 1], [0, 2]] }), null);
+  assert.equal(recoveredPolygonPoints({ unit: 'relative', points: [[0, 0], [1, 0], [1, 1], ['0', 1]] }), null);
 });
 
 test('incomplete selection or unavailable geometry defaults to start of page', () => {

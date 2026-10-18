@@ -1,5 +1,17 @@
 import type { TranscriptionSpan } from './api.ts';
 
+export function recoveredPolygonPoints(sourceGeometry: unknown): string | null {
+  if (!sourceGeometry || typeof sourceGeometry !== 'object' || Array.isArray(sourceGeometry)
+    || !('unit' in sourceGeometry) || sourceGeometry.unit !== 'relative'
+    || !('points' in sourceGeometry) || !Array.isArray(sourceGeometry.points)) return null;
+
+  const points = sourceGeometry.points;
+  if (points.length !== 4 || points.some((point) => !Array.isArray(point) || point.length !== 2
+    || point.some((value: unknown) => typeof value !== 'number' || value < 0 || value > 1))) return null;
+
+  return points.map((point) => `${point[0] * 100},${point[1] * 100}`).join(' ');
+}
+
 export function orderedLineCorners(points: [number, number][]): [number, number][] {
   if (points.length !== 4) return points;
   const center = points.reduce((sum, point) => [sum[0] + point[0] / 4, sum[1] + point[1] / 4], [0, 0]);

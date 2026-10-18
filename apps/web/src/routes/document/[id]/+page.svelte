@@ -11,7 +11,7 @@
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
-  import { orderedLineCorners, suggestedLineAnchor } from '#lib/line-recovery.ts';
+  import { orderedLineCorners, recoveredPolygonPoints, suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
   import { clampPage, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
@@ -365,14 +365,6 @@
       }
     }
     return boundingBoxStyle(span.source_geometry, width, height, transcriptionPadding);
-  }
-
-  function recoveredPolygon(span: TranscriptionSpan): string | null {
-    const geometry = span.source_geometry;
-    if (!geometry || typeof geometry !== 'object' || Array.isArray(geometry) || !('unit' in geometry) || geometry.unit !== 'relative' || !('points' in geometry) || !Array.isArray(geometry.points)) return null;
-    const points = geometry.points;
-    if (points.length !== 4 || points.some((point) => !Array.isArray(point) || point.length !== 2 || point.some((value: unknown) => typeof value !== 'number' || value < 0 || value > 1))) return null;
-    return points.map((point: number[]) => `${point[0] * 100},${point[1] * 100}`).join(' ');
   }
 
   function cancelLineRecovery() {
@@ -909,8 +901,8 @@
                     {:else}<img src={previewPage.url} data-page-number={previewPage.page_number} alt={`Original preview of ${document.title}, page ${previewPage.page_number}`} onload={previewLoaded} onerror={() => previewFailed(previewPage.page_number)} loading={pageLayout === 'continuous' ? 'lazy' : 'eager'} />{/if}
                     {#if transcription && pageDimensions[previewPage.page_number]?.width}
                       {#each transcription.spans.filter((span) => span.page_number === previewPage.page_number) as span}
-                        {#if recoveredPolygon(span)}
-                          <svg class="recovered-geometry" class:highlighted={hovered === span.ordinal} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon points={recoveredPolygon(span) ?? ''} role="presentation" onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)} /></svg>
+                        {#if recoveredPolygonPoints(span.source_geometry)}
+                          <svg class="recovered-geometry" class:highlighted={hovered === span.ordinal} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon points={recoveredPolygonPoints(span.source_geometry) ?? ''} role="presentation" onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)} /></svg>
                         {:else}
                           <span aria-hidden="true" class:highlighted={hovered === span.ordinal} class="geometry-box" style={geometry(span, previewPage.page_number)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}></span>
                         {/if}
