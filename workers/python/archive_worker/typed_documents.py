@@ -208,6 +208,7 @@ def _conversion_limits() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (120, 120))
     resource.setrlimit(resource.RLIMIT_FSIZE, (512 << 20, 512 << 20))
     resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
-    # LibreOffice's launcher and font discovery use several helper processes.
-    # Keep this bounded without sharing the worker's unlimited process ceiling.
-    resource.setrlimit(resource.RLIMIT_NPROC, (512, 512))
+    # RLIMIT_NPROC counts every process/thread owned by the same host UID, not
+    # just this conversion. In rootless containers it can prevent LibreOffice
+    # from forking even when the worker has capacity. Bound the worker with the
+    # container's pids_limit instead; keep CPU, output size, and fd limits here.

@@ -95,7 +95,7 @@ The following data requires persistent volumes or an external durable service:
 - VectorChord PostgreSQL data;
 - RustFS buckets and object metadata;
 - Valkey queue state, if queued jobs must survive restarts;
-- optional Python worker model caches.
+- optional Python worker model caches. The development Compose service mounts `paddle-model-cache` at `/var/lib/archivelens/paddle-cache` for Paddle/PaddleX model files; this named volume survives worker recreation. It is cache data and can be rebuilt if lost.
 
 Temporary worker files may use ephemeral storage. Partial artifacts uploaded to RustFS are retained after failed or timed-out attempts according to the processing policy and should be cleaned up only by an explicit retention process.
 

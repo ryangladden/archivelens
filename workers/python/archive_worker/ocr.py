@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from .models import TranscriptionSpan
 
 
@@ -48,11 +50,11 @@ class ImageTranscriber:
     def __init__(self, language: str = "en", device: str = "cpu") -> None:
         # PaddleX reads these at import time. Keep its model and temporary
         # files in paths writable by the non-root worker user.
-        os.environ.setdefault("PADDLEX_HOME", "/tmp/paddlex")
+        os.environ.setdefault("PADDLEX_HOME", "/var/lib/archivelens/paddle-cache")
         os.environ.setdefault("PADDLEX_CACHE_DIR", "/tmp/paddlex/temp")
-        os.environ.setdefault("PADDLE_PDX_CACHE_HOME", "/tmp/paddlex")
-        os.environ.setdefault("PADDLE_HUB_HOME", "/tmp/paddlex/official_models")
-        os.environ.setdefault("HUB_HOME", "/tmp/paddlex/official_models")
+        os.environ.setdefault("PADDLE_PDX_CACHE_HOME", "/var/lib/archivelens/paddle-cache")
+        os.environ.setdefault("PADDLE_HUB_HOME", "/var/lib/archivelens/paddle-cache/official_models")
+        os.environ.setdefault("HUB_HOME", "/var/lib/archivelens/paddle-cache/official_models")
         os.environ.setdefault("TMPDIR", "/tmp")
         from paddleocr import PaddleOCR
 
@@ -66,10 +68,14 @@ class ImageTranscriber:
         )
 
     def transcribe(self, source: Path) -> list[TranscriptionSpan]:
+        with Image.open(source) as image:
+            geometry_scale = min(1.0, 1600 / image.width, 1600 / image.height)
         results = self.engine.predict(input=str(source))
         spans: list[TranscriptionSpan] = []
         for result in results:
             for span in parse_paddle_result(result):
+                if span.source_geometry:
+                    span.source_geometry = [[coordinate * geometry_scale for coordinate in point] for point in span.source_geometry]
                 span.ordinal = len(spans)
                 spans.append(span)
         if not spans:

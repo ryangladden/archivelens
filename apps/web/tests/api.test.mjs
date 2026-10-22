@@ -493,6 +493,21 @@ test('malformed document upload preparation fails before contacting object stora
   assert.equal(calls, 1);
 });
 
+test('document upload rejects reordered, duplicate, missing, and extra prepared pages before storage', async (t) => {
+  const cases = [[2, 1], [1, 1], [1, 3], [1], [1, 2, 3]];
+  for (const pages of cases) {
+    let calls = 0;
+    const mock = t.mock.method(globalThis, 'fetch', async () => {
+      calls++;
+      return Response.json({ items: pages.map((page_number) => ({ page_number, url: 'https://storage/private', method: 'PUT', headers: {} })) });
+    });
+    await assert.rejects(uploadDocument({ id: documentId }, [new File(['one'], 'one.png'), new File(['two'], 'two.png')]),
+      (reason) => reason instanceof ApiError && reason.code === 'upload_mismatch');
+    assert.equal(calls, 1, `storage was contacted for pages ${pages}`);
+    mock.mock.restore();
+  }
+});
+
 test('malformed portrait upload preparation fails before uploading either image', async (t) => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {

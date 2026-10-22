@@ -169,6 +169,10 @@ services:
 
   python-worker:
     profiles: ["app", "web"]
+    # Unlike RLIMIT_NPROC, this limits only processes/threads in this container.
+    pids_limit: 1024
+    volumes:
+      - paddle-model-cache:/var/lib/archivelens/paddle-cache
     depends_on:
       tika:
         condition: service_started
@@ -188,11 +192,11 @@ services:
       TIKA_TIMEOUT_SECONDS: ${TIKA_TIMEOUT_SECONDS:-180}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
       OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-300}
-      PADDLEX_HOME: /tmp/paddlex
+      PADDLEX_HOME: /var/lib/archivelens/paddle-cache
       PADDLEX_CACHE_DIR: /tmp/paddlex/temp
-      PADDLE_PDX_CACHE_HOME: /tmp/paddlex
-      PADDLE_HUB_HOME: /tmp/paddlex/official_models
-      HUB_HOME: /tmp/paddlex/official_models
+      PADDLE_PDX_CACHE_HOME: /var/lib/archivelens/paddle-cache
+      PADDLE_HUB_HOME: /var/lib/archivelens/paddle-cache/official_models
+      HUB_HOME: /var/lib/archivelens/paddle-cache/official_models
       TMPDIR: /tmp
       XDG_CACHE_HOME: /tmp/cache
       FLAGS_use_mkldnn: "0"
@@ -234,6 +238,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  paddle-model-cache:
   postgres-data:
   valkey-data:
   rustfs-data:

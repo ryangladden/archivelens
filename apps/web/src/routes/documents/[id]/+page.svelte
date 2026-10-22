@@ -33,7 +33,7 @@
   let continuousHtmlUrl = '';
   let previewPages: {page_number:number;url:string}[] = [];
   let selectedPage = 1;
-  let pageLayout: PageLayout = 'paged';
+  let pageLayout: PageLayout = 'continuous';
   let pageDimensions: Record<number, { width: number; height: number }> = {};
   let pageErrors: Record<number, boolean> = {};
   let navigatingPage = false;
@@ -316,20 +316,7 @@
 
   function geometry(span: { source_geometry?: unknown }, pageNumber = selectedPage, transcriptionPadding = 0) {
     const pageSize = pageDimensions[pageNumber] ?? { width: previewNaturalWidth, height: previewNaturalHeight };
-    const sourceWidth = previewPages.length === 1 ? sourceNaturalWidth : 0;
-    const sourceHeight = previewPages.length === 1 ? sourceNaturalHeight : 0;
-    let width = sourceWidth || pageSize.width;
-    let height = sourceHeight || pageSize.height;
-    if (sourceWidth && pageSize.width) {
-      const previewRatio = pageSize.width / pageSize.height;
-      const sourceRatio = sourceWidth / sourceHeight;
-      const rotatedRatio = sourceHeight / sourceWidth;
-      if (Math.abs(rotatedRatio - previewRatio) < Math.abs(sourceRatio - previewRatio)) {
-        width = sourceHeight;
-        height = sourceWidth;
-      }
-    }
-    return boundingBoxStyle(span.source_geometry, width, height, transcriptionPadding);
+    return boundingBoxStyle(span.source_geometry, pageSize.width, pageSize.height, transcriptionPadding);
   }
 
   function cancelLineRecovery() {

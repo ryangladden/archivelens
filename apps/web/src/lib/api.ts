@@ -129,7 +129,7 @@ export type Person = {
   date_of_death?: string;
   portrait_filename?: string;
   portrait_mime_type?: string;
-  gender: 'unspecified' | 'female' | 'male' | 'nonbinary' | 'other';
+  gender: 'unspecified' | 'female' | 'male' | 'other';
   portrait_state: 'created' | 'pending' | 'available' | 'rejected';
   created_at: string;
   updated_at: string;
@@ -451,7 +451,9 @@ export async function uploadDocument(document: Document, files: File[]): Promise
     if (reason instanceof ApiError) throw reason;
     throw new ApiError(`Upload preparation could not be verified. Give the administrator document ID ${document.id}.`, 0, 'upload_preparation_unknown');
   }
-  if (prepared.items.length !== files.length) throw new ApiError('The prepared upload does not match the selected files.', 409, 'upload_mismatch');
+  if (prepared.items.length !== files.length || prepared.items.some((item, index) => item.page_number !== index + 1)) {
+    throw new ApiError('The prepared upload does not match the selected files.', 409, 'upload_mismatch');
+  }
   for (let start = 0; start < files.length; start += 4) {
     await Promise.all(prepared.items.slice(start, start + 4).map(async (item, offset) => {
       let upload: Response;

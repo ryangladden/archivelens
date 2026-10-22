@@ -2,12 +2,12 @@ FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PADDLE_HOME=/tmp/paddle \
-    PADDLEX_HOME=/tmp/paddlex \
+    PADDLE_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLEX_HOME=/var/lib/archivelens/paddle-cache \
     PADDLEX_CACHE_DIR=/tmp/paddlex/temp \
-    PADDLE_PDX_CACHE_HOME=/tmp/paddlex \
-    PADDLE_HUB_HOME=/tmp/paddlex/official_models \
-    HUB_HOME=/tmp/paddlex/official_models \
+    PADDLE_PDX_CACHE_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLE_HUB_HOME=/var/lib/archivelens/paddle-cache/official_models \
+    HUB_HOME=/var/lib/archivelens/paddle-cache/official_models \
     TMPDIR=/tmp \
     TMP=/tmp \
     TEMP=/tmp \
@@ -29,8 +29,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY workers/python/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-RUN mkdir -p /tmp/paddle /tmp/paddlex/temp /tmp/paddlex/official_models /tmp/cache \
-    && chown -R 65532:65532 /tmp/paddle /tmp/paddlex /tmp/cache
+RUN mkdir -p /var/lib/archivelens/paddle-cache/official_models /tmp/paddlex/temp /tmp/cache \
+    && chown -R 65532:65532 /var/lib/archivelens/paddle-cache /tmp/paddlex /tmp/cache
 COPY workers/python/archive_worker ./archive_worker
 
 EXPOSE 8000
