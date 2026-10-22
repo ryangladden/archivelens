@@ -118,10 +118,10 @@
       {#if items.length}
         {#each items as person (person.id)}
           <article class="document-person-card">
-            <a class="document-person-avatar" href={`/person/${person.id}`} aria-label={`View ${fullName(person)}`}>
+            <a class="document-person-avatar" href={`/persons/${person.id}`} aria-label={`View ${fullName(person)}`}>
               {#if portraits[person.id]}<img src={portraits[person.id]} alt="" />{:else}<span aria-hidden="true">{person.first_name[0]}{person.last_name[0] ?? ''}</span>{/if}
             </a>
-            <a class="document-person-name" href={`/person/${person.id}`} title={fullName(person)}>{fullName(person)}</a>
+            <a class="document-person-name" href={`/persons/${person.id}`} title={fullName(person)}>{fullName(person)}</a>
             {#if editable && editing}
               <button class="document-person-remove" type="button" aria-label={`Remove ${fullName(person)} from this document`} title={`Remove ${fullName(person)}`} disabled={busy} onclick={() => void removePerson(person)}>−</button>
             {/if}

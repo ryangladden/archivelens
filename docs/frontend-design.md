@@ -31,7 +31,7 @@ Person creation accepts an optional portrait. The browser crops and converts the
 
 ## Document viewer
 
-The document viewer is available at `/documents/{document_id}`; the former `/document/{document_id}` URL redirects to the canonical path. The current visual viewer defaults to continuous page layout and keeps the page heading and pane headings fixed while the preview and
+The document viewer is available at `/documents/{document_id}`; the former `/document/{document_id}` URL redirects to the canonical path. Person detail pages use `/persons/{person_id}`; the former `/person/{person_id}` URL redirects to the canonical path. The current visual viewer defaults to continuous page layout and keeps the page heading and pane headings fixed while the preview and
 transcription panes scroll. It supports original-only, transcription-only, and side-by-side
 views; synchronized or independent scrolling; paged or continuous page layout; preview
 magnification and fit-width; and transcription font size controls with line wrapping. Preview
