@@ -389,6 +389,8 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: var(-
 .person-select-options { max-height: 12rem; overflow-y: auto; padding: .3rem; }
 .person-select-options > button { width: 100%; display: flex; align-items: center; gap: .6rem; border: 0; border-radius: .25rem; padding: .5rem; background: transparent; color: var(--ink); font-size: .75rem; text-align: left; }
 .person-select-options > button:hover { background: #eef2ed; }
+.person-select-options > button small { margin-left: auto; color: var(--forest-light); font-size: .62rem; font-weight: 800; }
+.person-select-group-label { display: block; padding: .4rem .5rem .2rem; color: var(--muted); font-size: .62rem; text-transform: uppercase; letter-spacing: .04em; }
 .person-select-options .muted { margin: 0; padding: .8rem; font-size: .72rem; font-weight: 500; text-align: center; }
 .mini-person-avatar { width: 1.75rem; aspect-ratio: 1; display: grid; place-items: center; flex: 0 0 auto; border-radius: 50%; background: #dbe2dc; color: var(--forest); font-size: .6rem; font-weight: 800; }
 .mini-person-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }

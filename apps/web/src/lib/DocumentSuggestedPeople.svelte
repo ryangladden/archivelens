@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import PersonModal from './PersonModal.svelte';
+  import PersonMultiSelect from './PersonMultiSelect.svelte';
   import { createPersonRelationship, getPersonRelationships, listPersons, type DocumentAuthor, type DocumentPerson, type DocumentSuggestion, type Person, type PersonRelationship } from './api.ts';
   import { addDocumentPerson } from './document-persons-presenter.ts';
   import { canonicalRelationship, matchingAuthorRelationships, nameParts, rankPersonNameMatches, relationshipSuggestions } from './document-person-suggestions.ts';
@@ -18,7 +19,6 @@
   let initialFirstName = $state('');
   let initialLastName = $state('');
   let pendingPerson = $state<Pick<Person, 'id' | 'first_name' | 'last_name'> | null>(null);
-  let relationshipPersonID = $state('');
   let trackedPersonIDs = new Set<string>();
   let trackedPersonsInitialized = false;
   let selectedAuthors = $state<Record<string, string>>({});
@@ -72,10 +72,6 @@
   function matchingAuthors(suggestion: DocumentSuggestion) {
     return matchingAuthorRelationships(suggestion.suggested_text, authors, authorRelations);
   }
-  function unseenPeople(known: Person[]) {
-    const knownIds = new Set([...known.map((person) => person.id), ...persons.map((person) => person.id)]);
-    return allPersons.filter((person) => !knownIds.has(person.id));
-  }
   function isLinked(personID: string) { return persons.some((person) => person.id === personID); }
   function setPrefill(name: string) {
     const parts = nameParts(name);
@@ -86,10 +82,8 @@
   function afterMention(person: Pick<Person, 'id' | 'first_name' | 'last_name'>) {
     if (unlinkedRelations.length) pendingPerson = person;
   }
-  function addSelectedRelationshipPerson() {
-    const person = allPersons.find((item) => item.id === relationshipPersonID);
-    if (!person) return;
-    if (persons.some((item) => item.id === person.id)) pendingPerson = person;
+  function selectRelationshipPerson(person: Person) {
+    if (isLinked(person.id)) pendingPerson = person;
     else void addMention(person, person);
   }
   async function addMention(person: Pick<Person, 'id'>, fullPerson?: Person) {
@@ -135,18 +129,17 @@
       {@const matches = matchesFor(suggestion)}
       <section class="suggestion-card">
         <div class="suggestion-heading"><strong>{suggestion.suggested_text}</strong><small>Person mentioned in “{suggestion.original_text}”</small></div>
-        {#if matches.length}
-          <h5>Suggested matches</h5>
-          {#each matches as candidate (candidate.id)}
-            <button class="person-choice suggested" type="button" disabled={busy || isLinked(candidate.id)} onclick={() => void addMention(candidate, candidate)}>{fullName(candidate)} <span>{isLinked(candidate.id) ? 'Already on document' : 'Suggested'}</span></button>
-          {/each}
-        {/if}
-        <details class="all-persons"><summary>All accessible Persons</summary>
-          {#each unseenPeople(matches) as candidate (candidate.id)}
-            <button class="person-choice" type="button" disabled={busy} onclick={() => void addMention(candidate, candidate)}>{fullName(candidate)}</button>
-          {/each}
-        </details>
-        <button class="create-person-link" type="button" disabled={busy} onclick={() => setPrefill(suggestion.suggested_text)}>Create a new person</button>
+        {#if matches.some((candidate) => isLinked(candidate.id))}<p class="suggestion-hint">Already on this document: {matches.filter((candidate) => isLinked(candidate.id)).map(fullName).join(', ')}</p>{/if}
+        <PersonMultiSelect
+          label={`Add ${suggestion.suggested_text} as a mention`}
+          suggested={matches.filter((candidate) => !isLinked(candidate.id))}
+          allOptions={allPersons}
+          excluded={persons}
+          multiple={false}
+          createName={suggestion.suggested_text}
+          onselect={(candidate) => void addMention(candidate, candidate)}
+          onquickcreate={(name) => setPrefill(name || suggestion.suggested_text)}
+        />
       </section>
     {/each}
     {#each relationSuggestions as suggestion (suggestion.id)}
@@ -162,17 +155,14 @@
           {/each}
         {:else}
           <p class="suggestion-hint">No matching relationship was found for the document’s authors. Add a person, then choose whether to connect them.</p>
-          {#if allPersons.length}
-            <label class="relationship-person-select">Choose an existing person
-              <select bind:value={relationshipPersonID}><option value="">Select a person</option>{#each allPersons as candidate (candidate.id)}<option value={candidate.id}>{fullName(candidate)}</option>{/each}</select>
-            </label>
-            <button class="create-person-link" type="button" disabled={busy || !relationshipPersonID} onclick={addSelectedRelationshipPerson}>Add selected person</button>
-          {/if}
-          {#if personSuggestions.length}
-            <button class="create-person-link" type="button" disabled={busy} onclick={() => setPrefill(personSuggestions[0].suggested_text)}>Create a new person</button>
-          {:else}
-            <button class="create-person-link" type="button" disabled={busy} onclick={() => setPrefill('')}>Create a new person</button>
-          {/if}
+          <PersonMultiSelect
+            label={`Choose a person as ${suggestion.suggested_text}`}
+            allOptions={allPersons}
+            multiple={false}
+            createName={personSuggestions[0]?.suggested_text ?? ''}
+            onselect={selectRelationshipPerson}
+            onquickcreate={(name) => setPrefill(name || personSuggestions[0]?.suggested_text || '')}
+          />
         {/if}
       </section>
     {/each}
@@ -201,7 +191,7 @@
 
 <style>
   .suggested-people { margin-top: .35rem; border-top: 1px solid var(--line); padding-top: .5rem; }
-  .suggested-people > summary, .all-persons summary { color: var(--ink); font-size: .72rem; font-weight: 800; cursor: pointer; }
+  .suggested-people > summary { color: var(--ink); font-size: .72rem; font-weight: 800; cursor: pointer; }
   .suggested-people > summary span { margin-left: .35rem; color: var(--muted); }
   .suggestion-card, .relationship-prompt { display: grid; gap: .3rem; margin-top: .45rem; border: 1px solid var(--line); border-radius: .4rem; padding: .45rem; background: var(--paper); }
   .suggestion-heading { display: grid; gap: .12rem; }
@@ -213,9 +203,7 @@
   .person-choice:hover { background: var(--cream); }
   .person-choice span { color: var(--forest-light); font-size: .62rem; font-weight: 700; }
   .person-choice.suggested { border-left: 2px solid var(--forest-light); }
-  .all-persons { max-height: 7rem; overflow: auto; }
-  .all-persons summary { position: sticky; top: 0; padding: .2rem; background: var(--paper); }
-  .create-person-link, .text-button { justify-self: start; border: 0; padding: .2rem 0; background: transparent; color: var(--forest-light); font-size: .68rem; font-weight: 700; cursor: pointer; }
+  .text-button { justify-self: start; border: 0; padding: .2rem 0; background: transparent; color: var(--forest-light); font-size: .68rem; font-weight: 700; cursor: pointer; }
   .relationship-prompt { border-color: var(--forest-light); }
   .relationship-prompt > strong { font-size: .72rem; }
   .relationship-action { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; font-size: .68rem; }

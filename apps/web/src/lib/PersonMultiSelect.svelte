@@ -2,11 +2,16 @@
   import { tick } from 'svelte';
   import { getPersonPortrait, listPersons, type Person } from '#lib/api.ts';
 
-  let { label, selected = $bindable([]), excluded = [], onquickcreate }: {
+  let { label, selected = $bindable([]), excluded = [], suggested = [], allOptions, multiple = true, createName, onselect, onquickcreate }: {
     label: string;
     selected?: Person[];
-    excluded?: Person[];
-    onquickcreate: () => void;
+    excluded?: Pick<Person, 'id'>[];
+    suggested?: Person[];
+    allOptions?: Person[];
+    multiple?: boolean;
+    createName?: string;
+    onselect?: (person: Person) => void;
+    onquickcreate: (name?: string) => void;
   } = $props();
 
   let open = $state(false);
@@ -20,11 +25,18 @@
   let menuElement: HTMLDivElement;
   let searchElement: HTMLInputElement;
 
-  const excludedIDs = $derived(new Set([...selected, ...excluded].map((person) => person.id)));
-  const available = $derived(results.filter((person) => !excludedIDs.has(person.id)));
+  const excludedIDs = $derived(new Set([...selected.map((person) => person.id), ...excluded.map((person) => person.id)]));
+  function matchesSearch(person: Person) {
+    const query = search.trim().toLocaleLowerCase();
+    return !query || `${person.first_name} ${person.last_name}`.toLocaleLowerCase().includes(query);
+  }
+  const availableSuggested = $derived(suggested.filter((person) => !excludedIDs.has(person.id) && matchesSearch(person)));
+  const suggestedIDs = $derived(new Set(suggested.map((person) => person.id)));
+  const available = $derived((allOptions ?? results).filter((person) => !excludedIDs.has(person.id) && !suggestedIDs.has(person.id) && matchesSearch(person)));
 
   async function load() {
     const currentRequest = ++requestNumber;
+    if (allOptions) { results = allOptions; loading = false; return; }
     loading = true;
     try {
       const page = await listPersons(1, 20, search);
@@ -44,9 +56,11 @@
   }
 
   function add(person: Person) {
-    selected = [...selected, person];
+    if (!selected.some((item) => item.id === person.id)) selected = multiple ? [...selected, person] : [person];
+    onselect?.(person);
     search = '';
-    load();
+    if (!multiple) menuElement.hidePopover();
+    else load();
   }
 
   function remove(personID: string) {
@@ -90,11 +104,17 @@
     <div class="person-select-menu" popover="auto" bind:this={menuElement} ontoggle={popoverToggled}>
         <input bind:this={searchElement} aria-label={`Search ${label}`} placeholder="Search Persons…" bind:value={search} oninput={searchChanged} />
         <div class="person-select-options">
-          {#if loading}<p class="muted">Searching…</p>
-          {:else if available.length}{#each available as person}<button type="button" onclick={() => add(person)}><span class="mini-person-avatar">{#if portraitURLs[person.id]}<img src={portraitURLs[person.id]} alt="" />{:else}{person.first_name[0]}{person.last_name[0] ?? ''}{/if}</span><span>{fullName(person)}</span></button>{/each}
-          {:else}<p class="muted">No matching Persons.</p>{/if}
+          {#if availableSuggested.length}
+            <strong class="person-select-group-label">Suggested matches</strong>
+            {#each availableSuggested as person}<button type="button" onclick={() => add(person)}><span class="mini-person-avatar">{#if portraitURLs[person.id]}<img src={portraitURLs[person.id]} alt="" />{:else}{person.first_name[0]}{person.last_name[0] ?? ''}{/if}</span><span>{fullName(person)}</span><small>Suggested</small></button>{/each}
+          {/if}
+          {#if available.length}
+            {#if availableSuggested.length}<strong class="person-select-group-label">All Persons</strong>{/if}
+            {#each available as person}<button type="button" onclick={() => add(person)}><span class="mini-person-avatar">{#if portraitURLs[person.id]}<img src={portraitURLs[person.id]} alt="" />{:else}{person.first_name[0]}{person.last_name[0] ?? ''}{/if}</span><span>{fullName(person)}</span></button>{/each}
+          {:else if !availableSuggested.length && !loading}<p class="muted">No matching Persons.</p>{/if}
+          {#if loading}<p class="muted">Searching…</p>{/if}
         </div>
-        <button class="person-quick-create" type="button" onclick={() => { menuElement.hidePopover(); onquickcreate(); }}><span aria-hidden="true">＋</span> Create a new Person</button>
+        <button class="person-quick-create" type="button" onclick={() => { menuElement.hidePopover(); onquickcreate(createName || (suggested[0] ? fullName(suggested[0]) : search)); }}><span aria-hidden="true">＋</span> Create a new Person</button>
       </div>
   </div>
 </div>
