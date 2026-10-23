@@ -4,15 +4,15 @@ from difflib import SequenceMatcher
 from math import ceil
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
 from .spellcheck import SpellingCandidate
 
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
-PROMPT_VERSION = "archive-normalization-v5-person-relationship-suggestions"
-TIKA_PROMPT_VERSION = "archive-normalization-tika-v2-person-relationship-suggestions"
+PROMPT_VERSION = "archive-normalization-v6-exhaustive-person-suggestions"
+TIKA_PROMPT_VERSION = "archive-normalization-tika-v3-exhaustive-person-suggestions"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
 
@@ -173,6 +173,7 @@ class OllamaNormalizer:
             "Normalize extracted typed text conservatively for search. Preserve meaning, names, dates, and span identity. "
             "Return exactly one result for every span_id. Fix extraction whitespace and broken word spacing in normalized_content. "
             "The source is not OCR: do not suggest transcription corrections. "
+            "Exhaustively inventory the entire provided batch: do not stop after the first name or relationship. Return a separate suggestion for every explicit person's name and every kinship-reference occurrence, across all spans, including names in lists and signatures. "
             "Suggest people and family relationships for human review. For every explicit person's name, emit a person suggestion "
             "whose original_text is the exact name in the source and whose suggested_text is the full name as written; "
             "do not infer missing name parts or suggest common nouns as people. For each explicit kinship reference such as "
@@ -192,7 +193,7 @@ class OllamaNormalizer:
             "For every suggestion, original_text must be an exact, contiguous substring of the input span; "
             "suggested_text must be the full replacement for that substring, not just one changed word. "
             "Do not split one phrase correction into overlapping suggestions, repeat unchanged text as a correction, "
-            "or invent text or facts. Also identify every explicit person's name as a person suggestion: original_text must be "
+            "or invent text or facts. Exhaustively inventory the entire provided batch: do not stop after the first name or relationship. Return a separate suggestion for every explicit person's name and every kinship-reference occurrence, across all spans, including names in lists and signatures. Also identify every explicit person's name as a person suggestion: original_text must be "
             "the exact name in the source and suggested_text the full name as written, without inferring missing name parts. "
             "Identify every explicit kinship reference (for example 'my wife' or 'my sister') as a relationship suggestion: "
             "original_text is the exact phrase and suggested_text is only the concise relationship term (for example wife or sister). "
@@ -206,7 +207,7 @@ class OllamaNormalizer:
                 "stream": False,
                 "think": False,
                 "format": SCHEMA,
-                "options": {"temperature": 0},
+                "options": {"temperature": 0, "num_predict": 4096},
                 "messages": [
                     {"role": "system", "content": instructions},
                     {"role": "user", "content": json.dumps([
@@ -218,9 +219,12 @@ class OllamaNormalizer:
             },
         )
         response.raise_for_status()
-        result = ModelResult.model_validate_json(response.json()["message"]["content"])
+        try:
+            result = ModelResult.model_validate_json(response.json()["message"]["content"])
+        except ValidationError as error:
+            raise IncompleteSpanSetError("Ollama returned an incomplete normalization response") from error
         by_id = {item.span_id: item for item in result.spans}
-        if set(by_id) != set(source):
+        if len(result.spans) != len(source) or set(by_id) != set(source):
             raise IncompleteSpanSetError("Ollama returned an incomplete or unexpected span set")
         normalized: list[NormalizedSpan] = []
         for span in spans:

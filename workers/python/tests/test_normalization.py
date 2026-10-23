@@ -48,10 +48,12 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ocr_prompts_and_records_person_and_relationship_suggestions(self) -> None:
         normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
-        source = TextSpan(id="span-1", ordinal=0, content="I remember my wife Jane Smith.")
+        source = TextSpan(id="span-1", ordinal=0, content="I remember my wife Jane Smith and my sister Anne Jones.")
         model_result = {"spans": [{"span_id": source.id, "normalized_content": source.content, "suggestions": [
             {"type": "relationship", "original_text": "my wife", "suggested_text": "wife", "confidence": .9},
             {"type": "person", "original_text": "Jane Smith", "suggested_text": "Jane Smith", "confidence": .95},
+            {"type": "relationship", "original_text": "my sister", "suggested_text": "sister", "confidence": .9},
+            {"type": "person", "original_text": "Anne Jones", "suggested_text": "Anne Jones", "confidence": .95},
         ]}]}
         response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
         try:
@@ -60,9 +62,12 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
                 prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
             suggestions = result[0].suggestions
             self.assertEqual([(item.type, item.original_text, item.suggested_text) for item in suggestions], [
-                ("relationship", "my wife", "wife"), ("person", "Jane Smith", "Jane Smith")])
+                ("relationship", "my wife", "wife"), ("person", "Jane Smith", "Jane Smith"),
+                ("relationship", "my sister", "sister"), ("person", "Anne Jones", "Anne Jones")])
             self.assertIn("explicit person's name", prompt)
             self.assertIn("explicit kinship reference", prompt)
+            self.assertIn("do not stop after the first name", prompt)
+            self.assertEqual(post.call_args.kwargs["json"]["options"]["num_predict"], 4096)
         finally:
             await normalizer.close()
 
@@ -85,7 +90,7 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(suggestion.suggested_text, "John Smith")
             self.assertIn("contiguous multi-word phrase", prompt)
             self.assertIn("do not correct or rewrite any text directly", prompt)
-            self.assertEqual(PROMPT_VERSION, "archive-normalization-v5-person-relationship-suggestions")
+            self.assertEqual(PROMPT_VERSION, "archive-normalization-v6-exhaustive-person-suggestions")
         finally:
             await normalizer.close()
 
