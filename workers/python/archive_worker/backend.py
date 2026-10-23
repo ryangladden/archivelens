@@ -159,13 +159,13 @@ class BackendClient:
         self._require_success(response, "load processing input")
         return ProcessingInput.model_validate(response.json())
 
-    async def record_normalization(self, document_id: str, job_id: str, attempt_id: str, spans: list[NormalizedSpan], total_spans: int, model_version: str, prompt_version: str) -> None:
+    async def record_normalization(self, document_id: str, job_id: str, attempt_id: str, spans: list[NormalizedSpan], total_spans: int, model_version: str, prompt_version: str, *, provider_type: str = "ollama", model: str | None = None, configuration_version: str = "structured-span-batches-v1") -> None:
         response = await self.client.post(
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/normalization",
             json={
-                "job_id": job_id, "attempt_id": attempt_id, "provider_type": "ollama",
-                "model": self.settings.ollama_model, "model_version": model_version,
-                "configuration_version": "structured-span-batches-v1", "prompt_version": prompt_version,
+                "job_id": job_id, "attempt_id": attempt_id, "provider_type": provider_type,
+                "model": model or self.settings.ollama_model, "model_version": model_version,
+                "configuration_version": configuration_version, "prompt_version": prompt_version,
                 "total_spans": total_spans, "spans": [span.model_dump() for span in spans],
             },
         )

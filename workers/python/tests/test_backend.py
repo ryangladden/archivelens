@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 
 from archive_worker.backend import BackendClient, BackendError
+from archive_worker.models import NormalizedSpan, Suggestion, SuggestionOption
 
 
 DOCUMENT_ID = "00000000-0000-4000-8000-000000000001"
@@ -14,6 +15,24 @@ ATTEMPT_ID = "00000000-0000-4000-8000-000000000003"
 
 
 class BackendErrorTests(unittest.TestCase):
+    def test_normalization_submits_options_and_provider_provenance(self) -> None:
+        response = httpx.Response(200, request=httpx.Request("POST", "http://backend/internal/v1/documents/document/normalization"))
+        backend = BackendClient.__new__(BackendClient)
+        backend.settings = SimpleNamespace(backend_url="http://backend", ollama_model="unused")
+        backend.client = SimpleNamespace(post=AsyncMock(return_value=response))
+        span = NormalizedSpan(span_id="span", normalized_content="litle", suggestions=[Suggestion(
+            type="transcription_correction", source_offset=0, source_length=5,
+            content_offset=0, content_length=5, original_text="litle", suggested_text="little",
+            confidence=0, options=[SuggestionOption(text="little", source="spellcheck")],
+        )])
+        asyncio.run(backend.record_normalization("document", "job", "attempt", [span], 1, "en_US-v1", "spellcheck-v1",
+            provider_type="hunspell_local", model="en_US", configuration_version="spellcheck-on-llm-off"))
+        payload = backend.client.post.await_args.kwargs["json"]
+        self.assertEqual(payload["provider_type"], "hunspell_local")
+        self.assertEqual(payload["configuration_version"], "spellcheck-on-llm-off")
+        self.assertEqual(payload["spans"][0]["suggestions"][0]["options"], [{"text": "little", "source": "spellcheck"}])
+
+
     def test_failed_response_preserves_status_without_exposing_body(self) -> None:
         response = httpx.Response(503, text="secret=internal-token", request=httpx.Request("GET", "http://backend/internal/v1/jobs"))
 

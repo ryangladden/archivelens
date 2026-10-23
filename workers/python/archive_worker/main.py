@@ -18,6 +18,8 @@ from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .job_sources import download_artifact_sources, download_transcription_sources
 from .job_reporting import report_processing_failure, safe_log_summary as _safe_log_summary
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
+from .spellcheck import spelling_candidates
+from .suggestion_candidates import spellcheck_only
 from .ocr import ImageTranscriber
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
@@ -421,20 +423,35 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
     try:
         await backend.update_state(details.job_id, details.attempt_id, "running")
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
-        if not settings.ollama_endpoint:
+        source = await backend.processing_input(details.job_id, details.attempt_id)
+        use_llm = source.source_method == "tika" or settings.llm_transcription_suggestions
+        if use_llm and not settings.ollama_endpoint:
             await backend.update_state(
                 details.job_id, details.attempt_id, "failed", retryable=False,
                 error_code="ollama_not_configured", error_message="OLLAMA_ENDPOINT is not configured",
             )
             logger.warning("normalization job %s attempt %s stopped because OLLAMA_ENDPOINT is not configured", details.job_id, details.attempt_id)
             return
-        source = await backend.processing_input(details.job_id, details.attempt_id)
-        normalizer = OllamaNormalizer(settings.ollama_endpoint, settings.ollama_model, settings.ollama_timeout_seconds)
-        model_version = await normalizer.model_version()
+        if use_llm:
+            normalizer = OllamaNormalizer(settings.ollama_endpoint, settings.ollama_model, settings.ollama_timeout_seconds)
+            model_version = await normalizer.model_version()
+        else:
+            model_version = "en_US-v1" if settings.spellcheck_transcription_suggestions else "identity-v1"
         for start in range(0, len(source.spans), 20):
-            normalized = await normalizer.normalize(source.spans[start:start + 20], source_method=source.source_method)
-            prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else PROMPT_VERSION
-            await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version)
+            batch = source.spans[start:start + 20]
+            candidates = ({span.id: await asyncio.to_thread(spelling_candidates, span.content) for span in batch}
+                          if source.source_method == "paddleocr" and settings.spellcheck_transcription_suggestions else {})
+            if normalizer is not None:
+                normalized = await normalizer.normalize(batch, source_method=source.source_method,
+                    spellcheck_candidates=candidates, transcription_suggestions=settings.llm_transcription_suggestions)
+            else:
+                normalized = spellcheck_only(batch, candidates)
+            prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else (PROMPT_VERSION if use_llm else "archive-spellcheck-only-v1")
+            config_version = f"structured-span-batches-v2-spellcheck-{int(settings.spellcheck_transcription_suggestions)}-llm-{int(settings.llm_transcription_suggestions)}"
+            await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version,
+                provider_type="ollama" if use_llm else "hunspell_local" if settings.spellcheck_transcription_suggestions else "identity",
+                model=settings.ollama_model if use_llm else "en_US" if settings.spellcheck_transcription_suggestions else "identity",
+                configuration_version=config_version)
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("normalization job %s attempt %s completed with %d spans", details.job_id, details.attempt_id, len(source.spans))
     except Exception as error:

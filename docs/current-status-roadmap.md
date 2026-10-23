@@ -1,6 +1,6 @@
 # Current status and roadmap
 
-Baseline reviewed 2026-10-17 against repository revision `86029a6`; re-transcription status updated after `2e59aaf`. This is the working
+Baseline reviewed 2026-10-17 against repository revision `86029a6`; processing and re-transcription status updated after `95f3ada`. This is the working
 status page for implementation planning. The Go routes, migrations, Python worker,
 and Svelte screens define current behavior; detailed contracts remain in the linked
 design documents. The source review did not run tests or repeat browser-based visual
@@ -14,7 +14,7 @@ checks, so the visual items in the bug ledger remain marked for recheck.
 | Documents | Paginated list, supported images/PDFs/typed files, ordered directory upload, metadata and author/mention associations. |
 | Persons | Paginated/searchable list, optional cropped portraits, Person detail pages, controlled gender-aware reciprocal relationships. |
 | Processing | Artifacts, Tika text extraction, PDF.js viewing, OCR fallback, normalization, segmentation, heartbeat expiry, durable retry and admin retry. |
-| Corrections | OCR transcription suggestions, review, direct editor/owner text updates, suggestion offset rebasing, segmentation rebuilds, queued missing-line OCR with user confirmation, and editor/owner re-transcription of completed OCR documents with optional recovered-line carry-forward. Earlier transcription versions remain stored; there is not yet a UI to restore one. |
+| Corrections | OCR spellcheck candidates with optional LLM vetting and context options (both flags default on); one reviewable suggestion can offer several choices without changing OCR text automatically. Review, direct editor/owner text updates, suggestion offset rebasing, segmentation rebuilds, queued missing-line OCR with user confirmation, and re-transcription with optional recovered-line carry-forward are implemented. Earlier versions remain stored; there is not yet a UI to restore one. |
 | Administration | User management and job counts grouped as Queued, Running, Succeeded, and Failed, with individual and bulk retry controls. |
 | Deployment | Compose includes PostgreSQL/VectorChord, Valkey, RustFS, Tika, API, worker, and web app. Ollama remains externally configured. |
 

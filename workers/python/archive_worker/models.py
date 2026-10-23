@@ -62,6 +62,11 @@ class ProcessingInput(BaseModel):
     spans: list[TextSpan]
 
 
+class SuggestionOption(BaseModel):
+    text: str
+    source: str
+
+
 class Suggestion(BaseModel):
     type: str
     source_offset: int
@@ -71,6 +76,7 @@ class Suggestion(BaseModel):
     original_text: str
     suggested_text: str
     confidence: float
+    options: list[SuggestionOption] = Field(default_factory=list)
 
 
 class NormalizedSpan(BaseModel):

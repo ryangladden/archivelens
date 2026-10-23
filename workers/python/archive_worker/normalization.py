@@ -6,11 +6,12 @@ from math import ceil
 import httpx
 from pydantic import BaseModel, Field
 
-from .models import NormalizedSpan, Suggestion, TextSpan
+from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
+from .spellcheck import SpellingCandidate
 
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
-PROMPT_VERSION = "archive-normalization-v3"
+PROMPT_VERSION = "archive-normalization-v4-review-only"
 TIKA_PROMPT_VERSION = "archive-normalization-tika-v1"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
@@ -110,6 +111,7 @@ class ModelSuggestion(BaseModel):
     type: str
     original_text: str
     suggested_text: str
+    alternatives: list[str] = Field(default_factory=list, max_length=8)
     confidence: float = Field(ge=0, le=1)
 
 
@@ -145,7 +147,9 @@ class OllamaNormalizer:
                 return item.get("digest") or self.model
         return self.model
 
-    async def normalize(self, spans: list[TextSpan], *, source_method: str = "paddleocr") -> list[NormalizedSpan]:
+    async def normalize(self, spans: list[TextSpan], *, source_method: str = "paddleocr",
+                        spellcheck_candidates: dict[str, list[SpellingCandidate]] | None = None,
+                        transcription_suggestions: bool = True) -> list[NormalizedSpan]:
         source = {span.id: span.content for span in spans}
         tika_text = source_method == "tika"
         instructions = (
@@ -156,10 +160,13 @@ class OllamaNormalizer:
             "Suggestion type must be person, relationship, or location. "
             "original_text must be an exact, contiguous substring of the input span. Do not invent facts."
         ) if tika_text else (
-            "Normalize archival OCR conservatively for search. Return exactly one result for every span_id; "
-            "preserve line identity, meaning, names, and dates. In normalized_content, fix only unambiguous "
-            "spacing and OCR errors. Leave uncertain text unchanged there and propose a transcription_correction "
-            "for human review instead. A correction may replace one word or a contiguous multi-word phrase "
+            "Return exactly one result for every span_id. Copy the original OCR text exactly into normalized_content: "
+            "do not correct or rewrite any text directly. "
+            + ("Vet the supplied spellcheck candidates: discard implausible options and return credible ones, "
+               "then add contextual transcription_correction suggestions that spellcheck missed. "
+               "A correction may have additional replacement options in alternatives. "
+               if transcription_suggestions else "Do not propose transcription_correction suggestions. ") +
+            "A correction may replace one word or a contiguous multi-word phrase "
             "within a single span; use the shortest complete phrase needed, including spaces between its words. "
             "For every suggestion, original_text must be an exact, contiguous substring of the input span; "
             "suggested_text must be the full replacement for that substring, not just one changed word. "
@@ -177,7 +184,11 @@ class OllamaNormalizer:
                 "options": {"temperature": 0},
                 "messages": [
                     {"role": "system", "content": instructions},
-                    {"role": "user", "content": json.dumps([span.model_dump() for span in spans], ensure_ascii=False)},
+                    {"role": "user", "content": json.dumps([
+                        {**span.model_dump(), "spellcheck_candidates": [
+                            {"offset": candidate.offset, "original": candidate.original, "options": candidate.options}
+                            for candidate in (spellcheck_candidates or {}).get(span.id, [])]}
+                        for span in spans], ensure_ascii=False)},
                 ],
             },
         )
@@ -189,14 +200,15 @@ class OllamaNormalizer:
         normalized: list[NormalizedSpan] = []
         for span in spans:
             item = by_id[span.id]
-            if not item.normalized_content.strip():
+            effective_content = item.normalized_content if tika_text else span.content
+            if not effective_content.strip():
                 raise RuntimeError("Ollama returned empty normalized content")
             suggestions: list[Suggestion] = []
-            alignment = SequenceMatcher(a=span.content, b=item.normalized_content)
+            alignment = SequenceMatcher(a=span.content, b=effective_content)
             alignment_opcodes = alignment.get_opcodes()
             search_from = 0
             for proposed in item.suggestions:
-                if tika_text and proposed.type == "transcription_correction":
+                if proposed.type == "transcription_correction" and (tika_text or not transcription_suggestions):
                     continue
                 if proposed.type not in ALLOWED_SUGGESTIONS or not proposed.original_text or not proposed.suggested_text:
                     continue
@@ -208,7 +220,7 @@ class OllamaNormalizer:
                 search_from = offset + len(proposed.original_text)
                 original_text = proposed.original_text
                 suggested_text = proposed.suggested_text
-                if proposed.type == "transcription_correction":
+                if proposed.type == "transcription_correction" and not proposed.alternatives:
                     change = minimal_word_change(original_text, suggested_text)
                     if change is None:
                         continue
@@ -216,7 +228,7 @@ class OllamaNormalizer:
                     offset += prefix_length
                 content_range = map_source_range(
                     span.content,
-                    item.normalized_content,
+                    effective_content,
                     offset,
                     len(original_text),
                     alignment_opcodes,
@@ -224,11 +236,39 @@ class OllamaNormalizer:
                 if content_range is None:
                     continue
                 content_offset, content_length = content_range
+                options: list[SuggestionOption] = []
+                if proposed.type == "transcription_correction":
+                    spellcheck_options = {
+                        (candidate.offset, candidate.original, choice)
+                        for candidate in (spellcheck_candidates or {}).get(span.id, []) for choice in candidate.options
+                    }
+                    seen: set[str] = set()
+                    for choice in [suggested_text, *proposed.alternatives]:
+                        if (not choice.strip() or len(choice) > 2000 or choice == original_text or
+                                choice in seen):
+                            continue
+                        seen.add(choice)
+                        origin = "both" if (offset, original_text, choice) in spellcheck_options else "llm"
+                        options.append(SuggestionOption(text=choice, source=origin))
+                        if len(options) == 8:
+                            break
+                    if not options:
+                        continue
+                    key = (offset, original_text)
+                    existing = next((entry for entry in suggestions
+                                     if entry.type == "transcription_correction" and
+                                     (entry.source_offset, entry.original_text) == key), None)
+                    if existing is not None:
+                        for option in options:
+                            if all(previous.text != option.text for previous in existing.options) and len(existing.options) < 8:
+                                existing.options.append(option)
+                        continue
+                    suggested_text = options[0].text
                 suggestions.append(Suggestion(
                     type=proposed.type, source_offset=offset, source_length=len(original_text),
                     content_offset=content_offset, content_length=content_length,
                     original_text=original_text, suggested_text=suggested_text,
-                    confidence=proposed.confidence,
+                    confidence=proposed.confidence, options=options,
                 ))
-            normalized.append(NormalizedSpan(span_id=span.id, normalized_content=item.normalized_content, suggestions=suggestions))
+            normalized.append(NormalizedSpan(span_id=span.id, normalized_content=effective_content, suggestions=suggestions))
         return normalized

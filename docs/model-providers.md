@@ -45,13 +45,17 @@ administrator after configuration.
 Tika-extracted typed text uses a separate prompt version that normalizes for downstream
 search but does not propose transcription corrections.
 
-The worker image now includes Hunspell and an English dictionary for a future OCR
-correction-candidate stage. `SPELLCHECK_TRANSCRIPTION_SUGGESTIONS` and
-`LLM_TRANSCRIPTION_SUGGESTIONS` are parsed as strict booleans (default `true`),
-but **they do not yet change normalization behavior**. Candidate extraction is
-implemented separately and does not modify source text; it is not yet wired into
-normalization, persisted, or shown to users. The existing Ollama normalization
-step still requires `OLLAMA_ENDPOINT` as described above.
+The worker image includes Hunspell and an English dictionary. For OCR only,
+`SPELLCHECK_TRANSCRIPTION_SUGGESTIONS` and `LLM_TRANSCRIPTION_SUGGESTIONS` are strict
+booleans (default `true`). Spellcheck proposes candidates without changing text; when
+the LLM is enabled it vets those candidates, may add its own choices, and emits one
+reviewable suggestion per source range with up to eight replacement options.
+Options indicate whether they came from spellcheck, the LLM, or both. The LLM's OCR
+`normalized_content` is ignored: OCR text remains unchanged until an editor accepts
+a suggestion or directly edits it. If the LLM flag is off, OCR normalization works
+without Ollama and uses unvetted spellcheck options (or no options when both flags
+are off). Tika/typed-text normalization still uses Ollama regardless of these OCR
+suggestion flags. The configuration version records both flag values.
 
 ## OCR and handwriting recognition
 

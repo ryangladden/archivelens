@@ -6,6 +6,8 @@ import httpx
 
 from archive_worker.models import TextSpan
 from archive_worker.normalization import OllamaNormalizer, PROMPT_VERSION, map_source_range, minimal_word_change
+from archive_worker.spellcheck import SpellingCandidate
+from archive_worker.suggestion_candidates import spellcheck_only
 
 
 class NormalizationTests(unittest.IsolatedAsyncioTestCase):
@@ -40,6 +42,7 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
                 result = await normalizer.normalize([source], source_method="paddleocr")
             self.assertEqual([item.type for item in result[0].suggestions], ["transcription_correction"])
             self.assertEqual((result[0].suggestions[0].content_offset, result[0].suggestions[0].content_length), (5, 3))
+            self.assertEqual(result[0].normalized_content, source.content)
         finally:
             await normalizer.close()
 
@@ -61,10 +64,53 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((suggestion.content_offset, suggestion.content_length), (5, len("J0hn Sm1th")))
             self.assertEqual(suggestion.suggested_text, "John Smith")
             self.assertIn("contiguous multi-word phrase", prompt)
-            self.assertIn("Leave uncertain text unchanged", prompt)
-            self.assertEqual(PROMPT_VERSION, "archive-normalization-v3")
+            self.assertIn("do not correct or rewrite any text directly", prompt)
+            self.assertEqual(PROMPT_VERSION, "archive-normalization-v4-review-only")
         finally:
             await normalizer.close()
+
+    async def test_llm_vets_spellcheck_candidates_and_merges_alternatives_without_editing_text(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        span = TextSpan(id="s1", ordinal=0, content="A litle story")
+        candidates = {"s1": [SpellingCandidate(2, "litle", ("lite", "little", "litter"))]}
+        model_result = {"spans": [{"span_id": "s1", "normalized_content": "A little story", "suggestions": [
+            {"type": "transcription_correction", "original_text": "litle", "suggested_text": "little",
+             "alternatives": ["little", "litle", "littler"], "confidence": .9},
+            {"type": "transcription_correction", "original_text": "litle", "suggested_text": "litter", "confidence": .5},
+        ]}]}
+        response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
+                result = await normalizer.normalize([span], spellcheck_candidates=candidates)
+            self.assertIn('"lite"', post.call_args.kwargs["json"]["messages"][1]["content"])
+            self.assertEqual(result[0].normalized_content, span.content)
+            self.assertEqual(len(result[0].suggestions), 1)
+            self.assertEqual([(option.text, option.source) for option in result[0].suggestions[0].options],
+                             [("little", "both"), ("littler", "llm"), ("litter", "both")])
+        finally:
+            await normalizer.close()
+
+    async def test_llm_transcription_suggestions_can_be_disabled(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        span = TextSpan(id="s1", ordinal=0, content="litle")
+        model_result = {"spans": [{"span_id": "s1", "normalized_content": "little", "suggestions": [
+            {"type": "transcription_correction", "original_text": "litle", "suggested_text": "little", "confidence": .8}
+        ]}]}
+        response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response):
+                result = await normalizer.normalize([span], transcription_suggestions=False)
+            self.assertEqual(result[0].normalized_content, "litle")
+            self.assertEqual(result[0].suggestions, [])
+        finally:
+            await normalizer.close()
+
+    async def test_spellcheck_only_creates_reviewable_options_without_llm(self) -> None:
+        span = TextSpan(id="s1", ordinal=0, content="litle")
+        result = spellcheck_only([span], {"s1": [SpellingCandidate(0, "litle", ("little", "litter"))]})
+        self.assertEqual(result[0].normalized_content, "litle")
+        self.assertEqual([option.source for option in result[0].suggestions[0].options], ["spellcheck", "spellcheck"])
+        self.assertEqual(spellcheck_only([span], {})[0].suggestions, [])
 
     async def test_source_ranges_map_through_insertions_and_unicode(self) -> None:
         self.assertEqual(map_source_range("Ada wrote", "In 1920, Ada wrote", 0, 3), (9, 3))

@@ -102,8 +102,12 @@ source PDF's own page navigation.
 
 ## Normalization and suggestions
 
-Each span, including Tika-extracted `text_block` spans, is normalized through the configured
-external Ollama endpoint. Results are stored in an attempt-scoped normalization version before
+Tika `text_block` spans are normalized through the configured external Ollama endpoint.
+OCR spans use a configurable spellcheck/LLM correction-suggestion pipeline. The LLM
+vets local Hunspell candidates when both are enabled and may add options of its own;
+when LLM correction suggestions are disabled, OCR spans can run without Ollama.
+Neither stage changes OCR text: returned OCR `normalized_content` is the original
+source span until a user reviews a suggestion or directly edits the span. Results are stored in an attempt-scoped normalization version before
 being promoted to the current span view and segmented for future vector and natural-language
 search. OCR normalization may produce transcription-correction, Person, relationship, and
 location suggestions. Tika text is treated as typed source text: it may produce Person,
@@ -115,8 +119,8 @@ The OCR prompt permits a correction to replace a contiguous multi-word phrase wi
 The worker trims identical whole-word prefixes and suffixes from transcription corrections
 before storing the source and normalized-content offsets, so review highlights only the changed
 phrase even if the model repeats surrounding words.
-Uncertain corrections remain unchanged in normalized text until an editor accepts or changes
-the proposal. The OCR prompt is versioned separately from the typed-text prompt.
+OCR corrections remain unchanged in normalized text until an editor accepts one of the
+proposed options or changes the proposal. The OCR prompt is versioned separately from the typed-text prompt.
 
 The public API exposes machine and user suggestions. Any user with document access can propose a
 replacement for selected text in the current normalized span through
