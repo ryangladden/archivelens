@@ -279,9 +279,12 @@ func (s *Service) CreateRelationship(ctx context.Context, userID, personID, rela
 	if personID == relatedPersonID || !validRelationship(relationship) {
 		return ErrInvalid
 	}
-	_, err := s.store.Get(ctx, userID, personID)
+	person, err := s.store.Get(ctx, userID, personID)
 	if err != nil {
 		return err
+	}
+	if !relationshipAllowedForGender(relationship, person.Gender) {
+		return ErrInvalid
 	}
 	related, err := s.store.Get(ctx, userID, relatedPersonID)
 	if err != nil {
@@ -316,6 +319,41 @@ func validGender(value string) bool {
 	return false
 }
 func validRelationship(value string) bool { _, ok := relationshipLabels[value]; return ok }
+
+var maleRelationshipTerms = map[string]bool{
+	"husband": true, "fiance": true, "boyfriend": true, "ex_husband": true,
+	"father": true, "stepfather": true, "foster_father": true, "adoptive_father": true,
+	"son": true, "stepson": true, "foster_son": true, "adopted_son": true,
+	"brother": true, "stepbrother": true, "half_brother": true, "foster_brother": true,
+	"grandfather": true, "grandson": true, "great_grandfather": true, "great_grandson": true,
+	"uncle": true, "nephew": true, "great_uncle": true, "great_nephew": true,
+	"father_in_law": true, "son_in_law": true, "brother_in_law": true,
+}
+var femaleRelationshipTerms = map[string]bool{
+	"wife": true, "fiancee": true, "girlfriend": true, "ex_wife": true,
+	"mother": true, "stepmother": true, "foster_mother": true, "adoptive_mother": true,
+	"daughter": true, "stepdaughter": true, "foster_daughter": true, "adopted_daughter": true,
+	"sister": true, "stepsister": true, "half_sister": true, "foster_sister": true,
+	"grandmother": true, "granddaughter": true, "great_grandmother": true, "great_granddaughter": true,
+	"aunt": true, "niece": true, "great_aunt": true, "great_niece": true,
+	"mother_in_law": true, "daughter_in_law": true, "sister_in_law": true,
+}
+
+func relationshipAllowedForGender(relationship, gender string) bool {
+	if !validRelationship(relationship) {
+		return false
+	}
+	switch gender {
+	case "male":
+		return !femaleRelationshipTerms[relationship]
+	case "female":
+		return !maleRelationshipTerms[relationship]
+	case "other":
+		return !maleRelationshipTerms[relationship] && !femaleRelationshipTerms[relationship]
+	default:
+		return true
+	}
+}
 
 var relationshipLabels = map[string]string{
 	"husband": "Husband", "wife": "Wife", "spouse": "Spouse", "partner": "Partner", "fiance": "Fiancé", "fiancee": "Fiancée", "boyfriend": "Boyfriend", "girlfriend": "Girlfriend", "ex_husband": "Ex-husband", "ex_wife": "Ex-wife", "former_spouse": "Former spouse", "ex_partner": "Ex-partner",

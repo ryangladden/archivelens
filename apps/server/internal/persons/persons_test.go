@@ -14,6 +14,8 @@ type testStore struct {
 	query        string
 	role         string
 	relationship string
+	inverse      string
+	people       map[uuid.UUID]Person
 }
 
 func (s *testStore) Create(_ context.Context, userID uuid.UUID, _ Input) (Person, error) {
@@ -41,11 +43,14 @@ func TestListNormalizesSearchQuery(t *testing.T) {
 		t.Fatalf("query = %q, want normalized name", store.query)
 	}
 }
-func (s *testStore) Get(_ context.Context, userID, _ uuid.UUID) (Person, error) {
+func (s *testStore) Get(_ context.Context, userID, personID uuid.UUID) (Person, error) {
 	if userID != s.allowedUser {
 		return Person{}, ErrNotFound
 	}
-	return Person{}, nil
+	if person, ok := s.people[personID]; ok {
+		return person, nil
+	}
+	return Person{ID: personID, Gender: "unspecified"}, nil
 }
 func (s *testStore) Update(_ context.Context, userID, _ uuid.UUID, _ Input) (Person, error) {
 	if userID != s.allowedUser {
@@ -108,11 +113,12 @@ func (s *testStore) ListRelationships(_ context.Context, userID, _ uuid.UUID) ([
 	}
 	return []Relationship{}, nil
 }
-func (s *testStore) CreateRelationship(_ context.Context, userID, _, _ uuid.UUID, relationship, _ string) error {
+func (s *testStore) CreateRelationship(_ context.Context, userID, _, _ uuid.UUID, relationship, inverse string) error {
 	if userID != s.allowedUser {
 		return ErrForbidden
 	}
 	s.relationship = relationship
+	s.inverse = inverse
 	return nil
 }
 func (s *testStore) DeleteRelationship(_ context.Context, userID, _, _ uuid.UUID) error {
@@ -213,6 +219,30 @@ func TestCancelPortraitReturnsPersonWithoutPortrait(t *testing.T) {
 	}
 	if person.ID != personID || person.PortraitState != "created" || person.PortraitFilename != "" {
 		t.Fatalf("cancel portrait returned %+v", person)
+	}
+}
+
+func TestCreateRelationshipUsesBothGendersAndRejectsMismatchedTerms(t *testing.T) {
+	owner, husbandID, wifeID := uuid.New(), uuid.New(), uuid.New()
+	store := &testStore{allowedUser: owner, people: map[uuid.UUID]Person{
+		husbandID: {ID: husbandID, Gender: "male"},
+		wifeID:    {ID: wifeID, Gender: "female"},
+	}}
+	service := NewService(store, nil, nil, 1)
+	if err := service.CreateRelationship(context.Background(), owner, husbandID, wifeID, "husband"); err != nil {
+		t.Fatalf("valid husband relationship rejected: %v", err)
+	}
+	if store.relationship != "husband" || store.inverse != "wife" {
+		t.Fatalf("stored relationships = %q / %q, want husband / wife", store.relationship, store.inverse)
+	}
+	if err := service.CreateRelationship(context.Background(), owner, husbandID, wifeID, "wife"); err != ErrInvalid {
+		t.Fatalf("female relationship for male person error = %v, want ErrInvalid", err)
+	}
+	if err := service.CreateRelationship(context.Background(), owner, wifeID, husbandID, "wife"); err != nil {
+		t.Fatalf("valid wife relationship rejected: %v", err)
+	}
+	if store.relationship != "wife" || store.inverse != "husband" {
+		t.Fatalf("stored relationships = %q / %q, want wife / husband", store.relationship, store.inverse)
 	}
 }
 
