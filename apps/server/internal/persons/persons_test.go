@@ -229,20 +229,20 @@ func TestCreateRelationshipUsesBothGendersAndRejectsMismatchedTerms(t *testing.T
 		wifeID:    {ID: wifeID, Gender: "female"},
 	}}
 	service := NewService(store, nil, nil, 1)
-	if err := service.CreateRelationship(context.Background(), owner, husbandID, wifeID, "husband"); err != nil {
-		t.Fatalf("valid husband relationship rejected: %v", err)
-	}
-	if store.relationship != "husband" || store.inverse != "wife" {
-		t.Fatalf("stored relationships = %q / %q, want husband / wife", store.relationship, store.inverse)
-	}
-	if err := service.CreateRelationship(context.Background(), owner, husbandID, wifeID, "wife"); err != ErrInvalid {
-		t.Fatalf("female relationship for male person error = %v, want ErrInvalid", err)
-	}
-	if err := service.CreateRelationship(context.Background(), owner, wifeID, husbandID, "wife"); err != nil {
+	if err := service.CreateRelationship(context.Background(), owner, husbandID, wifeID, "wife"); err != nil {
 		t.Fatalf("valid wife relationship rejected: %v", err)
 	}
 	if store.relationship != "wife" || store.inverse != "husband" {
 		t.Fatalf("stored relationships = %q / %q, want wife / husband", store.relationship, store.inverse)
+	}
+	if err := service.CreateRelationship(context.Background(), owner, husbandID, wifeID, "husband"); err != ErrInvalid {
+		t.Fatalf("male relationship for female related person error = %v, want ErrInvalid", err)
+	}
+	if err := service.CreateRelationship(context.Background(), owner, wifeID, husbandID, "husband"); err != nil {
+		t.Fatalf("valid husband relationship rejected: %v", err)
+	}
+	if store.relationship != "husband" || store.inverse != "wife" {
+		t.Fatalf("stored relationships = %q / %q, want husband / wife", store.relationship, store.inverse)
 	}
 }
 

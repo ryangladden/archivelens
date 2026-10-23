@@ -13,7 +13,7 @@ test('the shared Person relationship picker has unique, labeled choices', () => 
   }
 });
 
-test('gendered relationship choices match the person on the current page', () => {
+test('gendered relationship choices match the selected related Person', () => {
   const valuesFor = (gender) => relationshipOptionsForGender(gender).flatMap(([, options]) => options.map(([value]) => value));
   const male = valuesFor('male');
   const female = valuesFor('female');

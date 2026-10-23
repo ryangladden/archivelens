@@ -283,14 +283,14 @@ func (s *Service) CreateRelationship(ctx context.Context, userID, personID, rela
 	if err != nil {
 		return err
 	}
-	if !relationshipAllowedForGender(relationship, person.Gender) {
-		return ErrInvalid
-	}
 	related, err := s.store.Get(ctx, userID, relatedPersonID)
 	if err != nil {
 		return err
 	}
-	return s.store.CreateRelationship(ctx, userID, personID, relatedPersonID, relationship, inverseRelationship(relationship, related.Gender))
+	if !relationshipAllowedForGender(relationship, related.Gender) {
+		return ErrInvalid
+	}
+	return s.store.CreateRelationship(ctx, userID, personID, relatedPersonID, relationship, inverseRelationship(relationship, person.Gender))
 }
 
 func (s *Service) DeleteRelationship(ctx context.Context, userID, personID, relationshipID uuid.UUID) error {
