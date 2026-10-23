@@ -45,6 +45,14 @@ administrator after configuration.
 Tika-extracted typed text uses a separate prompt version that normalizes for downstream
 search but does not propose transcription corrections.
 
+The worker image now includes Hunspell and an English dictionary for a future OCR
+correction-candidate stage. `SPELLCHECK_TRANSCRIPTION_SUGGESTIONS` and
+`LLM_TRANSCRIPTION_SUGGESTIONS` are parsed as strict booleans (default `true`),
+but **they do not yet change normalization behavior**. Candidate extraction is
+implemented separately and does not modify source text; it is not yet wired into
+normalization, persisted, or shown to users. The existing Ollama normalization
+step still requires `OLLAMA_ENDPOINT` as described above.
+
 ## OCR and handwriting recognition
 
 The current provider is local PaddleOCR with the English model on CPU. OpenAI-compatible

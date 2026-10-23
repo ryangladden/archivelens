@@ -2,6 +2,17 @@ from dataclasses import dataclass
 import os
 
 
+def environment_bool(name: str, default: bool = True) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    if value.lower() in ("true", "1"):
+        return True
+    if value.lower() in ("false", "0"):
+        return False
+    raise ValueError(f"{name} must be true or false")
+
+
 @dataclass(frozen=True)
 class Settings:
     backend_url: str
@@ -17,6 +28,8 @@ class Settings:
     ollama_timeout_seconds: float
     tika_endpoint: str
     tika_timeout_seconds: float
+    spellcheck_transcription_suggestions: bool = True
+    llm_transcription_suggestions: bool = True
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -38,4 +51,6 @@ class Settings:
             ollama_timeout_seconds=float(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "300")),
             tika_endpoint=os.environ.get("TIKA_ENDPOINT", "").strip(),
             tika_timeout_seconds=float(os.environ.get("TIKA_TIMEOUT_SECONDS", "180")),
+            spellcheck_transcription_suggestions=environment_bool("SPELLCHECK_TRANSCRIPTION_SUGGESTIONS"),
+            llm_transcription_suggestions=environment_bool("LLM_TRANSCRIPTION_SUGGESTIONS"),
         )
