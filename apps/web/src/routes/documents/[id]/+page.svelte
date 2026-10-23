@@ -11,6 +11,7 @@
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
   import MissingLineSelector from '#lib/MissingLineSelector.svelte';
+  import RetranscribeConfirmation from '#lib/RetranscribeConfirmation.svelte';
   import { recoveredPolygonPoints, suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { addRecoveredLine, lineDraftReviewStatus, loadLineOCRDrafts, removeLineOCRDraft, requestLineTranscription } from '#lib/document-line-recovery-presenter.ts';
   import { loadDocumentViewerData } from '#lib/document-viewer-presenter.ts';
@@ -20,7 +21,7 @@
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
   import { submitTranscriptionCorrection, reviewTranscriptionSuggestion, type CorrectionAction, type CorrectionDraft } from '#lib/document-suggestion-presenter.ts';
-  import { currentUser, formatApiError, getDocument, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, getDocument, retranscribeDocument, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
   let user: User | null = null;
   let document: Document | null = null;
@@ -28,6 +29,10 @@
   let suggestions: DocumentSuggestion[] = [];
   let processingJobs: DocumentJob[] = [];
   let processingLookupError = '';
+  let retranscribeOpen = false;
+  let retranscribeBusy = false;
+  let retranscribeError = '';
+  let retranscribeMessage = '';
   let previewUrl = '';
   let pdfUrl = '';
   let continuousHtmlUrl = '';
@@ -317,6 +322,34 @@
   function geometry(span: { source_geometry?: unknown }, pageNumber = selectedPage, transcriptionPadding = 0) {
     const pageSize = pageDimensions[pageNumber] ?? { width: previewNaturalWidth, height: previewNaturalHeight };
     return boundingBoxStyle(span.source_geometry, pageSize.width, pageSize.height, transcriptionPadding);
+  }
+
+  function openRetranscription() {
+    if (!document || !user || retranscribeBusy) return;
+    retranscribeError = '';
+    retranscribeMessage = '';
+    if (localStorage.getItem(`archivelens.retranscribe.skip-warning.${user.id}`) === 'true') {
+      void startRetranscription(true, false);
+    } else retranscribeOpen = true;
+  }
+
+  async function startRetranscription(keepRecoveredLines: boolean, skipFutureWarnings: boolean) {
+    if (!document || !user || retranscribeBusy) return;
+    retranscribeBusy = true;
+    retranscribeError = '';
+    try {
+      const job = await retranscribeDocument(document.id, keepRecoveredLines);
+      if (skipFutureWarnings) localStorage.setItem(`archivelens.retranscribe.skip-warning.${user.id}`, 'true');
+      processingJobs = [...processingJobs.filter((item) => item.job_type !== 'transcription'),
+        { id: job.job_id, current_attempt_id: job.attempt_id, job_type: 'transcription', state: 'queued' }];
+      document = { ...document, transcription_processing_state: 'queued' };
+      retranscribeMessage = 'Re-transcription queued. Earlier versions remain in history.';
+      retranscribeOpen = false;
+    } catch (reason) {
+      retranscribeError = formatApiError(reason, 'Re-transcription could not be started. Reload before trying again.');
+    } finally {
+      retranscribeBusy = false;
+    }
   }
 
   function cancelLineRecovery() {
@@ -852,7 +885,9 @@
               />
               <div class="metadata-actions" aria-label="Document actions">
                 <button class="button quiet" class:active={recoveringLine} type="button" aria-pressed={recoveringLine} disabled={!canRecoverLine} title={canRecoverLine ? 'Draw a missing OCR line' : 'Available for normalized OCR documents'} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>
-                <button class="button quiet" type="button" disabled title="Not available yet">Re-transcribe</button>
+                <button class="button quiet" type="button" disabled={retranscribeBusy || transcription?.method !== 'paddleocr' || !(document.permission === 'edit' || document.permission === 'own') || ['queued', 'processing'].includes(document.transcription_processing_state) || ['queued', 'processing'].includes(document.normalization_processing_state) || ['queued', 'processing'].includes(document.segmentation_processing_state)} onclick={openRetranscription}>Re-transcribe</button>
+                {#if retranscribeMessage}<p role="status">{retranscribeMessage}</p>{/if}
+                {#if retranscribeError}<p class="form-message error" role="alert">{retranscribeError}</p>{/if}
                 <button class="button quiet" type="button" disabled title="Not available yet">Re-embed</button>
               </div>
               {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
@@ -927,6 +962,11 @@
       </section>
     {/if}
   </main>
+  {#if retranscribeOpen}
+    <RetranscribeConfirmation busy={retranscribeBusy} error={retranscribeError}
+      onCancel={() => { retranscribeOpen = false; retranscribeError = ''; }}
+      onConfirm={startRetranscription} />
+  {/if}
 </AppShell>{/if}
 {#if !user}
   <main class="library">

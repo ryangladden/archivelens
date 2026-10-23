@@ -203,8 +203,8 @@ applied to the new version. The choice controls whether confirmed add-a-line rec
 materialized into the new version (the records themselves are never deleted). The response
 is `202 {"job":...}`. A queue outage after durable creation returns `503` with both the
 safe `queue_unavailable` error and the durable job for reconciliation; the caller must not
-retry as if no job was created. The viewer button remains disabled until the confirmation
-workflow and its result handling are wired up.
+retry as if no job was created. The viewer requires confirmation before queuing the job, defaults to keeping recovered lines,
+and stores an optional per-user/browser preference to skip future warnings.
 
 The document processing view exposes the document's jobs and each job's current attempt number,
 state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is

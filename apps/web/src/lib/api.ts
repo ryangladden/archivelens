@@ -157,6 +157,7 @@ export type PersonDocument = { document_id: string; title: string; role: 'author
 export type PersonRelationship = { id: string; group_id: string; person_id: string; first_name: string; last_name: string; gender: Person['gender']; portrait_state: Person['portrait_state']; relationship: string; created_at: string };
 export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
 export type DocumentJob = { id: string; job_type: AdminJob['job_type']; state: string; current_attempt_id: string };
+export type QueuedTranscriptionJob = { job_id: string; attempt_id: string; document_id: string; job_type: 'transcription' };
 export type JobStatistic = { job_type: AdminJob['job_type']; state: string; count: number };
 
 type ErrorEnvelope = {
@@ -437,6 +438,32 @@ export function getTranscription(documentId: string) {
 export function getArtifact(documentId: string, kind: 'original' | 'thumbnail' | 'preview' | 'pdf' | 'continuous_html') {
   return request<SignedResource>(`/api/v1/documents/${documentId}/${kind}`, {}, isSignedResource);
 }
+function isQueuedTranscriptionResponse(body: unknown, documentId: string): body is { job: QueuedTranscriptionJob } {
+  if (!isRecord(body) || !isRecord(body.job)) return false;
+  const job = body.job;
+  return typeof job.job_id === 'string' && uuidPattern.test(job.job_id)
+    && typeof job.attempt_id === 'string' && uuidPattern.test(job.attempt_id)
+    && job.document_id === documentId && job.job_type === 'transcription';
+}
+
+export async function retranscribeDocument(documentId: string, keepRecoveredLines: boolean): Promise<QueuedTranscriptionJob> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1/documents/${documentId}/retranscribe`, {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep_recovered_lines: keepRecoveredLines })
+    });
+  } catch {
+    throw new ApiError(`Re-transcription could not be confirmed. Reload before trying again. Give the administrator document ID ${documentId}.`, 0, 'retranscription_unknown');
+  }
+  const body = await readResponseBody(response);
+  if (response.status === 503 && isRecord(body) && isRecord(body.error) && body.error.code === 'queue_unavailable'
+      && isQueuedTranscriptionResponse(body, documentId)) return body.job;
+  if (!response.ok) throw apiError(body, response, 'Re-transcription could not be started.');
+  if (response.status !== 202 || !isQueuedTranscriptionResponse(body, documentId)) throw invalidResponse(response);
+  return body.job;
+}
+
 export function getDocumentPages(documentId: string) { return request<{ items: PreviewPage[] }>(`/api/v1/documents/${documentId}/pages`, {}, isPreviewPages); }
 
 export function createDocument(input: DocumentInput) {

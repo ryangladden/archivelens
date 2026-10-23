@@ -1,13 +1,32 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const attemptId = '00000000-0000-4000-8000-000000000003';
+
+test('re-transcription sends the recovered-line choice and accepts only its durable job', async (t) => {
+  const job = { job_id: jobId, attempt_id: attemptId, document_id: documentId, job_type: 'transcription' };
+  let response = Response.json({ job }, { status: 202 });
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/retranscribe`);
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(init.body), { keep_recovered_lines: false });
+    return response;
+  });
+  assert.deepEqual(await retranscribeDocument(documentId, false), job);
+  response = Response.json({ job, error: { code: 'queue_unavailable', message: 'Job is durable.' } }, { status: 503 });
+  assert.deepEqual(await retranscribeDocument(documentId, false), job);
+  response = Response.json({ job: { ...job, document_id: attemptId }, error: { code: 'queue_unavailable', message: 'Job is durable.' } }, { status: 503 });
+  await assert.rejects(retranscribeDocument(documentId, false), (error) => error instanceof ApiError && error.code === 'queue_unavailable');
+  response = Response.json({ job: { ...job, job_id: 'invalid' } }, { status: 202 });
+  await assert.rejects(retranscribeDocument(documentId, false), (error) => error instanceof ApiError && error.code === 'invalid_response');
+});
 
 test('document date update sends only the date and reports permission denial', async (t) => {
   let allowed = true;

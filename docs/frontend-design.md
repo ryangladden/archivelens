@@ -73,8 +73,11 @@ update the transcription immediately or add a pending suggestion. The viewer ref
 normalized text and suggestion offsets after review.
 Both inline popups close when the user clicks elsewhere, while controls inside remain interactive.
 The Transcription section also contains **Add missing line**, including four-corner selection controls
-and saved OCR drafts. Re-transcribe, Re-embed, and Reset suggestions are visible but disabled
-until those workflows are implemented.
+and saved OCR drafts. Re-transcribe is available to editors and owners of processed OCR documents when processing is idle.
+Its confirmation explains that old edits do not appear in the new transcription, and offers a
+checked-by-default option to carry confirmed add-a-line changes forward. A per-user browser
+preference can skip the warning on later runs (then add-a-line changes are kept by default).
+Re-embed and Reset suggestions are visible but disabled until those workflows are implemented.
 
 Audio navigation and interactive suggestions for non-OCR documents remain planned.
 
