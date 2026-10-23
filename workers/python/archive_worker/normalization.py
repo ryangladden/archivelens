@@ -16,6 +16,10 @@ TIKA_PROMPT_VERSION = "archive-normalization-tika-v1"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
 
+class IncompleteSpanSetError(RuntimeError):
+    """The model omitted or invented a span; retry the request in smaller batches."""
+
+
 def minimal_word_change(original: str, replacement: str) -> tuple[int, str, str] | None:
     """Remove identical whole-word/separator tokens without splitting changed words."""
     original_tokens = re.findall(r"\w+|\W+", original, flags=re.UNICODE)
@@ -43,6 +47,8 @@ def minimal_word_change(original: str, replacement: str) -> tuple[int, str, str]
 
 
 def retryable_provider_error(error: Exception) -> bool:
+    if isinstance(error, IncompleteSpanSetError):
+        return True
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code in (408, 429) or error.response.status_code >= 500
     return isinstance(error, httpx.RequestError)
@@ -126,10 +132,6 @@ class ModelResult(BaseModel):
 
 
 SCHEMA = ModelResult.model_json_schema()
-
-
-class IncompleteSpanSetError(RuntimeError):
-    """The model omitted or invented a span; retry the request in smaller batches."""
 
 
 class OllamaNormalizer:

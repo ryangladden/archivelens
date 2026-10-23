@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from archive_worker.models import NormalizedSpan, TextSpan
-from archive_worker.normalization import IncompleteSpanSetError, OllamaNormalizer, PROMPT_VERSION, map_source_range, minimal_word_change
+from archive_worker.normalization import IncompleteSpanSetError, OllamaNormalizer, PROMPT_VERSION, map_source_range, minimal_word_change, retryable_provider_error
 from archive_worker.spellcheck import SpellingCandidate
 from archive_worker.suggestion_candidates import spellcheck_only
 
@@ -89,6 +89,9 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
                              [("little", "both"), ("littler", "llm"), ("litter", "both")])
         finally:
             await normalizer.close()
+
+    async def test_incomplete_span_set_is_retryable_if_single_span_fails(self) -> None:
+        self.assertTrue(retryable_provider_error(IncompleteSpanSetError("incomplete span set")))
 
     async def test_incomplete_span_response_retries_as_smaller_batches(self) -> None:
         normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
