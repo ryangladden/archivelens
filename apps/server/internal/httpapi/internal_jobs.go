@@ -166,7 +166,7 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 	case "normalization":
 		queued, err = h.service.CompleteNormalization(c.Request.Context(), documentID, input.JobID, input.AttemptID)
 	case "segmentation":
-		err = h.service.CompleteSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+		queued, err = h.service.CompleteSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID)
 	default:
 		err = jobs.ErrInvalidState
 	}

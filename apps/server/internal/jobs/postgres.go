@@ -96,7 +96,7 @@ func (s *PostgresStore) DispatchSources(ctx context.Context, jobID, attemptID uu
 	if err != nil {
 		return uuid.Nil, "", "", nil, diagnostics.At(err)
 	}
-	if jobType == "normalization" || jobType == "segmentation" {
+	if jobType == "normalization" || jobType == "segmentation" || jobType == "classification" {
 		return documentID, jobType, state, []DispatchSource{}, nil
 	}
 	kind := "original"
@@ -205,6 +205,7 @@ func (s *PostgresStore) UpdateState(ctx context.Context, jobID uuid.UUID, update
 				transcription_processing_state = CASE WHEN j.job_type = 'transcription' THEN 'processing' ELSE d.transcription_processing_state END,
 				normalization_processing_state = CASE WHEN j.job_type = 'normalization' THEN 'processing' ELSE d.normalization_processing_state END,
 				segmentation_processing_state = CASE WHEN j.job_type = 'segmentation' THEN 'processing' ELSE d.segmentation_processing_state END,
+				classification_processing_state = CASE WHEN j.job_type = 'classification' THEN 'processing' ELSE d.classification_processing_state END,
 				updated_at = now()
 			FROM jobs j WHERE j.id = $1 AND d.id = j.document_id`, jobID)
 	} else if update.State == "failed" {
@@ -214,6 +215,7 @@ func (s *PostgresStore) UpdateState(ctx context.Context, jobID uuid.UUID, update
 				transcription_processing_state = CASE WHEN j.job_type = 'transcription' THEN 'failed' ELSE d.transcription_processing_state END,
 				normalization_processing_state = CASE WHEN j.job_type = 'normalization' THEN 'failed' ELSE d.normalization_processing_state END,
 				segmentation_processing_state = CASE WHEN j.job_type = 'segmentation' THEN 'failed' ELSE d.segmentation_processing_state END,
+				classification_processing_state = CASE WHEN j.job_type = 'classification' THEN 'failed' ELSE d.classification_processing_state END,
 				updated_at = now()
 			FROM jobs j WHERE j.id = $1 AND d.id = j.document_id`, jobID)
 		if err == nil {
@@ -1148,6 +1150,18 @@ func replaceSuggestionContent(content string, offset, length int, replacement st
 }
 
 func cancelActiveSegmentationJobs(ctx context.Context, tx pgx.Tx, documentID uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `UPDATE job_attempts a SET state='cancelled',completed_at=now() FROM jobs j WHERE a.job_id=j.id AND j.document_id=$1 AND j.job_type='classification' AND j.state IN ('queued','dispatching','accepted','running') AND j.current_attempt_id=a.id`, documentID); err != nil {
+		return diagnostics.At(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE jobs SET state='cancelled',updated_at=now() WHERE document_id=$1 AND job_type='classification' AND state IN ('queued','dispatching','accepted','running')`, documentID); err != nil {
+		return diagnostics.At(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE classification_runs SET status='failed',updated_at=now() WHERE document_id=$1 AND status='processing'`, documentID); err != nil {
+		return diagnostics.At(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE documents SET classification_processing_state='not_started',updated_at=now() WHERE id=$1`, documentID); err != nil {
+		return diagnostics.At(err)
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE job_attempts attempt SET state='cancelled',completed_at=now()
 		FROM jobs job
@@ -1295,47 +1309,72 @@ func (s *PostgresStore) RecordSegmentation(ctx context.Context, documentID, jobI
 	return diagnostics.At(tx.Commit(ctx))
 }
 
-func (s *PostgresStore) CompleteSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID) error {
+func (s *PostgresStore) CompleteSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
 	var lockedDocumentID, normalizationVersionID uuid.UUID
 	if err = tx.QueryRow(ctx, `SELECT id FROM documents WHERE id=$1 FOR UPDATE`, documentID).Scan(&lockedDocumentID); errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
+		return QueuedJob{}, ErrNotFound
 	} else if err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
 	}
 	if err = tx.QueryRow(ctx, `SELECT normalization_version_id FROM segmentation_runs WHERE job_id=$1 AND attempt_id=$2 AND document_id=$3`, jobID, attemptID, documentID).Scan(&normalizationVersionID); errors.Is(err, pgx.ErrNoRows) {
-		return ErrInvalidArtifact
+		return QueuedJob{}, ErrInvalidArtifact
 	} else if err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
 	}
 	if err = tx.QueryRow(ctx, `SELECT id FROM normalization_versions WHERE id=$1 FOR UPDATE`, normalizationVersionID).Scan(&normalizationVersionID); err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
 	}
 	var runID uuid.UUID
 	err = tx.QueryRow(ctx, `SELECT r.id FROM segmentation_runs r JOIN jobs j ON j.id=r.job_id WHERE r.job_id=$1 AND r.attempt_id=$2 AND r.document_id=$3 AND j.current_attempt_id=$2 AND j.state IN ('accepted','running','succeeded') AND EXISTS (SELECT 1 FROM document_segments s WHERE s.segmentation_run_id=r.id HAVING count(*)=r.expected_segment_count AND min(s.ordinal)=0 AND max(s.ordinal)=r.expected_segment_count-1) FOR UPDATE OF r,j`, jobID, attemptID, documentID).Scan(&runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrInvalidArtifact
+		return QueuedJob{}, ErrInvalidArtifact
 	}
 	if err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	var currentState string
+	if err = tx.QueryRow(ctx, `SELECT state FROM jobs WHERE id=$1 AND current_attempt_id=$2 FOR UPDATE`, jobID, attemptID).Scan(&currentState); err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	if currentState == "succeeded" {
+		var queued QueuedJob
+		err = tx.QueryRow(ctx, `SELECT id,current_attempt_id,document_id,job_type,state FROM jobs WHERE document_id=$1 AND job_type='classification' ORDER BY created_at DESC LIMIT 1`, documentID).Scan(&queued.JobID, &queued.AttemptID, &queued.DocumentID, &queued.JobType, &queued.State)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return QueuedJob{}, ErrInvalidState
+		}
+		if err != nil {
+			return QueuedJob{}, diagnostics.At(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return QueuedJob{}, diagnostics.At(err)
+		}
+		return queued, nil
 	}
 	if _, err = tx.Exec(ctx, `UPDATE segmentation_runs SET status='succeeded',updated_at=now() WHERE id=$1`, runID); err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
 	}
 	if _, err = tx.Exec(ctx, `UPDATE job_attempts SET state='succeeded',completed_at=now() WHERE id=$1`, attemptID); err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
 	}
 	if _, err = tx.Exec(ctx, `UPDATE jobs SET state='succeeded',updated_at=now() WHERE id=$1`, jobID); err != nil {
-		return diagnostics.At(err)
+		return QueuedJob{}, diagnostics.At(err)
 	}
-	if _, err = tx.Exec(ctx, `UPDATE documents SET segmentation_processing_state='succeeded',updated_at=now() WHERE id=$1`, documentID); err != nil {
-		return diagnostics.At(err)
+	if _, err = tx.Exec(ctx, `UPDATE documents SET segmentation_processing_state='succeeded',classification_processing_state='queued',updated_at=now() WHERE id=$1`, documentID); err != nil {
+		return QueuedJob{}, diagnostics.At(err)
 	}
-	return diagnostics.At(tx.Commit(ctx))
+	queued, err := createFollowingJob(ctx, tx, documentID, "classification")
+	if err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return QueuedJob{}, diagnostics.At(err)
+	}
+	return queued, nil
 }
 
 func (s *PostgresStore) RetryFailed(ctx context.Context, jobID, attemptID uuid.UUID) (QueuedJob, error) {
@@ -1394,6 +1433,7 @@ func (s *PostgresStore) RetryFailed(ctx context.Context, jobID, attemptID uuid.U
 			transcription_processing_state = CASE WHEN $2 = 'transcription' THEN 'queued' ELSE transcription_processing_state END,
 			normalization_processing_state = CASE WHEN $2 = 'normalization' THEN 'queued' ELSE normalization_processing_state END,
 			segmentation_processing_state = CASE WHEN $2 = 'segmentation' THEN 'queued' ELSE segmentation_processing_state END,
+			classification_processing_state = CASE WHEN $2 = 'classification' THEN 'queued' ELSE classification_processing_state END,
 			updated_at = now() WHERE id = $1`, documentID, jobType); err != nil {
 		return QueuedJob{}, diagnostics.At(err)
 	}
@@ -1452,6 +1492,7 @@ func (s *PostgresStore) RestartFailed(ctx context.Context, jobID, attemptID uuid
 			transcription_processing_state=CASE WHEN $2='transcription' THEN 'queued' ELSE transcription_processing_state END,
 			normalization_processing_state=CASE WHEN $2='normalization' THEN 'queued' ELSE normalization_processing_state END,
 			segmentation_processing_state=CASE WHEN $2='segmentation' THEN 'queued' ELSE segmentation_processing_state END,
+			classification_processing_state=CASE WHEN $2='classification' THEN 'queued' ELSE classification_processing_state END,
 			updated_at=now()
 		WHERE id=$1`, documentID, jobType); err != nil {
 		return QueuedJob{}, diagnostics.At(err)

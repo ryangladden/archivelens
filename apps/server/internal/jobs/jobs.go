@@ -295,7 +295,7 @@ type Store interface {
 	RecordNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, NormalizationInput) error
 	CompleteNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RecordSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SegmentationInput) error
-	CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
+	CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RestartFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	ExpireTimedOut(context.Context) ([]QueuedJob, error)
@@ -354,7 +354,7 @@ func (s *Service) RetryJob(ctx context.Context, jobID uuid.UUID) error {
 }
 
 func (s *Service) RetryJobs(ctx context.Context, jobType string) (int, error) {
-	if jobType != "all" && jobType != "artifacts" && jobType != "transcription" && jobType != "normalization" && jobType != "segmentation" {
+	if jobType != "all" && jobType != "artifacts" && jobType != "transcription" && jobType != "normalization" && jobType != "segmentation" && jobType != "classification" {
 		return 0, ErrInvalidState
 	}
 	candidates, err := s.store.RetryCandidates(ctx, jobType)
@@ -416,7 +416,7 @@ func (s *Service) DispatchDetails(ctx context.Context, jobID, attemptID uuid.UUI
 		JobID: jobID, AttemptID: attemptID, DocumentID: documentID, JobType: jobType, State: state,
 		Outputs: []SignedRequest{},
 	}
-	if jobType == "normalization" || jobType == "segmentation" {
+	if jobType == "normalization" || jobType == "segmentation" || jobType == "classification" {
 		return details, nil
 	}
 	for _, source := range sources {
@@ -684,8 +684,15 @@ func (s *Service) RecordSegmentation(ctx context.Context, documentID, jobID, att
 	return s.store.RecordSegmentation(ctx, documentID, jobID, attemptID, input)
 }
 
-func (s *Service) CompleteSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID) error {
-	return s.store.CompleteSegmentation(ctx, documentID, jobID, attemptID)
+func (s *Service) CompleteSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
+	queued, err := s.store.CompleteSegmentation(ctx, documentID, jobID, attemptID)
+	if err != nil {
+		return QueuedJob{}, err
+	}
+	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
+		return queued, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: enqueue classification: %w", ErrQueueUnavailable, err)}
+	}
+	return queued, nil
 }
 
 func (s *Service) UpdateState(ctx context.Context, jobID uuid.UUID, update StateUpdate) error {

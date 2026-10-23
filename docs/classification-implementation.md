@@ -1,6 +1,6 @@
 # Segment classification implementation
 
-Status: **partially implemented**. Taxonomies, two-pass Jev client, and configuration parsing exist; no job dispatch, database persistence, API, or UI yet. Do not imply that tagging runs automatically.
+Status: **partially implemented**. Taxonomies, two-pass Jev client, configuration parsing, versioned SQL tables, and durable classification queue creation after segmentation exist. The job cannot yet run: there is no worker `/v1/jobs/classification` handler or authenticated input/result API, no result validation/promotion, and no user-facing tags. **Do not deploy the new API or enable this queue yet**, as dispatched jobs would fail until the worker and backend result flow are complete. The migration was applied to the development database; running API and worker images have not been updated for this change.
 
 ## Contract
 
@@ -10,8 +10,8 @@ The versioned catalogs live at `workers/python/archive_worker/taxonomies/`. The 
 
 ## Remaining implementation
 
-1. Add a separate `classification` job type after successful segmentation. Integrate durable enqueue, retry/reconciliation, heartbeat, admin display, and stale-attempt checks without making segmentation depend on Jev availability. Do not allow a failed classification to undo succeeded segmentation.
-2. Add versioned `classification_runs` and per-segment result tables with FK to segmentation run and segment; validate IDs, score shapes, taxonomy choices, and completeness before promoting a run. On edited or re-transcribed text, old results must remain historical and only tags for the active run may be displayed/searchable.
+1. Complete classification worker dispatch: add `/v1/jobs/classification`, provide authenticated segment input, and record results/completion. Include heartbeat, retry/reconciliation, stale-attempt checks, and admin display without making segmentation depend on Jev availability. Do not allow a failed classification to undo succeeded segmentation. Queue creation, dispatch routing, and invalidation when segmentation changes are already wired in Go but not deployed.
+2. The versioned `classification_runs` and per-segment result tables have been created. Add backend result validation (IDs, score shapes, taxonomy choices, content hash, completeness) before promoting a run. On edited or re-transcribed text, old results must remain historical and only tags for the active run may be displayed/searchable.
 3. Add authenticated internal endpoints for the worker to load current segments and record outcomes; the worker must not access PostgreSQL directly. Add permission-filtered public read endpoint and show segment tags with navigation to their source span/page.
 4. Configure `JEV_API_KEY` only in the worker, never in job payloads, browser responses, or logs. Verify an empty key is handled as an explicit configuration error with admin retry after configuration.
 5. Add tests for cross-user access, malformed/incomplete Jev responses, non-200/timeout, retries and partial batches, reruns after edits, single-segment fallback, and historical-version preservation. Run real Jev smoke tests with a test key and record request IDs safely.

@@ -155,7 +155,7 @@ export type PersonPage = {
 
 export type PersonDocument = { document_id: string; title: string; role: 'author' | 'mention' };
 export type PersonRelationship = { id: string; group_id: string; person_id: string; first_name: string; last_name: string; gender: Person['gender']; portrait_state: Person['portrait_state']; relationship: string; created_at: string };
-export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
+export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation' | 'classification'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
 export type DocumentJob = { id: string; job_type: AdminJob['job_type']; state: string; current_attempt_id: string };
 export type QueuedTranscriptionJob = { job_id: string; attempt_id: string; document_id: string; job_type: 'transcription' };
 export type JobStatistic = { job_type: AdminJob['job_type']; state: string; count: number };

@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	ArtifactJobType      = "document:artifacts"
-	TranscriptionJobType = "document:transcription"
-	NormalizationJobType = "document:normalization"
-	SegmentationJobType  = "document:segmentation"
+	ArtifactJobType       = "document:artifacts"
+	TranscriptionJobType  = "document:transcription"
+	NormalizationJobType  = "document:normalization"
+	SegmentationJobType   = "document:segmentation"
+	ClassificationJobType = "document:classification"
 )
 
 type ArtifactJob struct {
@@ -53,6 +54,8 @@ func (c *Client) EnqueueJob(ctx context.Context, job jobs.QueuedJob) error {
 		return c.enqueue(ctx, NormalizationJobType, "normalization", "normalization", job.AttemptID, job)
 	case "segmentation":
 		return c.enqueue(ctx, SegmentationJobType, "segmentation", "segmentation", job.AttemptID, job)
+	case "classification":
+		return c.enqueue(ctx, ClassificationJobType, "classification", "classification", job.AttemptID, job)
 	default:
 		return diagnostics.At(fmt.Errorf("unsupported retry job type %q", job.JobType))
 	}

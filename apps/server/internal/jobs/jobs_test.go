@@ -88,8 +88,8 @@ func (s *jobTestStore) CompleteNormalization(context.Context, uuid.UUID, uuid.UU
 func (s *jobTestStore) RecordSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SegmentationInput) error {
 	return nil
 }
-func (s *jobTestStore) CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
-	return nil
+func (s *jobTestStore) CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error) {
+	return QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "classification"}, nil
 }
 func (s *jobTestStore) RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error) {
 	return s.queued, s.retryErr
@@ -573,6 +573,21 @@ func TestSuggestionProposalAcceptsReadAccessWithoutChangingText(t *testing.T) {
 	}
 	if len(queue.allQueued) != 0 {
 		t.Fatal("a proposal queued text processing before review")
+	}
+}
+
+func TestCompletedSegmentationQueuesClassificationDurably(t *testing.T) {
+	store := &jobTestStore{}
+	queue := &jobTestQueue{}
+	service := NewService(store, &jobTestStorage{}, queue)
+	queued, err := service.CompleteSegmentation(context.Background(), uuid.New(), uuid.New(), uuid.New())
+	if err != nil || queued.JobType != "classification" || queue.enqueued != queued {
+		t.Fatalf("classification enqueue = (%+v, %v), queue = %+v", queued, err, queue.enqueued)
+	}
+	queue.queueErr = errors.New("queue unavailable")
+	queued, err = service.CompleteSegmentation(context.Background(), uuid.New(), uuid.New(), uuid.New())
+	if !errors.Is(err, ErrQueueUnavailable) || queued.JobType != "classification" {
+		t.Fatalf("durable classification failure = (%+v, %v)", queued, err)
 	}
 }
 
