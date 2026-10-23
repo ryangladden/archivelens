@@ -93,6 +93,7 @@ jobs
 - job_type
 - state (queued | dispatching | accepted | running | succeeded | failed | cancelled | timed_out)
 - current_attempt_id
+- keep_recovered_lines (boolean; default true, controls whether confirmed add-a-line records appear in a new transcription version)
 - created_at
 - updated_at
 

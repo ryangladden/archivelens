@@ -75,7 +75,10 @@ migrate-recovered-document-lines:
 migrate-line-ocr-drafts:
 	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000020_line_ocr_drafts.up.sql
 
-migrate-up: migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts
+migrate-retranscription-line-policy:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000021_retranscription_line_policy.up.sql
+
+migrate-up: migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts migrate-retranscription-line-policy
 
 create-user:
 	cd apps/server && go run ./cmd/archivelens-user $(ARGS)

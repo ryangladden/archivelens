@@ -25,6 +25,7 @@ var (
 	ErrForbidden         = errors.New("document edit permission required")
 	ErrQueueUnavailable  = errors.New("queue unavailable")
 	ErrRetryExhausted    = errors.New("job retry limit exhausted")
+	ErrProcessingActive  = errors.New("document processing is already active")
 )
 
 type StateUpdate struct {
@@ -296,6 +297,7 @@ type Store interface {
 	JobStatistics(context.Context) ([]JobStatistic, error)
 	RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, error)
 	RetryCandidates(context.Context, string) ([]QueuedJob, error)
+	StartRetranscription(context.Context, uuid.UUID, uuid.UUID, bool) (QueuedJob, error)
 	ReviewSuggestion(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SuggestionReviewInput) (SuggestionReviewResult, error)
 	ProposeSuggestion(context.Context, uuid.UUID, uuid.UUID, SuggestionProposalInput) (SuggestionProposalResult, error)
 	UpdateSpanText(context.Context, uuid.UUID, uuid.UUID, TextUpdateInput) (TextUpdateResult, error)
@@ -311,6 +313,19 @@ func (s *Service) AdminDashboard(ctx context.Context) (AdminDashboard, error) {
 		return AdminDashboard{}, diagnostics.At(err)
 	}
 	return AdminDashboard{Jobs: items, Statistics: statistics}, nil
+}
+
+// StartRetranscription creates a new durable transcription attempt. Enqueue failure
+// does not roll it back: reconciliation can dispatch the pending job later.
+func (s *Service) StartRetranscription(ctx context.Context, userID, documentID uuid.UUID, keepRecoveredLines bool) (QueuedJob, error) {
+	queued, err := s.store.StartRetranscription(ctx, userID, documentID, keepRecoveredLines)
+	if err != nil {
+		return QueuedJob{}, err
+	}
+	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
+		return queued, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: re-transcribe: %w", ErrQueueUnavailable, err)}
+	}
+	return queued, nil
 }
 
 func (s *Service) RetryJob(ctx context.Context, jobID uuid.UUID) error {

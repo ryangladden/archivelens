@@ -17,27 +17,30 @@ import (
 )
 
 type jobTestStore struct {
-	documentID       uuid.UUID
-	required         map[string]string
-	queued           QueuedJob
-	retryCandidates  []QueuedJob
-	pending          []QueuedJob
-	recorded         bool
-	retryErr         error
-	restarted        bool
-	dispatchSources  []DispatchSource
-	reviewInput      SuggestionReviewInput
-	reviewResult     SuggestionReviewResult
-	reviewErr        error
-	reviewCalled     bool
-	proposalInput    SuggestionProposalInput
-	proposalResult   SuggestionProposalResult
-	proposalErr      error
-	proposalCalled   bool
-	textUpdateInput  TextUpdateInput
-	textUpdateResult TextUpdateResult
-	textUpdateErr    error
-	textUpdateCalled bool
+	documentID         uuid.UUID
+	required           map[string]string
+	queued             QueuedJob
+	retryCandidates    []QueuedJob
+	pending            []QueuedJob
+	recorded           bool
+	retryErr           error
+	restarted          bool
+	dispatchSources    []DispatchSource
+	reviewInput        SuggestionReviewInput
+	reviewResult       SuggestionReviewResult
+	reviewErr          error
+	reviewCalled       bool
+	proposalInput      SuggestionProposalInput
+	proposalResult     SuggestionProposalResult
+	proposalErr        error
+	proposalCalled     bool
+	textUpdateInput    TextUpdateInput
+	textUpdateResult   TextUpdateResult
+	textUpdateErr      error
+	textUpdateCalled   bool
+	retranscribeCalled bool
+	keepRecoveredLines bool
+	retranscribeErr    error
 }
 
 func (s *jobTestStore) DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error) {
@@ -105,6 +108,11 @@ func (s *jobTestStore) RetryCandidate(context.Context, uuid.UUID) (uuid.UUID, er
 func (s *jobTestStore) RetryCandidates(context.Context, string) ([]QueuedJob, error) {
 	return s.retryCandidates, nil
 }
+func (s *jobTestStore) StartRetranscription(_ context.Context, _, _ uuid.UUID, keep bool) (QueuedJob, error) {
+	s.retranscribeCalled = true
+	s.keepRecoveredLines = keep
+	return s.queued, s.retranscribeErr
+}
 func (s *jobTestStore) ReviewSuggestion(_ context.Context, _, _, _ uuid.UUID, input SuggestionReviewInput) (SuggestionReviewResult, error) {
 	s.reviewCalled = true
 	s.reviewInput = input
@@ -137,6 +145,32 @@ func (s *jobTestStorage) Exists(_ context.Context, key string) error {
 		return diagnostics.At(errors.New("private storage detail"))
 	}
 	return nil
+}
+
+func TestStartRetranscriptionPassesLinePolicyAndPreservesDurableQueueFailure(t *testing.T) {
+	userID, documentID := uuid.New(), uuid.New()
+	for _, keep := range []bool{true, false} {
+		queued := QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: documentID, JobType: "transcription"}
+		store := &jobTestStore{queued: queued}
+		queue := &jobTestQueue{}
+		service := NewService(store, nil, queue)
+		result, err := service.StartRetranscription(context.Background(), userID, documentID, keep)
+		if err != nil || result != queued || queue.enqueued != queued || !store.retranscribeCalled || store.keepRecoveredLines != keep {
+			t.Fatalf("keep=%v: result=%+v err=%v store=%+v queue=%+v", keep, result, err, store, queue)
+		}
+		queue.queueErr = errors.New("private queue failure")
+		result, err = service.StartRetranscription(context.Background(), userID, documentID, keep)
+		var dispatchErr *QueueDispatchError
+		if result != queued || !errors.As(err, &dispatchErr) || !errors.Is(err, ErrQueueUnavailable) || dispatchErr.JobID != queued.JobID {
+			t.Fatalf("keep=%v: durable failure result=%+v err=%v", keep, result, err)
+		}
+		store.retranscribeErr = ErrForbidden
+		queue.allQueued = nil
+		_, err = service.StartRetranscription(context.Background(), userID, documentID, keep)
+		if !errors.Is(err, ErrForbidden) || len(queue.allQueued) != 0 {
+			t.Fatalf("keep=%v: unauthorized operation enqueued: %v", keep, err)
+		}
+	}
 }
 
 type jobTestQueue struct {

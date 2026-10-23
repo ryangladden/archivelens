@@ -250,6 +250,39 @@ func (h *DocumentHandler) Artifact(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"url": url, "expires_at": expiresAt})
 }
 
+func (h *DocumentHandler) Retranscribe(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		KeepRecoveredLines *bool `json:"keep_recovered_lines" binding:"required"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+	if err := c.ShouldBindJSON(&input); err != nil || input.KeepRecoveredLines == nil {
+		writeValidationError(c, map[string]string{"keep_recovered_lines": "Choose whether to keep add-a-line changes."})
+		return
+	}
+	queued, err := h.jobs.StartRetranscription(c.Request.Context(), authenticatedUser(c).ID, documentID, *input.KeepRecoveredLines)
+	if err != nil {
+		var dispatchErr *jobs.QueueDispatchError
+		if errors.As(err, &dispatchErr) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, err, "Re-transcription is queued and will dispatch when the queue is available.", queued.JobID, queued.AttemptID)})
+			return
+		}
+		switch {
+		case errors.Is(err, jobs.ErrProcessingActive):
+			writeError(c, http.StatusConflict, "processing_active", "Wait for the current processing job to finish before re-transcribing.")
+		case errors.Is(err, jobs.ErrInvalidState):
+			writeError(c, http.StatusConflict, "not_transcribable", "Only a processed OCR document can be re-transcribed.")
+		default:
+			h.writeDocumentError(c, err)
+		}
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"job": queued})
+}
+
 func (h *DocumentHandler) Transcription(c *gin.Context) {
 	documentID, ok := pathUUID(c, "document_id")
 	if !ok {

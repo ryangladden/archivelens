@@ -68,6 +68,7 @@ GET    /documents/{document_id}/pdf (original PDF or attempt-current normalized 
 GET    /documents/{document_id}/continuous_html (attempt-current sanitized text view)
 GET    /documents/{document_id}/pages
 GET    /documents/{document_id}/transcription
+POST   /documents/{document_id}/retranscribe
 POST   /documents/{document_id}/recovered-lines/preview
 GET    /documents/{document_id}/recovered-lines/drafts
 DELETE /documents/{document_id}/recovered-lines/drafts/{draft_id}
@@ -193,6 +194,17 @@ adds the user-owned line and queues segmentation; a failed queue dispatch leaves
 for reconciliation and reports `segmentation_dispatch_deferred`. Repeating the same confirmation
 for the same polygon and text returns the existing span without queueing another job; a different
 line at the same corners is rejected so the user can reload and edit the existing line.
+
+`POST /documents/{document_id}/retranscribe` requires edit or own permission and JSON
+`{"keep_recovered_lines":true|false}`. It creates a new durable transcription job only
+for an already-transcribed OCR document with no active processing jobs. A new transcription
+retains older versions and their corrections as history; old edits and suggestions are not
+applied to the new version. The choice controls whether confirmed add-a-line records are
+materialized into the new version (the records themselves are never deleted). The response
+is `202 {"job":...}`. A queue outage after durable creation returns `503` with both the
+safe `queue_unavailable` error and the durable job for reconciliation; the caller must not
+retry as if no job was created. The viewer button remains disabled until the confirmation
+workflow and its result handling are wired up.
 
 The document processing view exposes the document's jobs and each job's current attempt number,
 state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is

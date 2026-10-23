@@ -546,6 +546,7 @@ func (s *PostgresStore) CompleteTranscription(ctx context.Context, documentID, j
 			jsonb_build_object('unit', 'relative', 'points', r.polygon), r.id
 		FROM transcription_versions v
 		JOIN document_recovered_lines r ON r.document_id=v.document_id
+		JOIN jobs j ON j.id=v.job_id AND j.keep_recovered_lines
 		WHERE v.job_id=$1 AND v.attempt_id=$2
 		ON CONFLICT (transcription_version_id, recovered_line_id)
 		WHERE recovered_line_id IS NOT NULL DO NOTHING`, jobID, attemptID); err != nil {
