@@ -128,6 +128,10 @@ class ModelResult(BaseModel):
 SCHEMA = ModelResult.model_json_schema()
 
 
+class IncompleteSpanSetError(RuntimeError):
+    """The model omitted or invented a span; retry the request in smaller batches."""
+
+
 class OllamaNormalizer:
     def __init__(self, endpoint: str, model: str, timeout: float):
         if not endpoint:
@@ -138,6 +142,17 @@ class OllamaNormalizer:
 
     async def close(self) -> None:
         await self.client.aclose()
+
+    async def normalize_resilient(self, spans: list[TextSpan], **kwargs) -> list[NormalizedSpan]:
+        try:
+            return await self.normalize(spans, **kwargs)
+        except IncompleteSpanSetError:
+            if len(spans) <= 1:
+                raise
+            midpoint = len(spans) // 2
+            left = await self.normalize_resilient(spans[:midpoint], **kwargs)
+            right = await self.normalize_resilient(spans[midpoint:], **kwargs)
+            return left + right
 
     async def model_version(self) -> str:
         response = await self.client.get(f"{self.endpoint}/api/tags")
@@ -196,7 +211,7 @@ class OllamaNormalizer:
         result = ModelResult.model_validate_json(response.json()["message"]["content"])
         by_id = {item.span_id: item for item in result.spans}
         if set(by_id) != set(source):
-            raise RuntimeError("Ollama returned an incomplete or unexpected span set")
+            raise IncompleteSpanSetError("Ollama returned an incomplete or unexpected span set")
         normalized: list[NormalizedSpan] = []
         for span in spans:
             item = by_id[span.id]

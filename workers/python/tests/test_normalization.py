@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from archive_worker.models import TextSpan
-from archive_worker.normalization import OllamaNormalizer, PROMPT_VERSION, map_source_range, minimal_word_change
+from archive_worker.models import NormalizedSpan, TextSpan
+from archive_worker.normalization import IncompleteSpanSetError, OllamaNormalizer, PROMPT_VERSION, map_source_range, minimal_word_change
 from archive_worker.spellcheck import SpellingCandidate
 from archive_worker.suggestion_candidates import spellcheck_only
 
@@ -87,6 +87,26 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(result[0].suggestions), 1)
             self.assertEqual([(option.text, option.source) for option in result[0].suggestions[0].options],
                              [("little", "both"), ("littler", "llm"), ("litter", "both")])
+        finally:
+            await normalizer.close()
+
+    async def test_incomplete_span_response_retries_as_smaller_batches(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        spans = [TextSpan(id=f"s{i}", ordinal=i, content=f"line {i}") for i in range(3)]
+        calls = []
+
+        async def normalize(batch, **kwargs):
+            calls.append([span.id for span in batch])
+            if len(batch) > 1:
+                raise IncompleteSpanSetError("incomplete span set")
+            span = batch[0]
+            return [NormalizedSpan(span_id=span.id, normalized_content=span.content)]
+
+        normalizer.normalize = normalize
+        try:
+            result = await normalizer.normalize_resilient(spans)
+            self.assertEqual([span.span_id for span in result], ["s0", "s1", "s2"])
+            self.assertEqual(calls, [["s0", "s1", "s2"], ["s0"], ["s1", "s2"], ["s1"], ["s2"]])
         finally:
             await normalizer.close()
 

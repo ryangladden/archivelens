@@ -442,7 +442,7 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
             candidates = ({span.id: await asyncio.to_thread(spelling_candidates, span.content) for span in batch}
                           if source.source_method == "paddleocr" and settings.spellcheck_transcription_suggestions else {})
             if normalizer is not None:
-                normalized = await normalizer.normalize(batch, source_method=source.source_method,
+                normalized = await normalizer.normalize_resilient(batch, source_method=source.source_method,
                     spellcheck_candidates=candidates, transcription_suggestions=settings.llm_transcription_suggestions)
             else:
                 normalized = spellcheck_only(batch, candidates)
