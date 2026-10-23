@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import PersonModal from './PersonModal.svelte';
-  import { formatApiError, getPersonPortrait, listPersons, type DocumentPerson, type DocumentSuggestion, type Person } from './api.ts';
+  import { formatApiError, getPersonPortrait, listPersons, type DocumentAuthor, type DocumentPerson, type DocumentSuggestion, type Person } from './api.ts';
   import { addDocumentPerson, removeDocumentPerson } from './document-persons-presenter.ts';
+  import DocumentSuggestedPeople from './DocumentSuggestedPeople.svelte';
 
-  let { documentId, persons, editable, onRefresh, suggestions = [] }: {
+  let { documentId, persons, documentAuthors = [], editable, onRefresh, suggestions = [] }: {
     documentId: string;
     persons: DocumentPerson[];
+    documentAuthors?: DocumentAuthor[];
     suggestions?: DocumentSuggestion[];
     editable: boolean;
     onRefresh: () => Promise<void>;
@@ -34,7 +36,6 @@
     { role: 'mention' as const, heading: 'Mentions', items: mentions }
   ]);
   const availableCandidates = $derived(candidates.filter((person) => !persons.some((linked) => linked.id === person.id)));
-  const suggestedPersons = $derived(suggestions.filter((suggestion) => suggestion.type === 'person' && suggestion.state === 'proposed'));
 
   $effect(() => {
     const current = persons;
@@ -139,14 +140,7 @@
       {/if}
     </div>
   {/each}
-  <details class="suggested-persons">
-    <summary>Person Suggestions <span>{suggestedPersons.length}</span></summary>
-    {#if suggestedPersons.length}
-      {#each suggestedPersons as suggestion (suggestion.id)}
-        <div class="suggested-person"><strong>{suggestion.suggested_text}</strong><small>Found in “{suggestion.original_text}”</small></div>
-      {/each}
-    {:else}<p>No person suggestions yet.</p>{/if}
-  </details>
+  <DocumentSuggestedPeople {documentId} authors={documentAuthors} {persons} {suggestions} {editable} {onRefresh} />
   {/if}
 </section>
 
@@ -176,14 +170,4 @@
   .document-person-options { display: grid; max-height: 9rem; overflow-y: auto; }
   .document-person-options button { border: 0; padding: .3rem .4rem; background: transparent; color: var(--ink); font-size: .72rem; text-align: left; }
   .document-person-options button:hover { background: var(--paper); }
-  .suggested-persons { margin-top: .35rem; border-top: 1px solid var(--line); padding-top: .5rem; }
-  .suggested-persons summary { display: flex; align-items: center; gap: .35rem; color: var(--ink); font-size: .72rem; font-weight: 800; cursor: pointer; list-style: none; }
-  .suggested-persons summary::-webkit-details-marker { display: none; }
-  .suggested-persons summary::before { content: '›'; color: var(--forest-light); font-size: 1rem; }
-  .suggested-persons[open] summary::before { content: '⌄'; }
-  .suggested-persons summary span { margin-left: auto; color: var(--muted); }
-  .suggested-persons p { margin: .35rem 0; color: var(--muted); font-size: .7rem; }
-  .suggested-person { display: grid; gap: .15rem; margin-top: .4rem; border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .5rem; background: var(--paper); }
-  .suggested-person strong { color: var(--ink); font-size: .72rem; }
-  .suggested-person small { color: var(--muted); font-size: .66rem; }
 </style>

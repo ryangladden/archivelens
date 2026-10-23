@@ -23,10 +23,10 @@ test('document Persons stay compact and editing controls respect view access', a
   assert.match(editor, /aria-pressed="false">Edit<\/button>/);
   assert.match(editor, /Add author/);
   assert.match(editor, /Add mention/);
-  assert.match(editor, /Person Suggestions/);
-  assert.match(editor, /Found in/);
+  assert.match(editor, /Suggested people &amp; relationships/);
+  assert.match(editor, /Person mentioned in/);
   assert.match(editor, /title="Ada Lovelace"/);
-  assert.doesNotMatch(editor, /relationship|Remove Ada Lovelace/i);
+  assert.doesNotMatch(editor, /Remove Ada Lovelace/i);
 
   const reader = render(Sidebar, { props: { ...props, editable: false } }).body;
   assert.match(reader, /Ada Lovelace/);

@@ -11,8 +11,8 @@ from .spellcheck import SpellingCandidate
 
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
-PROMPT_VERSION = "archive-normalization-v4-review-only"
-TIKA_PROMPT_VERSION = "archive-normalization-tika-v1"
+PROMPT_VERSION = "archive-normalization-v5-person-relationship-suggestions"
+TIKA_PROMPT_VERSION = "archive-normalization-tika-v2-person-relationship-suggestions"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
 
@@ -173,9 +173,13 @@ class OllamaNormalizer:
             "Normalize extracted typed text conservatively for search. Preserve meaning, names, dates, and span identity. "
             "Return exactly one result for every span_id. Fix extraction whitespace and broken word spacing in normalized_content. "
             "The source is not OCR: do not suggest transcription corrections. "
-            "You may suggest persons, kinship relationships, and locations. "
-            "Suggestion type must be person, relationship, or location. "
-            "original_text must be an exact, contiguous substring of the input span. Do not invent facts."
+            "Suggest people and family relationships for human review. For every explicit person's name, emit a person suggestion "
+            "whose original_text is the exact name in the source and whose suggested_text is the full name as written; "
+            "do not infer missing name parts or suggest common nouns as people. For each explicit kinship reference such as "
+            "'my wife' or 'my sister', emit a relationship suggestion: original_text is the exact phrase and suggested_text "
+            "is only the concise relationship term (for example wife or sister). Do not infer who the person is. "
+            "You may also suggest locations. Suggestion type must be person, relationship, or location. "
+            "All original_text values must be exact, contiguous substrings of the input span. Do not invent facts."
         ) if tika_text else (
             "Return exactly one result for every span_id. Copy the original OCR text exactly into normalized_content: "
             "do not correct or rewrite any text directly. "
@@ -188,7 +192,11 @@ class OllamaNormalizer:
             "For every suggestion, original_text must be an exact, contiguous substring of the input span; "
             "suggested_text must be the full replacement for that substring, not just one changed word. "
             "Do not split one phrase correction into overlapping suggestions, repeat unchanged text as a correction, "
-            "or invent text or facts. You may also identify persons, kinship relationships, and locations. "
+            "or invent text or facts. Also identify every explicit person's name as a person suggestion: original_text must be "
+            "the exact name in the source and suggested_text the full name as written, without inferring missing name parts. "
+            "Identify every explicit kinship reference (for example 'my wife' or 'my sister') as a relationship suggestion: "
+            "original_text is the exact phrase and suggested_text is only the concise relationship term (for example wife or sister). "
+            "Do not infer the identity of the relative or mark common nouns as people. You may also identify locations. "
             "Suggestion type must be transcription_correction, person, relationship, or location."
         )
         response = await self.client.post(

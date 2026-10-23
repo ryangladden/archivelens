@@ -864,6 +864,7 @@
               <DocumentPersonsSidebar
                 documentId={document.id}
                 persons={document.persons ?? []}
+                documentAuthors={document.authors ?? []}
                 {suggestions}
                 editable={canEditDocument}
                 onRefresh={async () => { if (document) document = await getDocument(document.id); }}

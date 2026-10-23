@@ -113,8 +113,13 @@ search. OCR normalization may produce transcription-correction, Person, relation
 location suggestions. Tika text is treated as typed source text: it may produce Person,
 relationship, and location suggestions, but never transcription-correction suggestions.
 Suggestions use Unicode text offsets and lengths and remain reviewable records.
-The current inline review UI handles OCR transcription corrections; applying Person,
-relationship, and location suggestions remains future work.
+The document Persons panel handles Person and relationship suggestions: explicit names are
+matched against only the current user's accessible Persons, with likely matches ranked first
+and the full accessible list available after them. Relationship references are checked against
+each document author's accessible relationships. If no author relationship matches, editors
+can add the mentioned Person and choose whether, and for which author, to create the relationship.
+A new Person can be created from a name suggestion with its name prefilled. Location suggestions
+remain informational.
 The OCR prompt permits a correction to replace a contiguous multi-word phrase within one span.
 The worker trims identical whole-word prefixes and suffixes from transcription corrections
 before storing the source and normalized-content offsets, so review highlights only the changed

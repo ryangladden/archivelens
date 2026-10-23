@@ -46,6 +46,26 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await normalizer.close()
 
+    async def test_ocr_prompts_and_records_person_and_relationship_suggestions(self) -> None:
+        normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
+        source = TextSpan(id="span-1", ordinal=0, content="I remember my wife Jane Smith.")
+        model_result = {"spans": [{"span_id": source.id, "normalized_content": source.content, "suggestions": [
+            {"type": "relationship", "original_text": "my wife", "suggested_text": "wife", "confidence": .9},
+            {"type": "person", "original_text": "Jane Smith", "suggested_text": "Jane Smith", "confidence": .95},
+        ]}]}
+        response = httpx.Response(200, json={"message": {"content": json.dumps(model_result)}}, request=httpx.Request("POST", "http://ollama/api/chat"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
+                result = await normalizer.normalize([source])
+                prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+            suggestions = result[0].suggestions
+            self.assertEqual([(item.type, item.original_text, item.suggested_text) for item in suggestions], [
+                ("relationship", "my wife", "wife"), ("person", "Jane Smith", "Jane Smith")])
+            self.assertIn("explicit person's name", prompt)
+            self.assertIn("explicit kinship reference", prompt)
+        finally:
+            await normalizer.close()
+
     async def test_ocr_prompt_and_offsets_support_multi_word_corrections(self) -> None:
         normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
         source = TextSpan(id="span-1", ordinal=0, content="Dear J0hn Sm1th, welcome")
@@ -65,7 +85,7 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(suggestion.suggested_text, "John Smith")
             self.assertIn("contiguous multi-word phrase", prompt)
             self.assertIn("do not correct or rewrite any text directly", prompt)
-            self.assertEqual(PROMPT_VERSION, "archive-normalization-v4-review-only")
+            self.assertEqual(PROMPT_VERSION, "archive-normalization-v5-person-relationship-suggestions")
         finally:
             await normalizer.close()
 

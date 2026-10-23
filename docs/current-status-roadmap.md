@@ -12,7 +12,7 @@ checks, so the visual items in the bug ledger remain marked for recheck.
 | --- | --- |
 | Accounts | First-user bootstrap, cookie sessions, password reset, administrator account management. |
 | Documents | Paginated list, supported images/PDFs/typed files, ordered directory upload, metadata and author/mention associations. |
-| Persons | Paginated/searchable list, optional cropped portraits, Person detail pages, controlled gender-aware reciprocal relationships. |
+| Persons | Paginated/searchable list, optional cropped portraits, Person detail pages, controlled gender-aware reciprocal relationships. Document Person/relationship suggestions are matched against the user's accessible Persons and each author's accessible relationships, with links, name-prefilled creation, and optional author-specific relationship creation. |
 | Processing | Artifacts, Tika text extraction, PDF.js viewing, OCR fallback, normalization, segmentation, heartbeat expiry, durable retry and admin retry. |
 | Corrections | OCR spellcheck candidates with optional LLM vetting and context options (both flags default on); one reviewable suggestion can offer several choices without changing OCR text automatically. Review, direct editor/owner text updates, suggestion offset rebasing, segmentation rebuilds, queued missing-line OCR with user confirmation, and re-transcription with optional recovered-line carry-forward are implemented. Earlier versions remain stored; there is not yet a UI to restore one. |
 | Administration | User management and job counts grouped as Queued, Running, Succeeded, and Failed, with individual and bulk retry controls. |
@@ -41,7 +41,7 @@ depends on a settled search/filter contract and remains later. See
 
 ### 3. Complete suggestion coverage
 
-Add review workflows for Person, relationship, and location suggestions, then support
+Add review workflows for location suggestions, then support
 document date/location suggestions for view-only users. Extend the current OCR-only
 inline correction experience to Tika and continuous-text documents after their text
 selection and anchoring behavior is defined. The viewer's **Suggest Date** and

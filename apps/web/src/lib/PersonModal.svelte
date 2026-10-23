@@ -4,12 +4,13 @@
   import CalendarDateInput from '#lib/CalendarDateInput.svelte';
   import { type Person } from '#lib/api.ts';
   import { keepPersonWithoutPortrait, portraitFileError, submitPersonCreation } from './person-creation-presenter.ts';
-  let { onclose, onsuccess }: { onclose: () => void; onsuccess: (message: string, person: Person) => void } = $props();
+  let { onclose, onsuccess, initialFirstName = '', initialLastName = '' }: { onclose: () => void; onsuccess: (message: string, person: Person) => void; initialFirstName?: string; initialLastName?: string } = $props();
   let busy = $state(false);
   let step = $state('');
   let error = $state('');
   let firstName = $state('');
   let lastName = $state('');
+  $effect(() => { firstName = initialFirstName; lastName = initialLastName; });
   let dateOfBirth = $state('');
   let dateOfDeath = $state('');
   let gender = $state<Person['gender']>('unspecified');
