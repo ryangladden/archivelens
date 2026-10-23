@@ -55,6 +55,16 @@ export type TranscriptionSpan = {
   source_geometry?: unknown;
 };
 
+export type SegmentTag = { segment_id: string; ordinal: number; first_span_id: string; page_number?: number; base_emotions: string[]; secondary_emotion: string; themes: string[] };
+export type ClassificationView = { state: string; segments: SegmentTag[] };
+
+export function getDocumentClassifications(documentId: string) {
+  return request<ClassificationView>(`/api/v1/documents/${documentId}/classifications`);
+}
+export function reclassifyDocument(documentId: string) {
+  return request<{ job_id: string; attempt_id: string; document_id: string; job_type: 'classification' }>(`/api/v1/documents/${documentId}/reclassify`, { method: 'POST' });
+}
+
 export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source: 'machine' | 'user'; source_offset: number | null; source_length: number | null; content_offset: number | null; content_length: number | null; original_text: string; suggested_text: string; options?: { text: string; source: 'spellcheck' | 'llm' | 'both' }[]; confidence: number | null; state: 'proposed' | 'accepted' | 'rejected' };
 
 export type Transcription = {

@@ -6,7 +6,7 @@ Processing is asynchronous, observable, and retryable at every implemented stage
 artifacts → transcription → normalization → segmentation
 ```
 
-Themes, emotions, summaries, and embeddings are planned downstream stages.
+Segment-level theme and emotion classification is queued after segmentation using Jev. Summaries and embeddings remain planned downstream stages. Classification runs store independent theme tags and a two-pass base/secondary emotion result for each segment. The advanced viewer details show the latest completed tags for the current segmentation, while editors and owners can queue a new classification run without deleting earlier versions. Classification has not yet been integrated into search.
 
 ## Current accepted files and validation
 

@@ -299,6 +299,8 @@ type Store interface {
 	ClassificationInput(context.Context, uuid.UUID, uuid.UUID) (ClassificationInput, error)
 	RecordClassification(context.Context, uuid.UUID, ClassificationBatch) error
 	CompleteClassification(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
+	DocumentClassifications(context.Context, uuid.UUID, uuid.UUID) (ClassificationView, error)
+	StartReclassification(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RestartFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	ExpireTimedOut(context.Context) ([]QueuedJob, error)

@@ -73,6 +73,52 @@ func (h *DocumentHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *DocumentHandler) Classifications(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	result, err := h.jobs.DocumentClassifications(c.Request.Context(), authenticatedUser(c).ID, documentID)
+	if errors.Is(err, jobs.ErrNotFound) {
+		writeError(c, http.StatusNotFound, "not_found", "Document not found.")
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Tags could not be loaded.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (h *DocumentHandler) Reclassify(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	queued, err := h.jobs.Reclassify(c.Request.Context(), authenticatedUser(c).ID, documentID)
+	if errors.Is(err, jobs.ErrQueueUnavailable) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, err, "Reclassification was saved and will be dispatched when the queue is available.", queued.JobID, queued.AttemptID)})
+		return
+	}
+	if errors.Is(err, jobs.ErrForbidden) {
+		writeError(c, http.StatusForbidden, "forbidden", "This document cannot be reclassified by your account.")
+		return
+	}
+	if errors.Is(err, jobs.ErrNotFound) {
+		writeError(c, http.StatusNotFound, "not_found", "Document not found.")
+		return
+	}
+	if errors.Is(err, jobs.ErrInvalidState) {
+		writeError(c, http.StatusConflict, "invalid_state", "Segmentation must be complete and no reclassification can be running.")
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Reclassification could not be started.")
+		return
+	}
+	c.JSON(http.StatusAccepted, queued)
+}
+
 func (h *DocumentHandler) ListRecoveredLineDrafts(c *gin.Context) {
 	documentID, ok := pathUUID(c, "document_id")
 	if !ok {

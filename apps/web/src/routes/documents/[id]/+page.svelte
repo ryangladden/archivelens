@@ -7,6 +7,7 @@
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import DocumentPersonsSidebar from '#lib/DocumentPersonsSidebar.svelte';
+  import DocumentClassificationSidebar from '#lib/DocumentClassificationSidebar.svelte';
   import DocumentMetadataEditor from '#lib/DocumentMetadataEditor.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
@@ -927,6 +928,7 @@
                   <dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd>
                   <dt>Added</dt><dd>{formatDate(document.created_at)}</dd>
                 </dl>
+                <DocumentClassificationSidebar documentId={document.id} permission={document.permission} segmentationState={document.segmentation_processing_state} />
               </details>
                 {/if}
               </section>

@@ -41,6 +41,7 @@ type jobTestStore struct {
 	retranscribeCalled bool
 	keepRecoveredLines bool
 	retranscribeErr    error
+	reclassifyErr      error
 }
 
 func (s *jobTestStore) DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error) {
@@ -99,6 +100,15 @@ func (s *jobTestStore) RecordClassification(context.Context, uuid.UUID, Classifi
 }
 func (s *jobTestStore) CompleteClassification(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
 	return nil
+}
+func (s *jobTestStore) DocumentClassifications(context.Context, uuid.UUID, uuid.UUID) (ClassificationView, error) {
+	return ClassificationView{Segments: []SegmentTag{}}, nil
+}
+func (s *jobTestStore) StartReclassification(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error) {
+	if s.reclassifyErr != nil {
+		return QueuedJob{}, s.reclassifyErr
+	}
+	return QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "classification"}, nil
 }
 func (s *jobTestStore) RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error) {
 	return s.queued, s.retryErr
@@ -582,6 +592,21 @@ func TestSuggestionProposalAcceptsReadAccessWithoutChangingText(t *testing.T) {
 	}
 	if len(queue.allQueued) != 0 {
 		t.Fatal("a proposal queued text processing before review")
+	}
+}
+
+func TestReclassifyEnforcesStorePermissionAndPreservesDurableQueue(t *testing.T) {
+	store := &jobTestStore{reclassifyErr: ErrForbidden}
+	queue := &jobTestQueue{}
+	service := NewService(store, &jobTestStorage{}, queue)
+	if _, err := service.Reclassify(context.Background(), uuid.New(), uuid.New()); !errors.Is(err, ErrForbidden) || len(queue.allQueued) != 0 {
+		t.Fatalf("unauthorized reclassification queued: %v", err)
+	}
+	store.reclassifyErr = nil
+	queue.queueErr = errors.New("queue down")
+	queued, err := service.Reclassify(context.Background(), uuid.New(), uuid.New())
+	if !errors.Is(err, ErrQueueUnavailable) || queued.JobType != "classification" || len(queue.allQueued) != 1 {
+		t.Fatalf("durable reclassification = (%+v, %v)", queued, err)
 	}
 }
 

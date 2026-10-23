@@ -1,6 +1,6 @@
 # Segment classification implementation
 
-Status: **backend/worker classification pipeline implemented**. Taxonomies, two-pass Jev client, configuration parsing, versioned SQL tables, durable classification queue creation after segmentation, authenticated segment input/result API, worker job handler, validation, and completion are implemented. There is no public read API or UI for viewing tags and no search integration yet. The migration was applied to the development database; the running API and worker images have not been updated for this change. Jev is not configured in the development `.env`; without `JEV_API_KEY`, classification jobs will fail with a safe configuration error and can be retried after configuration.
+Status: **backend/worker classification and viewer read flow implemented**. Taxonomies, two-pass Jev client, config, versioned SQL tables, durable queueing, authenticated segment input/result API, worker handler, validation, completion, permission-filtered read endpoint, and per-segment viewer tags are implemented. Editors/owners can start reclassification without replacing historical results. Search integration is not implemented. Migration `000023` was applied to the development database; running services have not been updated for this change. A private `deploy/.env.jev` may provide `JEV_API_KEY` for the development worker (never commit this file). Without the key, classification jobs fail with a safe configuration error and can be retried after configuration.
 
 ## Contract
 
@@ -10,8 +10,8 @@ The versioned catalogs live at `workers/python/archive_worker/taxonomies/`. The 
 
 ## Remaining implementation
 
-1. Add a permission-filtered public read endpoint and show segment tags with navigation to their source span/page. Classification is not yet part of search.
-2. Add PostgreSQL integration and cross-user authorization tests for partial batches, retries, reruns after edits, and historical-version preservation. Unit tests cover taxonomy/score validation and worker orchestration. Run real Jev smoke tests with a test key and record request IDs safely.
+1. Classification is not yet part of search. Segment cards link to their first page when page geometry exists; text-block segments without pages use their ordinal, so source span navigation still needs design.
+2. Add PostgreSQL integration and cross-user authorization tests for partial batches, retries, reruns after edits, and historical-version preservation. Unit tests cover taxonomy/score validation, durable requeue, and worker orchestration. Run real Jev smoke tests with a test key and record request IDs safely.
 3. Configure `JEV_API_KEY` only in the worker, never in job payloads, browser responses, or logs. An empty key is an explicit non-automatic-retry configuration error, independently of successful segmentation.
 
 Custom taxonomies are not exposed in the UI yet. The versioned catalog format and run metadata should make later custom catalogs possible without rewriting historical result interpretation.

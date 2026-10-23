@@ -58,6 +58,8 @@ func NewRouter(
 	protected.POST("/documents/:document_id/upload", documentHandler.PrepareUpload)
 	protected.POST("/documents/:document_id/upload-complete", documentHandler.CompleteUpload)
 	protected.GET("/documents/:document_id/processing", documentHandler.Processing)
+	protected.GET("/documents/:document_id/classifications", documentHandler.Classifications)
+	protected.POST("/documents/:document_id/reclassify", documentHandler.Reclassify)
 	protected.GET("/documents/:document_id/transcription", documentHandler.Transcription)
 	protected.POST("/documents/:document_id/retranscribe", documentHandler.Retranscribe)
 	protected.GET("/documents/:document_id/suggestions", documentHandler.Suggestions)
