@@ -2,6 +2,13 @@ from dataclasses import dataclass
 import os
 
 
+def environment_threshold(name: str, default: float = 0.5) -> float:
+    value = float(os.environ.get(name, str(default)))
+    if not 0 <= value <= 1:
+        raise ValueError(f"{name} must be between 0 and 1")
+    return value
+
+
 def environment_bool(name: str, default: bool = True) -> bool:
     value = os.environ.get(name)
     if value is None:
@@ -30,6 +37,11 @@ class Settings:
     tika_timeout_seconds: float
     spellcheck_transcription_suggestions: bool = True
     llm_transcription_suggestions: bool = True
+    jev_api_key: str = ""
+    jev_api_url: str = "https://api.typesafe.ai/v1/systemone"
+    jev_model: str = "jev-latest"
+    classification_base_threshold: float = 0.5
+    classification_theme_threshold: float = 0.5
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -53,4 +65,9 @@ class Settings:
             tika_timeout_seconds=float(os.environ.get("TIKA_TIMEOUT_SECONDS", "180")),
             spellcheck_transcription_suggestions=environment_bool("SPELLCHECK_TRANSCRIPTION_SUGGESTIONS"),
             llm_transcription_suggestions=environment_bool("LLM_TRANSCRIPTION_SUGGESTIONS"),
+            jev_api_key=os.environ.get("JEV_API_KEY", "").strip(),
+            jev_api_url=os.environ.get("JEV_API_URL", "https://api.typesafe.ai/v1/systemone"),
+            jev_model=os.environ.get("JEV_MODEL", "jev-latest"),
+            classification_base_threshold=environment_threshold("CLASSIFICATION_BASE_THRESHOLD"),
+            classification_theme_threshold=environment_threshold("CLASSIFICATION_THEME_THRESHOLD"),
         )
