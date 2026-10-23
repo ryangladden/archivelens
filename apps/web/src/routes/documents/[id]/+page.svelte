@@ -701,7 +701,7 @@
     }
   }
 
-  async function reviewActiveSuggestion(action: 'accept' | 'reject' | 'change', replacement?: string) {
+  async function reviewActiveSuggestion(action: 'accept' | 'reject' | 'change', replacement?: string, optionText?: string) {
     if (!document || !activeSuggestion || reviewingSuggestion) return;
     reviewingSuggestion = true;
     reviewError = '';
@@ -711,7 +711,8 @@
         permission: document.permission,
         suggestion: activeSuggestion,
         action,
-        replacement
+        replacement,
+        optionText
       });
       if (result.status === 'saved') {
         if (result.transcription) transcription = result.transcription;
@@ -941,7 +942,7 @@
               left={suggestionMenuLeft}
               top={suggestionMenuTop}
               onClose={closeSuggestion}
-              onReview={(action, replacement) => void reviewActiveSuggestion(action, replacement)}
+              onReview={(action, replacement, optionText) => void reviewActiveSuggestion(action, replacement, optionText)}
             />
           {/key}
         {/if}

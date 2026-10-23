@@ -83,15 +83,21 @@ type ProcessingInput struct {
 	Spans        []TextSpan `json:"spans"`
 }
 
+type SuggestionOption struct {
+	Text   string `json:"text"`
+	Source string `json:"source"`
+}
+
 type SuggestionInput struct {
-	Type          string  `json:"type"`
-	SourceOffset  int     `json:"source_offset"`
-	SourceLength  int     `json:"source_length"`
-	ContentOffset int     `json:"content_offset"`
-	ContentLength int     `json:"content_length"`
-	OriginalText  string  `json:"original_text"`
-	SuggestedText string  `json:"suggested_text"`
-	Confidence    float64 `json:"confidence"`
+	Type          string             `json:"type"`
+	SourceOffset  int                `json:"source_offset"`
+	SourceLength  int                `json:"source_length"`
+	ContentOffset int                `json:"content_offset"`
+	ContentLength int                `json:"content_length"`
+	OriginalText  string             `json:"original_text"`
+	SuggestedText string             `json:"suggested_text"`
+	Confidence    float64            `json:"confidence"`
+	Options       []SuggestionOption `json:"options,omitempty"`
 }
 
 type NormalizedSpanInput struct {
@@ -152,6 +158,7 @@ type QueuedJob struct {
 type SuggestionReviewInput struct {
 	Action          string `json:"action"`
 	ReplacementText string `json:"replacement_text,omitempty"`
+	OptionText      string `json:"option_text,omitempty"`
 }
 
 type SuggestionProposalInput struct {
@@ -565,8 +572,18 @@ func (s *Service) RecordNormalization(ctx context.Context, documentID, jobID, at
 		for _, suggestion := range span.Suggestions {
 			if !validTypes[suggestion.Type] || suggestion.SourceOffset < 0 || suggestion.SourceLength < 1 ||
 				suggestion.ContentOffset < 0 || suggestion.ContentLength < 1 ||
-				suggestion.OriginalText == "" || suggestion.SuggestedText == "" || suggestion.Confidence < 0 || suggestion.Confidence > 1 {
+				suggestion.OriginalText == "" || suggestion.SuggestedText == "" || suggestion.Confidence < 0 || suggestion.Confidence > 1 ||
+				len(suggestion.Options) > 8 || (len(suggestion.Options) > 0 && (suggestion.Type != "transcription_correction" || suggestion.Options[0].Text != suggestion.SuggestedText)) {
 				return ErrInvalidArtifact
+			}
+			seen := map[string]bool{}
+			for _, option := range suggestion.Options {
+				if strings.TrimSpace(option.Text) == "" || len([]rune(option.Text)) > 2000 ||
+					option.Text == suggestion.OriginalText || seen[option.Text] ||
+					(option.Source != "spellcheck" && option.Source != "llm" && option.Source != "both") {
+					return ErrInvalidArtifact
+				}
+				seen[option.Text] = true
 			}
 		}
 	}
@@ -575,12 +592,16 @@ func (s *Service) RecordNormalization(ctx context.Context, documentID, jobID, at
 
 func (s *Service) ReviewSuggestion(ctx context.Context, userID, documentID, suggestionID uuid.UUID, input SuggestionReviewInput) (SuggestionReviewResult, error) {
 	switch input.Action {
-	case "reject", "accept":
-		if input.ReplacementText != "" {
+	case "reject":
+		if input.ReplacementText != "" || input.OptionText != "" {
+			return SuggestionReviewResult{}, ErrInvalidSuggestion
+		}
+	case "accept":
+		if input.ReplacementText != "" || len([]rune(input.OptionText)) > 2000 {
 			return SuggestionReviewResult{}, ErrInvalidSuggestion
 		}
 	case "change":
-		if strings.TrimSpace(input.ReplacementText) == "" || len([]rune(input.ReplacementText)) > 2000 {
+		if input.OptionText != "" || strings.TrimSpace(input.ReplacementText) == "" || len([]rune(input.ReplacementText)) > 2000 {
 			return SuggestionReviewResult{}, ErrInvalidSuggestion
 		}
 	default:

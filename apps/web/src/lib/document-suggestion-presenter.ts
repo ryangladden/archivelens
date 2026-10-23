@@ -115,6 +115,7 @@ export async function reviewTranscriptionSuggestion(
     suggestion: DocumentSuggestion;
     action: 'accept' | 'reject' | 'change';
     replacement?: string;
+    optionText?: string;
   },
   dependencies: ReviewDependencies = reviewDependencies
 ): Promise<SuggestionWorkflowResult> {
@@ -122,7 +123,11 @@ export async function reviewTranscriptionSuggestion(
 
   let saved = false;
   try {
-    await dependencies.review(input.documentId, input.suggestion.id, input.action, input.replacement);
+    if (input.optionText !== undefined) {
+      await dependencies.review(input.documentId, input.suggestion.id, input.action, input.replacement, input.optionText);
+    } else {
+      await dependencies.review(input.documentId, input.suggestion.id, input.action, input.replacement);
+    }
     saved = true;
     const [transcription, suggestions] = await Promise.all([
       dependencies.getTranscription(input.documentId),

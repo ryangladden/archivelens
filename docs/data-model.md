@@ -223,7 +223,8 @@ document_suggestions
 - content_offset
 - content_length
 - original_text
-- suggested_text
+- suggested_text (legacy/single-choice and primary option)
+- options (JSON array of up to eight `{text,source}` replacement choices; source is `spellcheck`, `llm`, or `both`; empty for legacy suggestions)
 - confidence (machine only)
 - state (proposed | accepted | rejected)
 - created_at

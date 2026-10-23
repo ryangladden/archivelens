@@ -107,6 +107,14 @@ test('suggestion review sends only the selected decision', async (t) => {
   assert.equal(result.content, 'Jane');
 });
 
+test('accepting an alternative sends exactly the selected stored option', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_path, init) => {
+    assert.deepEqual(JSON.parse(init.body), { action: 'accept', option_text: 'little' });
+    return Response.json({ suggestion_id: jobId, state: 'accepted', content: 'little', content_changed: true });
+  });
+  await reviewDocumentSuggestion(documentId, jobId, 'accept', undefined, 'little');
+});
+
 test('direct text update uses its own endpoint without creating a suggestion', async (t) => {
   t.mock.method(globalThis, 'fetch', async (path, init) => {
     assert.equal(path, `/api/v1/documents/${documentId}/text-edits`);

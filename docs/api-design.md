@@ -169,7 +169,11 @@ include `source` (`machine` or `user`); source offsets and confidence are null f
 
 Suggestion review accepts JSON with `action: "reject"`, `action: "accept"`, or
 `action: "change"` and a non-empty `replacement_text` for `change` (maximum 2,000 Unicode
-characters). Reject only updates review state; accept applies `suggested_text`; change rejects the
+characters). Machine transcription suggestions may expose up to eight `options` with `text`
+and `source` (`spellcheck`, `llm`, or `both`); for those, `accept` must include the exact
+`option_text` from the current suggestion. A legacy suggestion with no options retains its
+original single-choice acceptance behavior. Options are persisted and validated, but the
+worker does not yet generate multi-choice suggestions. Reject only updates review state; accept applies `suggested_text`; change rejects the
 proposal and records/applies the custom replacement. Decisions affect the shared
 document text, so only `edit` and `own` permissions may review. The response includes the updated
 span content, review state, whether text changed, and any newly queued segmentation job.

@@ -699,13 +699,40 @@ func (s *PostgresStore) RecordNormalization(ctx context.Context, documentID, job
 			if suggestion.ContentOffset > len(normalizedRunes) || suggestion.ContentLength > len(normalizedRunes)-suggestion.ContentOffset {
 				return ErrInvalidArtifact
 			}
-			_, err = tx.Exec(ctx, `INSERT INTO document_suggestions (id,document_id,normalization_version_id,span_id,suggestion_type,source_offset,source_length,content_offset,content_length,original_text,suggested_text,confidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`, uuid.New(), documentID, versionID, span.SpanID, suggestion.Type, suggestion.SourceOffset, suggestion.SourceLength, suggestion.ContentOffset, suggestion.ContentLength, suggestion.OriginalText, suggestion.SuggestedText, suggestion.Confidence)
+			options := suggestion.Options
+			if options == nil {
+				options = []SuggestionOption{}
+			}
+			encodedOptions, marshalErr := json.Marshal(options)
+			if marshalErr != nil {
+				return diagnostics.At(marshalErr)
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO document_suggestions (id,document_id,normalization_version_id,span_id,suggestion_type,source_offset,source_length,content_offset,content_length,original_text,suggested_text,confidence,options) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`, uuid.New(), documentID, versionID, span.SpanID, suggestion.Type, suggestion.SourceOffset, suggestion.SourceLength, suggestion.ContentOffset, suggestion.ContentLength, suggestion.OriginalText, suggestion.SuggestedText, suggestion.Confidence, encodedOptions)
 			if err != nil {
 				return diagnostics.At(err)
 			}
 		}
 	}
 	return diagnostics.At(tx.Commit(ctx))
+}
+
+func selectedSuggestionOption(raw []byte, fallback, choice string) (string, error) {
+	var options []SuggestionOption
+	if err := json.Unmarshal(raw, &options); err != nil {
+		return "", diagnostics.At(err)
+	}
+	if len(options) == 0 {
+		if choice != "" && choice != fallback {
+			return "", ErrInvalidSuggestion
+		}
+		return fallback, nil
+	}
+	for _, option := range options {
+		if option.Text == choice {
+			return option.Text, nil
+		}
+	}
+	return "", ErrInvalidSuggestion
 }
 
 func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID, suggestionID uuid.UUID, input SuggestionReviewInput) (SuggestionReviewResult, error) {
@@ -754,18 +781,19 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 	var result SuggestionReviewResult
 	var spanID uuid.UUID
 	var state, source, suggestedText, originalText string
+	var optionJSON []byte
 	var contentOffset, contentLength int
 	err = tx.QueryRow(ctx, `
 		SELECT suggestion.id,suggestion.normalization_version_id,suggestion.span_id,
 			suggestion.state::text,suggestion.source,suggestion.suggested_text,suggestion.original_text,
-			COALESCE(suggestion.content_offset,-1),COALESCE(suggestion.content_length,-1)
+			COALESCE(suggestion.content_offset,-1),COALESCE(suggestion.content_length,-1),suggestion.options
 		FROM document_suggestions suggestion
 		JOIN normalization_versions normalization ON normalization.id=suggestion.normalization_version_id
 		WHERE suggestion.id=$1 AND suggestion.document_id=$2
 			AND normalization.status='succeeded'
 			AND normalization.id=(SELECT id FROM normalization_versions WHERE document_id=$2 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)
 		FOR UPDATE OF suggestion`, suggestionID, documentID).Scan(
-		&result.SuggestionID, &normalizationVersionID, &spanID, &state, &source, &suggestedText, &originalText, &contentOffset, &contentLength)
+		&result.SuggestionID, &normalizationVersionID, &spanID, &state, &source, &suggestedText, &originalText, &contentOffset, &contentLength, &optionJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SuggestionReviewResult{}, ErrNotFound
 	}
@@ -807,6 +835,12 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 	}
 
 	replacement := suggestedText
+	if input.Action == "accept" {
+		replacement, err = selectedSuggestionOption(optionJSON, suggestedText, input.OptionText)
+		if err != nil {
+			return SuggestionReviewResult{}, err
+		}
+	}
 	modificationKind := "accepted_suggestion"
 	if input.Action == "change" {
 		replacement = input.ReplacementText

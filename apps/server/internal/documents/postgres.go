@@ -2,6 +2,7 @@ package documents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -481,7 +482,7 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 		SELECT suggestion.id,suggestion.span_id,suggestion.suggestion_type::text,suggestion.source,
 			suggestion.source_offset,suggestion.source_length,suggestion.content_offset,
 			suggestion.content_length,suggestion.original_text,
-			suggestion.suggested_text,suggestion.confidence,suggestion.state::text
+			suggestion.suggested_text,suggestion.confidence,suggestion.state::text,suggestion.options
 		FROM document_suggestions suggestion
 		JOIN normalization_versions normalization ON normalization.id=suggestion.normalization_version_id
 		JOIN transcription_versions transcription ON transcription.id=normalization.transcription_version_id
@@ -498,7 +499,11 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 	items := []Suggestion{}
 	for rows.Next() {
 		var item Suggestion
-		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.Source, &item.SourceOffset, &item.SourceLength, &item.ContentOffset, &item.ContentLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State); err != nil {
+		var options []byte
+		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.Source, &item.SourceOffset, &item.SourceLength, &item.ContentOffset, &item.ContentLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State, &options); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		if err := json.Unmarshal(options, &item.Options); err != nil {
 			return nil, diagnostics.At(err)
 		}
 		items = append(items, item)

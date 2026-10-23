@@ -55,7 +55,7 @@ export type TranscriptionSpan = {
   source_geometry?: unknown;
 };
 
-export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source: 'machine' | 'user'; source_offset: number | null; source_length: number | null; content_offset: number | null; content_length: number | null; original_text: string; suggested_text: string; confidence: number | null; state: 'proposed' | 'accepted' | 'rejected' };
+export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source: 'machine' | 'user'; source_offset: number | null; source_length: number | null; content_offset: number | null; content_length: number | null; original_text: string; suggested_text: string; options?: { text: string; source: 'spellcheck' | 'llm' | 'both' }[]; confidence: number | null; state: 'proposed' | 'accepted' | 'rejected' };
 
 export type Transcription = {
   id: string;
@@ -265,6 +265,8 @@ function isDocumentSuggestion(value: unknown): value is DocumentSuggestion {
     && isNullableInteger(value.source_offset) && isNullableInteger(value.source_length)
     && isNullableInteger(value.content_offset) && isNullableInteger(value.content_length)
     && typeof value.original_text === 'string' && typeof value.suggested_text === 'string'
+    && (value.options === undefined || (Array.isArray(value.options) && value.options.length <= 8 && value.options.every((option) =>
+      isRecord(option) && typeof option.text === 'string' && option.text.length > 0 && ['spellcheck', 'llm', 'both'].includes(String(option.source)))))
     && isNullableNumber(value.confidence)
     && ['proposed', 'accepted', 'rejected'].includes(String(value.state));
 }
@@ -403,10 +405,10 @@ export function updateDocumentText(documentId: string, input: Omit<SuggestionPro
   });
 }
 
-export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change', replacementText?: string) {
+export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change', replacementText?: string, optionText?: string) {
   return request<{ suggestion_id: string; state: 'accepted' | 'rejected'; content: string; content_changed: boolean }>(
     `/api/v1/documents/${documentId}/suggestions/${suggestionId}`,
-    { method: 'PATCH', body: JSON.stringify({ action, ...(action === 'change' ? { replacement_text: replacementText } : {}) }) }
+    { method: 'PATCH', body: JSON.stringify({ action, ...(action === 'change' ? { replacement_text: replacementText } : {}), ...(action === 'accept' && optionText ? { option_text: optionText } : {}) }) }
   );
 }
 

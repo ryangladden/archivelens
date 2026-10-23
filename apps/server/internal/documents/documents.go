@@ -145,19 +145,25 @@ type TranscriptionSpan struct {
 	SourceGeometry        json.RawMessage `json:"source_geometry,omitempty"`
 }
 
+type SuggestionOption struct {
+	Text   string `json:"text"`
+	Source string `json:"source"`
+}
+
 type Suggestion struct {
-	ID            uuid.UUID `json:"id"`
-	SpanID        uuid.UUID `json:"span_id"`
-	Type          string    `json:"type"`
-	Source        string    `json:"source"`
-	SourceOffset  *int      `json:"source_offset"`
-	SourceLength  *int      `json:"source_length"`
-	ContentOffset *int      `json:"content_offset"`
-	ContentLength *int      `json:"content_length"`
-	OriginalText  string    `json:"original_text"`
-	SuggestedText string    `json:"suggested_text"`
-	Confidence    *float64  `json:"confidence"`
-	State         string    `json:"state"`
+	ID            uuid.UUID          `json:"id"`
+	SpanID        uuid.UUID          `json:"span_id"`
+	Type          string             `json:"type"`
+	Source        string             `json:"source"`
+	SourceOffset  *int               `json:"source_offset"`
+	SourceLength  *int               `json:"source_length"`
+	ContentOffset *int               `json:"content_offset"`
+	ContentLength *int               `json:"content_length"`
+	OriginalText  string             `json:"original_text"`
+	SuggestedText string             `json:"suggested_text"`
+	Options       []SuggestionOption `json:"options"`
+	Confidence    *float64           `json:"confidence"`
+	State         string             `json:"state"`
 }
 
 type Job struct {

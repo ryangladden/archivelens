@@ -147,6 +147,28 @@ func (s *jobTestStorage) Exists(_ context.Context, key string) error {
 	return nil
 }
 
+func TestSelectedSuggestionOptionRequiresStoredChoice(t *testing.T) {
+	options := []byte(`[{"text":"little","source":"both"},{"text":"litter","source":"llm"}]`)
+	for _, tc := range []struct {
+		raw     []byte
+		choice  string
+		want    string
+		invalid bool
+	}{
+		{options, "little", "little", false},
+		{options, "litter", "litter", false},
+		{options, "", "", true},
+		{options, "other", "", true},
+		{[]byte(`[]`), "", "little", false},
+		{[]byte(`[]`), "other", "", true},
+	} {
+		got, err := selectedSuggestionOption(tc.raw, "little", tc.choice)
+		if got != tc.want || (errors.Is(err, ErrInvalidSuggestion) != tc.invalid) {
+			t.Fatalf("choice=%q raw=%s: got=%q err=%v", tc.choice, tc.raw, got, err)
+		}
+	}
+}
+
 func TestStartRetranscriptionPassesLinePolicyAndPreservesDurableQueueFailure(t *testing.T) {
 	userID, documentID := uuid.New(), uuid.New()
 	for _, keep := range []bool{true, false} {

@@ -10,7 +10,7 @@
   export let left: number;
   export let top: number;
   export let onClose: () => void;
-  export let onReview: (action: 'accept' | 'reject' | 'change', replacement?: string) => void;
+  export let onReview: (action: 'accept' | 'reject' | 'change', replacement?: string, optionText?: string) => void;
 
   let enteringOther = false;
   let replacement = '';
@@ -45,7 +45,9 @@
     {:else}
       <div class="review-actions">
         <button type="button" disabled={busy} onclick={() => onReview('reject')}>Reject</button>
-        <button class="accept-option" type="button" disabled={busy} aria-label={`Use ${suggestion.suggested_text}`} onclick={() => onReview('accept')}>{suggestion.suggested_text}</button>
+        {#each suggestion.options?.length ? suggestion.options : [{ text: suggestion.suggested_text, source: 'llm' }] as option}
+          <button class="accept-option" type="button" disabled={busy} aria-label={`Use ${option.text}`} onclick={() => onReview('accept', undefined, suggestion.options?.length ? option.text : undefined)}>{option.text}</button>
+        {/each}
         <button type="button" disabled={busy} onclick={showOther}>Other</button>
       </div>
     {/if}
