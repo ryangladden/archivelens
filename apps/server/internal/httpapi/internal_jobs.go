@@ -167,6 +167,8 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 		queued, err = h.service.CompleteNormalization(c.Request.Context(), documentID, input.JobID, input.AttemptID)
 	case "segmentation":
 		queued, err = h.service.CompleteSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+	case "classification":
+		err = h.service.CompleteClassification(c.Request.Context(), documentID, input.JobID, input.AttemptID)
 	default:
 		err = jobs.ErrInvalidState
 	}
@@ -234,6 +236,41 @@ func (h *InternalJobHandler) ProcessingInput(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, input)
+}
+
+func (h *InternalJobHandler) ClassificationInput(c *gin.Context) {
+	jobID, ok := pathUUID(c, "job_id")
+	if !ok {
+		return
+	}
+	attemptID, err := uuid.Parse(c.Query("attempt_id"))
+	if err != nil {
+		writeValidationError(c, map[string]string{"attempt_id": "A current attempt UUID is required."})
+		return
+	}
+	input, err := h.service.ClassificationInput(c.Request.Context(), jobID, attemptID)
+	if err != nil {
+		h.writeJobError(c, err, errorLogIDs{JobID: jobID, AttemptID: attemptID})
+		return
+	}
+	c.JSON(http.StatusOK, input)
+}
+
+func (h *InternalJobHandler) RecordClassification(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.ClassificationBatch
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "The classification result is invalid."})
+		return
+	}
+	if err := h.service.RecordClassification(c.Request.Context(), documentID, input); err != nil {
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (h *InternalJobHandler) RecordNormalization(c *gin.Context) {

@@ -182,6 +182,57 @@ def test_normalization_keeps_exception_details_out_of_logs_and_job_errors(monkey
     assert "main.py:process_normalization:" in caplog.text
 
 
+def test_classification_without_key_fails_without_changing_segmentation(monkeypatch, tmp_path) -> None:
+    worker = importlib.import_module("archive_worker.main")
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, jev_api_key=""))
+    update = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", update)
+    load = AsyncMock()
+    monkeypatch.setattr(worker.backend, "classification_input", load)
+    details = DispatchDetails(job_id="job", attempt_id="missing-jev-key", document_id="document",
+                              job_type="classification", state="accepted")
+    directory = tmp_path / "missing-jev-key"
+    directory.mkdir()
+    asyncio.run(worker.process_classification(details, directory))
+    assert update.await_args.args[2] == "failed"
+    assert update.await_args.kwargs["error_code"] == "jev_not_configured"
+    assert update.await_args.kwargs["retryable"] is False
+    load.assert_not_awaited()
+
+
+def test_classification_runs_after_segmentation_with_two_pass_results(monkeypatch, tmp_path) -> None:
+    worker = importlib.import_module("archive_worker.main")
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, jev_api_key="test-key"))
+    run_id = "00000000-0000-4000-8000-000000000001"
+    segment_id = "00000000-0000-4000-8000-000000000002"
+    monkeypatch.setattr(worker.backend, "classification_input", AsyncMock(return_value={
+        "document_id": "document", "segmentation_run_id": run_id,
+        "segments": [{"id": segment_id, "ordinal": 0, "content": "I am happy."}],
+    }))
+    result = {"base_emotions": ["joy"], "base_scores": {"joy": .9}, "secondary_emotion": "happy",
+              "secondary_bases": ["joy"], "themes": [], "theme_scores": {}, "base_threshold": .5,
+              "theme_threshold": .5, "emotion_taxonomy_version": "emotions-v1",
+              "theme_taxonomy_version": "themes-v1"}
+    classifier = type("ClassifierStub", (), {"emotions": {"version": "emotions-v1"},
+        "themes": {"version": "themes-v1"}, "classify": AsyncMock(return_value=result),
+        "close": AsyncMock()})()
+    monkeypatch.setattr(worker, "JevClassifier", lambda *args, **kwargs: classifier)
+    record = AsyncMock()
+    complete = AsyncMock()
+    monkeypatch.setattr(worker.backend, "record_classification", record)
+    monkeypatch.setattr(worker.backend, "complete_processing", complete)
+    monkeypatch.setattr(worker.backend, "update_state", AsyncMock())
+    details = DispatchDetails(job_id="job", attempt_id="classification-test", document_id="document",
+                              job_type="classification", state="accepted")
+    directory = tmp_path / "classification-test"
+    directory.mkdir()
+    asyncio.run(worker.process_classification(details, directory))
+    assert record.await_count == 1
+    assert record.await_args.args[1]["segments"][0]["secondary_emotion"] == "happy"
+    assert record.await_args.args[1]["segmentation_run_id"] == run_id
+    complete.assert_awaited_once()
+
+
 def test_ocr_normalization_without_llm_uses_reviewable_spellcheck_only(monkeypatch, tmp_path) -> None:
     worker = importlib.import_module("archive_worker.main")
     monkeypatch.setattr(worker, "settings", replace(worker.settings, ollama_endpoint="", llm_transcription_suggestions=False,

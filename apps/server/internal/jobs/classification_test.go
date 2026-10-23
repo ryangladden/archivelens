@@ -1,0 +1,49 @@
+package jobs
+
+import (
+	"context"
+	"errors"
+	"github.com/google/uuid"
+	"strings"
+	"testing"
+)
+
+func validClassificationBatch() ClassificationBatch {
+	variants, themes, err := classificationLabels()
+	if err != nil {
+		panic(err)
+	}
+	themeScores := map[string]float64{}
+	for label := range themes {
+		themeScores[label] = 0.1
+	}
+	return ClassificationBatch{JobID: uuid.New(), AttemptID: uuid.New(), SegmentationRunID: uuid.New(), ProviderType: "jev", Model: "jev-latest", ModelVersion: "jev-latest", EmotionTaxonomyVersion: "emotions-v1", ThemeTaxonomyVersion: "themes-v1", ConfigurationVersion: "jev-segment-v1", BaseThreshold: 0.5, ThemeThreshold: 0.5, TotalSegments: 1, Segments: []ClassificationResult{{SegmentID: uuid.New(), ContentSHA256: strings.Repeat("a", 64), BaseEmotions: []string{"joy"}, BaseScores: map[string]float64{"joy": 0.9, "sadness": 0.1, "anger": 0.1, "fear": 0.1, "neutral": 0.1}, SecondaryEmotion: "happy", SecondaryBases: variants["happy"], Themes: []string{}, ThemeScores: themeScores}}}
+}
+
+func TestClassificationValidatesTaxonomyAndScoresBeforeStorage(t *testing.T) {
+	service := NewService(&jobTestStore{}, nil, nil)
+	valid := validClassificationBatch()
+	if err := service.RecordClassification(context.Background(), uuid.New(), valid); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		change func(*ClassificationBatch)
+	}{
+		{"unknown theme", func(x *ClassificationBatch) { x.Segments[0].ThemeScores["invented"] = 0.2 }},
+		{"unknown nuance", func(x *ClassificationBatch) { x.Segments[0].SecondaryEmotion = "invented" }},
+		{"wrong bases", func(x *ClassificationBatch) { x.Segments[0].SecondaryBases = []string{"fear"} }},
+		{"missing theme tag", func(x *ClassificationBatch) { x.Segments[0].ThemeScores["family_life"] = 0.9 }},
+		{"wrong taxonomy", func(x *ClassificationBatch) { x.ThemeTaxonomyVersion = "future" }},
+		{"duplicate segment", func(x *ClassificationBatch) { x.Segments = append(x.Segments, x.Segments[0]) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x := validClassificationBatch()
+			tc.change(&x)
+			if err := service.RecordClassification(context.Background(), uuid.New(), x); !errors.Is(err, ErrInvalidArtifact) {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}

@@ -296,6 +296,9 @@ type Store interface {
 	CompleteNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RecordSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SegmentationInput) error
 	CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
+	ClassificationInput(context.Context, uuid.UUID, uuid.UUID) (ClassificationInput, error)
+	RecordClassification(context.Context, uuid.UUID, ClassificationBatch) error
+	CompleteClassification(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
 	RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RestartFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	ExpireTimedOut(context.Context) ([]QueuedJob, error)

@@ -171,6 +171,21 @@ class BackendClient:
         )
         self._require_success(response, "record normalization")
 
+    async def classification_input(self, job_id: str, attempt_id: str) -> dict:
+        response = await self.client.get(
+            f"{self.settings.backend_url}/internal/v1/jobs/{job_id}/classification-input",
+            params={"attempt_id": attempt_id},
+        )
+        self._require_success(response, "load classification input")
+        return response.json()
+
+    async def record_classification(self, document_id: str, payload: dict) -> None:
+        response = await self.client.post(
+            f"{self.settings.backend_url}/internal/v1/documents/{document_id}/classification",
+            json=payload,
+        )
+        self._require_success(response, "record classification")
+
     async def record_segmentation(self, document_id: str, job_id: str, attempt_id: str, segments: list[Segment], total_segments: int) -> None:
         response = await self.client.post(
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/segmentation",
@@ -187,7 +202,7 @@ class BackendClient:
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/processing-complete",
             json={"job_id": job_id, "attempt_id": attempt_id},
         )
-        if response.status_code == 503 and self._has_durable_followup(response, document_id, ("normalization", "segmentation")):
+        if response.status_code == 503 and self._has_durable_followup(response, document_id, ("normalization", "segmentation", "classification")):
             return
         self._require_success(response, "complete processing")
 

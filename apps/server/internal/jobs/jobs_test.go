@@ -91,6 +91,15 @@ func (s *jobTestStore) RecordSegmentation(context.Context, uuid.UUID, uuid.UUID,
 func (s *jobTestStore) CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error) {
 	return QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "classification"}, nil
 }
+func (s *jobTestStore) ClassificationInput(context.Context, uuid.UUID, uuid.UUID) (ClassificationInput, error) {
+	return ClassificationInput{}, nil
+}
+func (s *jobTestStore) RecordClassification(context.Context, uuid.UUID, ClassificationBatch) error {
+	return nil
+}
+func (s *jobTestStore) CompleteClassification(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+	return nil
+}
 func (s *jobTestStore) RetryFailed(context.Context, uuid.UUID, uuid.UUID) (QueuedJob, error) {
 	return s.queued, s.retryErr
 }

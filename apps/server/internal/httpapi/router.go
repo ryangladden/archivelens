@@ -90,6 +90,7 @@ func NewRouter(
 	internal.Use(InternalAuthentication(internalToken))
 	internal.GET("/jobs/:job_id", internalJobHandler.Get)
 	internal.GET("/jobs/:job_id/input", internalJobHandler.ProcessingInput)
+	internal.GET("/jobs/:job_id/classification-input", internalJobHandler.ClassificationInput)
 	internal.PATCH("/jobs/:job_id", internalJobHandler.UpdateState)
 	internal.POST("/jobs/:job_id/heartbeat", internalJobHandler.Heartbeat)
 	internal.POST("/jobs/:job_id/artifact-outputs", internalJobHandler.PrepareArtifactOutputs)
@@ -98,5 +99,6 @@ func NewRouter(
 	internal.POST("/documents/:document_id/transcription", internalJobHandler.RecordTranscription)
 	internal.POST("/documents/:document_id/normalization", internalJobHandler.RecordNormalization)
 	internal.POST("/documents/:document_id/segmentation", internalJobHandler.RecordSegmentation)
+	internal.POST("/documents/:document_id/classification", internalJobHandler.RecordClassification)
 	return router
 }

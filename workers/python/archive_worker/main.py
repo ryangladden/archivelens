@@ -13,6 +13,7 @@ from .artifacts import InvalidSource
 from .artifact_generation import generate_artifact_files
 from .backend import BackendClient, BackendError
 from .config import Settings
+from .classification import ClassificationConfig, JevClassifier
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .job_sources import download_artifact_sources, download_transcription_sources
@@ -240,6 +241,15 @@ async def accept_normalization_job(job: ArtifactJobRequest, tasks: BackgroundTas
     if accepted is not None:
         details, temporary_directory = accepted
         tasks.add_task(process_normalization, details, temporary_directory)
+    return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+@app.post("/v1/jobs/classification", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(authenticate)])
+async def accept_classification_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -> Response:
+    accepted = await _accept_text_job(job, "classification")
+    if accepted is not None:
+        details, temporary_directory = accepted
+        tasks.add_task(process_classification, details, temporary_directory)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
@@ -477,6 +487,72 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
                 await normalizer.close()
         except Exception as error:
             logger.error("normalizer cleanup failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
+        finally:
+            await _release_attempt(details.attempt_id, temporary_directory)
+
+
+async def process_classification(details: DispatchDetails, temporary_directory: Path) -> None:
+    import hashlib
+    heartbeat_stop = asyncio.Event()
+    heartbeat_task: asyncio.Task[None] | None = None
+    classifier: JevClassifier | None = None
+    try:
+        await backend.update_state(details.job_id, details.attempt_id, "running")
+        heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
+        if not settings.jev_api_key:
+            await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=False,
+                error_code="jev_not_configured", error_message="JEV_API_KEY is not configured")
+            return
+        source = await backend.classification_input(details.job_id, details.attempt_id)
+        if source.get("document_id") != details.document_id or not source.get("segments"):
+            raise RuntimeError("classification input is incomplete")
+        classifier = JevClassifier(settings.jev_api_key, ClassificationConfig(
+            base_threshold=settings.classification_base_threshold,
+            theme_threshold=settings.classification_theme_threshold,
+            endpoint=settings.jev_api_url, model=settings.jev_model,
+        ))
+        run_id = source["segmentation_run_id"]
+        for start in range(0, len(source["segments"]), 20):
+            segments = source["segments"][start:start + 20]
+            results = []
+            for segment in segments:
+                result = await classifier.classify(segment["content"])
+                results.append({
+                    "segment_id": segment["id"],
+                    "content_sha256": hashlib.sha256(segment["content"].encode("utf-8")).hexdigest(),
+                    "base_emotions": result["base_emotions"], "base_scores": result["base_scores"],
+                    "secondary_emotion": result["secondary_emotion"], "secondary_bases": result["secondary_bases"],
+                    "themes": result["themes"], "theme_scores": result["theme_scores"],
+                })
+            await backend.record_classification(details.document_id, {
+                "job_id": details.job_id, "attempt_id": details.attempt_id,
+                "segmentation_run_id": run_id, "provider_type": "jev", "model": settings.jev_model,
+                "model_version": settings.jev_model, "emotion_taxonomy_version": classifier.emotions["version"],
+                "theme_taxonomy_version": classifier.themes["version"],
+                "configuration_version": "jev-segment-v1", "base_threshold": settings.classification_base_threshold,
+                "theme_threshold": settings.classification_theme_threshold,
+                "total_segments": len(source["segments"]), "segments": results,
+            })
+        await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
+        logger.info("classification job %s attempt %s completed with %d segments", details.job_id, details.attempt_id, len(source["segments"]))
+    except Exception as error:
+        retryable = retryable_provider_error(error) or (isinstance(error, BackendError) and (error.status_code in (408, 429) or error.status_code >= 500))
+        await report_processing_failure(
+            backend, logger, details, stage="classification", error=error, retryable=retryable,
+            error_code="classification_failed" if retryable else "classification_provider_rejected",
+            message_prefix="Classification failed",
+        )
+    finally:
+        heartbeat_stop.set()
+        if heartbeat_task is not None:
+            heartbeat_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat_task
+        try:
+            if classifier is not None:
+                await classifier.close()
+        except Exception as error:
+            logger.error("classifier cleanup failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
         finally:
             await _release_attempt(details.attempt_id, temporary_directory)
 

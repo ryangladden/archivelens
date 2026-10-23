@@ -1,0 +1,121 @@
+{
+  "version": "themes-v1",
+  "theme_groups": {
+    "family_and_kinship": {
+      "family_life": "The document centers on family relationships, roles, or shared experiences across relatives.",
+      "parenthood": "The document centers on raising children, becoming a parent, or a parent's relationship with a child.",
+      "childhood": "The document centers on experiences of growing up or life as a child.",
+      "sibling_relationships": "The document centers on relationships or shared experiences between siblings.",
+      "extended_family": "The document centers on relatives beyond parents, children, or siblings, such as grandparents, aunts, uncles, or cousins.",
+      "adoption_foster_care": "The document centers on adoption, foster care, or forming family through caregiving arrangements.",
+      "family_traditions": "The document centers on customs, rituals, or repeated practices shared by a family.",
+      "ancestry_heritage": "The document centers on ancestors, genealogy, inherited heritage, or family origins.",
+      "family_conflict": "The document centers on disagreement, estrangement, or tension between family members.",
+      "caregiving": "The document centers on providing or receiving ongoing care because of age, illness, disability, or dependency.",
+      "partnership_marriage": "The document centers on marriage, a long-term partnership, or building a life with a partner."
+    },
+    "relationships_and_community": {
+      "friendship": "The document centers on friendship, friends, or the formation and maintenance of close non-romantic bonds.",
+      "romantic_relationships": "The document centers on a romantic relationship or romantic attachment.",
+      "courtship_dating": "The document centers on dating, courtship, or the beginning of a romantic relationship.",
+      "sexuality_and_intimacy": "The document centers on sexuality, sexual identity, or consensual physical and emotional intimacy.",
+      "separation_divorce": "The document centers on the ending or separation of a romantic partnership or marriage.",
+      "bereavement": "The document centers on a death and its effects on people who knew the person who died.",
+      "community_belonging": "The document centers on participation in a community and feeling accepted or connected within it.",
+      "social_isolation": "The document centers on being cut off from companionship, community, or social support.",
+      "trust_betrayal": "The document centers on trust being built, broken, or repaired between people.",
+      "apology_forgiveness": "The document centers on admitting harm, asking for forgiveness, granting forgiveness, or making amends.",
+      "mentorship": "The document centers on guidance, teaching, or support from a mentor or on mentoring someone else."
+    },
+    "identity_and_beliefs": {
+      "identity_self_discovery": "The document centers on exploring or redefining who someone is, including their identity, values, or place in the world.",
+      "coming_of_age": "The document centers on growing into adulthood or a shift in responsibility and self-understanding associated with maturity.",
+      "cultural_identity": "The document centers on cultural background, customs, language, or how these shape a person's identity.",
+      "faith_religion": "The document centers on religious belief, spiritual practice, religious community, or a change in faith.",
+      "body_image_embodiment": "The document centers on how someone experiences, views, or relates to their body, appearance, or physical self.",
+      "moral_choices": "The document centers on a decision about right and wrong, responsibility, or competing principles.",
+      "gender_roles": "The document centers on expectations, opportunities, or relationships shaped by gender roles.",
+      "independence_autonomy": "The document centers on gaining, asserting, or losing personal independence and control over one's choices."
+    },
+    "life_events_and_work": {
+      "education_learning": "The document centers on schooling, study, teaching, or learning a skill or body of knowledge.",
+      "career_work": "The document centers on employment, a vocation, workplace life, or the meaning of one's work.",
+      "ambition_achievement": "The document centers on pursuing a goal, accomplishing something significant, or responding to success or failure.",
+      "unemployment": "The document centers on losing work, searching for work, or living without employment.",
+      "economic_hardship": "The document centers on financial insecurity, poverty, debt, or difficulty meeting material needs.",
+      "housing_insecurity": "The document centers on homelessness, unstable housing, or the risk of losing a safe place to live.",
+      "illness_health": "The document centers on physical illness or injury, medical care, or a person's physical health condition.",
+      "mental_health_wellbeing": "The document centers on mental health, psychological distress, mental health care, or efforts to maintain psychological well-being.",
+      "disability_accessibility": "The document centers on disability, access needs, or barriers and accommodations affecting participation.",
+      "recovery_healing": "The document centers on recuperation or rebuilding after illness, injury, trauma, or another serious disruption.",
+      "addiction_substance_use": "The document centers on substance use, addiction, treatment, relapse, or recovery from dependency.",
+      "pregnancy_childbirth": "The document centers on pregnancy, childbirth, or the physical and personal transition into the postpartum period.",
+      "fertility_and_pregnancy_loss": "The document centers on infertility, fertility treatment, miscarriage, stillbirth, or related loss and decisions.",
+      "end_of_life_mortality": "The document centers on dying, terminal illness, end-of-life care, or confronting human mortality.",
+      "aging_retirement": "The document centers on later life, aging, retirement, or changes associated with growing older.",
+      "major_life_transition": "The document centers on a significant change in life stage, role, or circumstances that does not fit a more specific theme.",
+      "adversity_survival": "The document centers on enduring a dangerous, oppressive, or severely difficult situation.",
+      "violence_safety_and_escape": "The document centers on abuse, violence, threats to safety, or seeking protection and escape from danger.",
+      "resilience": "The document centers on sustained capacity to adapt or persist during hardship, whether or not the difficulty is fully resolved.",
+      "sacrifice_duty": "The document centers on giving up personal needs or opportunities to meet an obligation or care for others."
+    },
+    "home_and_place": {
+      "home_domestic_life": "The document centers on home, household life, or the practical and personal meaning of a place to live.",
+      "hometown": "The document centers on the place where someone grew up or a community they regard as home.",
+      "moving_relocation": "The document centers on moving between homes or adjusting to a new place of residence.",
+      "migration_displacement": "The document centers on leaving one's region or country, forced displacement, or adapting after migration.",
+      "travel_journey": "The document centers on a trip, journey, or experience of being away from home.",
+      "nature_landscape": "The document centers on the natural environment, landscape, weather, or people's relationship with nature.",
+      "rural_urban_life": "The document centers on differences or experiences associated with rural, small-town, or urban life."
+    },
+    "memory_and_time": {
+      "personal_memory": "The document centers on recalling a specific past experience or event from one's life.",
+      "nostalgia": "The document centers on longing for or reflecting fondly on an earlier time or way of life.",
+      "life_review_legacy": "The document centers on looking back over a life, considering its meaning, or what will be passed on to others.",
+      "milestones": "The document centers on a significant personal or family milestone, such as a graduation, anniversary, or major birthday.",
+      "historical_change": "The document centers on how a public event, historical period, or broad social change affects personal lives.",
+      "generational_change": "The document centers on similarities or differences between generations, including changing customs or expectations."
+    },
+    "everyday_life_and_interests": {
+      "daily_routine": "The document centers on ordinary routines, habits, or the small events of everyday life.",
+      "food_cooking": "The document centers on food, cooking, meals, or the memories and relationships connected to them.",
+      "celebrations_rituals": "The document centers on a celebration, ceremony, holiday, or recurring communal ritual.",
+      "hobbies_leisure": "The document centers on a recreational activity or how someone spends free time.",
+      "creative_expression": "The document centers on making, performing, or sharing art, music, writing, or another creative work.",
+      "animals_pets": "The document centers on animals, pets, or a relationship between people and animals.",
+      "money_possessions": "The document centers on money, possessions, inheritance, or the material things people value or exchange."
+    },
+    "society_and_public_life": {
+      "social_class_mobility": "The document centers on social class, status, or movement between economic or social positions.",
+      "discrimination_injustice": "The document centers on unequal treatment, prejudice, exclusion, or an unjust system or decision.",
+      "incarceration_reentry": "The document centers on imprisonment, life in custody, or rebuilding life after release.",
+      "political_civic_life": "The document centers on government, public affairs, civic participation, or political events.",
+      "activism_social_change": "The document centers on organizing, advocacy, protest, or efforts to change society.",
+      "service_volunteering": "The document centers on contributing time or effort to help other people or a community through volunteer, charitable, or public service.",
+      "war_military_service": "The document centers on war, military service, or the effects of armed conflict on individuals and families.",
+      "law_justice": "The document centers on legal institutions, courts, policing, rights, or seeking justice through law.",
+      "technology_social_change": "The document centers on how a technology or technological change affects daily life or relationships."
+    },
+    "growth_understanding_and_connection": {
+      "overcoming_obstacles": "The story centers on facing a significant barrier and making progress through or beyond it, whether through personal effort, support, or both.",
+      "personal_growth": "The story centers on a lasting change in someone's perspective, maturity, abilities, or priorities shaped by experience.",
+      "self_understanding": "The story centers on gaining insight into one's own motives, needs, patterns, values, or reactions.",
+      "self_acceptance": "The story centers on learning to accept one's identity, personal history, limitations, or inherent worth.",
+      "inspiration_role_models": "A person's actions or story are presented as an example that may encourage others to act, persist, or imagine new possibilities.",
+      "coping_strategies": "The story centers on specific practices, choices, or sources of help used to manage ongoing stress or hardship.",
+      "mutual_support": "The story centers on people sustaining one another through reciprocal help, encouragement, or shared effort.",
+      "empathy_perspective_taking": "The story centers on understanding another person's experience or viewpoint, especially across differences.",
+      "connection_across_differences": "The story centers on people forming meaningful understanding or relationships across differences in background, generation, identity, belief, or experience.",
+      "reconnection_reconciliation": "The story centers on restoring contact or repairing a relationship after distance, estrangement, or conflict.",
+      "meaning_after_adversity": "The story centers on interpreting or integrating hardship, loss, or major change into a person's understanding of life or purpose.",
+      "agency_empowerment": "The story centers on gaining voice, choices, resources, or influence to shape one's life despite constraints.",
+      "learning_from_experience": "The story centers on a lesson drawn from lived experience and how it guides later decisions or actions."
+    },
+    "communication_and_personal_stories": {
+      "letters_distance_communication": "The document centers on correspondence or staying connected across distance or separation.",
+      "secrets_confession": "The document centers on hidden information being kept, discovered, or disclosed.",
+      "promises_commitment": "The document centers on a promise, pledge, or commitment and whether it is kept.",
+      "truth_testimony": "The document centers on telling what happened, bearing witness, or having one's account believed or challenged."
+    }
+  }
+}
