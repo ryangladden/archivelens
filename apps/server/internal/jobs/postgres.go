@@ -229,6 +229,9 @@ func (s *PostgresStore) UpdateState(ctx context.Context, jobID uuid.UUID, update
 		if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE segmentation_runs SET status='failed', updated_at=now() WHERE job_id=$1 AND attempt_id=$2`, jobID, update.AttemptID)
 		}
+		if err == nil {
+			_, err = tx.Exec(ctx, `UPDATE classification_runs SET status='failed', updated_at=now() WHERE job_id=$1 AND attempt_id=$2`, jobID, update.AttemptID)
+		}
 	}
 	if err != nil {
 		return diagnostics.At(err)

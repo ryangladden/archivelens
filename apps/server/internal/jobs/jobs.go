@@ -692,6 +692,9 @@ func (s *Service) CompleteSegmentation(ctx context.Context, documentID, jobID, a
 	if err != nil {
 		return QueuedJob{}, err
 	}
+	if queued.State != "" && queued.State != "queued" {
+		return queued, nil
+	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
 		return queued, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: enqueue classification: %w", ErrQueueUnavailable, err)}
 	}

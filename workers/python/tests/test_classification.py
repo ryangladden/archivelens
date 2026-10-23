@@ -1,6 +1,8 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import httpx
+
 import pytest
 
 from archive_worker.config import environment_threshold
@@ -51,6 +53,27 @@ def test_noul_answer_validation_and_threshold_config():
     for value in (-0.1, 1.1):
         with pytest.raises(ValueError):
             ClassificationConfig(base_threshold=value)
+
+
+def test_jev_wire_request_uses_model_and_bearer_token():
+    async def run():
+        classifier = JevClassifier("test-secret", ClassificationConfig(endpoint="https://example.invalid/jev"))
+        request = {"state": "untrusted segment", "questions": {"joy": {"type": "noul", "instructions": "tone"}}}
+        calls = []
+        def respond(message: httpx.Request) -> httpx.Response:
+            calls.append(message)
+            return httpx.Response(200, json={"answers": {"joy": {"noul": 0.75}}})
+        await classifier.client.aclose()
+        classifier.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        try:
+            answer = await classifier._query(request)
+            assert answer["answers"]["joy"]["noul"] == 0.75
+            assert calls[0].headers["Authorization"] == "Bearer test-secret"
+            assert calls[0].url == "https://example.invalid/jev"
+            assert __import__("json").loads(calls[0].content)["model"] == "jev-latest"
+        finally:
+            await classifier.close()
+    asyncio.run(run())
 
 
 def test_classifier_makes_two_requests_and_records_effective_config():

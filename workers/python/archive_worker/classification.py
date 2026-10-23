@@ -70,7 +70,7 @@ def read_nouls(response: dict, request: dict) -> dict[str, float]:
     scores = {}
     for label in request["questions"]:
         item = answers.get(label)
-        value = item.get("noul") if isinstance(item, dict) and item.get("type") == "noul" else None
+        value = item.get("noul") if isinstance(item, dict) and item.get("type", "noul") == "noul" else None
         if isinstance(value, bool) or not isinstance(value, (float, int)) or not 0 <= value <= 1:
             raise InvalidClassification("Jev returned an invalid Noul answer")
         scores[label] = float(value)
@@ -90,7 +90,7 @@ def secondary_request(content: str, active: list[str], emotions: dict) -> dict:
 def read_choice(response: dict, request: dict) -> str:
     answers = response.get("answers") if isinstance(response, dict) else None
     item = answers.get("emotion") if isinstance(answers, dict) else None
-    choice = item.get("choice") if isinstance(item, dict) and item.get("type") == "choice" else None
+    choice = item.get("choice") if isinstance(item, dict) and item.get("type", "choice") == "choice" else None
     if not isinstance(choice, str) or choice not in request["questions"]["emotion"]["criteria"]:
         raise InvalidClassification("Jev returned an invalid emotion choice")
     return choice
