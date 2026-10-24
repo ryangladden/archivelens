@@ -12,11 +12,14 @@ from archive_worker.ocr import ImageTranscriber
 
 class OCRGeometryTests(unittest.TestCase):
     def test_paddle_geometry_is_scaled_to_preview_dimensions(self) -> None:
+        observed_dimensions = []
         class FakePaddleOCR:
             def __init__(self, **kwargs):
                 pass
 
             def predict(self, input):
+                with Image.open(input) as image:
+                    observed_dimensions.append(image.size)
                 return [{"res": {
                     "rec_texts": ["line"],
                     "rec_scores": [0.9],
@@ -29,6 +32,7 @@ class OCRGeometryTests(unittest.TestCase):
             with patch.dict(sys.modules, {"paddleocr": types.SimpleNamespace(PaddleOCR=FakePaddleOCR)}):
                 span = ImageTranscriber().transcribe(source)[0]
         self.assertEqual(span.source_geometry, [[160.0, 80.0], [320.0, 80.0], [320.0, 120.0], [160.0, 120.0]])
+        self.assertEqual(observed_dimensions, [(1600, 800)])
 
 
 if __name__ == "__main__":

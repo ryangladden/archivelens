@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +71,18 @@ class ImageTranscriber:
     def transcribe(self, source: Path) -> list[TranscriptionSpan]:
         with Image.open(source) as image:
             geometry_scale = min(1.0, 1600 / image.width, 1600 / image.height)
-        results = self.engine.predict(input=str(source))
+            if geometry_scale < 1.0:
+                # PaddleX was previously given the full-resolution source even
+                # though geometry was scaled as if OCR saw a 1600px image.
+                # Large camera scans could exhaust worker RAM before inference.
+                resized = image.convert("RGB")
+                resized.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                with tempfile.TemporaryDirectory(prefix="archivelens-ocr-") as temporary_directory:
+                    reduced_source = Path(temporary_directory) / "page.png"
+                    resized.save(reduced_source, format="PNG")
+                    results = self.engine.predict(input=str(reduced_source))
+            else:
+                results = self.engine.predict(input=str(source))
         spans: list[TranscriptionSpan] = []
         for result in results:
             for span in parse_paddle_result(result):
