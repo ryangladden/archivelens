@@ -767,11 +767,6 @@
           />
           <div class="viewer-actions">
             {#if !pdfUrl && !continuousHtmlUrl}
-              <div class="viewer-modes" aria-label="Document view">
-                <button class:active={mode === 'original'} type="button" onclick={() => { mode = 'original'; closeSuggestion(); closeSelectionMenu(); }}>Original</button>
-                <button class:active={mode === 'transcription'} type="button" onclick={() => { cancelLineRecovery(); mode = 'transcription'; }}>Transcription</button>
-                <button class:active={mode === 'both'} type="button" onclick={() => mode = 'both'}>Both</button>
-              </div>
               {#if previewPages.length > 1}
                 <div class="viewer-page-nav" aria-label="Page navigation">
                   <button type="button" aria-label="Previous page" disabled={selectedPage <= 1 || recoveringLine} onclick={() => void showPage(selectedPage - 1)}>‹</button>
@@ -787,11 +782,18 @@
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
         <div class:with-metadata={metadataOpen} class="viewer-layout">
           <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'} class:with-page-layout={!pdfUrl && !continuousHtmlUrl && previewPages.length > 1}>
-            {#if !pdfUrl && !continuousHtmlUrl && previewPages.length > 1}
-              <div class="viewer-layout-controls"><div class="viewer-modes" aria-label="Page layout">
-                <button class:active={pageLayout === 'paged'} type="button" aria-pressed={pageLayout === 'paged'} onclick={() => void setPageLayout('paged')}>Pages</button>
-                <button class:active={pageLayout === 'continuous'} type="button" aria-pressed={pageLayout === 'continuous'} onclick={() => void setPageLayout('continuous')}>Continuous</button>
-              </div></div>
+            {#if !pdfUrl && !continuousHtmlUrl}
+              <div class="viewer-layout-controls">
+                <div class="viewer-control-group" aria-label="Page layout">
+                  <button class:active={pageLayout === 'continuous'} type="button" aria-pressed={pageLayout === 'continuous'} onclick={() => void setPageLayout('continuous')}>Continuous</button>
+                  <button class:active={pageLayout === 'paged'} type="button" aria-pressed={pageLayout === 'paged'} onclick={() => void setPageLayout('paged')}>Pages</button>
+                </div>
+                <div class="viewer-control-group" aria-label="Document view">
+                  <button class:active={mode === 'original'} type="button" aria-pressed={mode === 'original'} onclick={() => { mode = 'original'; closeSuggestion(); closeSelectionMenu(); }}>Original</button>
+                  <button class:active={mode === 'transcription'} type="button" aria-pressed={mode === 'transcription'} onclick={() => { cancelLineRecovery(); mode = 'transcription'; }}>Transcription</button>
+                  <button class:active={mode === 'both'} type="button" aria-pressed={mode === 'both'} onclick={() => mode = 'both'}>Both</button>
+                </div>
+              </div>
             {/if}
             {#if continuousHtmlUrl}
               <ContinuousDocumentViewer url={continuousHtmlUrl} />
