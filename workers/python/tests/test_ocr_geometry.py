@@ -31,7 +31,7 @@ class OCRGeometryTests(unittest.TestCase):
             Image.new("RGB", (3200, 1600)).save(source)
             with patch.dict(sys.modules, {"paddleocr": types.SimpleNamespace(PaddleOCR=FakePaddleOCR)}):
                 span = ImageTranscriber().transcribe(source)[0]
-        self.assertEqual(span.source_geometry, [[160.0, 80.0], [320.0, 80.0], [320.0, 120.0], [160.0, 120.0]])
+        self.assertEqual(span.source_geometry, [[320.0, 160.0], [640.0, 160.0], [640.0, 240.0], [320.0, 240.0]])
         self.assertEqual(observed_dimensions, [(1600, 800)])
 
 

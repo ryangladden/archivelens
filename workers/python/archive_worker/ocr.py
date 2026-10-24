@@ -70,24 +70,32 @@ class ImageTranscriber:
 
     def transcribe(self, source: Path) -> list[TranscriptionSpan]:
         with Image.open(source) as image:
-            geometry_scale = min(1.0, 1600 / image.width, 1600 / image.height)
+            source_width, source_height = image.size
+            geometry_scale = min(1.0, 1600 / source_width, 1600 / source_height)
             if geometry_scale < 1.0:
                 # PaddleX was previously given the full-resolution source even
                 # though geometry was scaled as if OCR saw a 1600px image.
                 # Large camera scans could exhaust worker RAM before inference.
                 resized = image.convert("RGB")
                 resized.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                # The displayed preview is resized to the same 1600px bounds,
+                # so OCR coordinates are already in preview-page coordinates.
+                geometry_scale_x = geometry_scale_y = 1.0
                 with tempfile.TemporaryDirectory(prefix="archivelens-ocr-") as temporary_directory:
                     reduced_source = Path(temporary_directory) / "page.png"
                     resized.save(reduced_source, format="PNG")
                     results = self.engine.predict(input=str(reduced_source))
             else:
+                geometry_scale_x = geometry_scale_y = 1.0
                 results = self.engine.predict(input=str(source))
         spans: list[TranscriptionSpan] = []
         for result in results:
             for span in parse_paddle_result(result):
                 if span.source_geometry:
-                    span.source_geometry = [[coordinate * geometry_scale for coordinate in point] for point in span.source_geometry]
+                    # Preview artifacts are capped at 1600px; geometry must
+                    # use the exact OCR input dimensions, not original-source
+                    # coordinates, so it aligns with the displayed page.
+                    span.source_geometry = [[point[0] * geometry_scale_x, point[1] * geometry_scale_y] for point in span.source_geometry]
                 span.ordinal = len(spans)
                 spans.append(span)
         if not spans:
