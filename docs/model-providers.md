@@ -6,8 +6,7 @@ and classification.
 
 ## Provider configuration
 
-The database-backed, per-user provider configuration described in this section is planned.
-Current OCR settings and Ollama normalization settings are deployment environment variables.
+Deployment-wide defaults are configured with worker environment variables. Current jobs use Ollama for normalization and Jev-compatible Nimble for classification by default; OpenAI-compatible normalization and direct Jev classification can be selected with provider defaults. Embedding provider/model defaults are parsed and documented, but embedding generation remains unimplemented. Per-user overrides are future work.
 
 Each task configuration should include:
 
@@ -35,13 +34,7 @@ applicable.
 
 ## Normalization
 
-The current normalization provider is an externally managed Ollama endpoint. Archive Lens does
-not start or manage Ollama and does not pull models. Configure the Python worker with
-`OLLAMA_ENDPOINT`; `OLLAMA_MODEL` defaults to `qwen3:4b`, which must already exist at that
-endpoint. The worker uses Ollama's schema-constrained chat response, disables thinking, and
-sets temperature to zero. An unset endpoint does not make the worker unhealthy; a normalization
-attempt fails once with a non-automatic-retry configuration error and can be retried by an
-administrator after configuration.
+`DEFAULT_NORMALIZATION_PROVIDER` selects `ollama` (default) or `openai`. Configure `OLLAMA_ENDPOINT` and `OLLAMA_NORMALIZATION_MODEL` (default `qwen3:4b`) for Ollama. Ollama's native chat API is used; optional `OLLAMA_API_KEY` is sent as a bearer token when non-empty. OpenAI-compatible normalization uses `OPENAI_ENDPOINT` (default `https://api.openai.com/v1`), required `OPENAI_API_KEY`, and `OPENAI_NORMALIZATION_MODEL` (default `gpt-6-luna`) through `/chat/completions`. Both providers share the same prompt and validation pipeline. `OPENAI_ENDPOINT` and remote Jev endpoints should use HTTPS; Ollama may use HTTP for trusted local deployments. Provider/model provenance is stored for every normalization run.
 Tika-extracted typed text uses a separate prompt version that normalizes for downstream
 search but does not propose transcription corrections.
 
@@ -71,15 +64,7 @@ The worker validates and normalizes the provider response into document spans wi
 
 ## Embeddings
 
-**Planned.** Embedding generation is not implemented in the current processing slice.
-
-Embeddings are local by default. Users may configure:
-
-- a local Hugging Face embedding model;
-- an Ollama embedding endpoint;
-- an OpenAI-compatible embedding endpoint.
-
-The embedding configuration records vector dimensions and distance metric. Changing the embedding model, dimensions, or metric creates a new embedding version and requires dependent vectors to be regenerated.
+**Planned.** Embedding generation is not implemented yet. `DEFAULT_EMBEDDING_PROVIDER` defaults to `ollama` and accepts `ollama` or `openai`; `OLLAMA_EMBEDDING_MODEL` defaults to `nomic-embed-text`, and `OPENAI_EMBEDDING_MODEL` defaults to `text-embedding-3-small`. These variables do not queue or generate embeddings until that stage is implemented. The eventual embedding configuration must record dimensions and model/version; changing dimensions or models requires a versioned index and regenerated vectors.
 
 ## Summarization
 
@@ -95,18 +80,7 @@ The configuration should support generation limits and provider-specific setting
 
 ## Emotion and theme classification
 
-**Planned.** Emotion and theme classification are not implemented in the current processing
-slice.
-
-Jev-compatible classification is the preferred provider. Other supported provider types are:
-
-- OpenAI-compatible structured-output endpoint;
-- Ollama structured-output endpoint;
-- local Hugging Face sequence classifier;
-- local structured-output model server, such as vLLM, llama.cpp, or Hugging Face Text Generation Inference;
-- optional deterministic rules or keyword provider for testing and low-resource installations.
-
-Fixed-label Hugging Face sequence classifiers return probabilities directly and are useful when the taxonomy is stable. Generative providers must return data matching the classification schema and are useful when prompts or taxonomies require more flexibility.
+Segment-level Jev-compatible classification is implemented. `DEFAULT_CLASSIFICATION_PROVIDER` defaults to `ollama` (the Jev-compatible SystemOne interface served by Nimble) or can be set to `jev`. The Ollama-compatible endpoint is `${OLLAMA_ENDPOINT}/v1/systemone`, with `OLLAMA_CLASSIFICATION_MODEL` defaulting to `nimble`; `OLLAMA_API_KEY` is optional. Direct Jev uses `JEV_ENDPOINT` (default `https://api.typesafe.ai/v1/systemone`), required `JEV_API_KEY`, and `JEV_CLASSIFICATION_MODEL` (default `jev-latest`). Base/theme thresholds remain configurable. The selected provider, model, taxonomy, and effective thresholds are recorded on classification runs.
 
 The classification contract is:
 

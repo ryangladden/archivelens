@@ -184,7 +184,7 @@ def test_normalization_keeps_exception_details_out_of_logs_and_job_errors(monkey
 
 def test_classification_without_key_fails_without_changing_segmentation(monkeypatch, tmp_path) -> None:
     worker = importlib.import_module("archive_worker.main")
-    monkeypatch.setattr(worker, "settings", replace(worker.settings, jev_api_key=""))
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, default_classification_provider="jev", jev_api_key="", jev_endpoint="https://jev.example/v1/systemone"))
     update = AsyncMock()
     monkeypatch.setattr(worker.backend, "update_state", update)
     load = AsyncMock()
@@ -202,7 +202,7 @@ def test_classification_without_key_fails_without_changing_segmentation(monkeypa
 
 def test_classification_runs_after_segmentation_with_two_pass_results(monkeypatch, tmp_path) -> None:
     worker = importlib.import_module("archive_worker.main")
-    monkeypatch.setattr(worker, "settings", replace(worker.settings, jev_api_key="test-key"))
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, default_classification_provider="jev", jev_api_key="test-key", jev_endpoint="https://jev.example/v1/systemone"))
     run_id = "00000000-0000-4000-8000-000000000001"
     segment_id = "00000000-0000-4000-8000-000000000002"
     monkeypatch.setattr(worker.backend, "classification_input", AsyncMock(return_value={
@@ -261,7 +261,7 @@ def test_normalization_close_failure_still_releases_attempt(monkeypatch, tmp_pat
     normalizer = type("NormalizerStub", (), {})()
     normalizer.model_version = AsyncMock(return_value="test-version")
     normalizer.close = AsyncMock(side_effect=OSError("private socket detail"))
-    monkeypatch.setattr(worker, "OllamaNormalizer", lambda *_: normalizer)
+    monkeypatch.setattr(worker, "OllamaNormalizer", lambda *_, **__: normalizer)
     monkeypatch.setattr(worker.backend, "processing_input", AsyncMock(return_value=ProcessingInput(
         document_id="document", version_id="version", source_method="paddleocr", spans=[]
     )))

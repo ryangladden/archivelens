@@ -56,24 +56,27 @@ var emotionCatalogJSON []byte
 //go:embed taxonomies/themes-v1.json
 var themeCatalogJSON []byte
 
-func classificationLabels() (map[string][]string, map[string]bool, error) {
+func classificationLabels() (map[string][]string, map[string]bool, map[string]bool, error) {
 	var emotions struct {
 		NuancedEmotions map[string]struct {
-			Base []string `json:"base"`
+			Base            []string `json:"base"`
+			RequiresAllBase bool     `json:"requires_all_base"`
 		} `json:"nuanced_emotions"`
 	}
 	var themes struct {
 		ThemeGroups map[string]map[string]string `json:"theme_groups"`
 	}
 	if err := json.Unmarshal(emotionCatalogJSON, &emotions); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := json.Unmarshal(themeCatalogJSON, &themes); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	variants := map[string][]string{}
+	requiresAllBase := map[string]bool{}
 	for label, option := range emotions.NuancedEmotions {
 		variants[label] = option.Base
+		requiresAllBase[label] = option.RequiresAllBase
 	}
 	tags := map[string]bool{}
 	for _, group := range themes.ThemeGroups {
@@ -81,7 +84,7 @@ func classificationLabels() (map[string][]string, map[string]bool, error) {
 			tags[label] = true
 		}
 	}
-	return variants, tags, nil
+	return variants, requiresAllBase, tags, nil
 }
 
 var baseEmotionNames = map[string]bool{"joy": true, "sadness": true, "anger": true, "fear": true, "neutral": true}
@@ -99,13 +102,13 @@ func (s *Service) ClassificationInput(ctx context.Context, jobID, attemptID uuid
 }
 func (s *Service) RecordClassification(ctx context.Context, documentID uuid.UUID, input ClassificationBatch) error {
 	if input.JobID == uuid.Nil || input.AttemptID == uuid.Nil || input.SegmentationRunID == uuid.Nil || input.TotalSegments < 1 || len(input.Segments) == 0 ||
-		input.ProviderType != "jev" || input.Model == "" || input.ModelVersion == "" || input.ConfigurationVersion == "" ||
+		(input.ProviderType != "jev" && input.ProviderType != "ollama") || input.Model == "" || input.ModelVersion == "" || input.ConfigurationVersion == "" ||
 		input.EmotionTaxonomyVersion != "emotions-v1" || input.ThemeTaxonomyVersion != "themes-v1" ||
 		math.IsNaN(input.BaseThreshold) || input.BaseThreshold < 0 || input.BaseThreshold > 1 ||
 		math.IsNaN(input.ThemeThreshold) || input.ThemeThreshold < 0 || input.ThemeThreshold > 1 {
 		return ErrInvalidArtifact
 	}
-	variants, themeLabels, err := classificationLabels()
+	variants, requiresAllBase, themeLabels, err := classificationLabels()
 	if err != nil {
 		return diagnostics.At(err)
 	}
@@ -141,8 +144,24 @@ func (s *Service) RecordClassification(ctx context.Context, documentID uuid.UUID
 			}
 			selectedBases[label] = true
 		}
-		for _, label := range allowedBases {
-			if !selectedBases[label] {
+		// Secondary labels may describe more than one plausible base (for example,
+		// hopeful spans joy and fear). The secondary pass permits any overlapping
+		// base unless its taxonomy entry explicitly requires all bases; selected
+		// base labels are still independently checked against the scores above.
+		if requiresAllBase[result.SecondaryEmotion] {
+			for _, label := range allowedBases {
+				if !selectedBases[label] {
+					return ErrInvalidArtifact
+				}
+			}
+		} else if len(allowedBases) > 0 {
+			matched := false
+			for _, label := range allowedBases {
+				if selectedBases[label] {
+					matched = true
+				}
+			}
+			if !matched {
 				return ErrInvalidArtifact
 			}
 		}

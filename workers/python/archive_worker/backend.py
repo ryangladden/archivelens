@@ -186,12 +186,13 @@ class BackendClient:
         )
         self._require_success(response, "record classification")
 
-    async def record_segmentation(self, document_id: str, job_id: str, attempt_id: str, segments: list[Segment], total_segments: int) -> None:
+    async def record_segmentation(self, document_id: str, job_id: str, attempt_id: str, segments: list[Segment], total_segments: int, *, target_tokens: int = 750, overlap_tokens: int = 250) -> None:
         response = await self.client.post(
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/segmentation",
             json={
-                "job_id": job_id, "attempt_id": attempt_id, "configuration_version": "whole-span-750-250-v1",
-                "target_token_count": 750, "overlap_token_count": 250, "total_segments": total_segments,
+                "job_id": job_id, "attempt_id": attempt_id,
+                "configuration_version": f"whole-span-{target_tokens}-{overlap_tokens}-v1",
+                "target_token_count": target_tokens, "overlap_token_count": overlap_tokens, "total_segments": total_segments,
                 "segments": [segment.model_dump() for segment in segments],
             },
         )

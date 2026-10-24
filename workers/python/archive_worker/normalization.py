@@ -135,12 +135,18 @@ SCHEMA = ModelResult.model_json_schema()
 
 
 class OllamaNormalizer:
-    def __init__(self, endpoint: str, model: str, timeout: float):
+    def __init__(self, endpoint: str, model: str, timeout: float, *, provider: str = "ollama", api_key: str = ""):
         if not endpoint:
-            raise RuntimeError("OLLAMA_ENDPOINT is not configured")
-        self.endpoint = endpoint
+            raise RuntimeError(f"{provider.upper()} endpoint is not configured")
+        if provider not in {"ollama", "openai"}:
+            raise ValueError("unsupported normalization provider")
+        if provider == "openai" and not api_key:
+            raise RuntimeError("OPENAI_API_KEY is required for OpenAI normalization")
+        self.endpoint = endpoint.rstrip("/")
         self.model = model
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0))
+        self.provider = provider
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), headers=headers)
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -157,6 +163,8 @@ class OllamaNormalizer:
             return left + right
 
     async def model_version(self) -> str:
+        if self.provider == "openai":
+            return self.model
         response = await self.client.get(f"{self.endpoint}/api/tags")
         response.raise_for_status()
         for item in response.json().get("models", []):
@@ -200,27 +208,31 @@ class OllamaNormalizer:
             "Do not infer the identity of the relative or mark common nouns as people. You may also identify locations. "
             "Suggestion type must be transcription_correction, person, relationship, or location."
         )
-        response = await self.client.post(
-            f"{self.endpoint}/api/chat",
-            json={
-                "model": self.model,
-                "stream": False,
-                "think": False,
-                "format": SCHEMA,
-                "options": {"temperature": 0, "num_predict": 4096},
-                "messages": [
-                    {"role": "system", "content": instructions},
-                    {"role": "user", "content": json.dumps([
-                        {**span.model_dump(), "spellcheck_candidates": [
-                            {"offset": candidate.offset, "original": candidate.original, "options": candidate.options}
-                            for candidate in (spellcheck_candidates or {}).get(span.id, [])]}
-                        for span in spans], ensure_ascii=False)},
-                ],
-            },
-        )
+        if self.provider == "openai":
+            instructions = ("Return a JSON object with a top-level spans array; each item must contain span_id, normalized_content, and suggestions. Use valid JSON only. " + instructions)
+        messages = [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": json.dumps([
+                {**span.model_dump(), "spellcheck_candidates": [
+                    {"offset": candidate.offset, "original": candidate.original, "options": candidate.options}
+                    for candidate in (spellcheck_candidates or {}).get(span.id, [])]}
+                for span in spans], ensure_ascii=False)},
+        ]
+        if self.provider == "openai":
+            response = await self.client.post(f"{self.endpoint}/chat/completions", json={
+                "model": self.model, "messages": messages, "temperature": 0,
+                "max_completion_tokens": 4096, "response_format": {"type": "json_object"},
+            })
+        else:
+            response = await self.client.post(f"{self.endpoint}/api/chat", json={
+                "model": self.model, "stream": False, "think": False, "format": SCHEMA,
+                "options": {"temperature": 0, "num_predict": 4096}, "messages": messages,
+            })
         response.raise_for_status()
         try:
-            result = ModelResult.model_validate_json(response.json()["message"]["content"])
+            body = response.json()
+            content = body["choices"][0]["message"]["content"] if self.provider == "openai" else body["message"]["content"]
+            result = ModelResult.model_validate_json(content)
         except ValidationError as error:
             raise IncompleteSpanSetError("Ollama returned an incomplete normalization response") from error
         by_id = {item.span_id: item for item in result.spans}

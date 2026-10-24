@@ -435,15 +435,19 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
         source = await backend.processing_input(details.job_id, details.attempt_id)
         use_llm = source.source_method == "tika" or settings.llm_transcription_suggestions
-        if use_llm and not settings.ollama_endpoint:
-            await backend.update_state(
-                details.job_id, details.attempt_id, "failed", retryable=False,
-                error_code="ollama_not_configured", error_message="OLLAMA_ENDPOINT is not configured",
-            )
-            logger.warning("normalization job %s attempt %s stopped because OLLAMA_ENDPOINT is not configured", details.job_id, details.attempt_id)
+        provider = settings.default_normalization_provider
+        model = settings.openai_normalization_model if provider == "openai" else settings.ollama_model
+        endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
+        api_key = settings.openai_api_key if provider == "openai" else settings.ollama_api_key
+        if use_llm and (not endpoint or (provider == "openai" and not api_key)):
+            missing = "OPENAI_API_KEY/OPENAI_ENDPOINT" if provider == "openai" else "OLLAMA_ENDPOINT"
+            await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=False,
+                error_code=f"{provider}_not_configured", error_message=f"{missing} is not configured")
+            logger.warning("normalization job %s attempt %s stopped: %s is not configured", details.job_id, details.attempt_id, missing)
             return
         if use_llm:
-            normalizer = OllamaNormalizer(settings.ollama_endpoint, settings.ollama_model, settings.ollama_timeout_seconds)
+            normalizer = OllamaNormalizer(endpoint, model, settings.ollama_timeout_seconds,
+                provider=provider, api_key=api_key)
             model_version = await normalizer.model_version()
         else:
             model_version = "en_US-v1" if settings.spellcheck_transcription_suggestions else "identity-v1"
@@ -457,10 +461,10 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
             else:
                 normalized = spellcheck_only(batch, candidates)
             prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else (PROMPT_VERSION if use_llm else "archive-spellcheck-only-v1")
-            config_version = f"structured-span-batches-v2-spellcheck-{int(settings.spellcheck_transcription_suggestions)}-llm-{int(settings.llm_transcription_suggestions)}"
+            config_version = f"structured-span-batches-v3-{provider if use_llm else 'local'}-spellcheck-{int(settings.spellcheck_transcription_suggestions)}-llm-{int(settings.llm_transcription_suggestions)}"
             await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version,
-                provider_type="ollama" if use_llm else "hunspell_local" if settings.spellcheck_transcription_suggestions else "identity",
-                model=settings.ollama_model if use_llm else "en_US" if settings.spellcheck_transcription_suggestions else "identity",
+                provider_type=provider if use_llm else "hunspell_local" if settings.spellcheck_transcription_suggestions else "identity",
+                model=model if use_llm else "en_US" if settings.spellcheck_transcription_suggestions else "identity",
                 configuration_version=config_version)
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("normalization job %s attempt %s completed with %d spans", details.job_id, details.attempt_id, len(source.spans))
@@ -499,17 +503,29 @@ async def process_classification(details: DispatchDetails, temporary_directory: 
     try:
         await backend.update_state(details.job_id, details.attempt_id, "running")
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
-        if not settings.jev_api_key:
+        provider = settings.default_classification_provider
+        if provider == "ollama":
+            endpoint = settings.ollama_endpoint
+            if endpoint:
+                endpoint = endpoint if endpoint.endswith("/v1/systemone") else f"{endpoint}/v1/systemone"
+            api_key = settings.ollama_api_key
+            model = settings.ollama_classification_model
+        else:
+            endpoint = settings.jev_endpoint
+            api_key = settings.jev_api_key
+            model = settings.jev_model
+        if not endpoint or (provider == "jev" and not api_key):
+            missing = "OLLAMA_ENDPOINT" if provider == "ollama" else "JEV_ENDPOINT/JEV_API_KEY"
             await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=False,
-                error_code="jev_not_configured", error_message="JEV_API_KEY is not configured")
+                error_code=f"{provider}_not_configured", error_message=f"{missing} is not configured")
             return
         source = await backend.classification_input(details.job_id, details.attempt_id)
         if source.get("document_id") != details.document_id or not source.get("segments"):
             raise RuntimeError("classification input is incomplete")
-        classifier = JevClassifier(settings.jev_api_key, ClassificationConfig(
+        classifier = JevClassifier(api_key, ClassificationConfig(
             base_threshold=settings.classification_base_threshold,
             theme_threshold=settings.classification_theme_threshold,
-            endpoint=settings.jev_api_url, model=settings.jev_model,
+            endpoint=endpoint, model=model,
         ))
         run_id = source["segmentation_run_id"]
         for start in range(0, len(source["segments"]), 20):
@@ -526,10 +542,10 @@ async def process_classification(details: DispatchDetails, temporary_directory: 
                 })
             await backend.record_classification(details.document_id, {
                 "job_id": details.job_id, "attempt_id": details.attempt_id,
-                "segmentation_run_id": run_id, "provider_type": "jev", "model": settings.jev_model,
-                "model_version": settings.jev_model, "emotion_taxonomy_version": classifier.emotions["version"],
+                "segmentation_run_id": run_id, "provider_type": provider, "model": model,
+                "model_version": model, "emotion_taxonomy_version": classifier.emotions["version"],
                 "theme_taxonomy_version": classifier.themes["version"],
-                "configuration_version": "jev-segment-v1", "base_threshold": settings.classification_base_threshold,
+                "configuration_version": f"{provider}-systemone-segment-v1", "base_threshold": settings.classification_base_threshold,
                 "theme_threshold": settings.classification_theme_threshold,
                 "total_segments": len(source["segments"]), "segments": results,
             })
@@ -564,11 +580,13 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
         await backend.update_state(details.job_id, details.attempt_id, "running")
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
         source = await backend.processing_input(details.job_id, details.attempt_id)
-        segments = await asyncio.to_thread(segment_spans, source.spans)
+        target_tokens = settings.text_segmentation_target_tokens
+        overlap_tokens = settings.text_segmentation_overlap
+        segments = await asyncio.to_thread(segment_spans, source.spans, target_tokens, overlap_tokens)
         if not segments:
             raise RuntimeError("segmentation input was empty")
         for start in range(0, len(segments), 100):
-            await backend.record_segmentation(details.document_id, details.job_id, details.attempt_id, segments[start:start + 100], len(segments))
+            await backend.record_segmentation(details.document_id, details.job_id, details.attempt_id, segments[start:start + 100], len(segments), target_tokens=target_tokens, overlap_tokens=overlap_tokens)
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("segmentation job %s attempt %s completed with %d segments", details.job_id, details.attempt_id, len(segments))
     except Exception as error:

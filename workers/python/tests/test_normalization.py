@@ -11,6 +11,24 @@ from archive_worker.suggestion_candidates import spellcheck_only
 
 
 class NormalizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_openai_compatible_normalizer_uses_chat_completions_and_bearer_auth(self) -> None:
+        normalizer = OllamaNormalizer("https://api.example/v1", "gpt-6-luna", 30, provider="openai", api_key="secret")
+        source = TextSpan(id="span-1", ordinal=0, content="Dear Ada")
+        response = httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"spans": [
+            {"span_id": "span-1", "normalized_content": "Dear Ada", "suggestions": []}
+        ]})}}]}, request=httpx.Request("POST", "https://api.example/v1/chat/completions"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
+                result = await normalizer.normalize([source])
+            self.assertEqual(result[0].normalized_content, "Dear Ada")
+            self.assertEqual(post.call_args.args[0], "https://api.example/v1/chat/completions")
+            self.assertEqual(post.call_args.kwargs["json"]["model"], "gpt-6-luna")
+            self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+            self.assertEqual(normalizer.client.headers["Authorization"], "Bearer secret")
+            self.assertEqual(await normalizer.model_version(), "gpt-6-luna")
+        finally:
+            await normalizer.close()
+
     async def test_tika_text_is_normalized_without_transcription_suggestions(self) -> None:
         normalizer = OllamaNormalizer("http://ollama", "test-model", 30)
         source = TextSpan(id="span-1", ordinal=0, content="Dear Ada")

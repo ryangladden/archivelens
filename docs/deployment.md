@@ -109,12 +109,15 @@ Deployment configuration should provide:
 - Valkey connection settings;
 - RustFS endpoint, bucket, region, and credentials;
 - worker service URL and service credentials;
-- external Ollama endpoint and model for normalization;
+- external Ollama endpoint and task-specific normalization/classification/embedding models;
+- OpenAI-compatible endpoint, API key, and normalization/embedding models;
+- Jev endpoint, API key, and classification model;
+- task defaults (`DEFAULT_NORMALIZATION_PROVIDER`, `DEFAULT_CLASSIFICATION_PROVIDER`, `DEFAULT_EMBEDDING_PROVIDER`), segmentation target/overlap, and classification thresholds;
 - model-provider configuration and secret references;
 - upload size and processing limits;
 - public origin and cookie/session settings.
 
-Secrets must be injected through the deployment environment or a secret manager. They should not be baked into images or committed to the repository.
+Secrets must be injected through the deployment environment or a secret manager. They should not be baked into images or committed to the repository. In the development Compose stack, Jev credentials may be stored in the ignored `deploy/.env.jev`; OpenAI and optional Ollama API keys are injected from the Compose environment. Ollama may use a trusted local HTTP endpoint; OpenAI-compatible and Jev endpoints should use HTTPS. User-specific credentials/endpoints are not implemented yet.
 
 ## Startup and health
 

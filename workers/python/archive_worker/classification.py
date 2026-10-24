@@ -97,10 +97,10 @@ def read_choice(response: dict, request: dict) -> str:
 
 
 class JevClassifier:
-    def __init__(self, api_key: str, config: ClassificationConfig = ClassificationConfig()):
-        if not api_key:
-            raise ValueError("JEV_API_KEY is required")
-        self.api_key = api_key
+    def __init__(self, api_key: str = "", config: ClassificationConfig = ClassificationConfig()):
+        # Jev deployments may require a key; Ollama-compatible SystemOne
+        # endpoints often run locally without authentication.
+        self.api_key = api_key.strip()
         self.config = config
         self.emotions, self.themes = load_taxonomies()
         self.client = httpx.AsyncClient(timeout=config.timeout_seconds)
@@ -109,8 +109,8 @@ class JevClassifier:
         await self.client.aclose()
 
     async def _query(self, request: dict) -> dict:
-        response = await self.client.post(self.config.endpoint, json={**request, "model": self.config.model},
-            headers={"Authorization": f"Bearer {self.api_key}"})
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        response = await self.client.post(self.config.endpoint, json={**request, "model": self.config.model}, headers=headers)
         response.raise_for_status()
         return response.json()
 

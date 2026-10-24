@@ -76,6 +76,25 @@ def test_jev_wire_request_uses_model_and_bearer_token():
     asyncio.run(run())
 
 
+def test_systemone_client_allows_unauthenticated_ollama_endpoint():
+    async def run():
+        classifier = JevClassifier("", ClassificationConfig(endpoint="https://ollama.example/v1/systemone", model="nimble"))
+        request = {"state": "segment", "questions": {"joy": {"type": "noul", "instructions": "tone"}}}
+        calls = []
+        def respond(message: httpx.Request) -> httpx.Response:
+            calls.append(message)
+            return httpx.Response(200, json={"answers": {"joy": {"noul": 0.7}}})
+        await classifier.client.aclose()
+        classifier.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        try:
+            await classifier._query(request)
+            assert "Authorization" not in calls[0].headers
+            assert __import__("json").loads(calls[0].content)["model"] == "nimble"
+        finally:
+            await classifier.close()
+    asyncio.run(run())
+
+
 def test_classifier_makes_two_requests_and_records_effective_config():
     async def run():
         classifier = JevClassifier("test-key", ClassificationConfig(base_threshold=0.6, theme_threshold=0.7))

@@ -1,6 +1,6 @@
 # Segment classification implementation
 
-Status: **backend/worker classification and viewer read flow implemented**. Taxonomies, two-pass Jev client, config, versioned SQL tables, durable queueing, authenticated segment input/result API, worker handler, validation, completion, permission-filtered read endpoint, and per-segment viewer tags are implemented. Editors/owners can start reclassification without replacing historical results. Search integration is not implemented. Migration `000023` was applied to the development database; running services have not been updated for this change. A private `deploy/.env.jev` may provide `JEV_API_KEY` for the development worker (never commit this file). Without the key, classification jobs fail with a safe configuration error and can be retried after configuration.
+Status: **backend/worker classification and viewer read flow implemented**. Taxonomies, two-pass Jev-compatible client, deployment-wide provider defaults, versioned SQL tables, durable queueing, authenticated segment input/result API, worker handler, validation, completion, permission-filtered read endpoint, and per-segment viewer tags are implemented. Editors/owners can start reclassification without replacing historical results. Search integration is not implemented. Migration `000023` is applied in development. Ollama/Nimble is the default classification provider; direct Jev is selectable using `DEFAULT_CLASSIFICATION_PROVIDER=jev`. A private `deploy/.env.jev` may provide `JEV_API_KEY` (never commit this file); Ollama-compatible endpoints may omit `OLLAMA_API_KEY`.
 
 ## Contract
 
@@ -12,6 +12,6 @@ The versioned catalogs live at `workers/python/archive_worker/taxonomies/`. The 
 
 1. Classification is not yet part of search. Segment cards link to their first page when page geometry exists; text-block segments without pages use their ordinal, so source span navigation still needs design.
 2. Add PostgreSQL integration and cross-user authorization tests for partial batches, retries, reruns after edits, and historical-version preservation. Unit tests cover taxonomy/score validation, durable requeue, and worker orchestration. Run real Jev smoke tests with a test key and record request IDs safely.
-3. Configure `JEV_API_KEY` only in the worker, never in job payloads, browser responses, or logs. An empty key is an explicit non-automatic-retry configuration error, independently of successful segmentation.
+3. Keep provider API keys only in worker environment/secrets, never in job payloads, browser responses, or logs. Missing credentials for the selected direct OpenAI/Jev provider are a safe configuration failure; Ollama-compatible local endpoints may be unauthenticated.
 
 Custom taxonomies are not exposed in the UI yet. The versioned catalog format and run metadata should make later custom catalogs possible without rewriting historical result interpretation.

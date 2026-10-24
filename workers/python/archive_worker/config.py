@@ -1,5 +1,13 @@
 from dataclasses import dataclass
 import os
+from urllib.parse import urlparse
+
+
+def require_https_endpoint(name: str, value: str) -> str:
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError(f"{name} must be an HTTPS URL without embedded credentials")
+    return value.rstrip("/")
 
 
 def environment_threshold(name: str, default: float = 0.5) -> float:
@@ -32,13 +40,25 @@ class Settings:
     ocr_device: str
     ollama_endpoint: str
     ollama_model: str
+    openai_api_key: str
+    openai_endpoint: str
+    openai_normalization_model: str
+    ollama_classification_model: str
+    ollama_api_key: str
+    default_normalization_provider: str
+    default_classification_provider: str
+    default_embedding_provider: str
+    openai_embedding_model: str
+    ollama_embedding_model: str
+    text_segmentation_target_tokens: int
+    text_segmentation_overlap: int
     ollama_timeout_seconds: float
     tika_endpoint: str
     tika_timeout_seconds: float
     spellcheck_transcription_suggestions: bool = True
     llm_transcription_suggestions: bool = True
     jev_api_key: str = ""
-    jev_api_url: str = "https://api.typesafe.ai/v1/systemone"
+    jev_endpoint: str = "https://api.typesafe.ai/v1/systemone"
     jev_model: str = "jev-latest"
     classification_base_threshold: float = 0.5
     classification_theme_threshold: float = 0.5
@@ -49,6 +69,22 @@ class Settings:
         worker_token = os.environ.get("WORKER_SERVICE_TOKEN", internal_token)
         if not internal_token or not worker_token:
             raise RuntimeError("INTERNAL_SERVICE_TOKEN and WORKER_SERVICE_TOKEN are required")
+        normalization_provider = os.environ.get("DEFAULT_NORMALIZATION_PROVIDER", "ollama").strip().lower()
+        classification_provider = os.environ.get("DEFAULT_CLASSIFICATION_PROVIDER", "ollama").strip().lower()
+        embedding_provider = os.environ.get("DEFAULT_EMBEDDING_PROVIDER", "ollama").strip().lower()
+        if normalization_provider not in {"ollama", "openai"}:
+            raise ValueError("DEFAULT_NORMALIZATION_PROVIDER must be ollama or openai")
+        if classification_provider not in {"ollama", "jev"}:
+            raise ValueError("DEFAULT_CLASSIFICATION_PROVIDER must be ollama or jev")
+        if embedding_provider not in {"ollama", "openai"}:
+            raise ValueError("DEFAULT_EMBEDDING_PROVIDER must be ollama or openai")
+        segmentation_target = int(os.environ.get("TEXT_SEGMENTATION_TARGET_TOKENS", "750"))
+        segmentation_overlap = int(os.environ.get("TEXT_SEGMENTATION_OVERLAP", "250"))
+        if segmentation_target < 1 or segmentation_overlap < 0 or segmentation_overlap >= segmentation_target:
+            raise ValueError("text segmentation target must be positive and overlap must be smaller than target")
+        legacy_jev_endpoint = os.environ.get("JEV_API_URL")
+        openai_endpoint = require_https_endpoint("OPENAI_ENDPOINT", os.environ.get("OPENAI_ENDPOINT", "https://api.openai.com/v1"))
+        jev_endpoint = require_https_endpoint("JEV_ENDPOINT", os.environ.get("JEV_ENDPOINT", legacy_jev_endpoint or "https://api.typesafe.ai/v1/systemone"))
         return cls(
             backend_url=os.environ.get("BACKEND_URL", "http://localhost:8080").rstrip("/"),
             internal_service_token=internal_token,
@@ -59,15 +95,27 @@ class Settings:
             ocr_language=os.environ.get("OCR_LANGUAGE", "en"),
             ocr_device=os.environ.get("OCR_DEVICE", "cpu"),
             ollama_endpoint=os.environ.get("OLLAMA_ENDPOINT", "").rstrip("/"),
-            ollama_model=os.environ.get("OLLAMA_MODEL", "qwen3:4b"),
+            ollama_model=os.environ.get("OLLAMA_NORMALIZATION_MODEL", os.environ.get("OLLAMA_MODEL", "qwen3:4b")),
+            openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip(),
+            openai_endpoint=openai_endpoint,
+            openai_normalization_model=os.environ.get("OPENAI_NORMALIZATION_MODEL", "gpt-6-luna"),
+            ollama_classification_model=os.environ.get("OLLAMA_CLASSIFICATION_MODEL", "nimble"),
+            ollama_api_key=os.environ.get("OLLAMA_API_KEY", "").strip(),
+            default_normalization_provider=normalization_provider,
+            default_classification_provider=classification_provider,
+            default_embedding_provider=embedding_provider,
+            openai_embedding_model=os.environ.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
+            ollama_embedding_model=os.environ.get("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
+            text_segmentation_target_tokens=segmentation_target,
+            text_segmentation_overlap=segmentation_overlap,
             ollama_timeout_seconds=float(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "300")),
             tika_endpoint=os.environ.get("TIKA_ENDPOINT", "").strip(),
             tika_timeout_seconds=float(os.environ.get("TIKA_TIMEOUT_SECONDS", "180")),
             spellcheck_transcription_suggestions=environment_bool("SPELLCHECK_TRANSCRIPTION_SUGGESTIONS"),
             llm_transcription_suggestions=environment_bool("LLM_TRANSCRIPTION_SUGGESTIONS"),
             jev_api_key=os.environ.get("JEV_API_KEY", "").strip(),
-            jev_api_url=os.environ.get("JEV_API_URL", "https://api.typesafe.ai/v1/systemone"),
-            jev_model=os.environ.get("JEV_MODEL", "jev-latest"),
+            jev_endpoint=jev_endpoint,
+            jev_model=os.environ.get("JEV_CLASSIFICATION_MODEL", os.environ.get("JEV_MODEL", "jev-latest")),
             classification_base_threshold=environment_threshold("CLASSIFICATION_BASE_THRESHOLD"),
             classification_theme_threshold=environment_threshold("CLASSIFICATION_THEME_THRESHOLD"),
         )

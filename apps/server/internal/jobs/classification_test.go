@@ -9,7 +9,7 @@ import (
 )
 
 func validClassificationBatch() ClassificationBatch {
-	variants, themes, err := classificationLabels()
+	variants, _, themes, err := classificationLabels()
 	if err != nil {
 		panic(err)
 	}
@@ -18,6 +18,25 @@ func validClassificationBatch() ClassificationBatch {
 		themeScores[label] = 0.1
 	}
 	return ClassificationBatch{JobID: uuid.New(), AttemptID: uuid.New(), SegmentationRunID: uuid.New(), ProviderType: "jev", Model: "jev-latest", ModelVersion: "jev-latest", EmotionTaxonomyVersion: "emotions-v1", ThemeTaxonomyVersion: "themes-v1", ConfigurationVersion: "jev-segment-v1", BaseThreshold: 0.5, ThemeThreshold: 0.5, TotalSegments: 1, Segments: []ClassificationResult{{SegmentID: uuid.New(), ContentSHA256: strings.Repeat("a", 64), BaseEmotions: []string{"joy"}, BaseScores: map[string]float64{"joy": 0.9, "sadness": 0.1, "anger": 0.1, "fear": 0.1, "neutral": 0.1}, SecondaryEmotion: "happy", SecondaryBases: variants["happy"], Themes: []string{}, ThemeScores: themeScores}}}
+}
+
+func TestClassificationAllowsOllamaSystemOneProvider(t *testing.T) {
+	service := NewService(&jobTestStore{}, nil, nil)
+	batch := validClassificationBatch()
+	batch.ProviderType = "ollama"
+	if err := service.RecordClassification(context.Background(), uuid.New(), batch); err != nil {
+		t.Fatalf("Ollama SystemOne result rejected: %v", err)
+	}
+}
+
+func TestClassificationAllowsSecondaryEmotionWithOverlappingBase(t *testing.T) {
+	service := NewService(&jobTestStore{}, nil, nil)
+	batch := validClassificationBatch()
+	batch.Segments[0].SecondaryEmotion = "hopeful"
+	batch.Segments[0].SecondaryBases = []string{"joy", "fear"}
+	if err := service.RecordClassification(context.Background(), uuid.New(), batch); err != nil {
+		t.Fatalf("valid overlapping secondary bases rejected: %v", err)
+	}
 }
 
 func TestClassificationValidatesTaxonomyAndScoresBeforeStorage(t *testing.T) {
@@ -33,6 +52,10 @@ func TestClassificationValidatesTaxonomyAndScoresBeforeStorage(t *testing.T) {
 		{"unknown theme", func(x *ClassificationBatch) { x.Segments[0].ThemeScores["invented"] = 0.2 }},
 		{"unknown nuance", func(x *ClassificationBatch) { x.Segments[0].SecondaryEmotion = "invented" }},
 		{"wrong bases", func(x *ClassificationBatch) { x.Segments[0].SecondaryBases = []string{"fear"} }},
+		{"missing required secondary base", func(x *ClassificationBatch) {
+			x.Segments[0].SecondaryEmotion = "anxious_anticipation"
+			x.Segments[0].SecondaryBases = []string{"fear", "joy"}
+		}},
 		{"missing theme tag", func(x *ClassificationBatch) { x.Segments[0].ThemeScores["family_life"] = 0.9 }},
 		{"wrong taxonomy", func(x *ClassificationBatch) { x.ThemeTaxonomyVersion = "future" }},
 		{"duplicate segment", func(x *ClassificationBatch) { x.Segments = append(x.Segments, x.Segments[0]) }},
