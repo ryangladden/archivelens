@@ -57,6 +57,8 @@ documents locally. Workers do not access PostgreSQL, Valkey, or RustFS with serv
 
 Multiple worker replicas may run concurrently. Job attempts must be idempotent so a retry or duplicate delivery cannot corrupt document state.
 
+For NVIDIA GPU development, install a compatible NVIDIA driver and NVIDIA Container Toolkit on the host, then start the stack with `make dev-up-nvidia` (or pass both `deploy/compose.dev.yaml` and `deploy/compose.dev.nvidia.yaml` to Compose). The override builds `workers/python/Dockerfile.nvidia` as `archivelens-worker:nvidia`, enables GPU device access, and sets `OCR_DEVICE=gpu`. This image uses the CUDA 12.6 PaddlePaddle GPU wheel; its CUDA/cuDNN runtime must stay compatible with that wheel. The regular worker image remains CPU-only and unchanged. No separate worker application code is needed: OCR device selection is already configurable. Verify GPU access in the running worker with `python -c 'import paddle; print(paddle.device.get_device(), paddle.device.is_compiled_with_cuda())'` and confirm Paddle reports CUDA support before processing OCR jobs.
+
 ### Infrastructure images
 
 The deployment uses existing images for:

@@ -1,0 +1,54 @@
+# GPU-enabled sibling of Dockerfile. The CUDA runtime must match the Paddle GPU wheel.
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PADDLE_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLEX_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLEX_CACHE_DIR=/tmp/paddlex/temp \
+    PADDLE_PDX_CACHE_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLE_HUB_HOME=/var/lib/archivelens/paddle-cache/official_models \
+    HUB_HOME=/var/lib/archivelens/paddle-cache/official_models \
+    TMPDIR=/tmp \
+    TMP=/tmp \
+    TEMP=/tmp \
+    XDG_CACHE_HOME=/tmp/cache \
+    FLAGS_use_mkldnn=0
+
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3 \
+        python3-venv \
+        libgl1 \
+        libglib2.0-0 \
+        libsm6 \
+        libxext6 \
+        libxrender1 \
+        libgomp1 \
+        libreoffice-writer-nogui \
+        hunspell \
+        hunspell-en-us \
+        fonts-dejavu-core \
+        fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY workers/python/requirements.txt /tmp/requirements.txt
+# Install the CUDA 12.6 Paddle build, then the remaining application dependencies.
+# The CPU Paddle package in requirements.txt is deliberately omitted for this image.
+RUN pip install --no-cache-dir \
+        --index-url https://www.paddlepaddle.org.cn/packages/stable/cu126/ \
+        paddlepaddle-gpu==3.3.1 \
+    && sed '/^paddlepaddle==/d' /tmp/requirements.txt > /tmp/requirements.nvidia.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.nvidia.txt
+
+RUN mkdir -p /var/lib/archivelens/paddle-cache/official_models /tmp/paddlex/temp /tmp/cache \
+    && chown -R 65532:65532 /var/lib/archivelens/paddle-cache /tmp/paddlex /tmp/cache
+COPY workers/python/archive_worker ./archive_worker
+
+EXPOSE 8000
+USER 65532:65532
+CMD ["python3", "-m", "uvicorn", "archive_worker.main:app", "--host", "0.0.0.0", "--port", "8000"]

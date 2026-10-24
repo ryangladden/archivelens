@@ -1,0 +1,11 @@
+# NVIDIA GPU override for the development stack.
+# Start with: docker compose -f deploy/compose.dev.yaml -f deploy/compose.dev.nvidia.yaml up -d --build
+services:
+  python-worker:
+    image: archivelens-worker:nvidia
+    build:
+      context: ..
+      dockerfile: workers/python/Dockerfile.nvidia
+    gpus: all
+    environment:
+      OCR_DEVICE: gpu
