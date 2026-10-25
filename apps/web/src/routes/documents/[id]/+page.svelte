@@ -11,7 +11,7 @@
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import DocumentPersonsSidebar from '#lib/DocumentPersonsSidebar.svelte';
-  import DocumentClassificationSidebar from '#lib/DocumentClassificationSidebar.svelte';
+  import DocumentProcessingDetails from '#lib/DocumentProcessingDetails.svelte';
   import DocumentMetadataEditor from '#lib/DocumentMetadataEditor.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
@@ -950,15 +950,13 @@
                   {/each}
                 </section>
               {/if}
-              <details class="metadata-advanced" open><summary>Advanced</summary>
-                <dl>
-                  <dt>{transcription?.method === 'tika' ? 'Text extraction model' : 'OCR model'}</dt><dd>{transcription?.model ?? 'Not available'}</dd>
-                  <dt>Normalization</dt><dd>{document.normalization_processing_state}{#if document.normalization_processing_state === 'failed'} · {failureReference('normalization')}{/if}</dd>
-                  <dt>Segmentation</dt><dd>{document.segmentation_processing_state}{#if document.segmentation_processing_state === 'failed'} · {failureReference('segmentation')}{/if}</dd>
-                  <dt>Added</dt><dd>{formatDate(document.created_at)}</dd>
-                </dl>
-                <DocumentClassificationSidebar documentId={document.id} permission={document.permission} segmentationState={document.segmentation_processing_state} />
-              </details>
+              <DocumentProcessingDetails
+                {document}
+                {transcription}
+                createdDate={formatDate(document.created_at)}
+                normalizationFailure={failureReference('normalization')}
+                segmentationFailure={failureReference('segmentation')}
+              />
                 </CollapsibleSection>
               </section>
             </SidePanel>

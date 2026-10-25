@@ -354,12 +354,6 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: var(-
 .metadata-drafts-heading strong { color: var(--ink); font-size: .78rem; }
 .metadata-draft { display: grid; gap: .4rem; padding-top: .5rem; border-top: 1px solid var(--line); }
 .metadata-draft p { margin: 0; color: var(--muted); font-size: .72rem; overflow-wrap: anywhere; }
-.metadata-panel dl { display: grid; gap: .35rem; margin: 1rem 0 0; }
-.metadata-panel dt { color: var(--muted); font-size: .62rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-.metadata-panel dd { margin: 0 0 .65rem; color: var(--ink); font-size: .82rem; overflow-wrap: anywhere; }
-.metadata-advanced { margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .6rem; }
-.metadata-advanced summary { color: var(--forest-light); font-size: .73rem; font-weight: 800; cursor: pointer; }
-.metadata-advanced dl { margin-top: .75rem; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1.25rem; background: rgba(11, 18, 14, .62); backdrop-filter: blur(3px); }
 .upload-modal { width: min(100%, 46rem); max-height: min(90vh, 50rem); overflow: auto; padding: clamp(1.25rem, 4vw, 2.5rem); background: var(--paper); border: 1px solid var(--line); box-shadow: 0 25px 70px rgba(0,0,0,.25); }
 .modal-header { display: flex; justify-content: space-between; gap: 1rem; }
