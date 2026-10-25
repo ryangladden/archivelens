@@ -9,7 +9,7 @@ import (
 )
 
 func validClassificationBatch() ClassificationBatch {
-	variants, _, themes, err := classificationLabels()
+	variants, _, bases, themes, err := classificationLabels()
 	if err != nil {
 		panic(err)
 	}
@@ -17,7 +17,12 @@ func validClassificationBatch() ClassificationBatch {
 	for label := range themes {
 		themeScores[label] = 0.1
 	}
-	return ClassificationBatch{JobID: uuid.New(), AttemptID: uuid.New(), SegmentationRunID: uuid.New(), ProviderType: "jev", Model: "jev-latest", ModelVersion: "jev-latest", EmotionTaxonomyVersion: "emotions-v1", ThemeTaxonomyVersion: "themes-v1", ConfigurationVersion: "jev-segment-v1", BaseThreshold: 0.5, ThemeThreshold: 0.5, TotalSegments: 1, Segments: []ClassificationResult{{SegmentID: uuid.New(), ContentSHA256: strings.Repeat("a", 64), BaseEmotions: []string{"joy"}, BaseScores: map[string]float64{"joy": 0.9, "sadness": 0.1, "anger": 0.1, "fear": 0.1, "neutral": 0.1}, SecondaryEmotion: "happy", SecondaryBases: variants["happy"], Themes: []string{}, ThemeScores: themeScores}}}
+	baseScores := map[string]float64{}
+	for label := range bases {
+		baseScores[label] = 0.1
+	}
+	baseScores["joy"] = 0.9
+	return ClassificationBatch{JobID: uuid.New(), AttemptID: uuid.New(), SegmentationRunID: uuid.New(), ProviderType: "jev", Model: "jev-latest", ModelVersion: "jev-latest", EmotionTaxonomyVersion: "emotions-v2", ThemeTaxonomyVersion: "themes-v2", ConfigurationVersion: "jev-systemone-layered-v2", BaseThreshold: 0.5, ThemeThreshold: 0.5, TotalSegments: 1, Segments: []ClassificationResult{{SegmentID: uuid.New(), ContentSHA256: strings.Repeat("a", 64), BaseEmotions: []string{"joy"}, BaseScores: baseScores, SecondaryEmotion: "happy", SecondaryBases: variants["happy"], Themes: []string{}, ThemeScores: themeScores}}}
 }
 
 func TestClassificationAllowsOllamaSystemOneProvider(t *testing.T) {
@@ -26,6 +31,16 @@ func TestClassificationAllowsOllamaSystemOneProvider(t *testing.T) {
 	batch.ProviderType = "ollama"
 	if err := service.RecordClassification(context.Background(), uuid.New(), batch); err != nil {
 		t.Fatalf("Ollama SystemOne result rejected: %v", err)
+	}
+}
+
+func TestClassificationAcceptsPartialThemeScoresForLayeredInference(t *testing.T) {
+	service := NewService(&jobTestStore{}, nil, nil)
+	batch := validClassificationBatch()
+	batch.Segments[0].ThemeScores = map[string]float64{"family_life": 0.8}
+	batch.Segments[0].Themes = []string{"family_life"}
+	if err := service.RecordClassification(context.Background(), uuid.New(), batch); err != nil {
+		t.Fatalf("partial layered theme scores rejected: %v", err)
 	}
 }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, searchDocuments, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -26,6 +26,30 @@ test('re-transcription sends the recovered-line choice and accepts only its dura
   await assert.rejects(retranscribeDocument(documentId, false), (error) => error instanceof ApiError && error.code === 'queue_unavailable');
   response = Response.json({ job: { ...job, job_id: 'invalid' } }, { status: 202 });
   await assert.rejects(retranscribeDocument(documentId, false), (error) => error instanceof ApiError && error.code === 'invalid_response');
+});
+
+test('exact text search submits the query and pagination to the protected search endpoint', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/v1/search');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(init.body), { mode: 'exact', query: 'Dear Ada', fuzzy: true, page: 2, limit: 20 });
+    return Response.json({ items: [], page: 2, limit: 20, total: 0, total_pages: 0 });
+  });
+  const result = await searchDocuments('Dear Ada', 2);
+  assert.equal(result.page, 2);
+});
+
+test('semantic search submits a separate mode to the protected search endpoint', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/v1/search');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(init.body), { mode: 'semantic', query: 'a family journey', fuzzy: true, page: 1, limit: 20 });
+    return Response.json({ items: [], page: 1, limit: 20, total: 0, total_pages: 0 });
+  });
+  const result = await searchDocuments('a family journey', 1, 20, true, 'semantic');
+  assert.equal(result.page, 1);
 });
 
 test('document date update sends only the date and reports permission denial', async (t) => {
@@ -105,6 +129,17 @@ test('suggestion review sends only the selected decision', async (t) => {
   });
   const result = await reviewDocumentSuggestion(documentId, jobId, 'change', 'Jane');
   assert.equal(result.content, 'Jane');
+});
+
+test('accepting a person occurrence links the selected person without changing transcription text', async (t) => {
+  const personId = '00000000-0000-4000-8000-000000000004';
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/suggestions/${jobId}`);
+    assert.equal(init.method, 'PATCH');
+    assert.deepEqual(JSON.parse(init.body), { action: 'accept_person', person_id: personId });
+    return Response.json({ suggestion_id: jobId, state: 'accepted', content: 'Ada wrote this', content_changed: false });
+  });
+  await reviewDocumentSuggestion(documentId, jobId, 'accept_person', undefined, undefined, personId);
 });
 
 test('accepting an alternative sends exactly the selected stored option', async (t) => {

@@ -1,62 +1,50 @@
 # Search design
 
-**Planned.** Search endpoints, indexes, embeddings, and natural-language query parsing are not
-implemented in the current slice. This document records the intended design.
+**In progress.** Exact and optional fuzzy transcription search, durable segment embeddings, and
+HNSW-based semantic retrieval are implemented. Natural-language query parsing, hybrid ranking,
+and structured search filters remain planned.
 
-The development database includes VectorChord, but the application does not yet generate
-embeddings or execute search queries. The proposed ranking, filters, endpoint shapes, and query
-prompt below are design material, not current API behavior.
+The development database includes pgvector and VectorChord. Semantic retrieval currently uses
+pgvector HNSW cosine indexes for 768-, 1024-, and 1536-dimensional embedding profiles.
 
 Archive Lens supports three complementary search modes.
 
 ## Public endpoint
 
-All modes use:
+Search modes use:
 
 ```text
 POST /api/v1/search
 ```
 
-Request shape:
+Implemented exact and semantic requests are:
 
 ```json
-{
-  "mode": "exact | context | natural",
-  "query": "letters from my grandmother about moving west",
-  "filters": {
-    "document_types": [],
-    "themes": [],
-    "emotions": [],
-    "from": null,
-    "to": null,
-    "person_ids": []
-  },
-  "page": 1,
-  "limit": 25
-}
+{ "mode": "exact", "query": "moving west", "fuzzy": true, "page": 1, "limit": 20 }
+{ "mode": "semantic", "query": "a family traveling west", "page": 1, "limit": 20 }
 ```
+
+Natural-language query parsing and structured filters remain future work.
 
 The backend enforces resource permissions before returning results. Search must not expose an inaccessible document, segment, person, or metadata field.
 
 ## Strict search
 
-Exact or token-based search operates over document segments and permitted metadata. Results should identify the matching document, segment, and source location. Summaries are not part of exact text search because they may contain words that do not occur in the source transcription.
+Search operates over the latest successful normalized transcription, including reviewed text edits. Exact results use case-insensitive word/phrase matching with word boundaries and no stemming. Fuzzy matching is an optional broadening using PostgreSQL trigram word similarity (minimum query length four, similarity threshold 0.4); exact results rank first, and fuzzy results are labeled with their similarity. The service returns one result per matching span with a snippet, page, and source span. Results are filtered by the caller's document permissions and open at the matching span. Summaries and metadata are not searched.
 
-Exact searches are executed by the Go backend without calling the Python worker. Segment search uses the current searchable segment text derived from normalized transcription, with source locations pointing back to the underlying spans.
+Search is executed by the Go backend without calling the Python worker. The initial implementation scans current span text; a dedicated text index can be evaluated as archive size grows.
 
-## Context-aware search
+## Segment embedding pipeline
 
-Queries and overlapping document windows are embedded into the PostgreSQL vector store. Windows are built from normalized transcription. Results combine semantic similarity with permission checks, metadata filters, and text locations.
+After segmentation completes, the server durably queues both classification and embedding jobs. The worker embeds each segment using the configured Ollama or OpenAI-compatible embedding provider and submits vectors in batches. The server validates content hashes, vector dimensions, job/attempt identity, and segmentation version before persisting versioned embedding runs and segment vectors. Provider/model/version, dimensions, cosine metric, and status are retained; a failed embedding job can be retried independently of classification. This pipeline generates and stores vectors but does not yet expose vector search.
 
-The backend sends the query to the Python worker and receives an embedding with model, version, dimensions, and metric metadata. The backend performs vector searches against both segment embeddings and summary embeddings, then combines and deduplicates results by document and source location. It rejects embeddings that do not match the active index configuration.
+## Semantic vector search
 
-Internal embedding endpoint:
+`mode: "semantic"` embeds the query through the configured worker provider, then retrieves the nearest segments with HNSW cosine indexes. The query embedding must match the stored provider, model/version, configuration, dimensions, and metric. Indexed profiles cover the legacy 768-dimensional Nomic model, multilingual 1024-dimensional Ollama `bge-m3`, and 1536-dimensional OpenAI default; unsupported dimensions fail safely rather than falling back to a full scan. Search returns at most 20 segment passages with their document and source location. Exact/fuzzy search remains separate.
 
-```text
-POST /internal/v1/query/embed
-```
+The SQL candidate relation requires a `document_permissions` row for the authenticated user before applying the ANN candidate limit. It also restricts to the latest successful segmentation of the latest successful normalization, and the latest successful embedding run for the matching profile. The HNSW scan uses iterative filtering and reranks its authorized candidate set by exact cosine distance. No global top-k result is returned and filtered afterward. PostgreSQL's shared HNSW graph can still traverse graph nodes from other documents internally; those rows cannot enter the authorized candidate set or response. If physical isolation of ANN graph traversal is required, a per-user or per-access-domain index architecture would be a separate design decision.
 
-The worker does not access the database or vector store.
+The backend requests query vectors from the authenticated Python worker at `POST /v1/embeddings/query`; the worker does not access the database or vector store. The query text is sent to the same configured provider/profile used for segment embeddings.
 
 ## Natural-language search
 

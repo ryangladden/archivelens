@@ -1,5 +1,7 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from hashlib import sha256
 import logging
 from pathlib import Path
 import shutil
@@ -14,6 +16,7 @@ from .artifact_generation import generate_artifact_files
 from .backend import BackendClient, BackendError
 from .config import Settings
 from .classification import ClassificationConfig, JevClassifier
+from .embeddings import SegmentEmbedder
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .job_sources import download_artifact_sources, download_transcription_sources
@@ -22,17 +25,24 @@ from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION
 from .spellcheck import spelling_candidates
 from .suggestion_candidates import spellcheck_only
 from .ocr import ImageTranscriber
+from .ollama_admission import OllamaAdmission
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
 from .tika_client import TikaTextExtractor
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+# httpx INFO messages include full URLs, including temporary S3 signatures.
+# Keep HTTP errors in our own sanitized job diagnostics instead of request logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("archive-worker")
 settings = Settings.from_environment()
 backend = BackendClient(settings)
 active_attempts: set[str] = set()
 active_lock = asyncio.Lock()
+model_inference_lock = asyncio.Lock()
+ollama_admission = OllamaAdmission(backend)
 transcriber: ImageTranscriber | None = None
 transcriber_lock = asyncio.Lock()
 tika_extractor = TikaTextExtractor(settings.tika_endpoint, settings.tika_timeout_seconds)
@@ -50,6 +60,10 @@ app = FastAPI(title="Archive Lens worker", version="0.1.0", lifespan=lifespan)
 class LineTranscriptionRequest(BaseModel):
     url: str
     polygon: list[list[float]]
+
+
+class QueryEmbeddingRequest(BaseModel):
+    query: str
 
 
 async def authenticate(authorization: str | None = Header(default=None)) -> None:
@@ -262,6 +276,45 @@ async def accept_segmentation_job(job: ArtifactJobRequest, tasks: BackgroundTask
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
+@app.post("/v1/jobs/embedding", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(authenticate)])
+async def accept_embedding_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -> Response:
+    accepted = await _accept_text_job(job, "embedding")
+    if accepted is not None:
+        details, temporary_directory = accepted
+        tasks.add_task(process_embeddings, details, temporary_directory)
+    return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+@app.post("/v1/embeddings/query", dependencies=[Depends(authenticate)])
+async def embed_query(request: QueryEmbeddingRequest) -> dict[str, object]:
+    query = request.query.strip()
+    if not query or len(query) > 200 or any(ord(character) < 32 or ord(character) == 127 for character in query):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
+    provider = settings.default_embedding_provider
+    model = settings.ollama_embedding_model if provider == "ollama" else settings.openai_embedding_model
+    endpoint = settings.ollama_endpoint if provider == "ollama" else settings.openai_endpoint
+    api_key = settings.ollama_api_key if provider == "ollama" else settings.openai_api_key
+    embedder = SegmentEmbedder(provider, endpoint, model, settings.ollama_timeout_seconds, api_key=api_key)
+    try:
+        async with _model_slot(provider):
+            vectors, model_version = await embedder.embed([query])
+        vector = vectors[0]
+        return {
+            "provider_type": provider,
+            "model": model,
+            "model_version": model_version,
+            "configuration_version": "segment-content-v1",
+            "dimensions": len(vector),
+            "metric": "cosine",
+            "embedding": vector,
+        }
+    except Exception as error:
+        logger.error("query embedding failed: %s", _safe_log_summary(error))
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="query embedding unavailable") from error
+    finally:
+        await embedder.close()
+
+
 async def _accept_text_job(job: ArtifactJobRequest, job_type: str) -> tuple[DispatchDetails, Path] | None:
     temporary_directory = await _begin_attempt(job, job_type)
     if temporary_directory is None:
@@ -426,13 +479,71 @@ def _text_block_spans(text: str, maximum_characters: int = 2000) -> list[Transcr
     ]
 
 
-async def process_normalization(details: DispatchDetails, temporary_directory: Path) -> None:
+@asynccontextmanager
+async def _model_slot(provider: str):
+    if provider == "ollama":
+        async with model_inference_lock:
+            async with ollama_admission.hold():
+                yield
+    else:
+        yield
+
+
+async def _job_provider(details: DispatchDetails) -> str:
+    if details.job_type == "normalization":
+        provider = settings.default_normalization_provider
+        if not settings.llm_transcription_suggestions and provider == "ollama":
+            # OCR spellcheck-only runs do not use Ollama; typed text still does.
+            source = await backend.processing_input(details.job_id, details.attempt_id)
+            if source.source_method == "paddleocr":
+                return "local"
+        return provider
+    return {
+        "classification": settings.default_classification_provider,
+        "embedding": settings.default_embedding_provider,
+    }[details.job_type]
+
+
+# Hold the distributed slot for the entire Ollama stage. Remote providers do not
+# consume Ollama capacity. A single heartbeat covers both waiting and processing.
+async def _run_serialized_model_job(
+    processor: Callable[[DispatchDetails, Path], Awaitable[None]],
+    details: DispatchDetails,
+    temporary_directory: Path,
+) -> None:
     heartbeat_stop = asyncio.Event()
     heartbeat_task: asyncio.Task[None] | None = None
+    try:
+        heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
+        provider = await _job_provider(details)
+        if provider == "ollama" and model_inference_lock.locked():
+            logger.info("%s job %s attempt %s waiting for Ollama admission", details.job_type, details.job_id, details.attempt_id)
+        async with _model_slot(provider):
+            await backend.update_state(details.job_id, details.attempt_id, "running")
+            await processor(details, temporary_directory)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        await report_processing_failure(
+            backend, logger, details, stage=details.job_type, error=error, retryable=True,
+            error_code=f"{details.job_type}_failed", message_prefix=f"{details.job_type.title()} job could not start",
+        )
+    finally:
+        heartbeat_stop.set()
+        if heartbeat_task is not None:
+            heartbeat_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat_task
+        await _release_attempt(details.attempt_id, temporary_directory)
+
+
+async def process_normalization(details: DispatchDetails, temporary_directory: Path) -> None:
+    await _run_serialized_model_job(_process_normalization, details, temporary_directory)
+
+
+async def _process_normalization(details: DispatchDetails, temporary_directory: Path) -> None:
     normalizer: OllamaNormalizer | None = None
     try:
-        await backend.update_state(details.job_id, details.attempt_id, "running")
-        heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
         source = await backend.processing_input(details.job_id, details.attempt_id)
         use_llm = source.source_method == "tika" or settings.llm_transcription_suggestions
         provider = settings.default_normalization_provider
@@ -481,28 +592,20 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
             error_code=error_code, message_prefix="Normalization failed",
         )
     finally:
-        heartbeat_stop.set()
-        if heartbeat_task is not None:
-            heartbeat_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await heartbeat_task
         try:
             if normalizer is not None:
                 await normalizer.close()
         except Exception as error:
             logger.error("normalizer cleanup failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        finally:
-            await _release_attempt(details.attempt_id, temporary_directory)
 
 
 async def process_classification(details: DispatchDetails, temporary_directory: Path) -> None:
-    import hashlib
-    heartbeat_stop = asyncio.Event()
-    heartbeat_task: asyncio.Task[None] | None = None
+    await _run_serialized_model_job(_process_classification, details, temporary_directory)
+
+
+async def _process_classification(details: DispatchDetails, temporary_directory: Path) -> None:
     classifier: JevClassifier | None = None
     try:
-        await backend.update_state(details.job_id, details.attempt_id, "running")
-        heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
         provider = settings.default_classification_provider
         if provider == "ollama":
             endpoint = settings.ollama_endpoint
@@ -522,20 +625,25 @@ async def process_classification(details: DispatchDetails, temporary_directory: 
         source = await backend.classification_input(details.job_id, details.attempt_id)
         if source.get("document_id") != details.document_id or not source.get("segments"):
             raise RuntimeError("classification input is incomplete")
+        yes_threshold = settings.ollama_classification_yes_threshold if provider == "ollama" else settings.jev_classification_yes_threshold
+        question_limit = 64 if provider == "ollama" else 255
         classifier = JevClassifier(api_key, ClassificationConfig(
-            base_threshold=settings.classification_base_threshold,
-            theme_threshold=settings.classification_theme_threshold,
-            endpoint=endpoint, model=model,
+            base_threshold=yes_threshold, theme_threshold=yes_threshold,
+            endpoint=endpoint, model=model, max_questions_per_request=question_limit,
+            num_ctx=settings.ollama_classification_num_ctx if provider == "ollama" else None,
+            timeout_seconds=settings.ollama_timeout_seconds if provider == "ollama" else 30,
         ))
         run_id = source["segmentation_run_id"]
+        context_fallback_splits = 0
         for start in range(0, len(source["segments"]), 20):
             segments = source["segments"][start:start + 20]
             results = []
             for segment in segments:
                 result = await classifier.classify(segment["content"])
+                context_fallback_splits += result.get("context_fallback_splits", 0)
                 results.append({
                     "segment_id": segment["id"],
-                    "content_sha256": hashlib.sha256(segment["content"].encode("utf-8")).hexdigest(),
+                    "content_sha256": sha256(segment["content"].encode("utf-8")).hexdigest(),
                     "base_emotions": result["base_emotions"], "base_scores": result["base_scores"],
                     "secondary_emotion": result["secondary_emotion"], "secondary_bases": result["secondary_bases"],
                     "themes": result["themes"], "theme_scores": result["theme_scores"],
@@ -545,11 +653,13 @@ async def process_classification(details: DispatchDetails, temporary_directory: 
                 "segmentation_run_id": run_id, "provider_type": provider, "model": model,
                 "model_version": model, "emotion_taxonomy_version": classifier.emotions["version"],
                 "theme_taxonomy_version": classifier.themes["version"],
-                "configuration_version": f"{provider}-systemone-segment-v1", "base_threshold": settings.classification_base_threshold,
-                "theme_threshold": settings.classification_theme_threshold,
+                "configuration_version": f"{provider}-systemone-layered-v2", "base_threshold": yes_threshold,
+                "theme_threshold": yes_threshold,
                 "total_segments": len(source["segments"]), "segments": results,
             })
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
+        if context_fallback_splits:
+            logger.warning("classification job %s required %d context-driven theme request splits for model %s", details.job_id, context_fallback_splits, model)
         logger.info("classification job %s attempt %s completed with %d segments", details.job_id, details.attempt_id, len(source["segments"]))
     except Exception as error:
         retryable = retryable_provider_error(error) or (isinstance(error, BackendError) and (error.status_code in (408, 429) or error.status_code >= 500))
@@ -559,18 +669,11 @@ async def process_classification(details: DispatchDetails, temporary_directory: 
             message_prefix="Classification failed",
         )
     finally:
-        heartbeat_stop.set()
-        if heartbeat_task is not None:
-            heartbeat_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await heartbeat_task
         try:
             if classifier is not None:
                 await classifier.close()
         except Exception as error:
             logger.error("classifier cleanup failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
-        finally:
-            await _release_attempt(details.attempt_id, temporary_directory)
 
 
 async def process_segmentation(details: DispatchDetails, temporary_directory: Path) -> None:
@@ -601,6 +704,64 @@ async def process_segmentation(details: DispatchDetails, temporary_directory: Pa
             with suppress(asyncio.CancelledError):
                 await heartbeat_task
         await _release_attempt(details.attempt_id, temporary_directory)
+
+
+async def process_embeddings(details: DispatchDetails, temporary_directory: Path) -> None:
+    await _run_serialized_model_job(_process_embeddings, details, temporary_directory)
+
+
+async def _process_embeddings(details: DispatchDetails, temporary_directory: Path) -> None:
+    embedder: SegmentEmbedder | None = None
+    try:
+        source = await backend.embedding_input(details.job_id, details.attempt_id)
+        if not source.segments:
+            raise RuntimeError("embedding input was empty")
+        provider = settings.default_embedding_provider
+        model = settings.ollama_embedding_model if provider == "ollama" else settings.openai_embedding_model
+        endpoint = settings.ollama_endpoint if provider == "ollama" else settings.openai_endpoint
+        api_key = settings.ollama_api_key if provider == "ollama" else settings.openai_api_key
+        embedder = SegmentEmbedder(provider, endpoint, model, settings.ollama_timeout_seconds, api_key=api_key)
+        model_version = await embedder.model_version()
+        total_segments = len(source.segments)
+        for start in range(0, total_segments, 32):
+            batch = source.segments[start:start + 32]
+            vectors, returned_model = await embedder.embed([segment.content for segment in batch])
+            if returned_model != model_version or len(vectors) != len(batch):
+                raise RuntimeError("embedding provider returned inconsistent batch metadata")
+            dimensions = len(vectors[0])
+            await backend.record_embeddings(details.document_id, {
+                "job_id": details.job_id,
+                "attempt_id": details.attempt_id,
+                "segmentation_run_id": source.segmentation_run_id,
+                "provider_type": provider,
+                "model": model,
+                "model_version": model_version,
+                "configuration_version": "segment-content-v1",
+                "dimensions": dimensions,
+                "metric": "cosine",
+                "total_segments": total_segments,
+                "segments": [
+                    {
+                        "segment_id": segment.id,
+                        "content_sha256": sha256(segment.content.encode("utf-8")).hexdigest(),
+                        "embedding": vector,
+                    }
+                    for segment, vector in zip(batch, vectors, strict=True)
+                ],
+            })
+        await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
+        logger.info("embedding job %s attempt %s completed with %d segments (%s, %d dimensions)", details.job_id, details.attempt_id, total_segments, model, dimensions)
+    except Exception as error:
+        await report_processing_failure(
+            backend, logger, details, stage="embedding", error=error, retryable=True,
+            error_code="embedding_failed", message_prefix="Segment embedding failed",
+        )
+    finally:
+        if embedder is not None:
+            try:
+                await embedder.close()
+            except Exception as error:
+                logger.error("embedding client cleanup failed for job %s attempt %s: %s", details.job_id, details.attempt_id, _safe_log_summary(error))
 
 
 async def _heartbeat(details: DispatchDetails, stop: asyncio.Event) -> None:

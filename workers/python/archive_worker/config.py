@@ -60,8 +60,9 @@ class Settings:
     jev_api_key: str = ""
     jev_endpoint: str = "https://api.typesafe.ai/v1/systemone"
     jev_model: str = "jev-latest"
-    classification_base_threshold: float = 0.5
-    classification_theme_threshold: float = 0.5
+    ollama_classification_yes_threshold: float = 0.6
+    ollama_classification_num_ctx: int = 32768
+    jev_classification_yes_threshold: float = 0.5
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -78,10 +79,13 @@ class Settings:
             raise ValueError("DEFAULT_CLASSIFICATION_PROVIDER must be ollama or jev")
         if embedding_provider not in {"ollama", "openai"}:
             raise ValueError("DEFAULT_EMBEDDING_PROVIDER must be ollama or openai")
-        segmentation_target = int(os.environ.get("TEXT_SEGMENTATION_TARGET_TOKENS", "750"))
-        segmentation_overlap = int(os.environ.get("TEXT_SEGMENTATION_OVERLAP", "250"))
+        segmentation_target = int(os.environ.get("TEXT_SEGMENTATION_TARGET_TOKENS", "375"))
+        segmentation_overlap = int(os.environ.get("TEXT_SEGMENTATION_OVERLAP", "100"))
+        ollama_classification_num_ctx = int(os.environ.get("OLLAMA_CLASSIFICATION_NUM_CTX", "32768"))
         if segmentation_target < 1 or segmentation_overlap < 0 or segmentation_overlap >= segmentation_target:
             raise ValueError("text segmentation target must be positive and overlap must be smaller than target")
+        if ollama_classification_num_ctx < 1:
+            raise ValueError("OLLAMA_CLASSIFICATION_NUM_CTX must be positive")
         legacy_jev_endpoint = os.environ.get("JEV_API_URL")
         openai_endpoint = require_https_endpoint("OPENAI_ENDPOINT", os.environ.get("OPENAI_ENDPOINT", "https://api.openai.com/v1"))
         jev_endpoint = require_https_endpoint("JEV_ENDPOINT", os.environ.get("JEV_ENDPOINT", legacy_jev_endpoint or "https://api.typesafe.ai/v1/systemone"))
@@ -105,7 +109,7 @@ class Settings:
             default_classification_provider=classification_provider,
             default_embedding_provider=embedding_provider,
             openai_embedding_model=os.environ.get("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
-            ollama_embedding_model=os.environ.get("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
+            ollama_embedding_model=os.environ.get("OLLAMA_EMBEDDING_MODEL", "bge-m3"),
             text_segmentation_target_tokens=segmentation_target,
             text_segmentation_overlap=segmentation_overlap,
             ollama_timeout_seconds=float(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "300")),
@@ -116,6 +120,7 @@ class Settings:
             jev_api_key=os.environ.get("JEV_API_KEY", "").strip(),
             jev_endpoint=jev_endpoint,
             jev_model=os.environ.get("JEV_CLASSIFICATION_MODEL", os.environ.get("JEV_MODEL", "jev-latest")),
-            classification_base_threshold=environment_threshold("CLASSIFICATION_BASE_THRESHOLD"),
-            classification_theme_threshold=environment_threshold("CLASSIFICATION_THEME_THRESHOLD"),
+            ollama_classification_yes_threshold=environment_threshold("OLLAMA_CLASSIFICATION_YES_THRESHOLD", 0.6),
+            ollama_classification_num_ctx=ollama_classification_num_ctx,
+            jev_classification_yes_threshold=environment_threshold("JEV_CLASSIFICATION_YES_THRESHOLD", 0.5),
         )

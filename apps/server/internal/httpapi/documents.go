@@ -62,6 +62,51 @@ func (h *DocumentHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, document)
 }
 
+func (h *DocumentHandler) Search(c *gin.Context) {
+	var input struct {
+		Mode  string `json:"mode"`
+		Query string `json:"query"`
+		Fuzzy bool   `json:"fuzzy"`
+		Page  int    `json:"page"`
+		Limit int    `json:"limit"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "Search request is invalid."})
+		return
+	}
+	if input.Mode != "exact" && input.Mode != "semantic" {
+		writeValidationError(c, map[string]string{"mode": "Choose exact or semantic search."})
+		return
+	}
+	var result documents.SearchPage
+	var err error
+	if input.Mode == "semantic" {
+		if input.Page > 1 {
+			writeValidationError(c, map[string]string{"page": "Semantic search returns its best matches on one page."})
+			return
+		}
+		result, err = h.service.SemanticSearch(c.Request.Context(), authenticatedUser(c).ID, input.Query, input.Limit)
+	} else {
+		result, err = h.service.Search(c.Request.Context(), authenticatedUser(c).ID, input.Query, input.Fuzzy, input.Page, input.Limit)
+	}
+	if errors.Is(err, documents.ErrInvalidSearch) {
+		writeValidationError(c, map[string]string{"query": "Enter a search phrase of 1 to 200 characters."})
+		return
+	}
+	if errors.Is(err, documents.ErrSemanticSearchUnavailable) {
+		writeError(c, http.StatusServiceUnavailable, "semantic_search_unavailable", "Semantic search is temporarily unavailable. Try exact text search instead.")
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Search could not be completed.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *DocumentHandler) List(c *gin.Context) {
 	page := queryInt(c, "page", 1)
 	limit := queryInt(c, "limit", 20)

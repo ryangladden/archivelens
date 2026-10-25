@@ -136,6 +136,38 @@ type SegmentationInput struct {
 	Segments             []SegmentInput `json:"segments"`
 }
 
+type EmbeddingSegment struct {
+	ID      uuid.UUID `json:"id"`
+	Ordinal int       `json:"ordinal"`
+	Content string    `json:"content"`
+}
+
+type EmbeddingInput struct {
+	DocumentID        uuid.UUID          `json:"document_id"`
+	SegmentationRunID uuid.UUID          `json:"segmentation_run_id"`
+	Segments          []EmbeddingSegment `json:"segments"`
+}
+
+type SegmentEmbedding struct {
+	SegmentID     uuid.UUID `json:"segment_id"`
+	ContentSHA256 string    `json:"content_sha256"`
+	Embedding     []float64 `json:"embedding"`
+}
+
+type EmbeddingBatch struct {
+	JobID                uuid.UUID          `json:"job_id"`
+	AttemptID            uuid.UUID          `json:"attempt_id"`
+	SegmentationRunID    uuid.UUID          `json:"segmentation_run_id"`
+	ProviderType         string             `json:"provider_type"`
+	Model                string             `json:"model"`
+	ModelVersion         string             `json:"model_version"`
+	ConfigurationVersion string             `json:"configuration_version"`
+	Dimensions           int                `json:"dimensions"`
+	Metric               string             `json:"metric"`
+	TotalSegments        int                `json:"total_segments"`
+	Segments             []SegmentEmbedding `json:"segments"`
+}
+
 type DispatchDetails struct {
 	JobID      uuid.UUID       `json:"job_id"`
 	AttemptID  uuid.UUID       `json:"attempt_id"`
@@ -156,9 +188,10 @@ type QueuedJob struct {
 }
 
 type SuggestionReviewInput struct {
-	Action          string `json:"action"`
-	ReplacementText string `json:"replacement_text,omitempty"`
-	OptionText      string `json:"option_text,omitempty"`
+	Action          string     `json:"action"`
+	ReplacementText string     `json:"replacement_text,omitempty"`
+	OptionText      string     `json:"option_text,omitempty"`
+	PersonID        *uuid.UUID `json:"person_id,omitempty"`
 }
 
 type SuggestionProposalInput struct {
@@ -295,7 +328,10 @@ type Store interface {
 	RecordNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, NormalizationInput) error
 	CompleteNormalization(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
 	RecordSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SegmentationInput) error
-	CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error)
+	CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) ([]QueuedJob, error)
+	EmbeddingInput(context.Context, uuid.UUID, uuid.UUID) (EmbeddingInput, error)
+	RecordEmbeddings(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, EmbeddingBatch) error
+	CompleteEmbedding(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
 	ClassificationInput(context.Context, uuid.UUID, uuid.UUID) (ClassificationInput, error)
 	RecordClassification(context.Context, uuid.UUID, ClassificationBatch) error
 	CompleteClassification(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
@@ -359,7 +395,7 @@ func (s *Service) RetryJob(ctx context.Context, jobID uuid.UUID) error {
 }
 
 func (s *Service) RetryJobs(ctx context.Context, jobType string) (int, error) {
-	if jobType != "all" && jobType != "artifacts" && jobType != "transcription" && jobType != "normalization" && jobType != "segmentation" && jobType != "classification" {
+	if jobType != "all" && jobType != "artifacts" && jobType != "transcription" && jobType != "normalization" && jobType != "segmentation" && jobType != "classification" && jobType != "embedding" {
 		return 0, ErrInvalidState
 	}
 	candidates, err := s.store.RetryCandidates(ctx, jobType)
@@ -421,7 +457,7 @@ func (s *Service) DispatchDetails(ctx context.Context, jobID, attemptID uuid.UUI
 		JobID: jobID, AttemptID: attemptID, DocumentID: documentID, JobType: jobType, State: state,
 		Outputs: []SignedRequest{},
 	}
-	if jobType == "normalization" || jobType == "segmentation" || jobType == "classification" {
+	if jobType == "normalization" || jobType == "segmentation" || jobType == "classification" || jobType == "embedding" {
 		return details, nil
 	}
 	for _, source := range sources {
@@ -598,15 +634,19 @@ func (s *Service) RecordNormalization(ctx context.Context, documentID, jobID, at
 func (s *Service) ReviewSuggestion(ctx context.Context, userID, documentID, suggestionID uuid.UUID, input SuggestionReviewInput) (SuggestionReviewResult, error) {
 	switch input.Action {
 	case "reject":
-		if input.ReplacementText != "" || input.OptionText != "" {
+		if input.ReplacementText != "" || input.OptionText != "" || input.PersonID != nil {
 			return SuggestionReviewResult{}, ErrInvalidSuggestion
 		}
 	case "accept":
-		if input.ReplacementText != "" || len([]rune(input.OptionText)) > 2000 {
+		if input.ReplacementText != "" || len([]rune(input.OptionText)) > 2000 || input.PersonID != nil {
 			return SuggestionReviewResult{}, ErrInvalidSuggestion
 		}
 	case "change":
-		if input.OptionText != "" || strings.TrimSpace(input.ReplacementText) == "" || len([]rune(input.ReplacementText)) > 2000 {
+		if input.OptionText != "" || input.PersonID != nil || strings.TrimSpace(input.ReplacementText) == "" || len([]rune(input.ReplacementText)) > 2000 {
+			return SuggestionReviewResult{}, ErrInvalidSuggestion
+		}
+	case "accept_person":
+		if input.PersonID == nil || *input.PersonID == uuid.Nil || input.ReplacementText != "" || input.OptionText != "" {
 			return SuggestionReviewResult{}, ErrInvalidSuggestion
 		}
 	default:
@@ -689,16 +729,18 @@ func (s *Service) RecordSegmentation(ctx context.Context, documentID, jobID, att
 	return s.store.RecordSegmentation(ctx, documentID, jobID, attemptID, input)
 }
 
-func (s *Service) CompleteSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
+func (s *Service) CompleteSegmentation(ctx context.Context, documentID, jobID, attemptID uuid.UUID) ([]QueuedJob, error) {
 	queued, err := s.store.CompleteSegmentation(ctx, documentID, jobID, attemptID)
 	if err != nil {
-		return QueuedJob{}, err
+		return nil, err
 	}
-	if queued.State != "" && queued.State != "queued" {
-		return queued, nil
-	}
-	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return queued, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: enqueue classification: %w", ErrQueueUnavailable, err)}
+	for _, followup := range queued {
+		if followup.State != "" && followup.State != "queued" {
+			continue
+		}
+		if err := s.queue.EnqueueJob(ctx, followup); err != nil {
+			return queued, &QueueDispatchError{JobID: followup.JobID, AttemptID: followup.AttemptID, Err: fmt.Errorf("%w: enqueue %s: %w", ErrQueueUnavailable, followup.JobType, err)}
+		}
 	}
 	return queued, nil
 }

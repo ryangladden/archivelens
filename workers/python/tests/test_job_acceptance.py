@@ -11,11 +11,11 @@ import pytest
 
 from archive_worker.backend import BackendError
 from archive_worker import artifact_generation
-from archive_worker.models import ArtifactJobRequest, DispatchDetails, ProcessingInput, SignedRequest, TextSpan
+from archive_worker.models import ArtifactJobRequest, DispatchDetails, EmbeddingInput, EmbeddingSegment, ProcessingInput, SignedRequest, TextSpan
 from archive_worker.spellcheck import SpellingCandidate
 
 
-@pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation"])
+@pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation", "embedding"])
 def test_directory_failure_releases_attempt_and_reports_safe_error(monkeypatch, caplog, job_type: str) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
     monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
@@ -29,6 +29,7 @@ def test_directory_failure_releases_attempt_and_reports_safe_error(monkeypatch, 
         "transcription": worker.accept_transcription_job,
         "normalization": worker.accept_normalization_job,
         "segmentation": worker.accept_segmentation_job,
+        "embedding": worker.accept_embedding_job,
     }[job_type]
 
     with pytest.raises(HTTPException) as raised:
@@ -42,7 +43,7 @@ def test_directory_failure_releases_attempt_and_reports_safe_error(monkeypatch, 
     assert "private disk path" not in caplog.text
 
 
-@pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation"])
+@pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation", "embedding"])
 @pytest.mark.parametrize("backend_status", [409, 503])
 def test_acceptance_backend_failures_log_safe_job_context(monkeypatch, caplog, job_type: str, backend_status: int) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
@@ -55,6 +56,7 @@ def test_acceptance_backend_failures_log_safe_job_context(monkeypatch, caplog, j
         "transcription": worker.accept_transcription_job,
         "normalization": worker.accept_normalization_job,
         "segmentation": worker.accept_segmentation_job,
+        "embedding": worker.accept_embedding_job,
     }[job_type]
 
     with pytest.raises(HTTPException) as raised:
@@ -66,6 +68,49 @@ def test_acceptance_backend_failures_log_safe_job_context(monkeypatch, caplog, j
     assert f"BackendError ({backend_status})" in caplog.text
     assert "private backend detail" not in caplog.text
     assert job.attempt_id not in worker.active_attempts
+
+
+def test_embedding_job_persists_versioned_segment_vectors_and_completes(monkeypatch, tmp_path, caplog) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
+    worker = importlib.import_module("archive_worker.main")
+    segment_id = "00000000-0000-4000-8000-000000000001"
+    source = EmbeddingInput(document_id="document", segmentation_run_id="00000000-0000-4000-8000-000000000002", segments=[
+        EmbeddingSegment(id=segment_id, ordinal=0, content="private segment text")
+    ])
+    update_state = AsyncMock()
+    record = AsyncMock()
+    complete = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", update_state)
+    monkeypatch.setattr(worker.backend, "embedding_input", AsyncMock(return_value=source))
+    monkeypatch.setattr(worker.backend, "record_embeddings", record)
+    monkeypatch.setattr(worker.backend, "complete_processing", complete)
+
+    class FakeEmbedder:
+        def __init__(self, provider, endpoint, model, timeout, *, api_key=""):
+            assert provider == "ollama" and model == worker.settings.ollama_embedding_model
+        async def model_version(self):
+            return "model-digest"
+        async def embed(self, texts):
+            assert texts == ["private segment text"]
+            return [[0.1, 0.2, 0.3]], "model-digest"
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(worker, "SegmentEmbedder", FakeEmbedder)
+    details = DispatchDetails(job_id="job", attempt_id="embedding-test", document_id="document", job_type="embedding", state="accepted")
+    directory = tmp_path / "embedding-test"
+    directory.mkdir()
+    asyncio.run(worker.process_embeddings(details, directory))
+
+    payload = record.await_args.args[1]
+    assert payload["provider_type"] == "ollama"
+    assert payload["model_version"] == "model-digest"
+    assert payload["dimensions"] == 3 and payload["total_segments"] == 1
+    assert payload["segments"][0]["segment_id"] == segment_id
+    assert len(payload["segments"][0]["content_sha256"]) == 64
+    complete.assert_awaited_once_with("document", "job", "embedding-test")
+    assert "private segment text" not in caplog.text
 
 
 def test_backend_failure_log_and_job_error_include_request_id_not_body(monkeypatch, tmp_path, caplog) -> None:
@@ -179,7 +224,7 @@ def test_normalization_keeps_exception_details_out_of_logs_and_job_errors(monkey
     assert "private document text" not in reported["error_message"]
     assert "private document text" not in caplog.text
     assert "private-error" in caplog.text
-    assert "main.py:process_normalization:" in caplog.text
+    assert "main.py:_process_normalization:" in caplog.text
 
 
 def test_classification_without_key_fails_without_changing_segmentation(monkeypatch, tmp_path) -> None:
@@ -200,9 +245,10 @@ def test_classification_without_key_fails_without_changing_segmentation(monkeypa
     load.assert_not_awaited()
 
 
-def test_classification_runs_after_segmentation_with_two_pass_results(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize(("provider", "threshold", "question_limit", "num_ctx", "timeout"), [("jev", 0.5, 255, None, 30), ("ollama", 0.6, 64, 32768, 300)])
+def test_classification_runs_layered_after_segmentation(monkeypatch, tmp_path, provider, threshold, question_limit, num_ctx, timeout) -> None:
     worker = importlib.import_module("archive_worker.main")
-    monkeypatch.setattr(worker, "settings", replace(worker.settings, default_classification_provider="jev", jev_api_key="test-key", jev_endpoint="https://jev.example/v1/systemone"))
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, default_classification_provider=provider, jev_api_key="test-key", jev_endpoint="https://jev.example/v1/systemone", ollama_endpoint="http://ollama:11434", ollama_classification_model="nimble"))
     run_id = "00000000-0000-4000-8000-000000000001"
     segment_id = "00000000-0000-4000-8000-000000000002"
     monkeypatch.setattr(worker.backend, "classification_input", AsyncMock(return_value={
@@ -210,13 +256,17 @@ def test_classification_runs_after_segmentation_with_two_pass_results(monkeypatc
         "segments": [{"id": segment_id, "ordinal": 0, "content": "I am happy."}],
     }))
     result = {"base_emotions": ["joy"], "base_scores": {"joy": .9}, "secondary_emotion": "happy",
-              "secondary_bases": ["joy"], "themes": [], "theme_scores": {}, "base_threshold": .5,
-              "theme_threshold": .5, "emotion_taxonomy_version": "emotions-v1",
-              "theme_taxonomy_version": "themes-v1"}
-    classifier = type("ClassifierStub", (), {"emotions": {"version": "emotions-v1"},
-        "themes": {"version": "themes-v1"}, "classify": AsyncMock(return_value=result),
+              "secondary_bases": ["joy"], "themes": [], "theme_scores": {}, "base_threshold": threshold,
+              "theme_threshold": threshold, "emotion_taxonomy_version": "emotions-v2",
+              "theme_taxonomy_version": "themes-v2", "theme_group_scores": {}}
+    classifier = type("ClassifierStub", (), {"emotions": {"version": "emotions-v2"},
+        "themes": {"version": "themes-v2"},  "classify": AsyncMock(return_value=result),
         "close": AsyncMock()})()
-    monkeypatch.setattr(worker, "JevClassifier", lambda *args, **kwargs: classifier)
+    classifier_configs = []
+    def make_classifier(api_key, config):
+        classifier_configs.append((api_key, config))
+        return classifier
+    monkeypatch.setattr(worker, "JevClassifier", make_classifier)
     record = AsyncMock()
     complete = AsyncMock()
     monkeypatch.setattr(worker.backend, "record_classification", record)
@@ -228,6 +278,12 @@ def test_classification_runs_after_segmentation_with_two_pass_results(monkeypatc
     directory.mkdir()
     asyncio.run(worker.process_classification(details, directory))
     assert record.await_count == 1
+    assert classifier_configs[0][1].base_threshold == threshold
+    assert classifier_configs[0][1].theme_threshold == threshold
+    assert classifier_configs[0][1].max_questions_per_request == question_limit
+    assert classifier_configs[0][1].num_ctx == num_ctx
+    assert classifier_configs[0][1].timeout_seconds == timeout
+    assert record.await_args.args[1]["provider_type"] == provider
     assert record.await_args.args[1]["segments"][0]["secondary_emotion"] == "happy"
     assert record.await_args.args[1]["segmentation_run_id"] == run_id
     complete.assert_awaited_once()

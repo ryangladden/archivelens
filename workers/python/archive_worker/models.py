@@ -91,3 +91,15 @@ class Segment(BaseModel):
     last_span_id: str
     content: str
     estimated_token_count: int
+
+
+class EmbeddingSegment(BaseModel):
+    id: str
+    ordinal: int
+    content: str
+
+
+class EmbeddingInput(BaseModel):
+    document_id: str
+    segmentation_run_id: str
+    segments: list[EmbeddingSegment]

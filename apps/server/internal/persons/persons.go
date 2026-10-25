@@ -56,10 +56,21 @@ type Page struct {
 	TotalPages int      `json:"total_pages"`
 }
 
+type PersonMention struct {
+	ID            uuid.UUID `json:"id"`
+	SpanID        uuid.UUID `json:"span_id"`
+	PageNumber    int       `json:"page_number"`
+	Text          string    `json:"text"`
+	Excerpt       string    `json:"excerpt"`
+	ContentOffset int       `json:"content_offset"`
+}
+
 type DocumentAssociation struct {
-	DocumentID uuid.UUID `json:"document_id"`
-	Title      string    `json:"title"`
-	Role       string    `json:"role"`
+	DocumentID   uuid.UUID       `json:"document_id"`
+	Title        string          `json:"title"`
+	Role         string          `json:"role"`
+	MentionCount int             `json:"mention_count"`
+	Mentions     []PersonMention `json:"mentions"`
 }
 
 type Relationship struct {

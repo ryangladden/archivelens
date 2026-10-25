@@ -1,4 +1,17 @@
 export type PageLayout = 'paged' | 'continuous';
+export type PageSize = { width: number; height: number };
+
+export function pageAspect(
+  pageNumber: number,
+  selectedPage: number,
+  sizes: Readonly<Record<number, PageSize>>,
+  previewSize: PageSize
+): string {
+  const size = sizes[pageNumber] ?? sizes[selectedPage] ?? {
+    width: previewSize.width || 3, height: previewSize.height || 4
+  };
+  return `${size.width} / ${size.height}`;
+}
 
 export function pageFromHash(hash: string): number | null {
   const named = /^#page=([1-9]\d*)$/.exec(hash);

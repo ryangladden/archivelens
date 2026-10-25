@@ -8,6 +8,7 @@ import {
   getDocumentSuggestions,
   getRecoveredLineDrafts,
   getTranscription,
+  retranscribeDocument,
   type Document,
   type DocumentJob,
   type DocumentSuggestion,
@@ -52,6 +53,30 @@ export type DocumentViewerData = {
   lineOCRDrafts: LineOCRDraft[];
   lineDraftsError: string;
 };
+
+export async function refreshViewerPersons(
+  documentId: string,
+  dependencies: Pick<ViewerDependencies, 'getDocument' | 'getSuggestions'> = viewerDependencies
+): Promise<{ document: Document; suggestions: DocumentSuggestion[] }> {
+  const [document, suggestions] = await Promise.all([
+    dependencies.getDocument(documentId), dependencies.getSuggestions(documentId)
+  ]);
+  return { document, suggestions: suggestions.items };
+}
+
+export async function queueDocumentRetranscription(
+  document: Document,
+  processingJobs: readonly DocumentJob[],
+  keepRecoveredLines: boolean,
+  submit: typeof retranscribeDocument = retranscribeDocument
+): Promise<{ document: Document; processingJobs: DocumentJob[] }> {
+  const job = await submit(document.id, keepRecoveredLines);
+  return {
+    document: { ...document, transcription_processing_state: 'queued' },
+    processingJobs: [...processingJobs.filter((item) => item.job_type !== 'transcription'),
+      { id: job.job_id, current_attempt_id: job.attempt_id, job_type: 'transcription', state: 'queued' }]
+  };
+}
 
 export async function loadDocumentViewerData(documentId: string, dependencies: ViewerDependencies = viewerDependencies): Promise<DocumentViewerData> {
   const document = await dependencies.getDocument(documentId);

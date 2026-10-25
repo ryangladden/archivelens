@@ -15,101 +15,95 @@
   import RetranscribeConfirmation from '#lib/RetranscribeConfirmation.svelte';
   import { recoveredPolygonPoints, suggestedLineAnchor } from '#lib/line-recovery.ts';
   import { addRecoveredLine, lineDraftReviewStatus, loadLineOCRDrafts, removeLineOCRDraft, requestLineTranscription } from '#lib/document-line-recovery-presenter.ts';
-  import { loadDocumentViewerData } from '#lib/document-viewer-presenter.ts';
+  import { loadDocumentViewerData, queueDocumentRetranscription, refreshViewerPersons } from '#lib/document-viewer-presenter.ts';
+  import { canUseOcrSuggestions, suggestionAvailability as modelSuggestionAvailability, failureReference as modelFailureReference, previewStatus, transcriptionStatus } from '#lib/document-viewer-model.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
-  import { clampPage, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
+  import { clampPage, pageAspect as pageAspectForSize, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
+  import { findViewerMarker } from '#lib/viewer-marker.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
-  import { canReviewInlineSuggestion, canUpdateTranscription, inlineSuggestionParts, selectedTextMatches } from '#lib/document-suggestions.ts';
-  import { submitTranscriptionCorrection, reviewTranscriptionSuggestion, type CorrectionAction, type CorrectionDraft } from '#lib/document-suggestion-presenter.ts';
-  import { currentUser, formatApiError, getDocument, retranscribeDocument, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { canReviewInlineSuggestion, canUpdateTranscription, inlineDocumentParts, selectedTextMatches, selectedWordDraft, suggestionsBySpan, type CorrectionDraft } from '#lib/document-suggestions.ts';
+  import { submitTranscriptionCorrection, reviewTranscriptionSuggestion, type CorrectionAction } from '#lib/document-suggestion-presenter.ts';
+  import { currentUser, formatApiError, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
 
-  let user: User | null = null;
-  let document: Document | null = null;
-  let transcription: Transcription | null = null;
-  let suggestions: DocumentSuggestion[] = [];
-  let processingJobs: DocumentJob[] = [];
-  let processingLookupError = '';
-  let retranscribeOpen = false;
-  let retranscribeBusy = false;
-  let retranscribeError = '';
-  let retranscribeMessage = '';
-  let previewUrl = '';
-  let pdfUrl = '';
-  let continuousHtmlUrl = '';
-  let previewPages: {page_number:number;url:string}[] = [];
-  let selectedPage = 1;
-  let pageLayout: PageLayout = 'continuous';
-  let pageDimensions: Record<number, { width: number; height: number }> = {};
-  let pageErrors: Record<number, boolean> = {};
-  let navigatingPage = false;
-  let previewNaturalWidth = 0;
-  let previewNaturalHeight = 0;
-  let sourceNaturalWidth = 0;
-  let sourceNaturalHeight = 0;
-  let loading = true;
-  let error = '';
-  let sessionLoading = true;
-  let sessionError = '';
-  let previewError = '';
-  let originalSourceError = '';
-  let transcriptionError = '';
-  let suggestionsError = '';
-  let mode: 'original' | 'transcription' | 'both' = 'both';
-  let metadataOpen = true;
-  let transcriptionOpen = true;
-  let hovered: number | null = null;
-  let scrollLocked = true;
-  let originalZoom = 1;
-  let transcriptionFontSize = 1;
-  let originalScroller: HTMLDivElement;
-  let transcriptionScroller: HTMLDivElement;
-  let synchronizingScroll = false;
-  let metadataPanel: HTMLElement;
-  let showSuggestions = false;
-  let activeSuggestionId: string | null = null;
-  let suggestionMenuVisible = false;
-  let suggestionMenuLeft = 0;
-  let suggestionMenuTop = 0;
-  let proposalDraft: CorrectionDraft | null = null;
-  let inlineDraft: CorrectionDraft | null = null;
-  let inlineMenuLeft = 0;
-  let inlineMenuTop = 0;
-  let inlineError = '';
-  let inlineSaving = false;
-  let proposalError = '';
-  let reviewError = '';
-  let submittingProposal = false;
-  let reviewingSuggestion = false;
-  let recoveringLine = false;
-  let linePoints: [number, number][] = [];
-  let lineDraft = '';
-  let lineAfterSpanId = '';
-  let lineBusy = false;
-  let lineError = '';
-  let lineMessage = '';
-  let lineReviewing = false;
-  let lineDraftId = '';
-  let lineOCRDrafts: LineOCRDraft[] = [];
-  let lineDraftsError = '';
+  let user = $state<User | null>(null);
+  let document = $state<Document | null>(null);
+  let transcription = $state<Transcription | null>(null);
+  let suggestions = $state<DocumentSuggestion[]>([]);
+  let processingJobs = $state<DocumentJob[]>([]);
+  let processingLookupError = $state('');
+  let retranscribeOpen = $state(false);
+  let retranscribeBusy = $state(false);
+  let retranscribeError = $state('');
+  let retranscribeMessage = $state('');
+  let previewUrl = $state('');
+  let pdfUrl = $state('');
+  let continuousHtmlUrl = $state('');
+  let previewPages = $state<{page_number:number;url:string}[]>([]);
+  let selectedPage = $state(1);
+  let pageLayout = $state<PageLayout>('continuous');
+  let pageDimensions = $state<Record<number, { width: number; height: number }>>({});
+  let pageErrors = $state<Record<number, boolean>>({});
+  let navigatingPage = $state(false);
+  let previewNaturalWidth = $state(0);
+  let previewNaturalHeight = $state(0);
+  let sourceNaturalWidth = $state(0);
+  let sourceNaturalHeight = $state(0);
+  let loading = $state(true);
+  let error = $state('');
+  let sessionLoading = $state(true);
+  let sessionError = $state('');
+  let previewError = $state('');
+  let originalSourceError = $state('');
+  let transcriptionError = $state('');
+  let suggestionsError = $state('');
+  let mode = $state<'original' | 'transcription' | 'both'>('both');
+  let metadataOpen = $state(true);
+  let transcriptionOpen = $state(true);
+  let hovered = $state<number | null>(null);
+  let scrollLocked = $state(true);
+  let originalZoom = $state(1);
+  let transcriptionFontSize = $state(1);
+  let originalScroller: HTMLDivElement | undefined = $state();
+  let transcriptionScroller: HTMLDivElement | undefined = $state();
+  let synchronizingScroll = $state(false);
+  let metadataPanel: HTMLElement | undefined = $state();
+  let showSuggestions = $state(false);
+  let showInlinePersonTags = $state(true);
+  let activePersonReferenceId = $state('');
+  let activeSearchSpanId = $state('');
+  let activeSuggestionId = $state<string | null>(null);
+  let suggestionMenuVisible = $state(false);
+  let suggestionMenuLeft = $state(0);
+  let suggestionMenuTop = $state(0);
+  let proposalDraft = $state<CorrectionDraft | null>(null);
+  let inlineDraft = $state<CorrectionDraft | null>(null);
+  let inlineMenuLeft = $state(0);
+  let inlineMenuTop = $state(0);
+  let inlineError = $state('');
+  let inlineSaving = $state(false);
+  let proposalError = $state('');
+  let reviewError = $state('');
+  let submittingProposal = $state(false);
+  let reviewingSuggestion = $state(false);
+  let recoveringLine = $state(false);
+  let linePoints = $state<[number, number][]>([]);
+  let lineDraft = $state('');
+  let lineAfterSpanId = $state('');
+  let lineBusy = $state(false);
+  let lineError = $state('');
+  let lineMessage = $state('');
+  let lineReviewing = $state(false);
+  let lineDraftId = $state('');
+  let lineOCRDrafts = $state<LineOCRDraft[]>([]);
+  let lineDraftsError = $state('');
 
-  $: ocrSuggestionTools = transcription?.method === 'paddleocr' && !!transcription.normalization_version_id && !pdfUrl && !continuousHtmlUrl;
-  $: canRecoverLine = ocrSuggestionTools && (document?.permission === 'edit' || document?.permission === 'own') && !!previewUrl;
-  $: canEditDocument = document?.permission === 'edit' || document?.permission === 'share' || document?.permission === 'own';
-  $: activeSuggestion = suggestions.find((suggestion) => suggestion.id === activeSuggestionId) ?? null;
-  $: suggestionLookup = suggestions.reduce((lookup, suggestion) => {
-    const entries = lookup.get(suggestion.span_id) ?? [];
-    entries.push(suggestion);
-    lookup.set(suggestion.span_id, entries);
-    return lookup;
-  }, new Map<string, DocumentSuggestion[]>());
-  $: suggestionAvailability = !transcription
-    ? 'Suggestions will be available after transcription and normalization.'
-    : transcription.method !== 'paddleocr' || pdfUrl || continuousHtmlUrl
-      ? 'Interactive suggestions are available for OCR documents.'
-      : !transcription.normalization_version_id
-        ? 'Suggestions will be available after normalization.'
-        : '';
+  let ocrSuggestionTools = $derived(canUseOcrSuggestions(transcription, pdfUrl, continuousHtmlUrl));
+  let canRecoverLine = $derived(ocrSuggestionTools && (document?.permission === 'edit' || document?.permission === 'own') && !!previewUrl);
+  let canEditDocument = $derived(document?.permission === 'edit' || document?.permission === 'share' || document?.permission === 'own');
+  let activeSuggestion = $derived(suggestions.find((suggestion) => suggestion.id === activeSuggestionId) ?? null);
+  let suggestionLookup = $derived(suggestionsBySpan(suggestions));
+  let suggestionAvailability = $derived(modelSuggestionAvailability(transcription, pdfUrl, continuousHtmlUrl));
 
   onMount(() => {
     scrollLocked = localStorage.getItem('archivelens.viewer-scroll-lock') !== 'unlocked';
@@ -184,7 +178,39 @@
         await tick();
         scrollToPage(selectedPage);
       }
+      const referenceID = page.url.searchParams.get('person_reference');
+      const searchSpanID = page.url.searchParams.get('search_span');
+      if (referenceID) await scrollToPersonReference(referenceID);
+      else if (searchSpanID) await scrollToSearchSpan(searchSpanID);
     }
+  }
+
+  async function scrollToSearchSpan(spanID: string) {
+    const span = transcription?.spans.find((item) => item.id === spanID);
+    if (!span) return;
+    mode = 'both';
+    if (span.page_number !== selectedPage) await showPage(span.page_number, false);
+    await tick();
+    const marker = findViewerMarker(transcriptionScroller, 'span-id', spanID);
+    if (!marker) return;
+    marker.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    activeSearchSpanId = spanID;
+    setTimeout(() => { if (activeSearchSpanId === spanID) activeSearchSpanId = ''; }, 3500);
+  }
+
+  async function scrollToPersonReference(referenceID: string) {
+    const reference = suggestions.find((item) => item.id === referenceID && item.type === 'person' && item.state === 'accepted');
+    const span = reference && transcription?.spans.find((item) => item.id === reference.span_id);
+    if (!reference || !span) return;
+    showInlinePersonTags = true;
+    mode = 'both';
+    if (span.page_number !== selectedPage) await showPage(span.page_number, false);
+    await tick();
+    const marker = findViewerMarker(transcriptionScroller, 'person-reference-id', referenceID);
+    if (!marker) return;
+    marker.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    activePersonReferenceId = referenceID;
+    setTimeout(() => { if (activePersonReferenceId === referenceID) activePersonReferenceId = ''; }, 2500);
   }
 
   async function refreshLineOCRDrafts(documentId: string) {
@@ -250,8 +276,7 @@
     }
   }
   function pageAspect(pageNumber: number) {
-    const size = pageDimensions[pageNumber] ?? pageDimensions[selectedPage] ?? { width: previewNaturalWidth || 3, height: previewNaturalHeight || 4 };
-    return `${size.width} / ${size.height}`;
+    return pageAspectForSize(pageNumber, selectedPage, pageDimensions, { width: previewNaturalWidth, height: previewNaturalHeight });
   }
   function previewFailed(pageNumber = selectedPage) {
     if (pageLayout === 'continuous') pageErrors = { ...pageErrors, [pageNumber]: true };
@@ -339,11 +364,10 @@
     retranscribeBusy = true;
     retranscribeError = '';
     try {
-      const job = await retranscribeDocument(document.id, keepRecoveredLines);
+      const queued = await queueDocumentRetranscription(document, processingJobs, keepRecoveredLines);
       if (skipFutureWarnings) localStorage.setItem(`archivelens.retranscribe.skip-warning.${user.id}`, 'true');
-      processingJobs = [...processingJobs.filter((item) => item.job_type !== 'transcription'),
-        { id: job.job_id, current_attempt_id: job.attempt_id, job_type: 'transcription', state: 'queued' }];
-      document = { ...document, transcription_processing_state: 'queued' };
+      processingJobs = queued.processingJobs;
+      document = queued.document;
       retranscribeMessage = 'Re-transcription queued. Earlier versions remain in history.';
       retranscribeOpen = false;
     } catch (reason) {
@@ -466,22 +490,7 @@
   }
   function formatDate(value: string) { return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value)); }
   function failureReference(jobType: DocumentJob['job_type']) {
-    const job = processingJobs.find((item) => item.job_type === jobType);
-    return job ? `Give the administrator job ID ${job.id} and attempt ID ${job.current_attempt_id}.` : `Give the administrator document ID ${document?.id ?? page.params.id}.`;
-  }
-  function previewStatus() {
-    if (!document) return '';
-    if (document.artifact_processing_state === 'failed') return `Something went wrong while preparing this document preview. ${failureReference('artifacts')}`;
-    if (document.artifact_processing_state !== 'succeeded') return 'This document preview is still processing.';
-    return previewError || 'The document preview is unavailable.';
-  }
-  function transcriptionStatus() {
-    if (!document) return '';
-    if (document.artifact_processing_state === 'failed') return `Preview processing failed. ${failureReference('artifacts')}`;
-    if (document.artifact_processing_state !== 'succeeded') return 'This document is still processing.';
-    if (document.transcription_processing_state === 'failed') return `Something went wrong with the transcription. ${failureReference('transcription')}`;
-    if (document.transcription_processing_state !== 'succeeded') return 'This document has not been transcribed yet.';
-    return transcriptionError || 'The transcription is unavailable.';
+    return modelFailureReference(processingJobs, jobType, document?.id ?? page.params.id ?? '');
   }
 
   function closeSuggestion() {
@@ -497,7 +506,7 @@
 
   function positionSuggestionMenu() {
     if (!activeSuggestionId || !transcriptionScroller) return;
-    const marker = transcriptionScroller.querySelector<HTMLElement>(`[data-suggestion-id="${activeSuggestionId}"]`);
+    const marker = findViewerMarker(transcriptionScroller, 'suggestion-id', activeSuggestionId);
     if (!marker) { suggestionMenuVisible = false; return; }
     const markerRect = marker.getBoundingClientRect();
     const paneRect = transcriptionScroller.getBoundingClientRect();
@@ -529,7 +538,7 @@
     if (span.page_number !== selectedPage) await showPage(span.page_number);
     activeSuggestionId = suggestion.id;
     await tick();
-    const marker = transcriptionScroller?.querySelector<HTMLElement>(`[data-suggestion-id="${suggestion.id}"]`);
+    const marker = findViewerMarker(transcriptionScroller, 'suggestion-id', suggestion.id);
     if (!marker) {
       proposalError = 'This suggestion cannot be located in the current transcription.';
       metadataOpen = true;
@@ -621,17 +630,12 @@
   function openSelectedWordMenu(event: MouseEvent) {
     const selected = selectedTranscriptionRange(event);
     if (!selected) return;
-    const trimmed = selected.draft.originalText.trim();
-    if (!trimmed) return;
-    const leadingWhitespace = selected.draft.originalText.match(/^\s*/u)?.[0] ?? '';
+    const wordDraft = selectedWordDraft(selected.draft);
+    if (!wordDraft) return;
     closeSuggestion();
     proposalDraft = null;
     proposalError = '';
-    inlineDraft = {
-      ...selected.draft,
-      offset: selected.draft.offset + Array.from(leadingWhitespace).length,
-      originalText: trimmed
-    };
+    inlineDraft = wordDraft;
     inlineError = '';
     inlineMenuLeft = Math.max(8, Math.min(selected.rect.left, window.innerWidth - 280));
     inlineMenuTop = selected.rect.bottom + 288 < window.innerHeight
@@ -803,7 +807,7 @@
             {#if mode !== 'transcription'}
               <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview</p><div class="viewer-tools" aria-label="Original preview controls"><button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= .5} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">{Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button><button type="button" aria-label="Fit width" title="Fit width" onclick={() => setOriginalZoom(1)}>Fit width</button></div></div>
               {#if originalSourceError}<p class="form-message error" role="alert">Original file details are unavailable. {originalSourceError}</p>{/if}
-              <div class="viewer-pane-scroll image-page-scroll" bind:this={originalScroller} onscroll={() => { detectScrolledPage(originalScroller); synchronizeScroll(originalScroller, transcriptionScroller); }}>
+              <div class="viewer-pane-scroll image-page-scroll" bind:this={originalScroller} onscroll={() => { if (originalScroller) detectScrolledPage(originalScroller); synchronizeScroll(originalScroller, transcriptionScroller); }}>
                 {#if previewPages.length && !previewError}
                   {#each (pageLayout === 'continuous' ? previewPages : previewPages.filter((item) => item.page_number === selectedPage)) as previewPage (previewPage.page_number)}
                   <div class="image-page" data-page-number={previewPage.page_number}>
@@ -823,13 +827,13 @@
                   </div>
                   </div>
                   {/each}
-                {:else}<p class="viewer-status muted">{previewStatus()}</p>{/if}
+                {:else}<p class="viewer-status muted">{previewStatus(document, processingJobs, document?.id ?? page.params.id ?? '', previewError)}</p>{/if}
               </div>
               </div>
             {/if}
 
             {#if mode !== 'original'}
-              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll image-page-scroll" bind:this={transcriptionScroller} onscroll={() => { detectScrolledPage(transcriptionScroller); synchronizeScroll(transcriptionScroller, originalScroller); positionSuggestionMenu(); closeSelectionMenu(); }}>
+              <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Transcription</p><div class="viewer-tools" aria-label="Transcription controls"><button type="button" aria-label="Decrease transcription text size" title="Decrease text size" disabled={transcriptionFontSize <= .75} onclick={() => setTranscriptionFontSize(transcriptionFontSize - .125)}>A−</button><span aria-live="polite">{Math.round(transcriptionFontSize * 100)}%</span><button type="button" aria-label="Increase transcription text size" title="Increase text size" disabled={transcriptionFontSize >= 1.75} onclick={() => setTranscriptionFontSize(transcriptionFontSize + .125)}>A+</button>{#if mode === 'both'}<button class:active={scrollLocked} type="button" aria-pressed={scrollLocked} aria-label={scrollLocked ? 'Unlock pane scrolling' : 'Lock pane scrolling'} title={scrollLocked ? 'Unlock scrolling' : 'Lock scrolling'} onclick={() => setScrollLock(!scrollLocked)}>{scrollLocked ? '🔒' : '🔓'}</button>{/if}</div></div><div class="viewer-pane-scroll image-page-scroll" bind:this={transcriptionScroller} onscroll={() => { if (transcriptionScroller) detectScrolledPage(transcriptionScroller); synchronizeScroll(transcriptionScroller, originalScroller); positionSuggestionMenu(); closeSelectionMenu(); }}>
                 {#if previewError}<p class="form-message error" role="alert">{previewError}</p>{/if}
                 {#if transcription && previewPages.length}
                   {#each (pageLayout === 'continuous' ? previewPages : previewPages.filter((item) => item.page_number === selectedPage)) as previewPage (previewPage.page_number)}
@@ -838,10 +842,16 @@
                     {#if !pageErrors[previewPage.page_number]}<img class="transcription-underlay" src={previewPage.url} data-page-number={previewPage.page_number} alt="" aria-hidden="true" onload={previewLoaded} onerror={() => previewFailed(previewPage.page_number)} loading={pageLayout === 'continuous' ? 'lazy' : 'eager'} />{/if}
                     {#each transcription.spans.filter((span)=>span.page_number===previewPage.page_number) as span (span.id)}
                       <span class:flowing={!geometry(span, previewPage.page_number)} class:highlighted={mode === 'both' && hovered === span.ordinal} class="transcription-box" style={geometry(span, previewPage.page_number, .06)}>
-                        <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" style:font-size={scaledTranscriptionFontSize(transcriptionFontSize, originalZoom)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
-                          {#each inlineSuggestionParts(span.normalized_content ?? span.content, suggestionLookup.get(span.id) ?? [], showSuggestions, activeSuggestionId) as part}
-                            {#if part.suggestion}
-                              <span class:active={activeSuggestionId === part.suggestion.id} class="inline-suggestion" role="button" tabindex="0" data-suggestion-id={part.suggestion.id} aria-label={`Open ${part.suggestion.type === 'transcription_correction' ? 'transcription' : part.suggestion.type} suggestion for ${part.text}`} onclick={() => { if ((!window.getSelection() || window.getSelection()?.isCollapsed) && part.suggestion) void openSuggestion(part.suggestion, true); }} onkeydown={(event) => { if ((event.key === 'Enter' || event.key === ' ') && part.suggestion) { event.preventDefault(); void openSuggestion(part.suggestion, true); } }}>{part.text}</span>
+                        <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" class:search-hit={activeSearchSpanId === span.id} style:font-size={scaledTranscriptionFontSize(transcriptionFontSize, originalZoom)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
+                          {#each inlineDocumentParts(span.normalized_content ?? span.content, suggestionLookup.get(span.id) ?? [], showSuggestions, activeSuggestionId, showInlinePersonTags) as part}
+                            {#if part.correction}
+                              <span class="inline-suggestion" class:active={activeSuggestionId === part.correction.id} role="button" tabindex="0" data-suggestion-id={part.correction.id} aria-label={`Open transcription suggestion for ${part.text}`} onclick={() => { if (!window.getSelection() || window.getSelection()?.isCollapsed) void openSuggestion(part.correction!, true); }} onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void openSuggestion(part.correction!, true); } }}>
+                                {#if part.personTags.length}{@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}{@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}<span class:person-tag={true} class:person-tag-suggested={suggestedPersons.length > 0} class:person-tag-accepted={!!acceptedPerson} class:person-tag-active={!!acceptedPerson && activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson?.id}>{part.text}</span>{:else}{part.text}{/if}
+                              </span>
+                            {:else if part.personTags.length}
+                              {@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}
+                              {@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}
+                              <span class:person-tag={true} class:person-tag-suggested={suggestedPersons.length > 0} class:person-tag-accepted={!!acceptedPerson} class:person-tag-active={!!acceptedPerson && activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson?.id} aria-label={acceptedPerson ? `Person reference: ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'Person'}` : `Suggested Person: ${suggestedPersons.map((item) => item.suggested_text).join(', ')}`}>{part.text}</span>
                             {:else}{part.text}{/if}
                           {/each}
                         </span>
@@ -850,7 +860,7 @@
                   </div>
                   </div>
                   {/each}
-                {:else}<p class="viewer-status muted">{transcriptionStatus()}</p>{/if}
+                {:else}<p class="viewer-status muted">{transcriptionStatus(document, processingJobs, document?.id ?? page.params.id ?? '', transcriptionError)}</p>{/if}
               </div>
               </div>
             {/if}
@@ -870,7 +880,15 @@
                 documentAuthors={document.authors ?? []}
                 {suggestions}
                 editable={canEditDocument}
-                onRefresh={async () => { if (document) document = await getDocument(document.id); }}
+                reviewable={document?.permission === 'edit' || document?.permission === 'own'}
+                showInlinePersons={showInlinePersonTags}
+                onToggleInlinePersons={(show) => showInlinePersonTags = show}
+                onRefresh={async () => {
+                  if (!document) return;
+                  const refreshed = await refreshViewerPersons(document.id);
+                  document = refreshed.document;
+                  suggestions = refreshed.suggestions;
+                }}
               />
               <section class="metadata-transcription" aria-label="Transcription tools">
                 <h3><button type="button" class="metadata-section-toggle" aria-expanded={transcriptionOpen} onclick={() => transcriptionOpen = !transcriptionOpen}><span aria-hidden="true">{transcriptionOpen ? '⌄' : '›'}</span> Transcription</button></h3>

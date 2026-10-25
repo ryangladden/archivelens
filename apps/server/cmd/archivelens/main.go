@@ -46,11 +46,14 @@ func main() {
 	)
 	jobQueue := queue.New(cfg.RedisAddress)
 	defer jobQueue.Close()
+	ollamaAdmission := queue.NewOllamaAdmission(cfg.RedisAddress)
+	defer ollamaAdmission.Close()
 
 	authService := auth.NewService(auth.NewPostgresStore(db), cfg.SessionLifetime)
 	documentService := documents.NewService(
 		documents.NewPostgresStore(db), objectStorage, jobQueue, cfg.MaximumUploadBytes,
 	)
+	documentService.SetQueryEmbedder(documents.NewWorkerQueryEmbedder(cfg.WorkerURL, cfg.WorkerServiceToken))
 	personService := persons.NewService(
 		persons.NewPostgresStore(db), objectStorage,
 		persons.NewWorkerValidator(cfg.WorkerURL, cfg.WorkerServiceToken), cfg.MaximumUploadBytes,
@@ -68,6 +71,8 @@ func main() {
 	}
 	defer dispatcher.Shutdown()
 
+	internalJobHandler := httpapi.NewInternalJobHandler(jobService)
+	internalJobHandler.SetOllamaAdmission(ollamaAdmission)
 	router := httpapi.NewRouter(
 		db,
 		authService,
@@ -75,7 +80,7 @@ func main() {
 		httpapi.NewDocumentHandler(documentService, jobService, lineRecovery),
 		httpapi.NewPersonHandler(personService),
 		httpapi.NewAdminJobHandler(jobService),
-		httpapi.NewInternalJobHandler(jobService),
+		internalJobHandler,
 		cfg.InternalServiceToken,
 	)
 	server := &http.Server{

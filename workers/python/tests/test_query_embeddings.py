@@ -1,0 +1,53 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from archive_worker import main
+
+
+class FakeEmbedder:
+    def __init__(self, provider, endpoint, model, timeout, *, api_key=""):
+        assert (provider, endpoint, model, api_key) == ("ollama", "http://ollama:11434", "bge-m3", "")
+        self.closed = False
+
+    async def embed(self, texts):
+        assert texts == ["a letter about a family journey"]
+        return [[0.1, 0.2]], "sha256:model"
+
+    async def close(self):
+        self.closed = True
+
+
+def test_query_embedding_uses_the_configured_segment_profile(monkeypatch):
+    monkeypatch.setattr(main, "settings", SimpleNamespace(
+        default_embedding_provider="ollama",
+        ollama_embedding_model="bge-m3",
+        ollama_endpoint="http://ollama:11434",
+        ollama_api_key="",
+        openai_embedding_model="text-embedding-3-small",
+        openai_endpoint="https://api.openai.com/v1",
+        openai_api_key="",
+        ollama_timeout_seconds=300,
+    ))
+    monkeypatch.setattr(main, "SegmentEmbedder", FakeEmbedder)
+
+    result = asyncio.run(main.embed_query(main.QueryEmbeddingRequest(query="a letter about a family journey")))
+
+    assert result == {
+        "provider_type": "ollama",
+        "model": "bge-m3",
+        "model_version": "sha256:model",
+        "configuration_version": "segment-content-v1",
+        "dimensions": 2,
+        "metric": "cosine",
+        "embedding": [0.1, 0.2],
+    }
+
+
+def test_query_embedding_rejects_empty_or_control_text():
+    for query in ("  ", "bad\nquery"):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(main.embed_query(main.QueryEmbeddingRequest(query=query)))
+        assert error.value.status_code == 422

@@ -22,6 +22,7 @@ export type Document = {
   transcription_processing_state: string;
   normalization_processing_state: string;
   segmentation_processing_state: string;
+  embedding_processing_state: string;
   created_at: string;
   authors: DocumentAuthor[];
   persons: DocumentPerson[];
@@ -65,7 +66,7 @@ export function reclassifyDocument(documentId: string) {
   return request<{ job_id: string; attempt_id: string; document_id: string; job_type: 'classification' }>(`/api/v1/documents/${documentId}/reclassify`, { method: 'POST' });
 }
 
-export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source: 'machine' | 'user'; source_offset: number | null; source_length: number | null; content_offset: number | null; content_length: number | null; original_text: string; suggested_text: string; options?: { text: string; source: 'spellcheck' | 'llm' | 'both' }[]; confidence: number | null; state: 'proposed' | 'accepted' | 'rejected' };
+export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source: 'machine' | 'user'; source_offset: number | null; source_length: number | null; content_offset: number | null; content_length: number | null; original_text: string; suggested_text: string; options?: { text: string; source: 'spellcheck' | 'llm' | 'both' }[]; confidence: number | null; state: 'proposed' | 'accepted' | 'rejected'; person_id?: string };
 
 export type Transcription = {
   id: string;
@@ -163,9 +164,10 @@ export type PersonPage = {
   total_pages: number;
 };
 
-export type PersonDocument = { document_id: string; title: string; role: 'author' | 'mention' };
+export type PersonMention = { id: string; span_id: string; page_number: number; text: string; excerpt: string; content_offset: number };
+export type PersonDocument = { document_id: string; title: string; role: 'author' | 'mention'; mention_count: number; mentions: PersonMention[] };
 export type PersonRelationship = { id: string; group_id: string; person_id: string; first_name: string; last_name: string; gender: Person['gender']; portrait_state: Person['portrait_state']; relationship: string; created_at: string };
-export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation' | 'classification'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
+export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation' | 'classification' | 'embedding'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
 export type DocumentJob = { id: string; job_type: AdminJob['job_type']; state: string; current_attempt_id: string };
 export type QueuedTranscriptionJob = { job_id: string; attempt_id: string; document_id: string; job_type: 'transcription' };
 export type JobStatistic = { job_type: AdminJob['job_type']; state: string; count: number };
@@ -278,6 +280,7 @@ function isDocumentSuggestion(value: unknown): value is DocumentSuggestion {
     && (value.options === undefined || (Array.isArray(value.options) && value.options.length <= 8 && value.options.every((option) =>
       isRecord(option) && typeof option.text === 'string' && option.text.length > 0 && ['spellcheck', 'llm', 'both'].includes(String(option.source)))))
     && isNullableNumber(value.confidence)
+    && (value.person_id === undefined || typeof value.person_id === 'string')
     && ['proposed', 'accepted', 'rejected'].includes(String(value.state));
 }
 
@@ -415,16 +418,22 @@ export function updateDocumentText(documentId: string, input: Omit<SuggestionPro
   });
 }
 
-export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change', replacementText?: string, optionText?: string) {
+export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change' | 'accept_person', replacementText?: string, optionText?: string, personId?: string) {
   return request<{ suggestion_id: string; state: 'accepted' | 'rejected'; content: string; content_changed: boolean }>(
     `/api/v1/documents/${documentId}/suggestions/${suggestionId}`,
-    { method: 'PATCH', body: JSON.stringify({ action, ...(action === 'change' ? { replacement_text: replacementText } : {}), ...(action === 'accept' && optionText ? { option_text: optionText } : {}) }) }
+    { method: 'PATCH', body: JSON.stringify({ action, ...(action === 'change' ? { replacement_text: replacementText } : {}), ...(action === 'accept' && optionText ? { option_text: optionText } : {}), ...(action === 'accept_person' && personId ? { person_id: personId } : {}) }) }
   );
 }
 
 export function listDocuments(page = 1, limit = 20): Promise<DocumentPage> {
   const query = new URLSearchParams({ page: String(page), limit: String(limit) });
   return request<DocumentPage>(`/api/v1/documents?${query}`);
+}
+
+export type ExactSearchResult = { document_id: string; segment_id?: string; title: string; span_id: string; page_number: number; snippet: string; match_offset: number; snippet_match_offset: number; match_type: 'exact' | 'fuzzy' | 'semantic'; similarity: number };
+export type ExactSearchPage = { items: ExactSearchResult[]; page: number; limit: number; total: number; total_pages: number };
+export function searchDocuments(query: string, page = 1, limit = 20, fuzzy = true, mode: 'exact' | 'semantic' = 'exact'): Promise<ExactSearchPage> {
+  return request<ExactSearchPage>('/api/v1/search', { method: 'POST', body: JSON.stringify({ mode, query, fuzzy, page, limit }) });
 }
 
 export function getDocument(documentId: string) {

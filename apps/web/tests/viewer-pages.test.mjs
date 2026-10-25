@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampPage, pageFromHash, pageHash } from '../src/lib/viewer-pages.ts';
+import { clampPage, pageAspect, pageFromHash, pageHash } from '../src/lib/viewer-pages.ts';
+
+test('page aspect uses measured page, selected page, then a safe preview fallback', () => {
+  const sizes = { 1: { width: 800, height: 1000 }, 2: { width: 900, height: 1200 } };
+  assert.equal(pageAspect(2, 1, sizes, { width: 0, height: 0 }), '900 / 1200');
+  assert.equal(pageAspect(3, 1, sizes, { width: 0, height: 0 }), '800 / 1000');
+  assert.equal(pageAspect(3, 3, {}, { width: 0, height: 0 }), '3 / 4');
+});
 
 test('document page links use one-based numbers and accept zero-based short links', () => {
   assert.equal(pageHash(5), '#page=5');

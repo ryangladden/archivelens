@@ -14,7 +14,7 @@ def environment(monkeypatch, **values):
         "OPENAI_EMBEDDING_MODEL", "DEFAULT_NORMALIZATION_PROVIDER", "DEFAULT_CLASSIFICATION_PROVIDER",
         "DEFAULT_EMBEDDING_PROVIDER", "JEV_API_KEY", "JEV_ENDPOINT", "JEV_API_URL",
         "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "TEXT_SEGMENTATION_TARGET_TOKENS",
-        "TEXT_SEGMENTATION_OVERLAP", "CLASSIFICATION_BASE_THRESHOLD", "CLASSIFICATION_THEME_THRESHOLD",
+        "TEXT_SEGMENTATION_OVERLAP", "OLLAMA_CLASSIFICATION_YES_THRESHOLD", "OLLAMA_CLASSIFICATION_NUM_CTX", "JEV_CLASSIFICATION_YES_THRESHOLD",
         "SPELLCHECK_TRANSCRIPTION_SUGGESTIONS", "LLM_TRANSCRIPTION_SUGGESTIONS",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -30,10 +30,13 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert settings.default_embedding_provider == "ollama"
     assert settings.ollama_model == "qwen3:4b"
     assert settings.ollama_classification_model == "nimble"
-    assert settings.ollama_embedding_model == "nomic-embed-text"
+    assert settings.ollama_embedding_model == "bge-m3"
     assert settings.ollama_api_key == ""
-    assert settings.text_segmentation_target_tokens == 750
-    assert settings.text_segmentation_overlap == 250
+    assert settings.ollama_classification_yes_threshold == 0.6
+    assert settings.ollama_classification_num_ctx == 32768
+    assert settings.jev_classification_yes_threshold == 0.5
+    assert settings.text_segmentation_target_tokens == 375
+    assert settings.text_segmentation_overlap == 100
 
 
 def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
@@ -41,7 +44,9 @@ def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
         OPENAI_API_KEY="openai-secret", OPENAI_ENDPOINT="https://openai.example/v1",
         OPENAI_NORMALIZATION_MODEL="custom-normalizer", JEV_API_KEY="jev-secret",
         JEV_ENDPOINT="https://jev.example/v1/systemone", JEV_API_URL="https://old.example/jev",
-        TEXT_SEGMENTATION_TARGET_TOKENS="900", TEXT_SEGMENTATION_OVERLAP="180")
+        TEXT_SEGMENTATION_TARGET_TOKENS="900", TEXT_SEGMENTATION_OVERLAP="180",
+        OLLAMA_CLASSIFICATION_YES_THRESHOLD="0.65", OLLAMA_CLASSIFICATION_NUM_CTX="16384",
+        JEV_CLASSIFICATION_YES_THRESHOLD="0.55")
     settings = Settings.from_environment()
     assert settings.default_normalization_provider == "openai"
     assert settings.default_classification_provider == "jev"
@@ -50,6 +55,9 @@ def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
     assert settings.jev_endpoint == "https://jev.example/v1/systemone"
     assert settings.text_segmentation_target_tokens == 900
     assert settings.text_segmentation_overlap == 180
+    assert settings.ollama_classification_yes_threshold == 0.65
+    assert settings.ollama_classification_num_ctx == 16384
+    assert settings.jev_classification_yes_threshold == 0.55
 
 
 def test_openai_and_jev_custom_endpoints_require_https(monkeypatch):

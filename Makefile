@@ -1,4 +1,4 @@
-.PHONY: server-test server-run web-check web-run migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts migrate-retranscription-line-policy migrate-suggestion-options migrate-segment-classification migrate-up create-user dev-up dev-api dev-app dev-up-nvidia dev-down dev-logs
+.PHONY: server-test server-run web-check web-run migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts migrate-retranscription-line-policy migrate-suggestion-options migrate-segment-classification migrate-person-suggestion-references migrate-segment-embeddings migrate-embedding-metric migrate-segment-embedding-hnsw migrate-active-segment-embeddings migrate-bge-m3-hnsw migrate-up reembed-bge-m3-existing resegment-existing-documents create-user dev-up dev-api dev-app dev-up-nvidia dev-down dev-logs
 
 COMPOSE ?= docker compose
 DATABASE_URL ?= postgres://archivelens:archivelens-dev-password@localhost:5432/archivelens
@@ -84,7 +84,31 @@ migrate-suggestion-options:
 migrate-segment-classification:
 	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000023_segment_classification.up.sql
 
-migrate-up: migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts migrate-retranscription-line-policy migrate-suggestion-options migrate-segment-classification
+migrate-person-suggestion-references:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000024_person_suggestion_references.up.sql
+
+migrate-segment-embeddings:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000025_segment_embeddings.up.sql
+
+migrate-embedding-metric:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000026_embedding_metric.up.sql
+
+migrate-segment-embedding-hnsw:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000027_segment_embedding_hnsw.up.sql
+
+migrate-active-segment-embeddings:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000028_active_segment_embeddings.up.sql
+
+migrate-bge-m3-hnsw:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000029_bge_m3_hnsw.up.sql
+
+reembed-bge-m3-existing:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/scripts/requeue_bge_m3_embeddings.sql
+
+resegment-existing-documents:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/scripts/resegment_existing_documents.sql
+
+migrate-up: migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts migrate-retranscription-line-policy migrate-suggestion-options migrate-segment-classification migrate-person-suggestion-references migrate-segment-embeddings migrate-embedding-metric migrate-segment-embedding-hnsw migrate-active-segment-embeddings migrate-bge-m3-hnsw
 
 create-user:
 	cd apps/server && go run ./cmd/archivelens-user $(ARGS)

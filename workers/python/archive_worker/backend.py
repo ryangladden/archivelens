@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 
 from .config import Settings
-from .models import DispatchDetails, GeneratedArtifact, NormalizedSpan, ProcessingInput, Segment, TranscriptionSpan
+from .models import DispatchDetails, EmbeddingInput, GeneratedArtifact, NormalizedSpan, ProcessingInput, Segment, TranscriptionSpan
 
 
 class BackendError(RuntimeError):
@@ -62,6 +62,16 @@ class BackendClient:
             f"{self.settings.backend_url}/internal/v1/jobs/{job_id}", json=body
         )
         self._require_success(response, f"set job state to {state}")
+
+    async def ollama_admission(self, action: str, owner: str) -> bool:
+        if action not in ("acquire", "renew", "release"):
+            raise ValueError("unsupported Ollama admission action")
+        response = await self.client.post(
+            f"{self.settings.backend_url}/internal/v1/ollama-admission/{action}",
+            json={"owner": owner},
+        )
+        self._require_success(response, "Ollama admission")
+        return response.json()["acquired"] is True
 
     async def heartbeat(self, job_id: str, attempt_id: str) -> None:
         response = await self.client.post(
@@ -186,24 +196,39 @@ class BackendClient:
         )
         self._require_success(response, "record classification")
 
-    async def record_segmentation(self, document_id: str, job_id: str, attempt_id: str, segments: list[Segment], total_segments: int, *, target_tokens: int = 750, overlap_tokens: int = 250) -> None:
+    async def record_segmentation(self, document_id: str, job_id: str, attempt_id: str, segments: list[Segment], total_segments: int, *, target_tokens: int = 375, overlap_tokens: int = 100) -> None:
         response = await self.client.post(
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/segmentation",
             json={
                 "job_id": job_id, "attempt_id": attempt_id,
-                "configuration_version": f"whole-span-{target_tokens}-{overlap_tokens}-v1",
+                "configuration_version": f"whole-span-{target_tokens}-{overlap_tokens}-v2",
                 "target_token_count": target_tokens, "overlap_token_count": overlap_tokens, "total_segments": total_segments,
                 "segments": [segment.model_dump() for segment in segments],
             },
         )
         self._require_success(response, "record segmentation")
 
+    async def embedding_input(self, job_id: str, attempt_id: str) -> EmbeddingInput:
+        response = await self.client.get(
+            f"{self.settings.backend_url}/internal/v1/jobs/{job_id}/embedding-input",
+            params={"attempt_id": attempt_id},
+        )
+        self._require_success(response, "load embedding input")
+        return EmbeddingInput.model_validate(response.json())
+
+    async def record_embeddings(self, document_id: str, payload: dict[str, Any]) -> None:
+        response = await self.client.post(
+            f"{self.settings.backend_url}/internal/v1/documents/{document_id}/embeddings",
+            json=payload,
+        )
+        self._require_success(response, "record segment embeddings")
+
     async def complete_processing(self, document_id: str, job_id: str, attempt_id: str) -> None:
         response = await self.client.post(
             f"{self.settings.backend_url}/internal/v1/documents/{document_id}/processing-complete",
             json={"job_id": job_id, "attempt_id": attempt_id},
         )
-        if response.status_code == 503 and self._has_durable_followup(response, document_id, ("normalization", "segmentation", "classification")):
+        if response.status_code == 503 and self._has_durable_followup(response, document_id, ("normalization", "segmentation", "classification", "embedding")):
             return
         self._require_success(response, "complete processing")
 

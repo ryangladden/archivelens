@@ -1,0 +1,366 @@
+{
+  "base_emotions": {
+    "joy": "The author's voice conveys positive feeling such as pleasure, delight, enthusiasm, or warm satisfaction. Look for clear emotional approval or enjoyment, not merely a fortunate event, polite wording, or positive-sounding words used ironically.",
+    "sadness": "The author's voice conveys sorrow, hurt, low spirits, or emotional pain. It may arise from loss, disappointment, loneliness, or hardship; focus on the author's expressed feeling rather than simply a sad event described about someone else.",
+    "anger": "The author's voice conveys irritation, resentment, indignation, or hostility toward a person, action, or situation. Distinguish active displeasure from sadness or disappointment, and do not infer anger from conflict in the story alone.",
+    "fear": "The author's voice conveys alarm, worry, apprehension, or a sense of threat about possible harm or an uncertain outcome. This broad screen includes both direct fright and anticipatory anxiety; the nuanced pass distinguishes a specific perceived threat from lingering worry about an uncertain future. Do not infer fear from ordinary uncertainty, curiosity, or excitement alone.",
+    "disgust": "The author's voice conveys revulsion, repugnance, or strong rejection of something as vile, degrading, or morally unacceptable. Mere dislike or disagreement is not enough unless the language or context shows pronounced aversion or condemnation.",
+    "surprise": "The author's voice shows an emotional reaction to something unexpected, such as astonishment, shock, or sudden wonder. An event being objectively unusual does not by itself mean the author sounds surprised; consider whether the reaction is positive, negative, curious, or emotionally neutral."
+  },
+  "aliases": {
+    "worried": "anxious",
+    "nervous": "anxious",
+    "apprehensive": "anxious",
+    "uneasy": "anxious",
+    "frightened": "fearful",
+    "scared": "fearful",
+    "sarcasm": "sarcastic",
+    "ironic": "sarcastic",
+    "dry_humor": "sarcastic"
+  },
+  "nuanced_emotions": {
+    "excited": {
+      "base": [
+        "joy",
+        "surprise"
+      ],
+      "related": [
+        "hopeful",
+        "anxious_anticipation",
+        "surprised",
+        "awe"
+      ],
+      "description": "The author feels energized, enthusiastic, and eager about a desired or promising event, often looking forward to it with lively anticipation. This is more activated than happiness or contentment; uncertainty may coexist, but use anxious_anticipation when eagerness and unease about the same event are both prominent."
+    },
+    "hopeful": {
+      "base": [
+        "joy",
+        "fear"
+      ],
+      "related": [
+        "excited",
+        "anxious_anticipation",
+        "relieved"
+      ],
+      "description": "The author wishes for or has some confidence in a favorable outcome even though it is not guaranteed. Hope is future-oriented and can be quiet or cautious; distinguish it from excitement's high energy and from simple happiness about something already going well."
+    },
+    "happy": {
+      "base": [
+        "joy"
+      ],
+      "related": [
+        "content",
+        "grateful",
+        "excited"
+      ],
+      "description": "The author expresses straightforward positive feeling, pleasure, or enjoyment about a present moment or event. Happy is a general positive mood rather than the more specific energy of excitement, settled ease of contentment, appreciation of gratitude, or warmth of affection."
+    },
+    "content": {
+      "base": [
+        "joy"
+      ],
+      "related": [
+        "calm",
+        "happy",
+        "relieved"
+      ],
+      "description": "The author feels settled satisfaction and that things are good enough as they are, without needing a dramatic high or a particular achievement. Contentment is warmer and more satisfied than calm; calm can mean peacefulness even when the author expresses little pleasure."
+    },
+    "calm": {
+      "base": [],
+      "related": [
+        "content",
+        "relieved"
+      ],
+      "description": "The author's tone is composed, peaceful, and relatively untroubled, with little agitation or urgency. Calm describes low tension, not necessarily happiness or satisfaction; use neutral when the writing conveys no meaningful emotional tone at all."
+    },
+    "relieved": {
+      "base": [
+        "joy",
+        "fear"
+      ],
+      "related": [
+        "hopeful",
+        "content",
+        "calm"
+      ],
+      "description": "The author feels tension lift because a feared problem has passed, a danger has eased, or an outcome was better than expected. Relief usually follows worry or suspense and may include happiness, but differs from calm because it implies a concern has been resolved."
+    },
+    "affectionate": {
+      "base": [
+        "joy"
+      ],
+      "related": [
+        "grateful",
+        "compassionate"
+      ],
+      "description": "The author expresses tender warmth, fondness, or loving attachment toward a person, animal, place, or cherished thing. Look for caring closeness or endearment; appreciation for a specific benefit is more specifically grateful, and concern for another's suffering is compassionate."
+    },
+    "grateful": {
+      "base": [
+        "joy"
+      ],
+      "related": [
+        "happy",
+        "affectionate"
+      ],
+      "description": "The author recognizes and appreciates a kindness, help, gift, opportunity, or other benefit, often feeling thankful toward its source. Gratitude is more specific than general happiness or affection and should not be inferred merely because something good happened."
+    },
+    "proud": {
+      "base": [
+        "joy"
+      ],
+      "related": [
+        "happy",
+        "hopeful"
+      ],
+      "description": "The author feels pleasure, dignity, or admiration connected to an accomplishment, effort, valued quality, or group identity. Pride can be personal or shared with someone else; distinguish it from gratitude, which centers on appreciating a benefit received."
+    },
+    "sad": {
+      "base": [
+        "sadness"
+      ],
+      "related": [
+        "grieving",
+        "disappointed",
+        "lonely",
+        "discouraged"
+      ],
+      "description": "The author's voice conveys general sorrow, hurt, or low spirits, without a more distinctive emotional pattern. Prefer grieving for mourning a significant loss, lonely for painful disconnection, disappointed for an unmet expectation, and discouraged for diminished confidence after setbacks."
+    },
+    "disappointed": {
+      "base": [
+        "sadness",
+        "anger"
+      ],
+      "related": [
+        "sad",
+        "frustrated",
+        "discouraged"
+      ],
+      "description": "The author feels let down because a hoped-for result, promise, or expectation did not happen. Disappointment centers on the gap between what was expected and what occurred; use frustrated when the dominant feeling is being blocked or unable to make progress."
+    },
+    "lonely": {
+      "base": [
+        "sadness"
+      ],
+      "related": [
+        "grieving",
+        "sad",
+        "nostalgic"
+      ],
+      "description": "The author feels emotionally disconnected, left out, or painfully short of meaningful companionship, even if other people are physically present. Loneliness is about unmet connection, not simply being alone by choice or recalling someone from the past."
+    },
+    "grieving": {
+      "base": [
+        "sadness"
+      ],
+      "related": [
+        "sad",
+        "lonely",
+        "nostalgic"
+      ],
+      "description": "The author is mourning a death or another profound, lasting loss, with sorrow tied to someone or something no longer present. Use grieving for substantial mourning rather than ordinary sadness, a temporary disappointment, or fond memories that are primarily nostalgic."
+    },
+    "nostalgic": {
+      "base": [
+        "sadness",
+        "joy"
+      ],
+      "related": [
+        "grieving",
+        "sad",
+        "affectionate"
+      ],
+      "description": "The author looks back on an earlier time, place, or relationship with affectionate longing, often mixing warmth with sadness because it has passed or changed. Nostalgia is specifically oriented toward the past and differs from grieving's response to a major loss."
+    },
+    "angry": {
+      "base": [
+        "anger",
+        "disgust"
+      ],
+      "related": [
+        "frustrated",
+        "disgusted"
+      ],
+      "description": "The author's voice is intensely hostile, indignant, or openly enraged at a person, action, or situation. Angry is stronger and more confrontational than irritation or frustration; distinguish it from disgust, which emphasizes revulsion or moral repugnance."
+    },
+    "frustrated": {
+      "base": [
+        "anger"
+      ],
+      "related": [
+        "angry",
+        "disappointed",
+        "discouraged"
+      ],
+      "description": "The author feels thwarted, impatient, or exasperated because an obstacle, delay, or repeated problem prevents progress. Frustration is about being blocked; it may involve anger, but is usually less hostile than being angry and more active than feeling discouraged."
+    },
+    "disgusted": {
+      "base": [
+        "disgust"
+      ],
+      "related": [
+        "angry"
+      ],
+      "description": "The author expresses a pronounced sense of revulsion, contamination, or moral repugnance toward something viewed as vile or unacceptable. Disgusted is about recoiling or rejecting, not merely being annoyed, disappointed, or in disagreement."
+    },
+    "anxious": {
+      "base": [
+        "fear"
+      ],
+      "related": [
+        "fearful",
+        "anxious_anticipation"
+      ],
+      "description": "The author's dominant feeling is anticipatory worry or unsettled tension about what might happen, often with repeated what-if thoughts, uncertainty, or difficulty relaxing. Anxiety can be present without an immediate danger and tends to linger while an outcome is unknown. Prefer fearful when the author is primarily alarmed by a concrete, perceived threat or imminent possibility of harm."
+    },
+    "fearful": {
+      "base": [
+        "fear"
+      ],
+      "related": [
+        "anxious"
+      ],
+      "description": "The author feels frightened, scared, or alarmed by a specific perceived danger, threat, or imminent possibility of harm, with a sense that protection or escape may be needed. Fearful emphasizes a direct threat response. Prefer anxious when the dominant tone is lingering what-if worry about an uncertain future without a clear immediate danger."
+    },
+    "anxious_anticipation": {
+      "base": [
+        "fear",
+        "joy"
+      ],
+      "requires_all_base": true,
+      "related": [
+        "anxious",
+        "excited",
+        "hopeful"
+      ],
+      "description": "The author simultaneously looks forward to and worries about the same upcoming event or uncertain outcome—for example, feeling eager to begin while fearing how it will go. Both anticipation and unease must be present together; separate positive and negative events do not qualify."
+    },
+    "surprised": {
+      "base": [
+        "surprise"
+      ],
+      "related": [
+        "excited",
+        "awe"
+      ],
+      "description": "The author's expressed reaction is astonishment or being caught off guard by something unexpected, without a clearly stronger positive or negative emotion. Choose excited, amused, or fearful instead when that more specific reaction dominates; novelty alone is not an emotional response."
+    },
+    "curious": {
+      "base": [
+        "surprise"
+      ],
+      "related": [
+        "awe"
+      ],
+      "description": "The author shows an engaged desire to ask, explore, investigate, or understand something not yet known. Curiosity is interested and information-seeking, not simply surprise that something happened or anxiety about its outcome."
+    },
+    "awe": {
+      "base": [
+        "surprise",
+        "joy"
+      ],
+      "related": [
+        "excited",
+        "surprised",
+        "curious"
+      ],
+      "description": "The author feels deep wonder, reverence, or admiration before something perceived as magnificent, beautiful, powerful, or beyond ordinary scale. Awe is more profound than simple surprise or curiosity and may combine wonder with humility or emotional uplift."
+    },
+    "amused": {
+      "base": [
+        "joy",
+        "surprise"
+      ],
+      "related": [
+        "happy",
+        "excited",
+        "sarcastic"
+      ],
+      "description": "The author is entertained, delighted by something funny, or lightly playful in response to a joke, amusing mishap, or comic observation. Amusement is the felt enjoyment; choose sarcastic when the humor specifically depends on irony or a contrast between literal wording and intended meaning."
+    },
+    "regretful": {
+      "base": [
+        "sadness"
+      ],
+      "related": [
+        "guilty",
+        "disappointed",
+        "ashamed"
+      ],
+      "description": "The author looks back on their own past choice or action and wishes they had acted differently. Regret centers on wanting to undo or change one's decision; guilt centers more on feeling responsible for a wrong or harm caused."
+    },
+    "guilty": {
+      "base": [
+        "sadness",
+        "fear"
+      ],
+      "related": [
+        "ashamed",
+        "regretful",
+        "embarrassed"
+      ],
+      "description": "The author feels responsible for a specific wrong, mistake, or harm they believe they caused, and recognizes that they should have acted differently. Guilt concerns an action or its consequences; shame is a broader painful judgment of the self."
+    },
+    "ashamed": {
+      "base": [
+        "sadness",
+        "fear"
+      ],
+      "related": [
+        "guilty",
+        "embarrassed",
+        "regretful"
+      ],
+      "description": "The author feels exposed, diminished, or fundamentally bad because of a perceived flaw, failure, or unacceptable part of themselves. Shame targets the self or identity more broadly than guilt, which focuses on a particular action or harm."
+    },
+    "embarrassed": {
+      "base": [
+        "sadness",
+        "fear"
+      ],
+      "related": [
+        "ashamed",
+        "guilty"
+      ],
+      "description": "The author feels awkwardly visible, flustered, or self-conscious after a social mishap, unwanted attention, or perceived breach of convention. Embarrassment is often situational and temporary; shame is deeper self-condemnation, while guilt focuses on responsibility for harm."
+    },
+    "discouraged": {
+      "base": [
+        "sadness",
+        "fear"
+      ],
+      "related": [
+        "sad",
+        "disappointed",
+        "frustrated"
+      ],
+      "description": "The author feels their confidence, hope, or motivation ebb after setbacks, slow progress, or repeated difficulty. Discouragement is a loss of heart about continuing or succeeding; disappointment is specifically about an expectation that was not met."
+    },
+    "compassionate": {
+      "base": [
+        "sadness"
+      ],
+      "related": [
+        "affectionate",
+        "grieving"
+      ],
+      "description": "The author responds to another's hardship with tenderness, concern, and a wish that they receive care or relief. Compassion is other-focused and oriented toward suffering; affectionate warmth need not involve hardship, and pity can lack compassion's sense of care or solidarity."
+    },
+    "sarcastic": {
+      "base": [],
+      "related": [
+        "amused",
+        "frustrated"
+      ],
+      "description": "The author's intended meaning deliberately differs from or undercuts the literal wording, often through irony, mock praise, dry humor, deadpan understatement, or an exaggerated quip. Look for a clear contextual mismatch between the words and the situation—for example, treating bad timing as if it were planned. Sarcasm may be playful or critical; do not infer it from ordinary humor, an unexpected event, or positive wording alone."
+    },
+    "neutral": {
+      "base": [],
+      "related": [],
+      "description": "The author's voice is mainly factual, procedural, or emotionally unmarked, with no substantial feeling clearly conveyed. Neutral does not mean peaceful or content: use calm for an expressed sense of ease and content for settled satisfaction; do not default to neutral just because the language is understated or dry."
+    }
+  },
+  "version": "emotions-v2"
+}

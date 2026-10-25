@@ -8,10 +8,10 @@ import {
   type DocumentSuggestion,
   type Transcription
 } from './api.ts';
-import { canReviewInlineSuggestion, canUpdateTranscription } from './document-suggestions.ts';
+import { canReviewInlineSuggestion, canUpdateTranscription, type CorrectionDraft } from './document-suggestions.ts';
+export type { CorrectionDraft } from './document-suggestions.ts';
 
 export type CorrectionAction = 'update' | 'suggest';
-export type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 
 export type SuggestionWorkflowResult =
   | { status: 'saved'; transcription?: Transcription; suggestions: DocumentSuggestion[] }

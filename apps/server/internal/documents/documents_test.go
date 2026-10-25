@@ -52,6 +52,14 @@ func TestAllowedDocumentTypesAreExplicit(t *testing.T) {
 type paginationStore struct {
 	limit                int
 	offset               int
+	searchQuery          string
+	searchFuzzy          bool
+	searchLimit          int
+	searchOffset         int
+	semanticUser         uuid.UUID
+	semanticProfile      QueryEmbedding
+	semanticLimit        int
+	semanticResults      []SearchResult
 	created              *CreateInput
 	document             Document
 	getUser              uuid.UUID
@@ -82,6 +90,14 @@ func (s *paginationStore) List(_ context.Context, _ uuid.UUID, limit, offset int
 	s.limit, s.offset = limit, offset
 	return []Document{}, 41, nil
 }
+func (s *paginationStore) Search(_ context.Context, _ uuid.UUID, query string, fuzzy bool, limit, offset int) ([]SearchResult, int, error) {
+	s.searchQuery, s.searchFuzzy, s.searchLimit, s.searchOffset = query, fuzzy, limit, offset
+	return []SearchResult{}, 41, nil
+}
+func (s *paginationStore) SemanticSearch(_ context.Context, userID uuid.UUID, embedding QueryEmbedding, limit int) ([]SearchResult, error) {
+	s.semanticUser, s.semanticProfile, s.semanticLimit = userID, embedding, limit
+	return s.semanticResults, nil
+}
 func (s *paginationStore) Get(_ context.Context, userID, _ uuid.UUID) (Document, error) {
 	s.getUser = userID
 	return s.document, s.getErr
@@ -101,6 +117,87 @@ func (s *paginationStore) SetLocation(_ context.Context, userID, _ uuid.UUID, lo
 	}
 	s.locationUser, s.locationValue = userID, location
 	return nil
+}
+
+func TestExactWordPatternEscapesSearchTextAndAddsWholeWordBoundaries(t *testing.T) {
+	for _, test := range []struct{ input, want string }{
+		{"Dear Ada", `\mdear ada\M`},
+		{"C++", `\mc\+\+`},
+		{"(Ada", `\(ada\M`},
+	} {
+		if got := exactWordPattern(test.input); got != test.want {
+			t.Errorf("exactWordPattern(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestExactSearchTrimsAndPaginatesAndValidatesQuery(t *testing.T) {
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 0)
+	result, err := service.Search(context.Background(), uuid.New(), "  dear Ada  ", true, 3, 10)
+	if err != nil || result.Page != 3 || result.Limit != 10 || result.Total != 41 || result.TotalPages != 5 {
+		t.Fatalf("unexpected exact search page %#v, err=%v", result, err)
+	}
+	if store.searchQuery != "dear Ada" || !store.searchFuzzy || store.searchLimit != 10 || store.searchOffset != 20 {
+		t.Fatalf("search query/pagination not forwarded correctly: %#v", store)
+	}
+	if _, err := service.Search(context.Background(), uuid.New(), strings.Repeat("x", 201), false, 1, 20); !errors.Is(err, ErrInvalidSearch) {
+		t.Fatalf("oversized query error = %v, want ErrInvalidSearch", err)
+	}
+}
+
+type testQueryEmbedder struct {
+	result QueryEmbedding
+	err    error
+	query  string
+}
+
+func (e *testQueryEmbedder) EmbedQuery(_ context.Context, query string) (QueryEmbedding, error) {
+	e.query = query
+	return e.result, e.err
+}
+
+func TestSemanticSearchUsesMatchingEmbeddingProfileAndAccessibleUserScope(t *testing.T) {
+	userID := uuid.New()
+	store := &paginationStore{semanticResults: []SearchResult{{Title: "A letter", MatchType: "semantic", Similarity: 0.8}}}
+	embedder := &testQueryEmbedder{result: QueryEmbedding{
+		ProviderType: "ollama", Model: "nomic-embed-text", ModelVersion: "sha256:model",
+		ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Embedding: make([]float64, 768),
+	}}
+	embedder.result.Embedding[0] = 1
+	service := NewService(store, nil, nil, 0)
+	service.SetQueryEmbedder(embedder)
+	result, err := service.SemanticSearch(context.Background(), userID, "  a family letter  ", 20)
+	if err != nil || result.Total != 1 || result.Items[0].MatchType != "semantic" {
+		t.Fatalf("semantic search failed: result=%#v err=%v", result, err)
+	}
+	if embedder.query != "a family letter" || store.semanticUser != userID || store.semanticLimit != 20 || store.semanticProfile.ModelVersion != "sha256:model" {
+		t.Fatalf("semantic search did not preserve its user/profile scope: embedder=%#v store=%#v", embedder, store)
+	}
+}
+
+func TestSemanticSearchAcceptsBgeM3Profile(t *testing.T) {
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 0)
+	profile := QueryEmbedding{ProviderType: "ollama", Model: "bge-m3", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 1024, Metric: "cosine", Embedding: make([]float64, 1024)}
+	profile.Embedding[0] = 1
+	service.SetQueryEmbedder(&testQueryEmbedder{result: profile})
+	if _, err := service.SemanticSearch(context.Background(), uuid.New(), "una carta familiar", 20); err != nil {
+		t.Fatalf("multilingual BGE-M3 profile rejected: %v", err)
+	}
+}
+
+func TestSemanticSearchRejectsUnsupportedProfilesAndProviderFailures(t *testing.T) {
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 0)
+	service.SetQueryEmbedder(&testQueryEmbedder{result: QueryEmbedding{ProviderType: "ollama", Model: "model", ModelVersion: "v", ConfigurationVersion: "segment-content-v1", Dimensions: 7, Metric: "cosine", Embedding: make([]float64, 7)}})
+	if _, err := service.SemanticSearch(context.Background(), uuid.New(), "hello world", 20); !errors.Is(err, ErrSemanticSearchUnavailable) {
+		t.Fatalf("unsupported vector profile error = %v", err)
+	}
+	service.SetQueryEmbedder(&testQueryEmbedder{err: errors.New("provider unavailable")})
+	if _, err := service.SemanticSearch(context.Background(), uuid.New(), "hello world", 20); !errors.Is(err, ErrSemanticSearchUnavailable) {
+		t.Fatalf("query provider failure error = %v", err)
+	}
 }
 
 func TestSetLocationValidatesAndPreservesAuthorizationFailure(t *testing.T) {

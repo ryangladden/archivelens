@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"mime"
 	"net/http"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -19,12 +21,14 @@ import (
 )
 
 var (
-	ErrNotFound        = errors.New("document not found")
-	ErrForbidden       = errors.New("document access forbidden")
-	ErrInvalidDate     = errors.New("invalid document date")
-	ErrInvalidLocation = errors.New("invalid document location")
-	ErrInvalidUpload   = errors.New("invalid upload")
-	ErrUploadTooLarge  = errors.New("upload is too large")
+	ErrNotFound                  = errors.New("document not found")
+	ErrForbidden                 = errors.New("document access forbidden")
+	ErrInvalidDate               = errors.New("invalid document date")
+	ErrInvalidLocation           = errors.New("invalid document location")
+	ErrInvalidSearch             = errors.New("invalid document search")
+	ErrSemanticSearchUnavailable = errors.New("semantic search unavailable")
+	ErrInvalidUpload             = errors.New("invalid upload")
+	ErrUploadTooLarge            = errors.New("upload is too large")
 )
 
 type Document struct {
@@ -107,6 +111,45 @@ type Page struct {
 	TotalPages int        `json:"total_pages"`
 }
 
+type SearchResult struct {
+	DocumentID         uuid.UUID  `json:"document_id"`
+	SegmentID          *uuid.UUID `json:"segment_id,omitempty"`
+	Title              string     `json:"title"`
+	SpanID             uuid.UUID  `json:"span_id"`
+	PageNumber         int        `json:"page_number"`
+	Snippet            string     `json:"snippet"`
+	MatchOffset        int        `json:"match_offset"`
+	SnippetMatchOffset int        `json:"snippet_match_offset"`
+	MatchType          string     `json:"match_type"`
+	Similarity         float64    `json:"similarity"`
+}
+
+type SearchPage struct {
+	Items      []SearchResult `json:"items"`
+	Page       int            `json:"page"`
+	Limit      int            `json:"limit"`
+	Total      int            `json:"total"`
+	TotalPages int            `json:"total_pages"`
+}
+
+type QueryEmbedding struct {
+	ProviderType         string    `json:"provider_type"`
+	Model                string    `json:"model"`
+	ModelVersion         string    `json:"model_version"`
+	ConfigurationVersion string    `json:"configuration_version"`
+	Dimensions           int       `json:"dimensions"`
+	Metric               string    `json:"metric"`
+	Embedding            []float64 `json:"embedding"`
+}
+
+type QueryEmbedder interface {
+	EmbedQuery(context.Context, string) (QueryEmbedding, error)
+}
+
+type semanticSearchStore interface {
+	SemanticSearch(context.Context, uuid.UUID, QueryEmbedding, int) ([]SearchResult, error)
+}
+
 type Artifact struct {
 	ID               uuid.UUID `json:"id"`
 	DocumentID       uuid.UUID `json:"document_id"`
@@ -164,6 +207,7 @@ type Suggestion struct {
 	Options       []SuggestionOption `json:"options"`
 	Confidence    *float64           `json:"confidence"`
 	State         string             `json:"state"`
+	PersonID      *uuid.UUID         `json:"person_id,omitempty"`
 }
 
 type Job struct {
@@ -181,6 +225,7 @@ type Job struct {
 type Store interface {
 	Create(context.Context, uuid.UUID, CreateInput) (Document, error)
 	List(context.Context, uuid.UUID, int, int) ([]Document, int, error)
+	Search(context.Context, uuid.UUID, string, bool, int, int) ([]SearchResult, int, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (Document, error)
 	SetDate(context.Context, uuid.UUID, uuid.UUID, time.Time) error
 	SetLocation(context.Context, uuid.UUID, uuid.UUID, string) error
@@ -215,11 +260,14 @@ type Service struct {
 	storage       Storage
 	queue         Queue
 	maximumUpload int64
+	queryEmbedder QueryEmbedder
 }
 
 func NewService(store Store, storage Storage, queue Queue, maximumUpload int64) *Service {
 	return &Service{store: store, storage: storage, queue: queue, maximumUpload: maximumUpload}
 }
+
+func (s *Service) SetQueryEmbedder(embedder QueryEmbedder) { s.queryEmbedder = embedder }
 
 func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, input CreateInput) (Document, error) {
 	input.Title = strings.TrimSpace(input.Title)
@@ -271,6 +319,70 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, page, limit int) (
 		totalPages = (total + limit - 1) / limit
 	}
 	return Page{Items: items, Page: page, Limit: limit, Total: total, TotalPages: totalPages}, nil
+}
+
+func (s *Service) Search(ctx context.Context, userID uuid.UUID, query string, fuzzy bool, page, limit int) (SearchPage, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || len([]rune(query)) > 200 || strings.IndexFunc(query, unicode.IsControl) >= 0 {
+		return SearchPage{}, ErrInvalidSearch
+	}
+	if page < 1 {
+		page = 1
+	}
+	if !allowedPageSize(limit) {
+		limit = 20
+	}
+	items, total, err := s.store.Search(ctx, userID, query, fuzzy, limit, (page-1)*limit)
+	if err != nil {
+		return SearchPage{}, diagnostics.At(err)
+	}
+	totalPages := 0
+	if total > 0 {
+		totalPages = (total + limit - 1) / limit
+	}
+	return SearchPage{Items: items, Page: page, Limit: limit, Total: total, TotalPages: totalPages}, nil
+}
+
+func (s *Service) SemanticSearch(ctx context.Context, userID uuid.UUID, query string, limit int) (SearchPage, error) {
+	query = strings.TrimSpace(query)
+	if query == "" || len([]rune(query)) > 200 || strings.IndexFunc(query, unicode.IsControl) >= 0 {
+		return SearchPage{}, ErrInvalidSearch
+	}
+	if !allowedPageSize(limit) {
+		limit = 20
+	}
+	store, ok := s.store.(semanticSearchStore)
+	if !ok || s.queryEmbedder == nil {
+		return SearchPage{}, ErrSemanticSearchUnavailable
+	}
+	embedding, err := s.queryEmbedder.EmbedQuery(ctx, query)
+	if err != nil {
+		return SearchPage{}, ErrSemanticSearchUnavailable
+	}
+	if (embedding.ProviderType != "ollama" && embedding.ProviderType != "openai") || embedding.Model == "" ||
+		embedding.ModelVersion == "" || embedding.ConfigurationVersion != "segment-content-v1" || embedding.Metric != "cosine" ||
+		(embedding.Dimensions != 768 && embedding.Dimensions != 1024 && embedding.Dimensions != 1536) || len(embedding.Embedding) != embedding.Dimensions {
+		return SearchPage{}, ErrSemanticSearchUnavailable
+	}
+	normSquared := 0.0
+	for _, value := range embedding.Embedding {
+		if math.IsNaN(value) || math.IsInf(value, 0) || math.Abs(value) > math.MaxFloat32 {
+			return SearchPage{}, ErrSemanticSearchUnavailable
+		}
+		normSquared += value * value
+	}
+	if normSquared == 0 {
+		return SearchPage{}, ErrSemanticSearchUnavailable
+	}
+	items, err := store.SemanticSearch(ctx, userID, embedding, limit)
+	if err != nil {
+		return SearchPage{}, diagnostics.At(err)
+	}
+	totalPages := 0
+	if len(items) > 0 {
+		totalPages = 1
+	}
+	return SearchPage{Items: items, Page: 1, Limit: limit, Total: len(items), TotalPages: totalPages}, nil
 }
 
 func (s *Service) Get(ctx context.Context, userID, documentID uuid.UUID) (Document, error) {

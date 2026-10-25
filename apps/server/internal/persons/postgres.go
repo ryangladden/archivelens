@@ -2,6 +2,7 @@ package persons
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -222,10 +223,25 @@ func (s *PostgresStore) ListDocuments(ctx context.Context, userID, personID uuid
 		return nil, ErrNotFound
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT d.id, d.title, association.role FROM persons_documents association
+		SELECT d.id, d.title, association.role::text,
+			count(reference.id),
+			COALESCE(jsonb_agg(jsonb_build_object(
+				'id',reference.id,
+				'span_id',reference.span_id,
+				'page_number',COALESCE((SELECT min(page.page_number) FROM page_spans page_span JOIN pages page ON page.id=page_span.page_id WHERE page_span.span_id=reference.span_id),1),
+				'text',reference.suggested_text,
+				'excerpt',substring(COALESCE(normalized.reviewed_content,normalized.normalized_content) FROM GREATEST(reference.content_offset-48,0)+1 FOR reference.content_length+96),
+				'content_offset',reference.content_offset
+			) ORDER BY reference.content_offset) FILTER (WHERE reference.id IS NOT NULL), '[]'::jsonb)
+		FROM persons_documents association
 		JOIN documents d ON d.id=association.document_id
 		JOIN document_permissions access ON access.document_id=d.id
-		WHERE association.person_id=$1 AND access.user_id=$2 ORDER BY d.created_at DESC`, personID, userID)
+		LEFT JOIN document_suggestions reference ON reference.person_id=association.person_id
+			AND reference.document_id=association.document_id AND reference.suggestion_type='person' AND reference.state='accepted'
+			AND reference.normalization_version_id=(SELECT id FROM normalization_versions WHERE document_id=d.id AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)
+		LEFT JOIN span_normalizations normalized ON normalized.normalization_version_id=reference.normalization_version_id AND normalized.span_id=reference.span_id
+		WHERE association.person_id=$1 AND access.user_id=$2
+		GROUP BY d.id,association.role ORDER BY d.created_at DESC`, personID, userID)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}
@@ -233,7 +249,11 @@ func (s *PostgresStore) ListDocuments(ctx context.Context, userID, personID uuid
 	result := []DocumentAssociation{}
 	for rows.Next() {
 		var item DocumentAssociation
-		if err := rows.Scan(&item.DocumentID, &item.Title, &item.Role); err != nil {
+		var mentionsJSON []byte
+		if err := rows.Scan(&item.DocumentID, &item.Title, &item.Role, &item.MentionCount, &mentionsJSON); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		if err := json.Unmarshal(mentionsJSON, &item.Mentions); err != nil {
 			return nil, diagnostics.At(err)
 		}
 		result = append(result, item)

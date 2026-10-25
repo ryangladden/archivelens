@@ -27,7 +27,7 @@ func NewDispatcher(address, workerURL, token string) *Dispatcher {
 	return &Dispatcher{
 		server: asynq.NewServer(asynq.RedisClientOpt{Addr: address}, asynq.Config{
 			Concurrency:  4,
-			Queues:       map[string]int{"artifacts": 1, "transcription": 1, "normalization": 1, "segmentation": 1, "classification": 1},
+			Queues:       map[string]int{"artifacts": 1, "transcription": 1, "normalization": 1, "segmentation": 1, "classification": 1, "embedding": 1},
 			ErrorHandler: asynq.ErrorHandlerFunc(logDispatchError),
 		}),
 		workerURL: strings.TrimRight(workerURL, "/"),
@@ -72,6 +72,7 @@ func (d *Dispatcher) Start() error {
 	mux.HandleFunc(NormalizationJobType, d.dispatchNormalization)
 	mux.HandleFunc(SegmentationJobType, d.dispatchSegmentation)
 	mux.HandleFunc(ClassificationJobType, d.dispatchClassification)
+	mux.HandleFunc(EmbeddingJobType, d.dispatchEmbedding)
 	return diagnostics.At(d.server.Start(mux))
 }
 
@@ -85,6 +86,10 @@ func (d *Dispatcher) dispatchSegmentation(ctx context.Context, task *asynq.Task)
 
 func (d *Dispatcher) dispatchClassification(ctx context.Context, task *asynq.Task) error {
 	return d.dispatchProcessing(ctx, task, "/v1/jobs/classification", "classification")
+}
+
+func (d *Dispatcher) dispatchEmbedding(ctx context.Context, task *asynq.Task) error {
+	return d.dispatchProcessing(ctx, task, "/v1/jobs/embedding", "embedding")
 }
 
 func (d *Dispatcher) dispatchProcessing(ctx context.Context, task *asynq.Task, endpoint, name string) error {

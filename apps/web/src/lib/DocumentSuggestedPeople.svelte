@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import PersonModal from './PersonModal.svelte';
   import PersonMultiSelect from './PersonMultiSelect.svelte';
-  import { createPersonRelationship, getPersonRelationships, listPersons, type DocumentAuthor, type DocumentPerson, type DocumentSuggestion, type Person, type PersonRelationship } from './api.ts';
+  import { createPersonRelationship, getPersonRelationships, listPersons, reviewDocumentSuggestion, type DocumentAuthor, type DocumentPerson, type DocumentSuggestion, type Person, type PersonRelationship } from './api.ts';
   import { addDocumentPerson } from './document-persons-presenter.ts';
   import { canonicalRelationship, matchingAuthorRelationships, nameParts, rankPersonNameMatches, relationshipSuggestions } from './document-person-suggestions.ts';
 
@@ -16,6 +16,7 @@
   let busy = $state(false);
   let error = $state('');
   let showCreate = $state(false);
+  let activePersonSuggestionID = $state('');
   let initialFirstName = $state('');
   let initialLastName = $state('');
   let pendingPerson = $state<Pick<Person, 'id' | 'first_name' | 'last_name'> | null>(null);
@@ -73,7 +74,8 @@
     return matchingAuthorRelationships(suggestion.suggested_text, authors, authorRelations);
   }
   function isLinked(personID: string) { return persons.some((person) => person.id === personID); }
-  function setPrefill(name: string) {
+  function setPrefill(name: string, suggestionID = '') {
+    activePersonSuggestionID = suggestionID;
     const parts = nameParts(name);
     initialFirstName = parts.firstName;
     initialLastName = parts.lastName;
@@ -85,6 +87,16 @@
   function selectRelationshipPerson(person: Person) {
     if (isLinked(person.id)) pendingPerson = person;
     else void addMention(person, person);
+  }
+  async function acceptPersonSuggestion(suggestion: DocumentSuggestion, person: Person) {
+    if (!editable || busy) return;
+    busy = true; error = '';
+    try {
+      await reviewDocumentSuggestion(documentId, suggestion.id, 'accept_person', undefined, undefined, person.id);
+      await onRefresh();
+      afterMention(person);
+    } catch (reason) { error = reason instanceof Error ? reason.message : 'The person reference could not be accepted.'; }
+    finally { busy = false; }
   }
   async function addMention(person: Pick<Person, 'id'>, fullPerson?: Person) {
     if (!editable || busy) return;
@@ -116,7 +128,10 @@
   }
   function created(person: Person) {
     showCreate = false;
-    void addMention(person, person);
+    const suggestion = personSuggestions.find((item) => item.id === activePersonSuggestionID);
+    activePersonSuggestionID = '';
+    if (suggestion) void acceptPersonSuggestion(suggestion, person);
+    else void addMention(person, person);
   }
 </script>
 
@@ -131,14 +146,13 @@
         <div class="suggestion-heading"><strong>{suggestion.suggested_text}</strong><small>Person mentioned in “{suggestion.original_text}”</small></div>
         {#if matches.some((candidate) => isLinked(candidate.id))}<p class="suggestion-hint">Already on this document: {matches.filter((candidate) => isLinked(candidate.id)).map(fullName).join(', ')}</p>{/if}
         <PersonMultiSelect
-          label={`Add ${suggestion.suggested_text} as a mention`}
-          suggested={matches.filter((candidate) => !isLinked(candidate.id))}
+          label={`Match ${suggestion.suggested_text} to a Person`}
+          suggested={matches}
           allOptions={allPersons}
-          excluded={persons}
           multiple={false}
           createName={suggestion.suggested_text}
-          onselect={(candidate) => void addMention(candidate, candidate)}
-          onquickcreate={(name) => setPrefill(name || suggestion.suggested_text)}
+          onselect={(candidate) => void acceptPersonSuggestion(suggestion, candidate)}
+          onquickcreate={(name) => setPrefill(name || suggestion.suggested_text, suggestion.id)}
         />
       </section>
     {/each}

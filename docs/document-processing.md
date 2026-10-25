@@ -6,7 +6,7 @@ Processing is asynchronous, observable, and retryable at every implemented stage
 artifacts → transcription → normalization → segmentation
 ```
 
-Segment-level theme and emotion classification is queued after segmentation using Jev. Summaries and embeddings remain planned downstream stages. Classification runs store independent theme tags and a two-pass base/secondary emotion result for each segment. The advanced viewer details show the latest completed tags for the current segmentation, while editors and owners can queue a new classification run without deleting earlier versions. Classification has not yet been integrated into search.
+Segment-level theme and emotion classification and embedding jobs are both queued after segmentation. Classification uses Nimble/Ollama by default, or direct Jev. A layered classifier screens base emotions and broad theme groups, evaluates specific themes only within matching groups, then chooses a nuanced emotion; provider request limits are respected. Classification runs store theme tags and base/secondary emotion results per segment. Embedding jobs generate and persist versioned vectors for each segment using the configured Ollama or OpenAI-compatible provider. Both jobs can fail or be retried independently; semantic search uses HNSW over the current embedding run. Summaries remain a planned downstream stage. The advanced viewer shows the latest completed classifications for the current segmentation, while editors and owners can queue a new classification run without deleting earlier versions.
 
 ## Current accepted files and validation
 
@@ -171,13 +171,14 @@ are separate source and stored-object limits. See [API design](api-design.md).
 
 ## Segmentation and enrichment
 
-Segmentation builds overlapping windows from complete normalized spans. The current worker
-targets 750 tokens with 250 tokens of overlap and records the configuration, source
-normalization version, span boundaries, ordinal, content, and estimated token count.
+Segmentation builds overlapping windows from complete normalized spans. New segmentation runs
+target 375 tokens with 100 tokens of overlap and record the configuration, source normalization
+version, span boundaries, ordinal, content, and estimated token count. Existing documents retain
+their historical segmentation until explicitly reprocessed.
 
-Embeddings, summaries, themes, and emotions are planned consumers of these segments. Emotion
-classification will produce one selected emotion for each target; theme classification will
-produce zero or more themes.
+Classification and embedding jobs consume these segments. Emotion classification produces one
+selected emotion per target; theme classification produces zero or more themes. Summaries remain
+planned.
 
 Provider choices are described in [model-providers.md](model-providers.md). The current
 normalization worker treats transport errors, HTTP 408/429 responses, and server errors as

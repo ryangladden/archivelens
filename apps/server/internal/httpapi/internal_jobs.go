@@ -9,7 +9,10 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
-type InternalJobHandler struct{ service *jobs.Service }
+type InternalJobHandler struct {
+	service   *jobs.Service
+	admission OllamaAdmission
+}
 
 func NewInternalJobHandler(service *jobs.Service) *InternalJobHandler {
 	return &InternalJobHandler{service: service}
@@ -158,6 +161,7 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 		return
 	}
 	var queued jobs.QueuedJob
+	var followups []jobs.QueuedJob
 	switch jobType {
 	case "artifacts":
 		queued, err = h.service.CompleteArtifactJob(c.Request.Context(), documentID, input.JobID, input.AttemptID)
@@ -166,14 +170,28 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 	case "normalization":
 		queued, err = h.service.CompleteNormalization(c.Request.Context(), documentID, input.JobID, input.AttemptID)
 	case "segmentation":
-		queued, err = h.service.CompleteSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+		followups, err = h.service.CompleteSegmentation(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+		if len(followups) > 0 {
+			queued = followups[0]
+		}
 	case "classification":
 		err = h.service.CompleteClassification(c.Request.Context(), documentID, input.JobID, input.AttemptID)
+	case "embedding":
+		err = h.service.CompleteEmbedding(c.Request.Context(), documentID, input.JobID, input.AttemptID)
 	default:
 		err = jobs.ErrInvalidState
 	}
 	if errors.Is(err, jobs.ErrQueueUnavailable) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, err, "Processing is complete and the next durable job will be dispatched when the queue is available.", queued.JobID, queued.AttemptID)})
+		var dispatchErr *jobs.QueueDispatchError
+		if errors.As(err, &dispatchErr) {
+			for _, followup := range followups {
+				if followup.JobID == dispatchErr.JobID {
+					queued = followup
+					break
+				}
+			}
+		}
+		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, err, "Processing is complete and the next durable jobs will be dispatched when the queue is available.", queued.JobID, queued.AttemptID)})
 		return
 	}
 	if err != nil {
@@ -256,6 +274,24 @@ func (h *InternalJobHandler) ClassificationInput(c *gin.Context) {
 	c.JSON(http.StatusOK, input)
 }
 
+func (h *InternalJobHandler) EmbeddingInput(c *gin.Context) {
+	jobID, ok := pathUUID(c, "job_id")
+	if !ok {
+		return
+	}
+	attemptID, err := uuid.Parse(c.Query("attempt_id"))
+	if err != nil {
+		writeValidationError(c, map[string]string{"attempt_id": "A current attempt UUID is required."})
+		return
+	}
+	input, err := h.service.EmbeddingInput(c.Request.Context(), jobID, attemptID)
+	if err != nil {
+		h.writeJobError(c, err, errorLogIDs{JobID: jobID, AttemptID: attemptID})
+		return
+	}
+	c.JSON(http.StatusOK, input)
+}
+
 func (h *InternalJobHandler) RecordClassification(c *gin.Context) {
 	documentID, ok := pathUUID(c, "document_id")
 	if !ok {
@@ -267,6 +303,23 @@ func (h *InternalJobHandler) RecordClassification(c *gin.Context) {
 		return
 	}
 	if err := h.service.RecordClassification(c.Request.Context(), documentID, input); err != nil {
+		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *InternalJobHandler) RecordEmbeddings(c *gin.Context) {
+	documentID, ok := pathUUID(c, "document_id")
+	if !ok {
+		return
+	}
+	var input jobs.EmbeddingBatch
+	if err := c.ShouldBindJSON(&input); err != nil {
+		writeValidationError(c, map[string]string{"body": "The embedding result is invalid."})
+		return
+	}
+	if err := h.service.RecordEmbeddings(c.Request.Context(), documentID, input.JobID, input.AttemptID, input); err != nil {
 		h.writeJobError(c, err, errorLogIDs{DocumentID: documentID, JobID: input.JobID, AttemptID: input.AttemptID})
 		return
 	}

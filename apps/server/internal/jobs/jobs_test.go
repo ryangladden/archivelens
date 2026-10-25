@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,7 @@ type jobTestStore struct {
 	keepRecoveredLines bool
 	retranscribeErr    error
 	reclassifyErr      error
+	embeddingRecorded  bool
 }
 
 func (s *jobTestStore) DispatchSources(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, string, string, []DispatchSource, error) {
@@ -89,8 +91,21 @@ func (s *jobTestStore) CompleteNormalization(context.Context, uuid.UUID, uuid.UU
 func (s *jobTestStore) RecordSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, SegmentationInput) error {
 	return nil
 }
-func (s *jobTestStore) CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (QueuedJob, error) {
-	return QueuedJob{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "classification"}, nil
+func (s *jobTestStore) CompleteSegmentation(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) ([]QueuedJob, error) {
+	return []QueuedJob{
+		{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "classification"},
+		{JobID: uuid.New(), AttemptID: uuid.New(), DocumentID: uuid.New(), JobType: "embedding"},
+	}, nil
+}
+func (s *jobTestStore) EmbeddingInput(context.Context, uuid.UUID, uuid.UUID) (EmbeddingInput, error) {
+	return EmbeddingInput{}, nil
+}
+func (s *jobTestStore) RecordEmbeddings(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, EmbeddingBatch) error {
+	s.embeddingRecorded = true
+	return nil
+}
+func (s *jobTestStore) CompleteEmbedding(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+	return nil
 }
 func (s *jobTestStore) ClassificationInput(context.Context, uuid.UUID, uuid.UUID) (ClassificationInput, error) {
 	return ClassificationInput{}, nil
@@ -488,6 +503,30 @@ func TestBulkRetryQueueErrorIdentifiesFailedAttempt(t *testing.T) {
 	}
 }
 
+func TestRecordEmbeddingsValidatesVectorsAndMetadata(t *testing.T) {
+	store := &jobTestStore{}
+	service := NewService(store, nil, nil)
+	documentID, jobID, attemptID, runID, segmentID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	valid := EmbeddingBatch{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "nomic-embed-text", ModelVersion: "v1", ConfigurationVersion: "segment-embedding-v1", Dimensions: 2, Metric: "cosine", TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{0.1, -0.2}}}}
+	if err := service.RecordEmbeddings(context.Background(), documentID, jobID, attemptID, valid); err != nil || !store.embeddingRecorded {
+		t.Fatalf("valid embeddings rejected: err=%v stored=%v", err, store.embeddingRecorded)
+	}
+	store.embeddingRecorded = false
+	invalid := []EmbeddingBatch{
+		{JobID: jobID},
+		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{math.NaN(), 0}}}},
+		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("A", 64), Embedding: []float64{0, 0}}}},
+		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, Metric: "l2", TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{0, 0}}}},
+		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, Metric: "cosine", TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{0, 0}}}},
+		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, Metric: "cosine", TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{math.MaxFloat64, 0}}}},
+	}
+	for _, input := range invalid {
+		if err := service.RecordEmbeddings(context.Background(), documentID, jobID, attemptID, input); !errors.Is(err, ErrInvalidArtifact) || store.embeddingRecorded {
+			t.Errorf("invalid embedding batch reached store: err=%v stored=%v", err, store.embeddingRecorded)
+		}
+	}
+}
+
 func TestReviewSuggestionRejectsInvalidActionsBeforeStore(t *testing.T) {
 	inputs := []SuggestionReviewInput{
 		{Action: "unknown"},
@@ -495,6 +534,8 @@ func TestReviewSuggestionRejectsInvalidActionsBeforeStore(t *testing.T) {
 		{Action: "change", ReplacementText: strings.Repeat("界", 2001)},
 		{Action: "accept", ReplacementText: "unexpected"},
 		{Action: "reject", ReplacementText: "unexpected"},
+		{Action: "accept_person"},
+		{Action: "reject", PersonID: func() *uuid.UUID { id := uuid.New(); return &id }()},
 	}
 	for _, input := range inputs {
 		store := &jobTestStore{}
@@ -528,6 +569,13 @@ func TestReviewSuggestionForwardsAcceptAndRejectDecisions(t *testing.T) {
 				t.Fatalf("unexpected %s review: %#v", test.action, result)
 			}
 		})
+	}
+	personID := uuid.New()
+	store := &jobTestStore{reviewResult: SuggestionReviewResult{State: "accepted", Content: "Dear Ada"}}
+	service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+	result, err := service.ReviewSuggestion(context.Background(), uuid.New(), uuid.New(), uuid.New(), SuggestionReviewInput{Action: "accept_person", PersonID: &personID})
+	if err != nil || !store.reviewCalled || store.reviewInput.PersonID == nil || *store.reviewInput.PersonID != personID || result.State != "accepted" {
+		t.Fatalf("person suggestion acceptance was not forwarded: result=%#v err=%v input=%#v", result, err, store.reviewInput)
 	}
 }
 
@@ -610,18 +658,18 @@ func TestReclassifyEnforcesStorePermissionAndPreservesDurableQueue(t *testing.T)
 	}
 }
 
-func TestCompletedSegmentationQueuesClassificationDurably(t *testing.T) {
+func TestCompletedSegmentationQueuesClassificationAndEmbeddingDurably(t *testing.T) {
 	store := &jobTestStore{}
 	queue := &jobTestQueue{}
 	service := NewService(store, &jobTestStorage{}, queue)
 	queued, err := service.CompleteSegmentation(context.Background(), uuid.New(), uuid.New(), uuid.New())
-	if err != nil || queued.JobType != "classification" || queue.enqueued != queued {
-		t.Fatalf("classification enqueue = (%+v, %v), queue = %+v", queued, err, queue.enqueued)
+	if err != nil || len(queued) != 2 || queued[0].JobType != "classification" || queued[1].JobType != "embedding" || len(queue.allQueued) != 2 {
+		t.Fatalf("follow-up jobs = (%+v, %v), queue = %+v", queued, err, queue.allQueued)
 	}
 	queue.queueErr = errors.New("queue unavailable")
 	queued, err = service.CompleteSegmentation(context.Background(), uuid.New(), uuid.New(), uuid.New())
-	if !errors.Is(err, ErrQueueUnavailable) || queued.JobType != "classification" {
-		t.Fatalf("durable classification failure = (%+v, %v)", queued, err)
+	if !errors.Is(err, ErrQueueUnavailable) || len(queued) != 2 || len(queue.allQueued) != 3 {
+		t.Fatalf("durable follow-up dispatch failure = (%+v, %v), queue = %+v", queued, err, queue.allQueued)
 	}
 }
 

@@ -7,17 +7,23 @@ import pytest
 
 from archive_worker.config import environment_threshold
 from archive_worker.classification import (
-    ClassificationConfig, InvalidClassification, JevClassifier,
-    initial_request, load_taxonomies, read_choice, read_nouls, secondary_request,
+    MAX_JEV_EVALUATIONS, MAX_NIMBLE_EVALUATIONS, ClassificationConfig, InvalidClassification, JevClassifier,
+    SystemOneHTTPError, initial_request, load_taxonomies, read_choice, read_nouls, secondary_request, theme_detail_request,
 )
+from archive_worker.job_reporting import safe_error_summary
+from archive_worker.normalization import retryable_provider_error
 
 
-def test_combined_request_contains_each_base_and_all_96_themes():
+def test_layered_first_request_screens_six_emotions_and_ten_overarching_themes():
     emotions, themes = load_taxonomies()
     request = initial_request("I remember my family.", emotions, themes)
-    assert len(request["questions"]) == 101
+    assert len(request["questions"]) == 16
     assert all(item["type"] == "noul" for item in request["questions"].values())
-    assert "neutral" in request["questions"]
+    assert "disgust" in request["questions"] and "surprise" in request["questions"]
+    assert "theme_group_family_and_kinship" in request["questions"]
+    assert "neutral" not in request["questions"]
+    family = theme_detail_request("I remember my family.", themes["theme_groups"], ["family_and_kinship"])
+    assert len(family["questions"]) == 11 and "family_life" in family["questions"]
 
 
 def test_second_pass_restricts_choices_and_includes_neutral_fallback():
@@ -27,20 +33,22 @@ def test_second_pass_restricts_choices_and_includes_neutral_fallback():
     assert "anxious" in choices
     assert "neutral" in choices and "calm" in choices
     assert "grateful" not in choices
-    assert set(secondary_request("A record.", [], emotions)["questions"]["emotion"]["criteria"]) == {"calm", "neutral"}
+    assert set(secondary_request("A record.", [], emotions)["questions"]["emotion"]["criteria"]) == {"calm", "neutral", "sarcastic"}
     assert read_choice({"answers": {"emotion": {"type": "choice", "choice": "neutral"}}}, request) == "neutral"
     with pytest.raises(InvalidClassification):
         read_choice({"answers": {"emotion": {"type": "choice", "choice": "grateful"}}}, request)
 
 
 def test_threshold_env_defaults_and_override(monkeypatch):
-    monkeypatch.delenv("CLASSIFICATION_BASE_THRESHOLD", raising=False)
-    assert environment_threshold("CLASSIFICATION_BASE_THRESHOLD") == 0.5
-    monkeypatch.setenv("CLASSIFICATION_BASE_THRESHOLD", "0.72")
-    assert environment_threshold("CLASSIFICATION_BASE_THRESHOLD") == 0.72
-    monkeypatch.setenv("CLASSIFICATION_BASE_THRESHOLD", "nan")
+    monkeypatch.delenv("OLLAMA_CLASSIFICATION_YES_THRESHOLD", raising=False)
+    monkeypatch.delenv("JEV_CLASSIFICATION_YES_THRESHOLD", raising=False)
+    assert environment_threshold("OLLAMA_CLASSIFICATION_YES_THRESHOLD", 0.6) == 0.6
+    assert environment_threshold("JEV_CLASSIFICATION_YES_THRESHOLD", 0.5) == 0.5
+    monkeypatch.setenv("OLLAMA_CLASSIFICATION_YES_THRESHOLD", "0.72")
+    assert environment_threshold("OLLAMA_CLASSIFICATION_YES_THRESHOLD", 0.6) == 0.72
+    monkeypatch.setenv("OLLAMA_CLASSIFICATION_YES_THRESHOLD", "nan")
     with pytest.raises(ValueError):
-        environment_threshold("CLASSIFICATION_BASE_THRESHOLD")
+        environment_threshold("OLLAMA_CLASSIFICATION_YES_THRESHOLD", 0.6)
 
 
 def test_noul_answer_validation_and_threshold_config():
@@ -78,7 +86,7 @@ def test_jev_wire_request_uses_model_and_bearer_token():
 
 def test_systemone_client_allows_unauthenticated_ollama_endpoint():
     async def run():
-        classifier = JevClassifier("", ClassificationConfig(endpoint="https://ollama.example/v1/systemone", model="nimble"))
+        classifier = JevClassifier("", ClassificationConfig(endpoint="https://ollama.example/v1/systemone", model="nimble", num_ctx=32768))
         request = {"state": "segment", "questions": {"joy": {"type": "noul", "instructions": "tone"}}}
         calls = []
         def respond(message: httpx.Request) -> httpx.Response:
@@ -89,27 +97,107 @@ def test_systemone_client_allows_unauthenticated_ollama_endpoint():
         try:
             await classifier._query(request)
             assert "Authorization" not in calls[0].headers
-            assert __import__("json").loads(calls[0].content)["model"] == "nimble"
+            payload = __import__("json").loads(calls[0].content)
+            assert payload["model"] == "nimble"
+            assert payload["options"] == {"num_ctx": 32768}
         finally:
             await classifier.close()
     asyncio.run(run())
 
 
-def test_classifier_makes_two_requests_and_records_effective_config():
+def test_classifier_uses_three_layered_requests_and_effective_yes_threshold():
     async def run():
-        classifier = JevClassifier("test-key", ClassificationConfig(base_threshold=0.6, theme_threshold=0.7))
-        questions = initial_request("I am happy.", classifier.emotions, classifier.themes)["questions"]
-        answers = {key: {"type": "noul", "noul": 0.2} for key in questions}
-        answers["joy"]["noul"] = 0.65
-        answers["family_life"]["noul"] = 0.72
-        classifier._query = AsyncMock(side_effect=[{"answers": answers}, {"answers": {"emotion": {"type": "choice", "choice": "happy"}}}])
+        classifier = JevClassifier("test-key", ClassificationConfig(base_threshold=0.6, theme_threshold=0.6))
+        initial_questions = initial_request("I am happy.", classifier.emotions, classifier.themes)["questions"]
+        initial_answers = {key: {"type": "noul", "noul": 0.1} for key in initial_questions}
+        initial_answers["joy"]["noul"] = 0.65
+        initial_answers["theme_group_family_and_kinship"]["noul"] = 0.7
+        detail_questions = theme_detail_request("I am happy.", classifier.themes["theme_groups"], ["family_and_kinship"])["questions"]
+        detail_answers = {key: {"type": "noul", "noul": 0.1} for key in detail_questions}
+        detail_answers["family_life"]["noul"] = 0.72
+        classifier._query = AsyncMock(side_effect=[{"answers": initial_answers}, {"answers": detail_answers}, {"answers": {"emotion": {"type": "choice", "choice": "happy"}}}])
         try:
             result = await classifier.classify("I am happy.")
-            assert classifier._query.await_count == 2
+            assert classifier._query.await_count == 3
             assert result["base_emotions"] == ["joy"]
             assert result["secondary_emotion"] == "happy"
             assert result["themes"] == ["family_life"]
-            assert result["base_threshold"] == 0.6 and result["theme_threshold"] == 0.7
+            assert result["theme_scores"] == {"family_life": 0.72, **{k: 0.1 for k in detail_questions if k != "family_life"}}
+            assert result["base_threshold"] == result["theme_threshold"] == 0.6
         finally:
             await classifier.close()
     asyncio.run(run())
+
+
+def test_nimble_splits_specific_theme_evaluations_at_64_questions():
+    async def run():
+        classifier = JevClassifier("", ClassificationConfig(endpoint="http://ollama/v1/systemone", model="nimble", max_questions_per_request=MAX_NIMBLE_EVALUATIONS))
+        request_counts = []
+        async def query(request):
+            request_counts.append(len(request["questions"]))
+            if any(label.startswith("theme_group_") for label in request["questions"]):
+                return {"answers": {label: {"type": "noul", "noul": 0.9 if label == "joy" or label.startswith("theme_group_") else 0.1} for label in request["questions"]}}
+            if "emotion" in request["questions"]:
+                return {"answers": {"emotion": {"type": "choice", "choice": "happy"}}}
+            return {"answers": {label: {"type": "noul", "noul": 0.1} for label in request["questions"]}}
+        classifier._query = AsyncMock(side_effect=query)
+        try:
+            await classifier.classify("A long broad story.")
+            assert all(count <= MAX_NIMBLE_EVALUATIONS for count in request_counts)
+            assert request_counts == [16, 64, 32, 1]
+        finally:
+            await classifier.close()
+    asyncio.run(run())
+
+
+def test_context_size_errors_are_split_and_reported_without_response_body():
+    async def run():
+        classifier = JevClassifier("", ClassificationConfig(endpoint="https://example.invalid/v1/systemone", model="nimble", max_questions_per_request=64))
+        counts = []
+        async def query(request):
+            questions = request["questions"]
+            counts.append(len(questions))
+            if any(label.startswith("theme_group_") for label in questions):
+                return {"answers": {label: {"type": "noul", "noul": 0.9 if label == "joy" or label.startswith("theme_group_") else 0.1} for label in questions}}
+            if any(item.get("type") == "choice" for item in questions.values()):
+                return {"answers": {"emotion": {"type": "choice", "choice": "happy"}}}
+            if len(questions) > 16:
+                request = httpx.Request("POST", "https://example.invalid/v1/systemone")
+                response = httpx.Response(500, json={"error": "Context size has been exceeded."}, request=request)
+                raise SystemOneHTTPError(response, "nimble", "specific_themes", len(questions))
+            return {"answers": {label: {"type": "noul", "noul": 0.1} for label in questions}}
+        classifier._query = AsyncMock(side_effect=query)
+        try:
+            result = await classifier.classify("A broad synthetic segment.")
+            assert counts == [16, 64, 32, 16, 16, 32, 16, 16, 32, 16, 16, 1]
+            assert result["context_fallback_splits"] == 4
+            assert len(result["theme_scores"]) == 96
+        finally:
+            await classifier.close()
+    asyncio.run(run())
+
+
+def test_systemone_error_summary_is_safe_and_informative():
+    async def run():
+        classifier = JevClassifier("", ClassificationConfig(endpoint="https://example.invalid/v1/systemone", model="nimble"))
+        await classifier.client.aclose()
+        classifier.client = httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(500, json={"error": "Context size has been exceeded."})
+        ))
+        try:
+            request = {"state": "synthetic segment", "questions": {"family_life": {"type": "noul"}}}
+            with pytest.raises(SystemOneHTTPError) as caught:
+                await classifier._query(request)
+            summary = safe_error_summary(caught.value)
+            assert "SystemOneHTTPError (500)" in summary
+            assert "model=nimble stage=specific_themes questions=1 category=context_size_exceeded" in summary
+            assert "Context size has been exceeded" not in summary
+            assert not retryable_provider_error(caught.value)
+        finally:
+            await classifier.close()
+    asyncio.run(run())
+
+
+def test_jev_limit_is_255_and_single_specific_themes_fit():
+    assert MAX_JEV_EVALUATIONS == 255
+    assert len(theme_detail_request("text", load_taxonomies()[1]["theme_groups"], list(load_taxonomies()[1]["theme_groups"]))["questions"]) == 96

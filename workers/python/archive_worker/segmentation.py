@@ -4,9 +4,9 @@ import re
 from .models import Segment, TextSpan
 
 
-CONFIGURATION_VERSION = "whole-span-750-250-v1"
-TARGET_TOKENS = 750
-OVERLAP_TOKENS = 250
+CONFIGURATION_VERSION = "whole-span-375-100-v2"
+TARGET_TOKENS = 375
+OVERLAP_TOKENS = 100
 
 
 def estimate_tokens(text: str) -> int:

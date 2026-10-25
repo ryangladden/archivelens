@@ -50,6 +50,8 @@ def retryable_provider_error(error: Exception) -> bool:
     if isinstance(error, IncompleteSpanSetError):
         return True
     if isinstance(error, httpx.HTTPStatusError):
+        if getattr(error, "retryable", True) is False:
+            return False
         return error.response.status_code in (408, 429) or error.response.status_code >= 500
     return isinstance(error, httpx.RequestError)
 

@@ -51,6 +51,7 @@ func NewRouter(
 	admin.GET("/jobs", adminJobHandler.List)
 	admin.POST("/jobs/retry", adminJobHandler.RetryAll)
 	admin.POST("/jobs/:job_id/retry", adminJobHandler.Retry)
+	protected.POST("/search", documentHandler.Search)
 	protected.GET("/documents", documentHandler.List)
 	protected.POST("/documents", documentHandler.Create)
 	protected.GET("/documents/:document_id", documentHandler.Get)
@@ -90,9 +91,11 @@ func NewRouter(
 
 	internal := router.Group("/internal/v1")
 	internal.Use(InternalAuthentication(internalToken))
+	internal.POST("/ollama-admission/:action", internalJobHandler.OllamaAdmission)
 	internal.GET("/jobs/:job_id", internalJobHandler.Get)
 	internal.GET("/jobs/:job_id/input", internalJobHandler.ProcessingInput)
 	internal.GET("/jobs/:job_id/classification-input", internalJobHandler.ClassificationInput)
+	internal.GET("/jobs/:job_id/embedding-input", internalJobHandler.EmbeddingInput)
 	internal.PATCH("/jobs/:job_id", internalJobHandler.UpdateState)
 	internal.POST("/jobs/:job_id/heartbeat", internalJobHandler.Heartbeat)
 	internal.POST("/jobs/:job_id/artifact-outputs", internalJobHandler.PrepareArtifactOutputs)
@@ -102,5 +105,6 @@ func NewRouter(
 	internal.POST("/documents/:document_id/normalization", internalJobHandler.RecordNormalization)
 	internal.POST("/documents/:document_id/segmentation", internalJobHandler.RecordSegmentation)
 	internal.POST("/documents/:document_id/classification", internalJobHandler.RecordClassification)
+	internal.POST("/documents/:document_id/embeddings", internalJobHandler.RecordEmbeddings)
 	return router
 }

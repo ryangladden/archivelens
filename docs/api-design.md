@@ -217,17 +217,16 @@ not currently a public endpoint.
 ## Planned public surface
 
 The following resource groups and operations remain planned: session refresh, passkeys, OIDC,
-profile editing, collaborators, collections, search, segment retrieval, enrichment retrieval,
-Person metadata suggestions, and date/location suggestions. Planned
-routes must be added to this document only when their server authorization and behavior are
-implemented.
+profile editing, collaborators, collections, segment retrieval, enrichment retrieval, Person
+metadata suggestions, and date/location suggestions. Planned routes must be added to this
+document only when their server authorization and behavior are implemented.
 
-## Planned search
+## Implemented search
 
-The planned `POST /api/v1/search` endpoint will accept a search mode of `exact`, `context`, or
-`natural`. Exact searches will execute in the backend. Context searches will send the query to
-the Python worker for embedding before the backend performs vector search. Natural-language
-searches will send the raw query to the worker for structured parsing before the backend
-resolves filters and searches.
+`POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination
+(exact mode also accepts optional `fuzzy: true`). Exact matching runs in the backend against the
+latest successful normalized text. The opt-in fuzzy broadening uses trigram word similarity;
+exact matches rank first. Semantic mode uses permission-constrained HNSW retrieval over the latest
+eligible segment embeddings. Natural-language parsing and hybrid ranking remain planned.
 
 The backend must apply authorization before returning any result, regardless of search mode.

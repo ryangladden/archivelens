@@ -18,6 +18,9 @@ def safe_error_summary(error: Exception) -> str:
     summary = f"{error_type} ({status_code})" if status_code is not None else error_type
     if isinstance(error, BackendError) and error.request_id:
         summary += f" request_id={error.request_id}"
+    diagnostic = getattr(error, "diagnostic_summary", "")
+    if diagnostic:
+        summary += f" {diagnostic}"
     return summary
 
 

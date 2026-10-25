@@ -1,6 +1,24 @@
 import type { Document, DocumentSuggestion } from './api.ts';
 
+export type CorrectionDraft = { spanId: string; offset: number; originalText: string };
 export type InlineSuggestionPart = { text: string; suggestion?: DocumentSuggestion };
+
+export function selectedWordDraft(draft: CorrectionDraft): CorrectionDraft | null {
+  const word = draft.originalText.trim();
+  if (!word) return null;
+  const leadingWhitespace = draft.originalText.match(/^\s*/u)?.[0] ?? '';
+  return { ...draft, offset: draft.offset + Array.from(leadingWhitespace).length, originalText: word };
+}
+
+export function suggestionsBySpan(suggestions: readonly DocumentSuggestion[]): Map<string, DocumentSuggestion[]> {
+  const lookup = new Map<string, DocumentSuggestion[]>();
+  for (const suggestion of suggestions) {
+    const entries = lookup.get(suggestion.span_id) ?? [];
+    entries.push(suggestion);
+    lookup.set(suggestion.span_id, entries);
+  }
+  return lookup;
+}
 
 export function suggestionLabel(type: DocumentSuggestion['type']): string {
   switch (type) {
@@ -28,7 +46,7 @@ export function inlineSuggestionParts(
 ): InlineSuggestionPart[] {
   const characters = Array.from(content);
   const candidates = suggestions.filter((suggestion) =>
-    suggestion.state === 'proposed' && suggestion.content_offset !== null &&
+    suggestion.type === 'transcription_correction' && suggestion.state === 'proposed' && suggestion.content_offset !== null &&
     suggestion.content_length !== null && suggestion.content_length > 0 &&
     suggestion.content_offset >= 0 && suggestion.content_offset + suggestion.content_length <= characters.length
   );
@@ -55,6 +73,43 @@ export function inlineSuggestionParts(
   }
   if (cursor < characters.length || parts.length === 0) parts.push({ text: characters.slice(cursor).join('') });
   return parts;
+}
+
+export type InlineDocumentPart = { text: string; correction?: DocumentSuggestion; personTags: DocumentSuggestion[] };
+
+export function inlineDocumentParts(
+  content: string,
+  suggestions: DocumentSuggestion[],
+  showCorrections: boolean,
+  activeCorrectionId: string | null,
+  showPersonTags: boolean
+): InlineDocumentPart[] {
+  const characters = Array.from(content);
+  const correctionParts = inlineSuggestionParts(content, suggestions, showCorrections, activeCorrectionId)
+    .filter((part): part is InlineSuggestionPart & { suggestion: DocumentSuggestion } => !!part.suggestion);
+  const corrections = correctionParts.map((part) => ({ suggestion: part.suggestion, start: part.suggestion.content_offset!, end: part.suggestion.content_offset! + part.suggestion.content_length! }));
+  const persons = showPersonTags ? suggestions.filter((item) => item.type === 'person' &&
+    (item.state === 'proposed' || (item.state === 'accepted' && !!item.person_id)) &&
+    item.content_offset !== null && item.content_length !== null && item.content_length > 0 &&
+    item.content_offset >= 0 && item.content_offset + item.content_length <= characters.length
+  ).map((suggestion) => ({ suggestion, start: suggestion.content_offset!, end: suggestion.content_offset! + suggestion.content_length! })) : [];
+
+  const result: InlineDocumentPart[] = [];
+  for (let offset = 0; offset < characters.length;) {
+    const correction = corrections.find((item) => offset >= item.start && offset < item.end)?.suggestion;
+    const personTags = persons.filter((item) => offset >= item.start && offset < item.end).map((item) => item.suggestion);
+    const signature = `${correction?.id ?? ''}|${personTags.map((item) => item.id).join(',')}`;
+    let end = offset + 1;
+    while (end < characters.length) {
+      const nextCorrection = corrections.find((item) => end >= item.start && end < item.end)?.suggestion;
+      const nextPersons = persons.filter((item) => end >= item.start && end < item.end).map((item) => item.suggestion);
+      if (`${nextCorrection?.id ?? ''}|${nextPersons.map((item) => item.id).join(',')}` !== signature) break;
+      end++;
+    }
+    result.push({ text: characters.slice(offset, end).join(''), ...(correction ? { correction } : {}), personTags });
+    offset = end;
+  }
+  return result.length ? result : [{ text: '', personTags: [] }];
 }
 
 export function selectedTextMatches(content: string, offset: number, text: string): boolean {

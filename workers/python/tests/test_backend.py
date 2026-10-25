@@ -15,6 +15,17 @@ ATTEMPT_ID = "00000000-0000-4000-8000-000000000003"
 
 
 class BackendErrorTests(unittest.TestCase):
+    def test_ollama_admission_uses_go_internal_api_only(self) -> None:
+        response = httpx.Response(200, json={"acquired": True}, request=httpx.Request("POST", "http://backend/internal/v1/ollama-admission/acquire"))
+        backend = BackendClient.__new__(BackendClient)
+        backend.settings = SimpleNamespace(backend_url="http://backend")
+        backend.client = SimpleNamespace(post=AsyncMock(return_value=response))
+        self.assertTrue(asyncio.run(backend.ollama_admission("acquire", ATTEMPT_ID)))
+        backend.client.post.assert_awaited_once_with(
+            "http://backend/internal/v1/ollama-admission/acquire", json={"owner": ATTEMPT_ID})
+        with self.assertRaises(ValueError):
+            asyncio.run(backend.ollama_admission("invalid", ATTEMPT_ID))
+
     def test_normalization_submits_options_and_provider_provenance(self) -> None:
         response = httpx.Response(200, request=httpx.Request("POST", "http://backend/internal/v1/documents/document/normalization"))
         backend = BackendClient.__new__(BackendClient)

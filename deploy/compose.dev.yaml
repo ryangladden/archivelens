@@ -35,6 +35,8 @@ services:
       - ../apps/server/migrations/000021_retranscription_line_policy.up.sql:/docker-entrypoint-initdb.d/021-retranscription-line-policy.sql:ro
       - ../apps/server/migrations/000022_suggestion_options.up.sql:/docker-entrypoint-initdb.d/022-suggestion-options.sql:ro
       - ../apps/server/migrations/000023_segment_classification.up.sql:/docker-entrypoint-initdb.d/023-segment-classification.sql:ro
+      - ../apps/server/migrations/000024_person_suggestion_references.up.sql:/docker-entrypoint-initdb.d/024-person-suggestion-references.sql:ro
+      - ../apps/server/migrations/000025_segment_embeddings.up.sql:/docker-entrypoint-initdb.d/025-segment-embeddings.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -199,7 +201,7 @@ services:
       OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
       OLLAMA_NORMALIZATION_MODEL: ${OLLAMA_NORMALIZATION_MODEL:-qwen3:4b}
       OLLAMA_CLASSIFICATION_MODEL: ${OLLAMA_CLASSIFICATION_MODEL:-nimble}
-      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_ENDPOINT: ${OPENAI_ENDPOINT:-https://api.openai.com/v1}
       OPENAI_NORMALIZATION_MODEL: ${OPENAI_NORMALIZATION_MODEL:-gpt-6-luna}
@@ -211,10 +213,11 @@ services:
       TIKA_TIMEOUT_SECONDS: ${TIKA_TIMEOUT_SECONDS:-180}
       JEV_ENDPOINT: ${JEV_ENDPOINT:-https://api.typesafe.ai/v1/systemone}
       JEV_CLASSIFICATION_MODEL: ${JEV_CLASSIFICATION_MODEL:-jev-latest}
-      TEXT_SEGMENTATION_TARGET_TOKENS: ${TEXT_SEGMENTATION_TARGET_TOKENS:-750}
-      TEXT_SEGMENTATION_OVERLAP: ${TEXT_SEGMENTATION_OVERLAP:-250}
-      CLASSIFICATION_BASE_THRESHOLD: ${CLASSIFICATION_BASE_THRESHOLD:-0.5}
-      CLASSIFICATION_THEME_THRESHOLD: ${CLASSIFICATION_THEME_THRESHOLD:-0.5}
+      TEXT_SEGMENTATION_TARGET_TOKENS: ${TEXT_SEGMENTATION_TARGET_TOKENS:-375}
+      TEXT_SEGMENTATION_OVERLAP: ${TEXT_SEGMENTATION_OVERLAP:-100}
+      OLLAMA_CLASSIFICATION_YES_THRESHOLD: ${OLLAMA_CLASSIFICATION_YES_THRESHOLD:-0.6}
+      OLLAMA_CLASSIFICATION_NUM_CTX: ${OLLAMA_CLASSIFICATION_NUM_CTX:-32768}
+      JEV_CLASSIFICATION_YES_THRESHOLD: ${JEV_CLASSIFICATION_YES_THRESHOLD:-0.5}
       OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-300}
       PADDLEX_HOME: /var/lib/archivelens/paddle-cache
       PADDLEX_CACHE_DIR: /tmp/paddlex/temp

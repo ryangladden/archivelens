@@ -13,7 +13,7 @@ checks, so the visual items in the bug ledger remain marked for recheck.
 | Accounts | First-user bootstrap, cookie sessions, password reset, administrator account management. |
 | Documents | Paginated list, supported images/PDFs/typed files, ordered directory upload, metadata and author/mention associations. |
 | Persons | Paginated/searchable list, optional cropped portraits, Person detail pages, controlled gender-aware reciprocal relationships. Document Person/relationship suggestions are matched against the user's accessible Persons and each author's accessible relationships, with links, name-prefilled creation, and optional author-specific relationship creation. |
-| Processing | Artifacts, Tika text extraction, PDF.js viewing, OCR fallback, normalization, segmentation, and segment-level Jev theme/emotion classification (requires configured Jev key). Heartbeat expiry, durable retry, and admin retry are supported. The viewer lists segment tags in Advanced details and allows editors/owners to reclassify. |
+| Processing | Artifacts, Tika text extraction, PDF.js viewing, OCR fallback, normalization, segmentation, and segment-level layered emotion/theme classification. Nimble/Ollama is the default; direct Jev is supported. Heartbeat expiry, durable retry, and admin retry are supported. The viewer lists segment tags in Advanced details and allows editors/owners to reclassify. |
 | Corrections | OCR spellcheck candidates with optional LLM vetting and context options (both flags default on); one reviewable suggestion can offer several choices without changing OCR text automatically. Review, direct editor/owner text updates, suggestion offset rebasing, segmentation rebuilds, queued missing-line OCR with user confirmation, and re-transcription with optional recovered-line carry-forward are implemented. Earlier versions remain stored; there is not yet a UI to restore one. |
 | Administration | User management and job counts grouped as Queued, Running, Succeeded, and Failed, with individual and bulk retry controls. |
 | Deployment | Compose includes PostgreSQL/VectorChord, Valkey, RustFS, Tika, API, worker, and web app. Ollama remains externally configured. |
@@ -29,15 +29,12 @@ the two missing-line result messages. Recheck the three historical responsive-la
 findings at desktop and narrow widths before either closing or retaining them. See
 [the refactor bug ledger](refactor-bug-ledger.md) for evidence and acceptance criteria.
 
-### 2. Build the search foundation
+### 2. Extend the search foundation
 
-Start with exact search over effective normalized text and permitted metadata, with
-document permission filtering before results are returned. Include pagination and
-source locations that open the matching page or text block. Then add vectorization
-and contextual search using versioned embeddings. Tika text is already normalized
-and segmented; vectorization was deliberately deferred. Natural-language parsing
-depends on a settled search/filter contract and remains later. See
-[search design](search-design.md) and [model providers](model-providers.md).
+Exact and optional fuzzy search now cover effective normalized transcription with
+permission-constrained HNSW retrieval, snippets, and source locations. Exact/fuzzy and
+semantic search are implemented; hybrid ranking, natural-language parsing, and structured
+filters remain future work. See [search design](search-design.md) and [model providers](model-providers.md).
 
 ### 3. Complete suggestion coverage
 
@@ -54,12 +51,12 @@ resource-scoped authorization, permission-aware list/search behavior, and tests 
 cross-user access. Collection-derived access must not leak associated Person records
 or documents reachable through unrelated collections.
 
-### 5. Add enrichment and audio
+### 5. Improve search and add audio
 
-After text search and vector retrieval are stable, add versioned summaries, themes,
-and emotion classification. Audio upload, transcription, timestamp navigation, and
-audio-specific search remain a separate workflow with its own source and permission
-contracts.
+Evaluate semantic retrieval and tune ranking against representative archival queries;
+then consider summaries and structured filters. Audio upload, transcription, timestamp
+navigation, and audio-specific search remain a separate workflow with its own source and
+permission contracts.
 
 ## Planning rules
 

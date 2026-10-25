@@ -24,9 +24,9 @@ support. Documents may have:
 
 The current visual workflow derives thumbnails, page previews, transcription sources or Tika
 extracted-text artifacts, visual-line or text-block spans, normalized spans, suggestions, and
-overlapping segments. Tika-readable PDFs are viewed through PDF.js. Summaries, embeddings, and
-classification results are planned. Audio media is reserved in the schema but is not accepted by
-the current upload workflow.
+overlapping segments. Tika-readable PDFs are viewed through PDF.js. Segment classification and
+versioned segment embeddings are persisted and semantic vector retrieval uses HNSW; summaries remain planned. Audio
+media is reserved in the schema but is not accepted by the current upload workflow.
 
 ### Transcription versions
 

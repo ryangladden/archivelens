@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -105,6 +108,190 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, limit, offse
 		return nil, 0, diagnostics.At(err)
 	}
 	return documents, total, nil
+}
+
+const exactSearchMatches = `
+	WITH latest_normalizations AS (
+		SELECT DISTINCT ON (document_id) id, document_id
+		FROM normalization_versions
+		WHERE status='succeeded'
+		ORDER BY document_id, updated_at DESC, id DESC
+	), candidates AS (
+		SELECT d.id AS document_id, d.title, span.id AS span_id, span.ordinal,
+			COALESCE(page.page_number,1) AS page_number, text.content,
+			regexp_instr(lower(text.content),$2) AS exact_position,
+			CASE WHEN $4 AND char_length($3)>=4 THEN word_similarity(lower($3),lower(text.content)) ELSE 0 END AS fuzzy_score, d.created_at
+		FROM document_permissions access
+		JOIN documents d ON d.id=access.document_id
+		JOIN latest_normalizations latest ON latest.document_id=d.id
+		JOIN span_normalizations normalized ON normalized.normalization_version_id=latest.id
+		JOIN document_spans span ON span.id=normalized.span_id
+		CROSS JOIN LATERAL (SELECT COALESCE(normalized.reviewed_content,normalized.normalized_content) AS content) text
+		LEFT JOIN LATERAL (
+			SELECT min(p.page_number) AS page_number
+			FROM page_spans page_span JOIN pages p ON p.id=page_span.page_id
+			WHERE page_span.span_id=span.id
+		) page ON true
+		WHERE access.user_id=$1
+	), matches AS (
+		SELECT document_id,title,span_id,ordinal,page_number,content,created_at,
+			CASE WHEN exact_position>0 THEN 'exact' ELSE 'fuzzy' END AS match_type,
+			CASE WHEN exact_position>0 THEN exact_position-1 ELSE 0 END AS match_offset,
+			CASE WHEN exact_position>0 THEN 1.0 ELSE fuzzy_score END AS similarity
+		FROM candidates
+		WHERE exact_position>0 OR ($4 AND char_length($3)>=4 AND fuzzy_score>=0.4)
+	)
+`
+
+func exactWordPattern(query string) string {
+	quoted := regexp.QuoteMeta(strings.ToLower(query))
+	runes := []rune(query)
+	if len(runes) > 0 && (unicode.IsLetter(runes[0]) || unicode.IsNumber(runes[0]) || runes[0] == '_') {
+		quoted = `\m` + quoted
+	}
+	if len(runes) > 0 && (unicode.IsLetter(runes[len(runes)-1]) || unicode.IsNumber(runes[len(runes)-1]) || runes[len(runes)-1] == '_') {
+		quoted += `\M`
+	}
+	return quoted
+}
+
+func (s *PostgresStore) Search(ctx context.Context, userID uuid.UUID, query string, fuzzy bool, limit, offset int) ([]SearchResult, int, error) {
+	pattern := exactWordPattern(query)
+	var total int
+	if err := s.db.QueryRow(ctx, exactSearchMatches+` SELECT count(*) FROM matches`, userID, pattern, query, fuzzy).Scan(&total); err != nil {
+		return nil, 0, diagnostics.At(err)
+	}
+	rows, err := s.db.Query(ctx, exactSearchMatches+`
+		SELECT document_id,title,span_id,page_number,
+			CASE WHEN match_type='exact' THEN substring(content FROM GREATEST(match_offset-50,0)+1 FOR char_length($3)+100) ELSE content END,match_offset,
+			CASE WHEN match_type='exact' THEN match_offset-GREATEST(match_offset-50,0) ELSE 0 END,
+			match_type,similarity
+		FROM matches
+		ORDER BY CASE WHEN match_type='exact' THEN 0 ELSE 1 END,similarity DESC,created_at DESC,page_number,ordinal,document_id,span_id
+		LIMIT $5 OFFSET $6`, userID, pattern, query, fuzzy, limit, offset)
+	if err != nil {
+		return nil, 0, diagnostics.At(err)
+	}
+	defer rows.Close()
+	results := make([]SearchResult, 0, limit)
+	for rows.Next() {
+		var result SearchResult
+		if err := rows.Scan(&result.DocumentID, &result.Title, &result.SpanID, &result.PageNumber, &result.Snippet, &result.MatchOffset, &result.SnippetMatchOffset, &result.MatchType, &result.Similarity); err != nil {
+			return nil, 0, diagnostics.At(err)
+		}
+		results = append(results, result)
+	}
+	return results, total, diagnostics.At(rows.Err())
+}
+
+func (s *PostgresStore) SemanticSearch(ctx context.Context, userID uuid.UUID, embedding QueryEmbedding, limit int) ([]SearchResult, error) {
+	var vectorType string
+	switch embedding.Dimensions {
+	case 768:
+		vectorType = "vector(768)"
+	case 1024:
+		vectorType = "vector(1024)"
+	case 1536:
+		vectorType = "vector(1536)"
+	default:
+		return nil, ErrSemanticSearchUnavailable
+	}
+	vector := pgQueryVectorLiteral(embedding.Embedding)
+	candidateLimit := limit * 5
+	if candidateLimit > 100 {
+		candidateLimit = 100
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SET LOCAL hnsw.ef_search = '100'`); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL hnsw.iterative_scan = 'strict_order'`); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	query := fmt.Sprintf(`
+		WITH candidates AS MATERIALIZED (
+			SELECT e.id,1-((e.embedding::%[1]s) <=> $7::%[1]s) AS similarity
+			FROM segment_embeddings e
+			WHERE e.dimensions=$6 AND e.is_current AND EXISTS (
+				SELECT 1
+				FROM embedding_runs run
+				JOIN segmentation_runs segmentation ON segmentation.id=run.segmentation_run_id AND segmentation.status='succeeded'
+				JOIN documents document ON document.id=run.document_id
+				JOIN document_permissions access ON access.document_id=document.id AND access.user_id=$1
+				WHERE run.id=e.embedding_run_id AND run.status='succeeded'
+					AND run.provider_type=$2 AND run.model=$3 AND run.model_version=$4
+					AND run.configuration_version=$5 AND run.dimensions=$6 AND run.metric='cosine'
+					AND segmentation.id=(
+						SELECT latest.id FROM segmentation_runs latest
+						WHERE latest.document_id=document.id AND latest.status='succeeded'
+							AND latest.normalization_version_id=(
+								SELECT normalized.id FROM normalization_versions normalized
+								WHERE normalized.document_id=document.id AND normalized.status='succeeded'
+								ORDER BY normalized.updated_at DESC,normalized.id DESC LIMIT 1
+							)
+						ORDER BY latest.updated_at DESC,latest.id DESC LIMIT 1
+					)
+			)
+			ORDER BY (e.embedding::%[1]s) <=> $7::%[1]s
+			LIMIT $8
+		)
+		SELECT seg.id,document.id,document.title,seg.first_span_id,COALESCE(page.page_number,1),seg.content,candidates.similarity
+		FROM candidates
+		JOIN segment_embeddings e ON e.id=candidates.id
+		JOIN embedding_runs run ON run.id=e.embedding_run_id AND run.status='succeeded'
+		JOIN segmentation_runs segmentation ON segmentation.id=run.segmentation_run_id AND segmentation.status='succeeded'
+		JOIN documents document ON document.id=run.document_id
+		JOIN document_permissions access ON access.document_id=document.id AND access.user_id=$1
+		JOIN document_segments seg ON seg.id=e.segment_id AND seg.segmentation_run_id=segmentation.id
+		LEFT JOIN LATERAL (
+			SELECT min(p.page_number) AS page_number
+			FROM page_spans ps JOIN pages p ON p.id=ps.page_id
+			WHERE ps.span_id=seg.first_span_id
+		) page ON true
+		ORDER BY candidates.similarity DESC,document.id,seg.id
+		LIMIT $9`, vectorType)
+	rows, err := tx.Query(ctx, query, userID, embedding.ProviderType, embedding.Model, embedding.ModelVersion,
+		embedding.ConfigurationVersion, embedding.Dimensions, vector, candidateLimit, limit)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	defer rows.Close()
+	results := make([]SearchResult, 0, limit)
+	for rows.Next() {
+		var result SearchResult
+		var segmentID uuid.UUID
+		if err := rows.Scan(&segmentID, &result.DocumentID, &result.Title, &result.SpanID, &result.PageNumber, &result.Snippet, &result.Similarity); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		result.SegmentID = &segmentID
+		result.MatchType = "semantic"
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	return results, nil
+}
+
+func pgQueryVectorLiteral(values []float64) string {
+	var builder strings.Builder
+	builder.Grow(len(values) * 8)
+	builder.WriteByte('[')
+	for index, value := range values {
+		if index > 0 {
+			builder.WriteByte(',')
+		}
+		builder.WriteString(strconv.FormatFloat(value, 'g', 9, 64))
+	}
+	builder.WriteByte(']')
+	return builder.String()
 }
 
 func (s *PostgresStore) loadAuthors(ctx context.Context, userID uuid.UUID, documents []Document) error {
@@ -482,7 +669,7 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 		SELECT suggestion.id,suggestion.span_id,suggestion.suggestion_type::text,suggestion.source,
 			suggestion.source_offset,suggestion.source_length,suggestion.content_offset,
 			suggestion.content_length,suggestion.original_text,
-			suggestion.suggested_text,suggestion.confidence,suggestion.state::text,suggestion.options
+			suggestion.suggested_text,suggestion.confidence,suggestion.state::text,suggestion.options,suggestion.person_id
 		FROM document_suggestions suggestion
 		JOIN normalization_versions normalization ON normalization.id=suggestion.normalization_version_id
 		JOIN transcription_versions transcription ON transcription.id=normalization.transcription_version_id
@@ -500,12 +687,14 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 	for rows.Next() {
 		var item Suggestion
 		var options []byte
-		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.Source, &item.SourceOffset, &item.SourceLength, &item.ContentOffset, &item.ContentLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State, &options); err != nil {
+		var personID *uuid.UUID
+		if err := rows.Scan(&item.ID, &item.SpanID, &item.Type, &item.Source, &item.SourceOffset, &item.SourceLength, &item.ContentOffset, &item.ContentLength, &item.OriginalText, &item.SuggestedText, &item.Confidence, &item.State, &options, &personID); err != nil {
 			return nil, diagnostics.At(err)
 		}
 		if err := json.Unmarshal(options, &item.Options); err != nil {
 			return nil, diagnostics.At(err)
 		}
+		item.PersonID = personID
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {

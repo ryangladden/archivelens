@@ -54,7 +54,7 @@ func (h *AdminJobHandler) writeError(c *gin.Context, err error) {
 	case errors.Is(err, jobs.ErrRetryExhausted):
 		writeError(c, http.StatusConflict, "retry_exhausted", "The job has reached its retry limit.")
 	case errors.Is(err, jobs.ErrInvalidState):
-		writeValidationError(c, map[string]string{"job_type": "Job type must be all, artifacts, transcription, normalization, segmentation, or classification."})
+		writeValidationError(c, map[string]string{"job_type": "Job type must be all, artifacts, transcription, normalization, segmentation, classification, or embedding."})
 	case errors.Is(err, jobs.ErrQueueUnavailable):
 		message := "The durable retry was created and will dispatch when the queue is available."
 		var dispatchErr *jobs.QueueDispatchError

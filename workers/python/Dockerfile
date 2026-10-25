@@ -37,4 +37,4 @@ COPY workers/python/archive_worker ./archive_worker
 
 EXPOSE 8000
 USER 65532:65532
-CMD ["uvicorn", "archive_worker.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "archive_worker.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

@@ -5,13 +5,16 @@
   import { addDocumentPerson, removeDocumentPerson } from './document-persons-presenter.ts';
   import DocumentSuggestedPeople from './DocumentSuggestedPeople.svelte';
 
-  let { documentId, persons, documentAuthors = [], editable, onRefresh, suggestions = [] }: {
+  let { documentId, persons, documentAuthors = [], editable, reviewable = false, onRefresh, suggestions = [], showInlinePersons = true, onToggleInlinePersons }: {
     documentId: string;
     persons: DocumentPerson[];
     documentAuthors?: DocumentAuthor[];
     suggestions?: DocumentSuggestion[];
     editable: boolean;
+    reviewable?: boolean;
     onRefresh: () => Promise<void>;
+    showInlinePersons?: boolean;
+    onToggleInlinePersons?: (show: boolean) => void;
   } = $props();
 
   let portraits = $state<Record<string, string>>({});
@@ -111,6 +114,7 @@
     {/if}
   </div>
   {#if expanded}
+  <label class="inline-person-toggle"><span>Show inline Persons tags</span><input type="checkbox" role="switch" checked={showInlinePersons} onchange={(event) => onToggleInlinePersons?.(event.currentTarget.checked)} /></label>
   {#if detailsError}<p class="form-message error" role="alert">{detailsError}</p>{/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
   {#each roleGroups as { role, heading, items }}
@@ -140,7 +144,7 @@
       {/if}
     </div>
   {/each}
-  <DocumentSuggestedPeople {documentId} authors={documentAuthors} {persons} {suggestions} {editable} {onRefresh} />
+  <DocumentSuggestedPeople {documentId} authors={documentAuthors} {persons} {suggestions} editable={reviewable} {onRefresh} />
   {/if}
 </section>
 
@@ -148,6 +152,7 @@
 
 <style>
   .document-persons { display: grid; gap: .5rem; margin: .85rem 0 0; }
+  .inline-person-toggle { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--muted); font-size: .68rem; }
   .document-persons-header { display: flex; align-items: center; gap: .65rem; }
   h3 { margin: 0; }
   .persons-section-toggle { display: inline-flex; align-items: center; gap: .3rem; border: 0; padding: .15rem 0; background: transparent; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; cursor: pointer; }

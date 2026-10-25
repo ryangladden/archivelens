@@ -50,27 +50,37 @@ type ClassificationBatch struct {
 	Segments               []ClassificationResult `json:"segments"`
 }
 
-//go:embed taxonomies/emotions-v1.json
+//go:embed taxonomies/emotions-v2.json
 var emotionCatalogJSON []byte
 
-//go:embed taxonomies/themes-v1.json
+//go:embed taxonomies/themes-v2.json
 var themeCatalogJSON []byte
 
-func classificationLabels() (map[string][]string, map[string]bool, map[string]bool, error) {
+func classificationLabels() (map[string][]string, map[string]bool, map[string]bool, map[string]bool, error) {
 	var emotions struct {
+		Version         string            `json:"version"`
+		BaseEmotions    map[string]string `json:"base_emotions"`
 		NuancedEmotions map[string]struct {
 			Base            []string `json:"base"`
 			RequiresAllBase bool     `json:"requires_all_base"`
 		} `json:"nuanced_emotions"`
 	}
 	var themes struct {
+		Version     string                       `json:"version"`
 		ThemeGroups map[string]map[string]string `json:"theme_groups"`
 	}
 	if err := json.Unmarshal(emotionCatalogJSON, &emotions); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if err := json.Unmarshal(themeCatalogJSON, &themes); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
+	}
+	if emotions.Version != "emotions-v2" || themes.Version != "themes-v2" {
+		return nil, nil, nil, nil, ErrInvalidArtifact
+	}
+	baseLabels := map[string]bool{}
+	for label := range emotions.BaseEmotions {
+		baseLabels[label] = true
 	}
 	variants := map[string][]string{}
 	requiresAllBase := map[string]bool{}
@@ -84,10 +94,8 @@ func classificationLabels() (map[string][]string, map[string]bool, map[string]bo
 			tags[label] = true
 		}
 	}
-	return variants, requiresAllBase, tags, nil
+	return variants, requiresAllBase, baseLabels, tags, nil
 }
-
-var baseEmotionNames = map[string]bool{"joy": true, "sadness": true, "anger": true, "fear": true, "neutral": true}
 
 func validScores(scores map[string]float64) bool {
 	for _, value := range scores {
@@ -103,18 +111,18 @@ func (s *Service) ClassificationInput(ctx context.Context, jobID, attemptID uuid
 func (s *Service) RecordClassification(ctx context.Context, documentID uuid.UUID, input ClassificationBatch) error {
 	if input.JobID == uuid.Nil || input.AttemptID == uuid.Nil || input.SegmentationRunID == uuid.Nil || input.TotalSegments < 1 || len(input.Segments) == 0 ||
 		(input.ProviderType != "jev" && input.ProviderType != "ollama") || input.Model == "" || input.ModelVersion == "" || input.ConfigurationVersion == "" ||
-		input.EmotionTaxonomyVersion != "emotions-v1" || input.ThemeTaxonomyVersion != "themes-v1" ||
+		input.EmotionTaxonomyVersion != "emotions-v2" || input.ThemeTaxonomyVersion != "themes-v2" ||
 		math.IsNaN(input.BaseThreshold) || input.BaseThreshold < 0 || input.BaseThreshold > 1 ||
 		math.IsNaN(input.ThemeThreshold) || input.ThemeThreshold < 0 || input.ThemeThreshold > 1 {
 		return ErrInvalidArtifact
 	}
-	variants, requiresAllBase, themeLabels, err := classificationLabels()
+	variants, requiresAllBase, baseEmotionNames, themeLabels, err := classificationLabels()
 	if err != nil {
 		return diagnostics.At(err)
 	}
 	seenSegments := map[uuid.UUID]bool{}
 	for _, result := range input.Segments {
-		if result.SegmentID == uuid.Nil || seenSegments[result.SegmentID] || len(result.ContentSHA256) != 64 || !validScores(result.BaseScores) || len(result.BaseScores) != len(baseEmotionNames) || !validScores(result.ThemeScores) || len(result.ThemeScores) != len(themeLabels) {
+		if result.SegmentID == uuid.Nil || seenSegments[result.SegmentID] || len(result.ContentSHA256) != 64 || !validScores(result.BaseScores) || len(result.BaseScores) != len(baseEmotionNames) || !validScores(result.ThemeScores) {
 			return ErrInvalidArtifact
 		}
 		seenSegments[result.SegmentID] = true
@@ -167,7 +175,8 @@ func (s *Service) RecordClassification(ctx context.Context, documentID uuid.UUID
 		}
 		selectedThemes := map[string]bool{}
 		for _, label := range result.Themes {
-			if !themeLabels[label] || selectedThemes[label] || result.ThemeScores[label] < input.ThemeThreshold {
+			score, exists := result.ThemeScores[label]
+			if !themeLabels[label] || !exists || selectedThemes[label] || score < input.ThemeThreshold {
 				return ErrInvalidArtifact
 			}
 			selectedThemes[label] = true

@@ -14,7 +14,7 @@ test('document Persons stay compact and editing controls respect view access', a
   const suggestions = [{ id: '00000000-0000-4000-8000-000000000004', type: 'person', state: 'proposed', original_text: 'A. Lovelace', suggested_text: 'Ada Lovelace' }];
   const props = { documentId: '00000000-0000-4000-8000-000000000003', persons, suggestions, onRefresh: async () => {} };
 
-  const editor = render(Sidebar, { props: { ...props, editable: true } }).body;
+  const editor = render(Sidebar, { props: { ...props, editable: true, reviewable: true } }).body;
   assert.match(editor, /aria-expanded="true"[^>]*>.*Persons<\/button>/);
   assert.match(editor, /Authors/);
   assert.match(editor, /Mentions/);
@@ -31,4 +31,8 @@ test('document Persons stay compact and editing controls respect view access', a
   const reader = render(Sidebar, { props: { ...props, editable: false } }).body;
   assert.match(reader, /Ada Lovelace/);
   assert.doesNotMatch(reader, />Edit<\/button>|Add author|Add mention|Remove Ada Lovelace/);
+
+  const shared = render(Sidebar, { props: { ...props, editable: true, reviewable: false } }).body;
+  assert.match(shared, /Add author/);
+  assert.doesNotMatch(shared, /Suggested people &amp; relationships/);
 });

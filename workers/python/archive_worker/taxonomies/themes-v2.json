@@ -1,5 +1,4 @@
 {
-  "version": "themes-v1",
   "theme_groups": {
     "family_and_kinship": {
       "family_life": "The document centers on family relationships, roles, or shared experiences across relatives.",
@@ -117,5 +116,18 @@
       "promises_commitment": "The document centers on a promise, pledge, or commitment and whether it is kept.",
       "truth_testimony": "The document centers on telling what happened, bearing witness, or having one's account believed or challenged."
     }
+  },
+  "version": "themes-v2",
+  "theme_group_descriptions": {
+    "family_and_kinship": "Family roles, relatives, caregiving, family customs, or family relationships.",
+    "relationships_and_community": "Friendship, romance, social bonds, community belonging, or interpersonal trust and repair.",
+    "identity_and_beliefs": "Identity, culture, faith, values, personal autonomy, or beliefs about oneself and the world.",
+    "life_events_and_work": "Education, work, health, hardship, major life events, and adapting to challenges.",
+    "home_and_place": "Home, residence, hometown, relocation, travel, landscape, or people's relationship to place.",
+    "memory_and_time": "Personal memories, nostalgia, life reflection, milestones, or changes across history and generations.",
+    "everyday_life_and_interests": "Daily routines, food, celebrations, hobbies, creativity, animals, or material life.",
+    "society_and_public_life": "Public institutions, civic life, social inequalities, conflict, service, or efforts to change society.",
+    "growth_understanding_and_connection": "Personal growth, self-understanding, resilience, coping, mutual support, or finding meaning and connection.",
+    "communication_and_personal_stories": "Correspondence, secrets, promises, testimony, or the sharing and withholding of personal information."
   }
 }

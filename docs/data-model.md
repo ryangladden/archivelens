@@ -421,46 +421,28 @@ Membership should be unique per collection and document. Collection permissions 
 
 ## Embeddings and summaries
 
-**Planned.** `document_segments` is implemented as described above. The embedding and summary
-tables below are not implemented yet.
-
-Segments are generated from normalized transcription and reference stable span IDs rather than only numeric line positions.
+Segment embedding generation and persistence are implemented; summaries and summary embeddings
+remain planned. Segments are generated from normalized transcription and reference stable segment
+IDs within a segmentation run.
 
 ```text
+embedding_runs
+- id, document_id, segmentation_run_id, job_id, attempt_id
+- provider_type, model, model_version, configuration_version
+- dimensions, metric (cosine), expected_segment_count, status
+
 segment_embeddings
-- id
-- segment_id
-- model
-- model_version
-- dimensions
-- embedding
-- source_revision
-- confidence
-- created_at
-
-segment_summaries
-- id
-- segment_id
-- summary_text
-- model
-- model_version
-- prompt_version
-- source_revision
-- confidence
-- created_at
-
-summary_embeddings
-- id
-- summary_id
-- model
-- model_version
-- dimensions
-- embedding
-- source_revision
+- id, embedding_run_id, segment_id, content_sha256, dimensions, embedding, is_current
 - created_at
 ```
 
-Embeddings and summaries are versioned derived data. If normalized transcription changes, dependent records become stale and are regenerated rather than silently reused.
+Embeddings are versioned by run and tied to a source segmentation. Content hashes and dimensions
+are validated before writes; superseded vectors remain historical and are not silently reused.
+Partial HNSW cosine indexes cover the configured default dimensions, and semantic retrieval selects
+only the current normalization/segmentation and matching successful embedding profile.
+
+Planned summary records will retain model, prompt version, source revision, and confidence. If the
+normalized transcription changes, dependent summaries must be regenerated.
 
 ## Emotions and themes
 
