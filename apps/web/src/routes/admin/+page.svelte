@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
   import AdminJobsPanel from '#lib/AdminJobsPanel.svelte';
+  import SectionHeading from '#lib/SectionHeading.svelte';
   import { createUser, currentUser, deleteUser, formatApiError, getAdminJobs, listUsers, retryAdminJob, retryAdminJobs, type AdminJob, type JobStatistic, type User } from '#lib/api.ts';
 
   let user = $state<User | null>(null);
@@ -55,7 +56,7 @@
       <label>Temporary password<input type="password" bind:value={temporaryPassword} autocomplete="new-password" minlength="12" maxlength="72" required /><span class="field-note">Use 12–72 characters.</span></label>
       <div class="form-actions"><button class="button primary" type="submit" disabled={creating}>{creating ? 'Creating…' : 'Create account'}</button></div>
     </form></section>
-    <section class="settings-card user-management"><div class="section-heading"><div><h2>Users</h2><p class="muted">{users.length} {users.length === 1 ? 'account' : 'accounts'}</p></div><button class="text-button" type="button" onclick={refresh}>Refresh</button></div>
+    <section class="settings-card user-management"><SectionHeading eyebrow="Account management" title="Users" count={users.length}><button class="text-button" type="button" onclick={refresh}>Refresh</button></SectionHeading>
       {#if loading}<p class="muted">Loading accounts…</p>{:else}<div class="user-list">{#each users as account}<article class="user-row"><span class="avatar">{account.first_name[0]}{account.last_name[0]}</span><div><strong>{account.first_name} {account.last_name}</strong><small>{account.email}</small><span class="user-badges"><span>{account.role}</span>{#if account.password_reset_required}<span>Reset required</span>{/if}</span></div><button class="button danger" type="button" disabled={account.id === user.id} title={account.id === user.id ? 'You cannot delete your own account' : 'Delete account'} onclick={() => remove(account)}>Delete</button></article>{/each}</div>{/if}
     </section></div>
     <AdminJobsPanel {jobs} {statistics} {retrying} onRetryOne={retryOne} onRetryAll={retryAll} onRefresh={refresh} />

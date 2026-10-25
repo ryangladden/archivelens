@@ -5,6 +5,8 @@
   import { addDocumentPerson, removeDocumentPerson } from './document-persons-presenter.ts';
   import DocumentSuggestedPeople from './DocumentSuggestedPeople.svelte';
   import PersonAvatar from './PersonAvatar.svelte';
+  import CollapsibleSection from './CollapsibleSection.svelte';
+  import ToggleSwitch from './ToggleSwitch.svelte';
 
   let { documentId, persons, documentAuthors = [], editable, reviewable = false, onRefresh, suggestions = [], showInlinePersons = true, onToggleInlinePersons }: {
     documentId: string;
@@ -108,14 +110,11 @@
 </script>
 
 <section class="document-persons" aria-label="Persons associated with this document">
-  <div class="document-persons-header">
-    <h3><button type="button" class="persons-section-toggle" aria-expanded={expanded} onclick={() => expanded = !expanded}><span aria-hidden="true">{expanded ? '⌄' : '›'}</span> Persons</button></h3>
-    {#if editable}
-      <button type="button" class="persons-edit-toggle" aria-pressed={editing} onclick={() => { expanded = true; editing = !editing; }}>{editing ? 'Done' : 'Edit'}</button>
-    {/if}
-  </div>
-  {#if expanded}
-  <label class="inline-person-toggle"><span>Show inline Persons tags</span><input type="checkbox" role="switch" checked={showInlinePersons} onchange={(event) => onToggleInlinePersons?.(event.currentTarget.checked)} /></label>
+  <CollapsibleSection id="document-persons-content" title="Persons" bind:expanded>
+    {#snippet actions()}
+      {#if editable}<button type="button" class="persons-edit-toggle" aria-pressed={editing} onclick={() => { expanded = true; editing = !editing; }}>{editing ? 'Done' : 'Edit'}</button>{/if}
+    {/snippet}
+  <ToggleSwitch label="Show inline Persons tags" checked={showInlinePersons} onchange={(show) => onToggleInlinePersons?.(show)} />
   {#if detailsError}<p class="form-message error" role="alert">{detailsError}</p>{/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
   {#each roleGroups as { role, heading, items }}
@@ -146,18 +145,13 @@
     </div>
   {/each}
   <DocumentSuggestedPeople {documentId} authors={documentAuthors} {persons} {suggestions} editable={reviewable} {onRefresh} />
-  {/if}
+  </CollapsibleSection>
 </section>
 
 {#if editable && showCreate}<PersonModal onclose={() => showCreate = false} onsuccess={(_message, person) => { showCreate = false; void addPerson(person); }} />{/if}
 
 <style>
   .document-persons { display: grid; gap: .5rem; margin: .85rem 0 0; }
-  .inline-person-toggle { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--muted); font-size: .68rem; }
-  .document-persons-header { display: flex; align-items: center; gap: .65rem; }
-  h3 { margin: 0; }
-  .persons-section-toggle { display: inline-flex; align-items: center; gap: .3rem; border: 0; padding: .15rem 0; background: transparent; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; cursor: pointer; }
-  .persons-section-toggle span { width: .85rem; color: var(--forest-light); font-family: sans-serif; font-size: 1rem; font-weight: 800; }
   h4 { margin: 0 0 .28rem; color: var(--ink); font-size: .74rem; font-weight: 800; letter-spacing: .025em; }
   .person-role-group { min-width: 0; }
   .document-person-card { display: flex; align-items: center; min-width: 0; gap: .45rem; margin: .2rem 0; padding: .32rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); }

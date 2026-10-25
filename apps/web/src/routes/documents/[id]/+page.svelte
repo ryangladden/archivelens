@@ -3,7 +3,9 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
-  import SectionHeading from '#lib/SectionHeading.svelte';
+  import SidePanel from '#lib/SidePanel.svelte';
+  import CollapsibleSection from '#lib/CollapsibleSection.svelte';
+  import ToggleSwitch from '#lib/ToggleSwitch.svelte';
   import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
@@ -869,12 +871,9 @@
           </div>
 
           {#if metadataOpen}
-            <aside id="document-details" class="metadata-panel" aria-label="Document details" bind:this={metadataPanel}>
-              <SectionHeading eyebrow="Document workspace" title="Details" level={3}>
-                <button class="panel-close" type="button" aria-label="Close document details" onclick={() => { cancelLineRecovery(); metadataOpen = false; }}>×</button>
-              </SectionHeading>
+            <SidePanel id="document-details" className="metadata-panel" eyebrow="Document workspace" title="Details" bind:element={metadataPanel} onclose={() => { cancelLineRecovery(); metadataOpen = false; }}>
               <div class="metadata-suggestion-controls">
-                <label class="metadata-inline-toggle"><span>Show suggestions inline</span><input type="checkbox" role="switch" checked={showSuggestions} disabled={!ocrSuggestionTools} onchange={(event) => { showSuggestions = event.currentTarget.checked; requestAnimationFrame(positionSuggestionMenu); }} /></label>
+                <ToggleSwitch label="Show suggestions inline" bind:checked={showSuggestions} disabled={!ocrSuggestionTools} onchange={() => requestAnimationFrame(positionSuggestionMenu)} />
                 <button class="button quiet" type="button" disabled title="Not available yet">Reset suggestions</button>
               </div>
               <DocumentPersonsSidebar
@@ -894,8 +893,7 @@
                 }}
               />
               <section class="metadata-transcription" aria-label="Transcription tools">
-                <h3><button type="button" class="metadata-section-toggle" aria-expanded={transcriptionOpen} onclick={() => transcriptionOpen = !transcriptionOpen}><span aria-hidden="true">{transcriptionOpen ? '⌄' : '›'}</span> Transcription</button></h3>
-                {#if transcriptionOpen}
+                <CollapsibleSection id="document-transcription-tools" title="Transcription" bind:expanded={transcriptionOpen}>
               <DocumentSuggestionSidebar
                 {suggestions}
                 activeId={activeSuggestionId}
@@ -953,9 +951,9 @@
                 </dl>
                 <DocumentClassificationSidebar documentId={document.id} permission={document.permission} segmentationState={document.segmentation_processing_state} />
               </details>
-                {/if}
+                </CollapsibleSection>
               </section>
-            </aside>
+            </SidePanel>
           {/if}
         </div>
         {#if activeSuggestion && suggestionMenuVisible && ocrSuggestionTools}
