@@ -93,3 +93,18 @@
   {#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
   {#if locationError}<p class="form-message error" role="alert">{locationError}</p>{/if}
 </div>
+
+<style>
+  .viewer-title-block { min-width: 0; }
+  .viewer-title-block h2 { margin: 0; font-size: 1.35rem; }
+  .viewer-document-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; margin-top: .12rem; color: var(--muted); font-size: .72rem; }
+  .viewer-document-type { border: 0; border-radius: 0; padding: 0; background: transparent; color: var(--ink); font-size: .68rem; font-weight: 800; text-transform: capitalize; }
+  .viewer-document-date { color: var(--ink); font-weight: 750; }
+  .viewer-document-location { color: var(--ink); font-weight: 600; }
+  .viewer-meta-separator { color: var(--forest-light); font-size: .9rem; font-weight: 900; }
+  .viewer-add-date { border: 0; padding: 0; background: transparent; color: var(--forest-light); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+  .viewer-add-date:disabled { color: var(--muted); cursor: not-allowed; text-decoration: none; }
+  .viewer-date-form { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin: 0; }
+  .viewer-date-form input { min-width: 9rem; max-width: 13rem; padding: .3rem .45rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font: inherit; font-size: .75rem; }
+  .viewer-date-form .text-button { padding: .2rem; font-size: .75rem; }
+</style>

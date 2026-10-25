@@ -6,6 +6,7 @@
   import SidePanel from '#lib/SidePanel.svelte';
   import CollapsibleSection from '#lib/CollapsibleSection.svelte';
   import ToggleSwitch from '#lib/ToggleSwitch.svelte';
+  import SegmentedControl from '#lib/SegmentedControl.svelte';
   import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
@@ -791,15 +792,22 @@
           <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'} class:with-page-layout={!pdfUrl && !continuousHtmlUrl && previewPages.length > 1}>
             {#if !pdfUrl && !continuousHtmlUrl}
               <div class="viewer-layout-controls">
-                <div class="viewer-control-group" aria-label="Page layout">
-                  <button class:active={pageLayout === 'continuous'} type="button" aria-pressed={pageLayout === 'continuous'} onclick={() => void setPageLayout('continuous')}>Continuous</button>
-                  <button class:active={pageLayout === 'paged'} type="button" aria-pressed={pageLayout === 'paged'} onclick={() => void setPageLayout('paged')}>Pages</button>
-                </div>
-                <div class="viewer-control-group" aria-label="Document view">
-                  <button class:active={mode === 'original'} type="button" aria-pressed={mode === 'original'} onclick={() => { mode = 'original'; closeSuggestion(); closeSelectionMenu(); }}>Original</button>
-                  <button class:active={mode === 'transcription'} type="button" aria-pressed={mode === 'transcription'} onclick={() => { cancelLineRecovery(); mode = 'transcription'; }}>Transcription</button>
-                  <button class:active={mode === 'both'} type="button" aria-pressed={mode === 'both'} onclick={() => mode = 'both'}>Both</button>
-                </div>
+                <SegmentedControl
+                  label="Page layout"
+                  value={pageLayout}
+                  options={[{ value: 'continuous', label: 'Continuous' }, { value: 'paged', label: 'Pages' }]}
+                  onchange={(layout) => void setPageLayout(layout)}
+                />
+                <SegmentedControl
+                  label="Document view"
+                  value={mode}
+                  options={[{ value: 'original', label: 'Original' }, { value: 'transcription', label: 'Transcription' }, { value: 'both', label: 'Both' }]}
+                  onchange={(view) => {
+                    if (view === 'original') { mode = 'original'; closeSuggestion(); closeSelectionMenu(); }
+                    else if (view === 'transcription') { cancelLineRecovery(); mode = 'transcription'; }
+                    else mode = 'both';
+                  }}
+                />
               </div>
             {/if}
             {#if continuousHtmlUrl}
