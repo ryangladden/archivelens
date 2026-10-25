@@ -4,6 +4,7 @@
   import { formatApiError, getPersonPortrait, listPersons, type DocumentAuthor, type DocumentPerson, type DocumentSuggestion, type Person } from './api.ts';
   import { addDocumentPerson, removeDocumentPerson } from './document-persons-presenter.ts';
   import DocumentSuggestedPeople from './DocumentSuggestedPeople.svelte';
+  import PersonAvatar from './PersonAvatar.svelte';
 
   let { documentId, persons, documentAuthors = [], editable, reviewable = false, onRefresh, suggestions = [], showInlinePersons = true, onToggleInlinePersons }: {
     documentId: string;
@@ -124,7 +125,7 @@
         {#each items as person (person.id)}
           <article class="document-person-card">
             <a class="document-person-avatar" href={`/persons/${person.id}`} aria-label={`View ${fullName(person)}`}>
-              {#if portraits[person.id]}<img src={portraits[person.id]} alt="" />{:else}<span aria-hidden="true">{person.first_name[0]}{person.last_name[0] ?? ''}</span>{/if}
+              <PersonAvatar firstName={person.first_name} lastName={person.last_name} src={portraits[person.id]} size="small" />
             </a>
             <a class="document-person-name" href={`/persons/${person.id}`} title={fullName(person)}>{fullName(person)}</a>
             {#if editable && editing}
@@ -161,7 +162,6 @@
   .person-role-group { min-width: 0; }
   .document-person-card { display: flex; align-items: center; min-width: 0; gap: .45rem; margin: .2rem 0; padding: .32rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); }
   .document-person-avatar { flex: 0 0 1.65rem; width: 1.65rem; height: 1.65rem; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: var(--cream); color: var(--forest-light); font-size: .55rem; font-weight: 800; text-decoration: none; }
-  .document-person-avatar img { width: 100%; height: 100%; object-fit: cover; }
   .document-person-name { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); font-size: .76rem; font-weight: 750; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
   .document-person-name:hover { color: var(--forest-light); text-decoration: underline; }
   .persons-edit-toggle, .add-person-link, .create-person-link { justify-self: start; border: 0; padding: .1rem 0; background: transparent; color: var(--forest-light); font-size: .7rem; font-weight: 700; }

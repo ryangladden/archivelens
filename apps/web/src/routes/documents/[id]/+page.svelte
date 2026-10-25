@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
+  import SectionHeading from '#lib/SectionHeading.svelte';
   import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
@@ -779,7 +780,7 @@
                 </div>
               {/if}
             {/if}
-            <button class="text-button" type="button" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}>{metadataOpen ? 'Hide details' : 'Show details'}</button>
+            <button class="button quiet detail-toggle" type="button" aria-expanded={metadataOpen} aria-controls="document-details" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}><span aria-hidden="true">☷</span>{metadataOpen ? 'Hide details' : 'Details'}</button>
           </div>
         </div>
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
@@ -868,8 +869,10 @@
           </div>
 
           {#if metadataOpen}
-            <aside class="metadata-panel" aria-label="Document metadata" bind:this={metadataPanel}>
-              <div class="metadata-header"><p class="eyebrow">Details</p><button class="text-button" type="button" aria-label="Close details" onclick={() => { cancelLineRecovery(); metadataOpen = false; }}>×</button></div>
+            <aside id="document-details" class="metadata-panel" aria-label="Document details" bind:this={metadataPanel}>
+              <SectionHeading eyebrow="Document workspace" title="Details" level={3}>
+                <button class="panel-close" type="button" aria-label="Close document details" onclick={() => { cancelLineRecovery(); metadataOpen = false; }}>×</button>
+              </SectionHeading>
               <div class="metadata-suggestion-controls">
                 <label class="metadata-inline-toggle"><span>Show suggestions inline</span><input type="checkbox" role="switch" checked={showSuggestions} disabled={!ocrSuggestionTools} onchange={(event) => { showSuggestions = event.currentTarget.checked; requestAnimationFrame(positionSuggestionMenu); }} /></label>
                 <button class="button quiet" type="button" disabled title="Not available yet">Reset suggestions</button>
