@@ -7,6 +7,7 @@
   import SectionHeading from '#lib/SectionHeading.svelte';
   import PersonRelationshipsPanel from '#lib/PersonRelationshipsPanel.svelte';
   import PersonAvatar from '#lib/PersonAvatar.svelte';
+  import ArchiveDocumentLink from '#lib/ArchiveDocumentLink.svelte';
   import { currentUser, formatApiError, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
   import { loadPersonDetail } from '#lib/person-detail-presenter.ts';
   import { addPersonRelationship, removePersonRelationship } from '#lib/person-relationship-presenter.ts';
@@ -97,8 +98,8 @@
       />
     </aside>
       <div class="person-view-content"><section id="overview" class="person-profile"><div class="person-profile-photo"><PersonAvatar firstName={person.first_name} lastName={person.last_name} src={portrait} alt="Portrait of {person.first_name} {person.last_name}" size="large" /></div><div><p class="eyebrow">Person</p><h1>{person.first_name} {person.last_name}</h1><dl><div><dt>Born</dt><dd>{formatDate(person.date_of_birth)}</dd></div><div><dt>Died</dt><dd>{formatDate(person.date_of_death)}</dd></div><div><dt>Gender</dt><dd>{person.gender === 'unspecified' ? 'Not specified' : person.gender}</dd></div></dl></div></section>
-        <section id="authored" class="person-document-section"><SectionHeading eyebrow="Archive connections" title="Authored Documents" count={authored.length} />{#if authored.length}<div class="linked-document-list">{#each authored as item}<a href={`/documents/${item.document_id}`} ><span class="linked-document-icon">▤</span><strong>{item.title}</strong><span>View document →</span></a>{/each}</div>{:else}<p class="muted">No authored Documents are connected yet.</p>{/if}</section>
-        <section id="mentions" class="person-document-section"><SectionHeading eyebrow="Archive connections" title="Mentions" count={mentionCount} />{#if mentions.length}<div class="person-mention-documents">{#each mentions as item}<article class="person-mention-document"><a class="person-mention-document-link" href={`/documents/${item.document_id}`}><span class="linked-document-icon">▤</span><strong>{item.title}</strong><span>{item.mention_count} {item.mention_count === 1 ? 'mention' : 'mentions'}</span></a>{#if item.mentions.length}<details class="person-mention-details"><summary>Show {item.mentions.length} reference snippets</summary><ul>{#each item.mentions as reference (reference.id)}<li><a href={`/documents/${item.document_id}?person_reference=${encodeURIComponent(reference.id)}#page=${reference.page_number}`}><q>{reference.excerpt}</q></a></li>{/each}</ul></details>{:else}<p class="person-mention-empty">No inline occurrences have been marked in this document.</p>{/if}</article>{/each}</div>{:else}<p class="muted">This Person is not mentioned in any Documents yet.</p>{/if}</section>
+        <section id="authored" class="person-document-section"><SectionHeading eyebrow="Archive connections" title="Authored Documents" count={authored.length} />{#if authored.length}<div class="linked-document-list">{#each authored as item (item.document_id)}<ArchiveDocumentLink href={`/documents/${item.document_id}`} title={item.title} detail="View document →" />{/each}</div>{:else}<p class="muted">No authored Documents are connected yet.</p>{/if}</section>
+        <section id="mentions" class="person-document-section"><SectionHeading eyebrow="Archive connections" title="Mentions" count={mentionCount} />{#if mentions.length}<div class="person-mention-documents">{#each mentions as item}<article class="person-mention-document"><ArchiveDocumentLink href={`/documents/${item.document_id}`} title={item.title} detail={`${item.mention_count} ${item.mention_count === 1 ? 'mention' : 'mentions'}`} />{#if item.mentions.length}<details class="person-mention-details"><summary>Show {item.mentions.length} reference snippets</summary><ul>{#each item.mentions as reference (reference.id)}<li><a href={`/documents/${item.document_id}?person_reference=${encodeURIComponent(reference.id)}#page=${reference.page_number}`}><q>{reference.excerpt}</q></a></li>{/each}</ul></details>{:else}<p class="person-mention-empty">No inline occurrences have been marked in this document.</p>{/if}</article>{/each}</div>{:else}<p class="muted">This Person is not mentioned in any Documents yet.</p>{/if}</section>
       </div></div>
   {/if}
 </main></AppShell>{/if}
@@ -126,13 +127,8 @@
   .person-document-section { scroll-margin-top: 1rem; padding: 1.5rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--paper); box-shadow: 0 8px 24px rgba(23, 38, 28, .035); }
   .person-document-section > :global(.section-heading) { margin-bottom: .75rem; }
   .linked-document-list { display: grid; margin-top: 1rem; }
-  .linked-document-list a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; padding: .8rem 0; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
-  .linked-document-list a > span:last-child { color: var(--muted); font-size: .68rem; }
-  .linked-document-icon { color: var(--clay); }
   .person-mention-documents { display: grid; margin-top: 1rem; }
-  .person-mention-document { padding: .3rem 0 .6rem; border-top: 1px solid var(--line); }
-  .person-mention-document-link { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; padding: .55rem 0; color: var(--ink); text-decoration: none; }
-  .person-mention-document-link > span:last-child { color: var(--muted); font-size: .68rem; }
+  .person-mention-document { padding: .3rem 0 .6rem; }
   .person-mention-details { padding-left: 1.6rem; color: var(--muted); font-size: .72rem; }
   .person-mention-details summary { cursor: pointer; }
   .person-mention-details ul { display: grid; gap: .35rem; margin: .4rem 0; padding-left: 1rem; }
