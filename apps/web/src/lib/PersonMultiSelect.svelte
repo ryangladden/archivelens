@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { getPersonPortrait, listPersons, type Person } from '#lib/api.ts';
+  import { formatApiError, getPersonPortrait, listPersons, type Person } from '#lib/api.ts';
 
   let { label, selected = $bindable([]), excluded = [], suggested = [], allOptions, multiple = true, createName, onselect, onquickcreate }: {
     label: string;
@@ -18,6 +18,7 @@
   let search = $state('');
   let results = $state<Person[]>([]);
   let loading = $state(false);
+  let error = $state('');
   let portraitURLs = $state<Record<string, string>>({});
   let requestNumber = 0;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -36,6 +37,7 @@
 
   async function load() {
     const currentRequest = ++requestNumber;
+    error = '';
     if (allOptions) { results = allOptions; loading = false; return; }
     loading = true;
     try {
@@ -45,6 +47,8 @@
         const portraits = await Promise.allSettled(page.items.filter((person) => person.portrait_state === 'available').map(async (person) => [person.id, (await getPersonPortrait(person.id, 'thumbnail')).url] as const));
         if (currentRequest === requestNumber) portraitURLs = Object.fromEntries(portraits.filter((result): result is PromiseFulfilledResult<readonly [string, string]> => result.status === 'fulfilled').map((result) => result.value));
       }
+    } catch (reason) {
+      if (currentRequest === requestNumber) error = formatApiError(reason, 'Persons could not be searched. Try again.');
     } finally {
       if (currentRequest === requestNumber) loading = false;
     }
@@ -104,6 +108,7 @@
     <div class="person-select-menu" popover="auto" bind:this={menuElement} ontoggle={popoverToggled}>
         <input bind:this={searchElement} aria-label={`Search ${label}`} placeholder="Search Persons…" bind:value={search} oninput={searchChanged} />
         <div class="person-select-options">
+          {#if error}<div class="person-search-error" role="alert"><span>{error}</span><button type="button" disabled={loading} onclick={() => void load()}>{loading ? 'Searching…' : 'Retry'}</button></div>{/if}
           {#if availableSuggested.length}
             <strong class="person-select-group-label">Suggested matches</strong>
             {#each availableSuggested as person}<button type="button" onclick={() => add(person)}><span class="mini-person-avatar">{#if portraitURLs[person.id]}<img src={portraitURLs[person.id]} alt="" />{:else}{person.first_name[0]}{person.last_name[0] ?? ''}{/if}</span><span>{fullName(person)}</span><small>Suggested</small></button>{/each}

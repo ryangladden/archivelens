@@ -29,5 +29,5 @@ system tools such as LibreOffice; they skip when the tool is unavailable and sho
 also be checked in the worker image when changing document conversion.
 
 For required behavior and failure-case coverage, follow the Testing section in the
-root [AGENTS.md](../AGENTS.md). The [bug ledger](../docs/refactor-bug-ledger.md) tracks
-known deferred regressions and their acceptance criteria.
+root [AGENTS.md](../AGENTS.md) and remaining verification work in the
+[current status and roadmap](../docs/current-status-roadmap.md).

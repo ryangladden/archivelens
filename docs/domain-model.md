@@ -14,18 +14,18 @@ Passkeys and OIDC are planned authentication methods.
 ### Documents
 
 A document has a stable UUID, source metadata, an owner, and one or more derived artifacts.
-The current workflow supports visual documents. The schema reserves audio media for future
-support. Documents may have:
+The current workflow supports image sets, PDFs, and supported typed documents. The schema reserves
+audio media for future support. Documents may have:
 
 - zero or more authors;
 - zero or more mentioned Persons;
 - zero or more collections (planned);
 - zero or more tags and user-created annotations (planned).
 
-The current visual workflow derives thumbnails, page previews, transcription sources or Tika
-extracted-text artifacts, visual-line or text-block spans, normalized spans, suggestions, and
-overlapping segments. Tika-readable PDFs are viewed through PDF.js. Segment classification and
-versioned segment embeddings are persisted and semantic vector retrieval uses HNSW; summaries remain planned. Audio
+The current workflow derives thumbnails, page previews, transcription sources or Tika/continuous-text
+artifacts, visual-line or text-block spans, normalized spans, suggestions, and overlapping segments.
+Tika-readable PDFs are viewed through PDF.js. Segment classification and versioned embeddings are
+persisted, and semantic retrieval uses permission-constrained HNSW. Summaries remain planned. Audio
 media is reserved in the schema but is not accepted by the current upload workflow.
 
 ### Transcription versions
@@ -57,9 +57,10 @@ document, normalization version, span, type, text range where applicable, propos
 and review state (`proposed`, `accepted`, or `rejected`). Rejecting a suggestion leaves text
 unchanged. Accepting or customizing a transcription correction writes an auditable span
 modification against effective normalized text, rebases other suggestion ranges, and queues
-segmentation. Machine output remains unchanged. The current UI review flow applies to OCR
-transcription corrections; applying entity suggestions to Person associations, relationships,
-locations, or Person metadata is not implemented.
+segmentation. Machine output remains unchanged. OCR transcription corrections are reviewable and may be rejected, accepted, or replaced by an
+editor. Person and relationship suggestions can be explicitly accepted to link accessible Persons
+or create author-specific relationships. Location suggestions remain informational; Person metadata
+suggestions are not implemented.
 
 ## Authorization and sharing
 
@@ -89,8 +90,9 @@ performed against the protected resource. Current document actions include:
 
 Document edit does not automatically grant edit access to associated Persons. A user who can view a document may see a limited reference to an associated Person, such as the Person's ID and name, without access to that Person's metadata or other documents.
 
-Transcription suggestion submission and review are implemented. Person, relationship, and
-location suggestion review, plus user suggestions for document date or location, remain planned.
+Transcription suggestion submission/review and Person/relationship suggestion acceptance are
+implemented. Location suggestions remain informational; user proposals for document date or
+location are planned.
 
 ### Person permissions
 
@@ -152,19 +154,19 @@ The complete relational schema is described in [data-model.md](data-model.md).
 - **Span** is the smallest transcribed unit. Current spans are visual lines with content,
   optional normalized text, source location, and confidence. Audio sections, timestamps, and
   user-edit behavior are reserved for future functionality.
-- **Window segment** is an overlapping group of complete spans. Embeddings, tagging, and summaries are planned consumers.
+- **Window segment** is an overlapping group of complete spans. Classification and embeddings consume versioned segments; summaries remain planned.
 - **Full text** is a planned user-facing aggregate representation.
 
 Spans should have stable IDs. Segments should reference their first and last span IDs rather than relying only on document-relative positions. Audio navigation initially uses span-level start and end timestamps rather than word-level timestamps.
 
-Window segments are generated from normalized transcription. Their embeddings, summaries, and classifications must identify the normalized transcription revision from which they were produced.
+Window segments are generated from a successful normalized transcription. Their embeddings and classifications identify the segmentation run and source normalization revision; summaries remain a planned consumer.
 
 Emotion classification is single-choice per classification target. Theme classification is multi-label, so a segment may have several active themes. Both results should retain model, prompt, taxonomy, confidence, and source-revision metadata.
 
 ## Lifecycle
 
 The current schema exposes upload state and independent stage summaries for artifacts,
-transcription, normalization, segmentation, and embeddings. Implemented stages use
+transcription, normalization, segmentation, classification, and embeddings. Implemented stages use
 `not_started`, `queued`, `processing`, `succeeded`, and `failed` as applicable. Detailed queue
 and attempt states remain in `jobs` and `job_attempts`.
 

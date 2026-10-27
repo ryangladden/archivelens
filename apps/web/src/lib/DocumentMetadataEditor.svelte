@@ -18,6 +18,10 @@
   let locationSaving = $state(false);
   let locationError = $state('');
 
+  function permissionLabel(permission?: string) {
+    return ({ own: 'Owner', edit: 'Can edit', share: 'Can share', read: 'Read only' } as Record<string, string>)[permission ?? ''] ?? 'Access unavailable';
+  }
+
   async function saveDate() {
     if (dateSaving) return;
     dateSaving = true;
@@ -53,9 +57,7 @@
   }
 </script>
 
-<div class="viewer-title-block">
-  <h2 id="viewer-title">{document.title}</h2>
-  <div class="viewer-document-meta">
+<div class="viewer-document-meta">
     <span class="viewer-document-type">{document.document_type.replaceAll('_', ' ')}</span>
     <span class="viewer-meta-separator" aria-hidden="true">•</span>
     {#if document.date}
@@ -89,19 +91,18 @@
     {:else}
       <button class="viewer-add-date" type="button" disabled title="Not available yet">Suggest Location</button>
     {/if}
-  </div>
-  {#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
-  {#if locationError}<p class="form-message error" role="alert">{locationError}</p>{/if}
+    {#if document.permission}<span class="viewer-access">{permissionLabel(document.permission)}</span>{/if}
 </div>
+{#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
+{#if locationError}<p class="form-message error" role="alert">{locationError}</p>{/if}
 
 <style>
-  .viewer-title-block { min-width: 0; }
-  .viewer-title-block h2 { margin: 0; font-size: 1.35rem; }
-  .viewer-document-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; margin-top: .12rem; color: var(--muted); font-size: .72rem; }
+  .viewer-document-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; color: var(--muted); font-size: .76rem; }
   .viewer-document-type { border: 0; border-radius: 0; padding: 0; background: transparent; color: var(--ink); font-size: .68rem; font-weight: 800; text-transform: capitalize; }
   .viewer-document-date { color: var(--ink); font-weight: 750; }
   .viewer-document-location { color: var(--ink); font-weight: 600; }
   .viewer-meta-separator { color: var(--forest-light); font-size: .9rem; font-weight: 900; }
+  .viewer-access { margin-left: .3rem; border-radius: 99px; padding: .18rem .45rem; background: var(--cream); color: var(--muted); font-size: .62rem; font-weight: 750; }
   .viewer-add-date { border: 0; padding: 0; background: transparent; color: var(--forest-light); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
   .viewer-add-date:disabled { color: var(--muted); cursor: not-allowed; text-decoration: none; }
   .viewer-date-form { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin: 0; }

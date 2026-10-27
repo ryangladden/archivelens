@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import AppShell from '#lib/AppShell.svelte';
-  import SidePanel from '#lib/SidePanel.svelte';
+  import DetailsMenu from '#lib/DetailsMenu.svelte';
   import CollapsibleSection from '#lib/CollapsibleSection.svelte';
   import ToggleSwitch from '#lib/ToggleSwitch.svelte';
   import SegmentedControl from '#lib/SegmentedControl.svelte';
@@ -12,6 +12,7 @@
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import DocumentPersonsSidebar from '#lib/DocumentPersonsSidebar.svelte';
   import DocumentProcessingDetails from '#lib/DocumentProcessingDetails.svelte';
+  import DocumentClassificationSidebar from '#lib/DocumentClassificationSidebar.svelte';
   import DocumentMetadataEditor from '#lib/DocumentMetadataEditor.svelte';
   import InlineSuggestionMenu from '#lib/InlineSuggestionMenu.svelte';
   import InlineCorrectionMenu from '#lib/InlineCorrectionMenu.svelte';
@@ -126,6 +127,10 @@
   function handlePageHashChange() {
     const requested = pageFromHash(window.location.hash);
     if (requested !== null && previewPages.length) void showPage(clampPage(requested, previewPages.length), false);
+  }
+
+  function stageStatusLabel(status: string) {
+    return ({ not_started: 'Not started', queued: 'Queued', dispatching: 'Queued', processing: 'Running', running: 'Running', succeeded: 'Complete', failed: 'Failed', stale: 'Out of date' } as Record<string, string>)[status] ?? status.replaceAll('_', ' ');
   }
 
   async function loadViewer() {
@@ -462,6 +467,11 @@
         lineMessage = result.message;
         cancelLineRecovery();
         await refreshLineOCRDrafts(document.id);
+      } else if (result.status === 'saved-refresh-failed') {
+        cancelLineRecovery();
+        lineMessage = result.message;
+        metadataOpen = true;
+        transcriptionOpen = true;
       } else if (result.status === 'failed') {
         lineError = result.message;
       }
@@ -765,14 +775,9 @@
     {:else if error}
       <section class="empty-state"><p class="eyebrow">Document unavailable</p><h2>We couldn’t open this document.</h2><p class="muted">{error}</p><button class="button primary" onclick={() => goto('/documents')}>Back to documents</button></section>
     {:else if document}
-      <section class="document-viewer" aria-live="polite" aria-labelledby="viewer-title">
+      <section class="document-viewer" aria-live="polite" aria-label="Document viewer">
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
         <div class="transcription-heading viewer-heading">
-          <DocumentMetadataEditor
-            {document}
-            canEdit={canEditDocument}
-            onDocumentChange={(updated) => document = updated}
-          />
           <div class="viewer-actions">
             {#if !pdfUrl && !continuousHtmlUrl}
               {#if previewPages.length > 1}
@@ -879,11 +884,12 @@
           </div>
 
           {#if metadataOpen}
-            <SidePanel id="document-details" className="metadata-panel" eyebrow="Document workspace" title="Details" bind:element={metadataPanel} onclose={() => { cancelLineRecovery(); metadataOpen = false; }}>
-              <div class="metadata-suggestion-controls">
-                <ToggleSwitch label="Show suggestions inline" bind:checked={showSuggestions} disabled={!ocrSuggestionTools} onchange={() => requestAnimationFrame(positionSuggestionMenu)} />
-                <button class="button quiet" type="button" disabled title="Not available yet">Reset suggestions</button>
-              </div>
+            <DetailsMenu id="document-details" className="metadata-panel" eyebrow="Document details" title={document.title} bind:element={metadataPanel} onclose={() => { cancelLineRecovery(); metadataOpen = false; }}>
+              <DocumentMetadataEditor
+                {document}
+                canEdit={canEditDocument}
+                onDocumentChange={(updated) => document = updated}
+              />
               <DocumentPersonsSidebar
                 documentId={document.id}
                 persons={document.persons ?? []}
@@ -902,6 +908,8 @@
               />
               <section class="metadata-transcription" aria-label="Transcription tools">
                 <CollapsibleSection id="document-transcription-tools" title="Transcription" bind:expanded={transcriptionOpen}>
+                  <div class="transcription-stage-state"><span>Current transcription</span><strong class:failed={document.transcription_processing_state === 'failed'}>{stageStatusLabel(document.transcription_processing_state)}</strong></div>
+                  <ToggleSwitch label="Show suggestions inline" bind:checked={showSuggestions} disabled={!ocrSuggestionTools} onchange={() => requestAnimationFrame(positionSuggestionMenu)} />
               <DocumentSuggestionSidebar
                 {suggestions}
                 activeId={activeSuggestionId}
@@ -915,17 +923,18 @@
                 onSubmit={(action, replacement) => void submitCorrection(action, replacement)}
                 onCancel={() => { proposalDraft = null; proposalError = ''; window.getSelection()?.removeAllRanges(); }}
               />
-              <div class="metadata-actions" aria-label="Document actions">
-                <button class="button quiet" class:active={recoveringLine} type="button" aria-pressed={recoveringLine} disabled={!canRecoverLine} title={canRecoverLine ? 'Draw a missing OCR line' : 'Available for normalized OCR documents'} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>
-                <button class="button quiet" type="button" disabled={retranscribeBusy || transcription?.method !== 'paddleocr' || !(document.permission === 'edit' || document.permission === 'own') || ['queued', 'processing'].includes(document.transcription_processing_state) || ['queued', 'processing'].includes(document.normalization_processing_state) || ['queued', 'processing'].includes(document.segmentation_processing_state)} onclick={openRetranscription}>Re-transcribe</button>
-                {#if retranscribeMessage}<p role="status">{retranscribeMessage}</p>{/if}
-                {#if retranscribeError}<p class="form-message error" role="alert">{retranscribeError}</p>{/if}
-                <button class="button quiet" type="button" disabled title="Not available yet">Re-embed</button>
-              </div>
-              {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
-              {#if lineDraftsError}<p class="form-message error" role="alert">{lineDraftsError}</p>{/if}
-              {#if recoveringLine}
-                <section class="line-recovery-panel" aria-label="Add missing line">
+              <details class="metadata-actions">
+                <summary>Document actions</summary>
+                <div class="metadata-action-popover">
+                  <button class="button quiet" class:active={recoveringLine} type="button" aria-pressed={recoveringLine} disabled={!canRecoverLine} title={canRecoverLine ? 'Draw a missing OCR line' : 'Available for normalized OCR documents'} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>
+                  <button class="button quiet" type="button" disabled={retranscribeBusy || transcription?.method !== 'paddleocr' || !(document.permission === 'edit' || document.permission === 'own') || ['queued', 'processing'].includes(document.transcription_processing_state) || ['queued', 'processing'].includes(document.normalization_processing_state) || ['queued', 'processing'].includes(document.segmentation_processing_state)} onclick={openRetranscription}>Re-transcribe</button>
+                  <button class="button quiet" type="button" disabled title="Re-normalization is not available yet">Re-normalize</button>
+                  {#if retranscribeMessage}<p role="status">{retranscribeMessage}</p>{/if}
+                  {#if retranscribeError}<p class="form-message error" role="alert">{retranscribeError}</p>{/if}
+                  {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
+                  {#if lineDraftsError}<p class="form-message error" role="alert">{lineDraftsError}</p>{/if}
+                  {#if recoveringLine}
+                    <section class="line-recovery-panel" aria-label="Add missing line">
                   <strong>Click to draw the bounding box</strong>
                   <p>{#if linePoints.length < 4}Choose corner {linePoints.length + 1} of 4 in any order.{:else}Review or enter the text, then place it in reading order.{/if}</p>
                   <div class="line-recovery-actions"><button class="button quiet" type="button" disabled={lineBusy} onclick={() => { linePoints = []; lineDraft = ''; lineDraftId = ''; lineReviewing = false; lineError = ''; }}>Start over</button><button class="button quiet" type="button" disabled={lineBusy} onclick={cancelLineRecovery}>Cancel</button></div>
@@ -939,27 +948,28 @@
                       {/if}
                     </div>
                   {/if}
-                  {#if lineError}<p class="form-message error" role="alert">{lineError}</p>{/if}
-                </section>
-              {/if}
-              {#if canRecoverLine && lineOCRDrafts.length}
-                <section class="metadata-drafts" aria-label="Line transcription drafts">
+                      {#if lineError}<p class="form-message error" role="alert">{lineError}</p>{/if}
+                    </section>
+                  {/if}
+                  {#if canRecoverLine && lineOCRDrafts.length}
+                    <section class="metadata-drafts" aria-label="Line transcription drafts">
                   <div class="metadata-drafts-heading"><strong>Line drafts</strong><button class="text-button" type="button" onclick={() => document && void refreshLineOCRDrafts(document.id)}>Refresh</button></div>
                   {#each lineOCRDrafts as draft (draft.id)}
                     <div class="metadata-draft"><p>Page {draft.page_number} · {draft.state === 'ready' ? draft.text : draft.state === 'failed' ? 'Transcription failed. Select the line again or enter it manually.' : 'Transcribing…'}</p><div class="line-recovery-actions">{#if draft.state === 'ready'}<button class="button quiet" type="button" onclick={() => void reviewLineOCRDraft(draft)}>Review</button>{/if}<button class="button quiet" type="button" onclick={() => void dismissLineOCRDraft(draft.id)}>Dismiss</button></div></div>
                   {/each}
-                </section>
-              {/if}
-              <DocumentProcessingDetails
-                {document}
-                {transcription}
-                createdDate={formatDate(document.created_at)}
-                normalizationFailure={failureReference('normalization')}
-                segmentationFailure={failureReference('segmentation')}
-              />
+                    </section>
+                  {/if}
+                </div>
+              </details>
                 </CollapsibleSection>
               </section>
-            </SidePanel>
+              <CollapsibleSection id="document-classification" title="Classification">
+                <DocumentClassificationSidebar documentId={document.id} permission={document.permission} segmentationState={document.segmentation_processing_state} />
+              </CollapsibleSection>
+              <CollapsibleSection id="document-processing-details" title="Processing details">
+                <DocumentProcessingDetails {document} {transcription} jobs={processingJobs} pageCount={previewPages.length} />
+              </CollapsibleSection>
+            </DetailsMenu>
           {/if}
         </div>
         {#if activeSuggestion && suggestionMenuVisible && ocrSuggestionTools}

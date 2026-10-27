@@ -58,7 +58,7 @@ export async function requestLineTranscription(
   try {
     const draft = await dependencies.preview(input.documentId, input.pageNumber, orderedLineCorners(input.points) as RelativePolygon);
     if (draft.transcription_version_id !== input.transcriptionId) {
-      return { status: 'failed', message: 'The selection could not be transcribed. Adjust the corners or enter the line manually.' };
+      return { status: 'failed', message: 'The document changed while this line was being transcribed. Reload the document before continuing.' };
     }
     return { status: 'success', draft };
   } catch (reason) {
@@ -88,6 +88,7 @@ const saveDependencies: SaveDependencies = {
 
 export type SaveLineResult =
   | { status: 'success'; document: Document; transcription: Transcription; message: string }
+  | { status: 'saved-refresh-failed'; message: string }
   | { status: 'ignored' }
   | { status: 'failed'; message: string };
 
@@ -105,6 +106,7 @@ export async function addRecoveredLine(
 ): Promise<SaveLineResult> {
   const content = input.content.trim();
   if (input.points.length !== 4 || !content) return { status: 'ignored' };
+  let confirmed = false;
   try {
     const result = await dependencies.confirm(input.documentId, {
       transcription_version_id: input.transcriptionId,
@@ -114,6 +116,7 @@ export async function addRecoveredLine(
       ...(input.afterSpanId ? { after_span_id: input.afterSpanId } : {}),
       ...(input.draftId ? { draft_id: input.draftId } : {})
     });
+    confirmed = true;
     const transcription = await dependencies.getTranscription(input.documentId);
     const document = await dependencies.getDocument(input.documentId);
     const message = result.already_exists
@@ -123,6 +126,9 @@ export async function addRecoveredLine(
         : 'Line added to the transcription. Segmentation is updating.';
     return { status: 'success', document, transcription, message };
   } catch (reason) {
+    if (confirmed) {
+      return { status: 'saved-refresh-failed', message: `The line was saved, but the document could not be refreshed. Reload before adding it again. ${formatApiError(reason, 'Refresh failed.')}` };
+    }
     return { status: 'failed', message: formatApiError(reason, 'The line could not be added.') };
   }
 }

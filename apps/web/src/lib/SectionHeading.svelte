@@ -5,7 +5,7 @@
     eyebrow?: string;
     title: string;
     count?: number;
-    level?: 2 | 3;
+    level?: 1 | 2 | 3;
     children?: Snippet;
   } = $props();
 </script>
@@ -13,7 +13,7 @@
 <header class="section-heading">
   <div class="section-heading-copy">
     {#if eyebrow}<p class="section-eyebrow">{eyebrow}</p>{/if}
-    <svelte:element this={level === 3 ? 'h3' : 'h2'}>{title}</svelte:element>
+    <svelte:element this={level === 3 ? 'h3' : level === 1 ? 'h1' : 'h2'}>{title}</svelte:element>
   </div>
   <div class="section-heading-actions">
     {#if count !== undefined}<span class="section-count" aria-label={`${count} items`}>{count}</span>{/if}
@@ -31,7 +31,8 @@
 
   .section-heading-copy { min-width: 0; }
   .section-eyebrow { margin: 0 0 .25rem; }
-  h2, h3 { margin: 0; color: var(--ink); }
+  h1, h2, h3 { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  h1 { font-size: clamp(1.25rem, 2vw, 1.7rem); }
   h2 { font-size: clamp(1.45rem, 2.7vw, 1.9rem); }
   h3 { font-size: 1.15rem; }
   .section-heading-actions { display: flex; align-items: center; gap: .5rem; }

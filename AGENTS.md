@@ -41,17 +41,12 @@ segmentation. If Tika returns no meaningful text, PDFium renders per-page previe
 transcription sources and PaddleOCR runs on CPU. Images use the per-page preview and PaddleOCR
 path. Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
 
-Normalization uses an externally managed Ollama endpoint configured with `OLLAMA_ENDPOINT`; Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping, whole-span windows from normalized text. The public transcription and suggestion endpoints are `GET /api/v1/documents/{document_id}/transcription` and `GET /api/v1/documents/{document_id}/suggestions`. Enrichment and audio remain future work.
-
-For audited feature status, confirmed deferred bugs, and the proposed delivery order, see
-[`docs/current-status-roadmap.md`](docs/current-status-roadmap.md). Keep that roadmap and
-[`docs/refactor-bug-ledger.md`](docs/refactor-bug-ledger.md) current when implementation work
-closes or adds a finding.
+Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and semantic search are implemented separately; natural-language parsing and audio remain future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
 
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
-`000022_suggestion_options.up.sql`.
+`000029_bge_m3_hnsw.up.sql`.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
 

@@ -34,10 +34,38 @@ func TestReconciliationFailureLogsFailedAttemptWithoutQueueDetail(t *testing.T) 
 	logger := zerolog.New(&logs)
 	jobID, attemptID := uuid.New(), uuid.New()
 	err := &jobs.QueueDispatchError{JobID: jobID, AttemptID: attemptID, Err: diagnostics.At(errors.New("private queue detail"))}
-	logReconciliationFailure(logger.Error(), err)
+	logReconciliationFailure(logger, err)
 	entry := logs.String()
 	if !strings.Contains(entry, jobID.String()) || !strings.Contains(entry, attemptID.String()) || !strings.Contains(entry, "cause_origin") {
 		t.Fatalf("reconciliation log lacks safe failure context: %s", entry)
+	}
+	if strings.Contains(entry, "private queue detail") {
+		t.Fatalf("queue detail leaked in log: %s", entry)
+	}
+}
+
+func TestReconciliationFailureLogsEveryFailedAttemptWithoutQueueDetail(t *testing.T) {
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+	firstJob, firstAttempt := uuid.New(), uuid.New()
+	secondJob, secondAttempt := uuid.New(), uuid.New()
+	err := &jobs.QueueDispatchError{
+		JobID: firstJob, AttemptID: firstAttempt,
+		FailedAttempts: []jobs.DispatchFailure{
+			{JobID: firstJob, AttemptID: firstAttempt},
+			{JobID: secondJob, AttemptID: secondAttempt},
+		},
+		Err: diagnostics.At(errors.New("private queue detail")),
+	}
+	logReconciliationFailure(logger, err)
+	entry := logs.String()
+	for _, id := range []uuid.UUID{firstJob, firstAttempt, secondJob, secondAttempt} {
+		if !strings.Contains(entry, id.String()) {
+			t.Fatalf("failed attempt %s missing from logs: %s", id, entry)
+		}
+	}
+	if strings.Count(entry, "job reconciliation dispatch failed") != 2 || !strings.Contains(entry, `"failed_attempt_count":2`) {
+		t.Fatalf("expected one bounded structured event per failed attempt: %s", entry)
 	}
 	if strings.Contains(entry, "private queue detail") {
 		t.Fatalf("queue detail leaked in log: %s", entry)

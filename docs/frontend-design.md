@@ -1,94 +1,40 @@
 # Frontend design
 
-The frontend is a TypeScript, Svelte 5, and SvelteKit application using Tailwind CSS v4,
-project-specific components/CSS, and dark mode.
-
-HTTP failures use the shared API client's safe message and valid request ID when
-available. Direct storage-upload failures may instead show a document or Person
-ID. See [error handling and logging](error-handling-and-logging.md).
+The frontend is a TypeScript, Svelte 5, and SvelteKit application using Tailwind CSS v4, project-specific components/CSS, and dark mode. HTTP failures use shared safe API messages and valid request IDs when available; direct storage failures may use a resource ID. See [error handling and logging](error-handling-and-logging.md).
 
 ## Primary areas
 
-- **Documents** — browse paginated documents in card or list view and open documents.
-- **Persons** — browse Persons and relationships visible to the user.
-- **Document viewer** — show source media, transcription, metadata, and reviewable suggestions.
-- **Account** — change the current user's password.
-- **Admin** — manage users and inspect queued, running, succeeded, and failed jobs.
+- **Documents** — paginated document library and upload.
+- **Persons** — searchable Person list, profiles, and relationships.
+- **Document viewer** — source media, transcription, suggestions, classification, and processing details.
+- **Account/Admin** — password changes, account administration, and processing-job inspection/retry.
 
-Collections, Discover/search, and collaborator management are planned areas.
+Collections, collaborator management, audio workflows, natural-language search, and user suggestions for document dates/locations are not implemented.
 
 ## Lists and creation
 
-Document and Person lists default to 20 items per page and allow 10, 20, 30, 50, 75, or
-100. Each list remembers its selected page size in browser local storage. The document list
-also remembers card/list presentation. Person lists support server-side name filtering for
-selection controls.
+Document and Person lists default to 20 items per page and allow 10, 20, 30, 50, 75, or 100. Each list remembers its selected page size in local storage. The document list also remembers card/list presentation. Person lists support server-side name filtering for selection controls.
 
-Document creation supports searchable multi-selects for authors and mentions, including
-quick-creation of a Person. The same Person cannot be assigned both roles on one document.
-Person creation accepts an optional portrait. The browser crops and converts the portrait to a
-512×512 WEBP and also creates a 48×48 WEBP thumbnail before direct pre-signed upload.
+Document creation supports searchable multi-selects for authors and mentions, including quick creation of a Person. The same Person cannot have both roles on one document. Person creation accepts an optional portrait; the browser crops and converts it to a 512×512 WEBP and creates a 48×48 WEBP thumbnail.
 
-## Document viewer
+## Document viewer and Details menu
 
-The document viewer is available at `/documents/{document_id}`; the former `/document/{document_id}` URL redirects to the canonical path. Person detail pages use `/persons/{person_id}`; the former `/person/{person_id}` URL redirects to the canonical path. The current visual viewer defaults to continuous page layout and keeps the page heading and pane headings fixed while the preview and
-transcription panes scroll. It supports original-only, transcription-only, and side-by-side
-views; synchronized or independent scrolling; paged or continuous page layout; preview
-magnification and fit-width; and transcription font size controls with line wrapping. Preview
-zoom scales the transcription page and text with the source page so their positions stay aligned. Viewer
-preferences for scroll lock and transcription size are retained in browser local storage.
-The URL fragment `#page=5` links to page five (one-based); short fragments such as `#0`
-are also accepted as zero-based page indexes. Page navigation updates the fragment without
-adding a browser-history entry.
+The canonical document route is `/documents/{document_id}`; the singular legacy route redirects there. The viewer supports image/PDF pages and continuous TXT/Markdown/RTF content, original/transcription/side-by-side modes, scroll synchronization, paged/continuous layout, zoom/fit-width, and transcription font size. Preferences for scroll lock and text size are stored in browser local storage. Page navigation is reflected in URL fragments. Tika-readable PDFs use PDF.js and do not display the separate OCR transcription panel.
 
-The original preview uses the OCR source geometry for source highlights. The transcription
-preserves text placement but uses tighter rendered-text hover targets rather than reusing the
-source boxes. When both panes are visible, hovering either representation highlights its
-counterpart. Document metadata appears in a right-hand panel that users can close and reopen
-without leaving the viewer. A document preview remains available after artifact processing even
-when transcription is pending or failed.
-PDFs with Tika body text use a styled PDF.js viewer with page navigation, paged or continuous
-layout, zoom, fit-width, selectable text, and a dark/light canvas option; the separate
-transcription panel is hidden.
+The reusable right-hand **Details** menu uses the document title as its page heading. Its metadata row shows type, date, location, and access level. Users with edit/share/own permission can add a date or location; view-only date/location proposals are not implemented. The menu is organized into collapsible Persons, Transcription, Classification, and Processing details sections.
 
-The document heading shows type, date, and location. Users with edit, share, or own permission
-can add a missing date or location there; users with view-only access see inactive Suggest Date and Suggest Location
-controls until metadata suggestions are implemented. A reusable calendar with month and year
-selectors handles document and Person dates, including historical years.
+The Persons section contains author/mention associations, inline-tag visibility, suggested Person and relationship dropdowns, and role-specific add controls. Matching and suggestion decisions are constrained to accessible Persons/author relationships. Accepting a Person occurrence links it without rewriting transcription text. Long association/suggestion lists are contained in scroll areas.
 
-For normalized PaddleOCR documents, the right-hand panel has collapsible Persons and
-Transcription sections. The Person Suggestions and Transcription Suggestions lists can each be
-collapsed. Person suggestions sit beneath Mentions; their review controls remain reserved for a
-later change. The **Show suggestions inline** switch above the sections displays
-all non-overlapping inline markers; when
-off, selecting an item in the sidebar navigates to that page and shows only that marker. The
-inline menu titles transcription suggestions and offers Reject, the proposed replacement text,
-and Other for custom wording. Editors and owners may review these suggestions. Drag-selecting
-up to 2,000 characters within one OCR span opens the right-panel correction form. Readers can
-suggest a change there; editors and owners can update immediately or suggest it for review.
-The form closes when the text highlight disappears. Double-clicking
-a word opens a compact inline editor with up to five optional English spelling choices loaded
-locally in the browser. Readers may add a pending suggestion there; editors and owners may either
-update the transcription immediately or add a pending suggestion. The viewer refreshes
-normalized text and suggestion offsets after review.
-Both inline popups close when the user clicks elsewhere, while controls inside remain interactive.
-The Transcription section also contains **Add missing line**, including four-corner selection controls
-and saved OCR drafts. Re-transcribe is available to editors and owners of processed OCR documents when processing is idle.
-Its confirmation explains that old edits do not appear in the new transcription, and offers a
-checked-by-default option to carry confirmed add-a-line changes forward. A per-user browser
-preference can skip the warning on later runs (then add-a-line changes are kept by default).
-Re-embed and Reset suggestions are visible but disabled until those workflows are implemented.
+The Transcription section shows current processing state and Suggested Edits. Suggestions display the current/source text and proposed replacement as review candidates; no automatic OCR correction occurs. Readers may propose edits, while editors/owners can directly update text or review suggestions. Text selection and inline word correction remain anchored to OCR spans. Popups close on outside clicks while their controls remain interactive.
 
-Audio navigation and interactive suggestions for non-OCR documents remain planned.
+The Transcription section's Document actions dropdown contains **Add missing line**, **Re-transcribe**, and **Re-normalize**. Re-normalize is currently disabled. Add missing line provides four-corner selection and durable OCR drafts; recovered OCR is confirmed by the user before modifying text. Re-transcribe is available to editors/owners of an idle processed OCR document. Confirmation explains that other old edits do not carry forward and defaults to carrying confirmed recovered lines forward. A browser preference may skip later warnings.
 
-## Persons and administration
+Classification shows per-segment base/secondary emotions and themes, bounded in a scroll list; theme details and reclassification actions use dropdowns. Processing details show source filename/format, upload state, page count, stage state, available provider/model/version and segmentation configuration, plus safe latest-attempt metadata. The model does not provide distinct primary/secondary theme categories, so the UI presents a single Themes list.
 
-A Person page shows the portrait, name, life dates, authored documents, mentions, and a
-Related Persons sidebar. Related Persons use a controlled relationship list; adding one creates
-the inverse relationship automatically, using the related Person's gender when choosing a
-gendered reciprocal term.
+## Person viewer
 
-The admin job panel presents four summary cards: Queued, Running, Succeeded, and Failed.
-Internal durable states are grouped for display: queued/dispatching, accepted/running,
-succeeded, and failed/cancelled/timed-out. Clicking a card toggles only that state's job list.
-Failed jobs may be retried individually or all at once.
+Person pages use the same reusable Details menu for the name, portrait, profile facts, Related Persons, and navigation. Authored Documents and Mentions remain in the main area. Relationship lists and mention excerpts are contained in scroll areas; Add relationship opens overlaid controls. Reciprocal relationship terms use the selected related Person's gender where applicable.
+
+## Administration
+
+The admin job panel presents Queued, Running, Succeeded, and Failed groups, mapping internal queue/attempt states to these display categories. Failed jobs may be retried individually or in bulk. Bulk retry may report partial durable progress when dispatch is unavailable.

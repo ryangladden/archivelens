@@ -1,48 +1,36 @@
 # System architecture
 
-Archive Lens is composed of a web application, processing workers, a relational database, object storage, and a queue.
-
-The development deployment maps these components to separate repository-owned `api`, `web`,
-and `python-worker` images, plus PostgreSQL/VectorChord, Valkey, and RustFS. Adminer and Valkey
-Admin are development administration tools. Ollama is externally managed.
+Archive Lens consists of a browser application, a Go control plane, Python processing workers, PostgreSQL with pgvector, S3-compatible object storage, and Valkey/Asynq. Apache Tika is used for PDF body-text extraction. Ollama is externally managed.
 
 ```text
-Browser → Svelte frontend → Go API ───── PostgreSQL + vector extension
+Browser → Svelte frontend → Go API ───── PostgreSQL + pgvector/HNSW
                                   ├───── S3-compatible object storage
                                   └───── Valkey / Asynq → Python workers
-                                                               └→ external Ollama
+                                                               ├→ Tika
+                                                               └→ external model providers
 ```
 
-## Web server
+## Go control plane
 
-The Go backend is the only application component that directly accesses PostgreSQL, object storage, and Valkey. It exposes the public API, enforces authentication and authorization, creates jobs, issues pre-signed object-storage URLs, and records worker results.
+The Go API is the only application component that directly accesses PostgreSQL, object storage, and Valkey. It authenticates users, enforces resource permissions, creates durable jobs and attempts, issues pre-signed object-storage URLs, records worker results, serves search, and reconciles durable jobs. The shared Ollama-admission lease is also owned by Go; workers request admission through authenticated internal endpoints and never connect to Valkey.
 
-The implemented stack uses Gin, pgx, the AWS SDK for S3-compatible storage, Asynq, and
-password-based cookie sessions.
+The implemented backend uses Gin, pgx, the AWS SDK for S3-compatible storage, Asynq, PostgreSQL, and cookie-backed password sessions.
 
-The Svelte frontend communicates with the Go API. It uses TypeScript, Svelte 5, SvelteKit,
-Tailwind CSS v4, and project-specific components and CSS. Dark mode is supported.
+## Web application
 
-## Workers
+The Svelte 5/SvelteKit application calls the Go API and performs browser-side direct uploads only through pre-signed URLs. It has no database, queue, object-storage, or worker service credentials. Reusable viewer and Details menu components present document and Person metadata, processing state, suggestions, classifications, and relationships.
 
-Python workers currently perform image/PDF artifact generation, typed-document conversion,
-Apache Tika text extraction, PDFium/PaddleOCR transcription, Ollama normalization, and
-whole-span segmentation. They also validate Person portraits and process queued missing-line OCR
-requests. Tika-readable PDFs are shown with the web app's PDF.js viewer. Audio transcription,
-tagging, summarization, embeddings, and natural-language query parsing are planned.
+## Python workers
 
-The current OCR provider is local PaddleOCR and normalization uses the configured external
-Ollama endpoint. Embedding and classification provider choices are planned as described in
-[model-providers.md](model-providers.md).
+Workers validate sources, create artifacts, extract text, perform OCR, normalize text, segment content, classify segments, and generate embeddings. They report all durable state through authenticated Go internal APIs. They receive only scoped, pre-signed storage URLs, not database, Valkey, or storage credentials. Image/PDF rendering uses PDFium/PaddleOCR; supported typed formats use LibreOffice or continuous HTML; Tika extracts text from readable PDFs.
 
-Workers should not access the database directly. They receive a job, read source material through a pre-signed URL, upload generated binary artifacts directly to object storage, and submit structured results through the internal API.
+Classification and embedding are independent, versioned stages after segmentation. Semantic search requests query embeddings from the worker, while Go owns permission-constrained SQL retrieval and HNSW access. Summarization, audio transcription, and natural-language query parsing remain planned.
 
 ## Storage boundaries
 
-- PostgreSQL currently stores resource metadata, permissions, job state, transcription
-  structures, normalization versions, suggestions, user text modifications, recovered lines,
-  and segments. VectorChord is installed, but embeddings and search indexes are not yet used by
-  the application. Tags are planned.
-- S3-compatible storage stores originals and attempt-scoped derived artifacts such as normalized
-  PDFs, Tika extracted text, thumbnails, previews, and transcription sources.
-- Valkey stores queue state and short-lived job coordination data.
+- **PostgreSQL/pgvector** stores users, resource permissions, metadata, jobs/attempts, artifacts, transcriptions/spans, reviewed modifications, suggestions, segmentation runs, classifications, embeddings, and search-relevant state.
+- **S3-compatible storage** stores originals and attempt-scoped derived artifacts such as normalized PDFs, extracted text, continuous HTML, thumbnails, previews, and transcription sources.
+- **Valkey** stores Asynq queue state and the short-lived Go-owned Ollama admission lease.
+- **Model providers** are configured outside the core storage boundary. Secrets are not placed in job payloads, browser responses, or logs.
+
+Collections/collaboration, summaries, and audio are not current schema/application capabilities. See [domain model](domain-model.md), [data model](data-model.md), and [current status](current-status-roadmap.md).

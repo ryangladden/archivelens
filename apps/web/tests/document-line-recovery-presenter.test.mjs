@@ -46,7 +46,7 @@ test('line presenter orders selected corners and rejects a response for a stale 
     documentId: 'document-1', transcriptionId: 'new-transcription', pageNumber: 2, points
   }, { preview: async () => draft });
   assert.deepEqual(stale, {
-    status: 'failed', message: 'The selection could not be transcribed. Adjust the corners or enter the line manually.'
+    status: 'failed', message: 'The document changed while this line was being transcribed. Reload the document before continuing.'
   });
   assert.deepEqual(await requestLineTranscription({
     documentId: 'document-1', transcriptionId: 'transcription-1', pageNumber: 2, points: points.slice(0, 3)
@@ -83,6 +83,21 @@ test('line presenter saves normalized content, preserves the response message, a
     status: 'success', document, transcription,
     message: 'Line added. Segmentation is queued and will resume when processing is available.'
   });
+});
+
+test('line presenter distinguishes a saved line from a failed refresh', async () => {
+  const result = await addRecoveredLine({
+    documentId: 'document-1', transcriptionId: 'transcription-1', pageNumber: 2,
+    points, content: 'Recovered line'
+  }, {
+    confirm: async () => ({}),
+    getTranscription: async () => { throw new Error('private refresh detail'); },
+    getDocument: async () => ({ id: 'document-1' })
+  });
+  assert.equal(result.status, 'saved-refresh-failed');
+  assert.match(result.message, /line was saved/i);
+  assert.match(result.message, /reload before adding it again/i);
+  assert.doesNotMatch(result.message, /private refresh detail/);
 });
 
 test('line presenter reports save failures without exposing dependency details', async () => {

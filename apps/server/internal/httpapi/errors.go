@@ -26,6 +26,7 @@ type apiError struct {
 	Message   string            `json:"message"`
 	Fields    map[string]string `json:"fields,omitempty"`
 	RequestID string            `json:"request_id,omitempty"`
+	Retried   int               `json:"retried,omitempty"`
 }
 
 type errorLogIDs struct {

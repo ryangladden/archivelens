@@ -432,6 +432,14 @@ func TestReconcileQueueFailureIdentifiesAttemptAndContinues(t *testing.T) {
 	if !errors.Is(err, queueErr) || !errors.As(err, &dispatchErr) || dispatchErr.JobID != pending[0].JobID || dispatchErr.AttemptID != pending[0].AttemptID {
 		t.Fatalf("reconciliation error lost first failed attempt: %v", err)
 	}
+	if len(dispatchErr.FailedAttempts) != len(pending) {
+		t.Fatalf("reconciliation retained %d failed attempts, want %d", len(dispatchErr.FailedAttempts), len(pending))
+	}
+	for i, job := range pending {
+		if dispatchErr.FailedAttempts[i] != (DispatchFailure{JobID: job.JobID, AttemptID: job.AttemptID}) {
+			t.Fatalf("failed attempt %d = %+v, want job=%s attempt=%s", i, dispatchErr.FailedAttempts[i], job.JobID, job.AttemptID)
+		}
+	}
 	if len(queue.allQueued) != len(pending) {
 		t.Fatalf("reconciliation attempted %d jobs, want %d", len(queue.allQueued), len(pending))
 	}
@@ -498,8 +506,8 @@ func TestBulkRetryQueueErrorIdentifiesFailedAttempt(t *testing.T) {
 		t.Fatalf("bulk retry = (%d, %v), want one durable retry and queue error", count, err)
 	}
 	var dispatchErr *QueueDispatchError
-	if !errors.As(err, &dispatchErr) || dispatchErr.JobID != queued.JobID || dispatchErr.AttemptID != queued.AttemptID {
-		t.Fatalf("bulk retry error does not identify failed job and attempt: %v", err)
+	if !errors.As(err, &dispatchErr) || dispatchErr.JobID != queued.JobID || dispatchErr.AttemptID != queued.AttemptID || dispatchErr.Retried != 1 {
+		t.Fatalf("bulk retry error does not identify partial progress and failed job: %+v", dispatchErr)
 	}
 }
 

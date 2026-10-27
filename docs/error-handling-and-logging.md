@@ -9,7 +9,8 @@ content, credentials, or implementation details to users. See
 ## Public API and support references
 
 - Public API failures use `{"error":{"code":"...","message":"...","request_id":"..."}}`.
-  Validation failures may also include `fields`, keyed by field name. Keep codes
+  Validation failures may also include `fields`, keyed by field name. A partial bulk retry
+  dispatch failure includes `retried` inside the error to show how many durable retries were saved. Keep codes
   stable, messages safe and actionable, and successful response shapes unchanged.
 - The Go request-ID middleware accepts a valid incoming UUID or generates one,
   returns it in `X-Request-ID`, and places it in request context. Error bodies
@@ -38,7 +39,8 @@ content, credentials, or implementation details to users. See
   also include validated document, job, and attempt IDs when available. Panic
   recovery logs the panic type and code trace and returns a generic 500.
   Startup, queue-dispatch, and readiness failures have equivalent safe
-  operational logs.
+  operational logs. Reconciliation emits a separate structured safe event per failed job/attempt
+  so a failure in one enqueue does not hide identifiers for the others.
 - A lower-level operational failure mapped to a client error, such as an invalid
   stored upload or portrait, still needs a safe diagnostic event with its
   request/resource ID and cause origin. Avoid duplicate routine logs for

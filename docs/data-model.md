@@ -62,6 +62,7 @@ documents
 - transcription_processing_state
 - normalization_processing_state
 - segmentation_processing_state
+- classification_processing_state
 - embedding_processing_state
 - created_at
 - updated_at
@@ -438,46 +439,38 @@ segment_embeddings
 
 Embeddings are versioned by run and tied to a source segmentation. Content hashes and dimensions
 are validated before writes; superseded vectors remain historical and are not silently reused.
-Partial HNSW cosine indexes cover the configured default dimensions, and semantic retrieval selects
-only the current normalization/segmentation and matching successful embedding profile.
+Partial HNSW cosine indexes cover 768-, 1024-, and 1536-dimensional cosine vectors. Semantic
+retrieval selects only the latest eligible normalization/segmentation and matching successful
+embedding profile, with document permission enforced inside candidate SQL.
 
 Planned summary records will retain model, prompt version, source revision, and confidence. If the
 normalized transcription changes, dependent summaries must be regenerated.
 
-## Emotions and themes
+## Segment classification
 
-**Planned.** These tables are not implemented yet.
+Classification is versioned by run and references the exact segmentation run and job attempt.
+The controlled taxonomies are application data; persisted labels and scores are JSON values so
+historical results remain readable when catalogs change.
 
 ```text
-emotions
-- id
-- name
+classification_runs
+- id, document_id, segmentation_run_id, job_id, attempt_id (unique)
+- provider_type, model, model_version
+- emotion_taxonomy_version, theme_taxonomy_version, configuration_version
+- base_threshold, theme_threshold, expected_segment_count
+- status (processing | succeeded | failed)
+- created_at, updated_at
 
-themes
-- id
-- name
-
-segment_emotions
-- segment_id → segments.id
-- emotion_id → emotions.id
-- model
-- model_version
-- prompt_version
-- taxonomy_version
-- confidence
-- source_revision
-- created_at
-
-segment_themes
-- segment_id → segments.id
-- theme_id → themes.id
-- model
-- model_version
-- prompt_version
-- taxonomy_version
-- confidence
-- source_revision
+segment_classifications
+- id, classification_run_id, segment_id
+- content_sha256
+- base_emotions, base_scores
+- secondary_emotion, secondary_bases
+- themes, theme_scores
 - created_at
 ```
 
-There is at most one active emotion for a segment. A segment may have multiple active themes. Classification provenance is retained so taxonomy or model changes do not make older results ambiguous.
+Each run retains segment-level base emotion scores, the selected nuanced/secondary emotion,
+selected themes, evaluated theme scores, provider/model provenance, thresholds, taxonomy versions,
+and the source segmentation identity. Classification can be retried independently of embeddings;
+older runs are retained.

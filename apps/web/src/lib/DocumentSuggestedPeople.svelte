@@ -88,6 +88,18 @@
     if (isLinked(person.id)) pendingPerson = person;
     else void addMention(person, person);
   }
+  async function rejectSuggestion(suggestion: DocumentSuggestion) {
+    if (!editable || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await reviewDocumentSuggestion(documentId, suggestion.id, 'reject');
+      await onRefresh();
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : 'The suggestion could not be rejected.';
+    } finally { busy = false; }
+  }
+
   async function acceptPersonSuggestion(suggestion: DocumentSuggestion, person: Person) {
     if (!editable || busy) return;
     busy = true; error = '';
@@ -137,7 +149,8 @@
 
 {#if editable && (personSuggestions.length || relationSuggestions.length)}
   <details class="suggested-people">
-    <summary>Suggested people &amp; relationships <span>{personSuggestions.length + relationSuggestions.length}</span></summary>
+    <summary>Suggested Persons <span>{personSuggestions.length + relationSuggestions.length}</span></summary>
+    <div class="suggested-people-menu">
     {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
     {#if loading}<p class="suggestion-hint">Checking your accessible Persons and authors’ relationships…</p>{/if}
     {#each personSuggestions as suggestion (suggestion.id)}
@@ -154,6 +167,7 @@
           onselect={(candidate) => void acceptPersonSuggestion(suggestion, candidate)}
           onquickcreate={(name) => setPrefill(name || suggestion.suggested_text, suggestion.id)}
         />
+        <div class="suggestion-card-actions"><button class="button quiet" type="button" disabled={busy} onclick={() => void rejectSuggestion(suggestion)}>Reject</button></div>
       </section>
     {/each}
     {#each relationSuggestions as suggestion (suggestion.id)}
@@ -178,6 +192,7 @@
             onquickcreate={(name) => setPrefill(name || personSuggestions[0]?.suggested_text || '')}
           />
         {/if}
+        <div class="suggestion-card-actions"><button class="button quiet" type="button" disabled={busy} onclick={() => void rejectSuggestion(suggestion)}>Reject</button></div>
       </section>
     {/each}
     {#if pendingPerson && unlinkedRelations.length}
@@ -199,16 +214,20 @@
         <button class="text-button" type="button" disabled={busy} onclick={() => pendingPerson = null}>Not now</button>
       </section>
     {/if}
+    </div>
   </details>
 {/if}
 {#if showCreate && editable}<PersonModal onclose={() => showCreate = false} {initialFirstName} {initialLastName} onsuccess={(_message, person) => created(person)} />{/if}
 
 <style>
-  .suggested-people { margin-top: .35rem; border-top: 1px solid var(--line); padding-top: .5rem; }
-  .suggested-people > summary { color: var(--ink); font-size: .72rem; font-weight: 800; cursor: pointer; }
+  .suggested-people { position: relative; margin-top: .25rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+  .suggested-people > summary { color: var(--forest-light); font-size: .76rem; font-weight: 800; cursor: pointer; }
   .suggested-people > summary span { margin-left: .35rem; color: var(--muted); }
+  .suggested-people-menu { position: absolute; z-index: 10; top: calc(100% + .35rem); right: 0; left: 0; max-height: min(28rem, 60vh); overflow-y: auto; padding: .65rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--paper); box-shadow: 0 16px 36px rgba(23, 38, 28, .2); }
+  .suggestion-card:first-child, .relationship-prompt:first-child { margin-top: 0; }
   .suggestion-card, .relationship-prompt { display: grid; gap: .3rem; margin-top: .45rem; border: 1px solid var(--line); border-radius: .4rem; padding: .45rem; background: var(--paper); }
   .suggestion-heading { display: grid; gap: .12rem; }
+  .suggestion-card-actions { display: flex; justify-content: flex-end; }
   .suggestion-heading strong { color: var(--ink); font-size: .75rem; }
   .suggestion-heading small, .suggestion-hint { color: var(--muted); font-size: .66rem; }
   .suggestion-hint { margin: .2rem 0; line-height: 1.4; }

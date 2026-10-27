@@ -1,8 +1,8 @@
 # Model providers
 
-The planned provider design configures model selection independently for each processing task.
-An installation may use different local or remote providers for OCR, embeddings, summarization,
-and classification.
+Implemented workers select deployment-wide providers independently for normalization,
+classification, and embeddings. Per-user overrides and configurable provider settings from the UI
+remain future work. Summarization and alternative OCR providers are not implemented.
 
 ## Provider configuration
 
@@ -84,7 +84,7 @@ The configuration should support generation limits and provider-specific setting
 
 Segment-level classification uses the emotion options, descriptions, themes, theme descriptions, and layered algorithm from `emotion-options-experiment`. The first request scores six base emotions and ten overarching theme groups; a second request evaluates specific themes only within groups above the provider's yes threshold; a final Choice request selects one nuanced emotion. Specific-theme questions are chunked to the provider limit: 64 per Nimble request and 255 per Jev request; chunks are reduced adaptively if SystemOne reports a context-size error. `DEFAULT_CLASSIFICATION_PROVIDER` defaults to `ollama` (Nimble's Jev-compatible SystemOne interface) or can be set to `jev`. Ollama uses `${OLLAMA_ENDPOINT}/v1/systemone`, model `nimble`, and optional `OLLAMA_API_KEY`. Direct Jev uses `JEV_ENDPOINT` (default `https://api.typesafe.ai/v1/systemone`), required `JEV_API_KEY`, and `JEV_CLASSIFICATION_MODEL` (default `jev-latest`). `OLLAMA_CLASSIFICATION_YES_THRESHOLD` defaults to `0.6`; `JEV_CLASSIFICATION_YES_THRESHOLD` defaults to `0.5`. Each is applied to both base emotion and theme Noul scores. Ollama requests include `options.num_ctx`, configured by `OLLAMA_CLASSIFICATION_NUM_CTX` (default `32768`); set this to a value supported by the model/server, keeping in mind that larger contexts consume more memory. Nimble classification uses `OLLAMA_TIMEOUT_SECONDS` (default `300`) to allow longer CPU inference. The selected provider, model, taxonomy versions, and effective threshold are recorded on classification runs.
 
-The classification contract is:
+The provider input/output contract is:
 
 ```json
 {
@@ -100,7 +100,7 @@ The classification contract is:
 }
 ```
 
-Emotion is single-choice. Themes are multi-label. All provider outputs are validated against the configured enums; unknown labels are rejected. Generative providers should use schema-constrained output where supported, and the raw response or a diagnostic reference should be retained for troubleshooting.
+Emotion is single-choice. Themes are multi-label. All provider outputs are validated against the configured enums; unknown labels are rejected. Providers should use schema-constrained output where supported. Do not log or retain raw provider requests/responses in ordinary diagnostics because they contain document text; store only validated results and safe failure metadata.
 
 ## Provider health and failure
 

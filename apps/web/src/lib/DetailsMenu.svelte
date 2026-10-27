@@ -2,26 +2,28 @@
   import type { Snippet } from 'svelte';
   import SectionHeading from '#lib/SectionHeading.svelte';
 
-  let { id, title, eyebrow, className = '', element = $bindable<HTMLElement | undefined>(), onclose, children }: {
+  let { id, title, eyebrow, className = '', headingLevel = 1, closeable = true, element = $bindable<HTMLElement | undefined>(), onclose, children }: {
     id: string;
     title: string;
     eyebrow?: string;
     className?: string;
+    headingLevel?: 1 | 2 | 3;
+    closeable?: boolean;
     element?: HTMLElement;
-    onclose: () => void;
+    onclose?: () => void;
     children?: Snippet;
   } = $props();
 </script>
 
-<aside {id} class="side-panel {className}" aria-label={title} bind:this={element}>
-  <SectionHeading {title} {eyebrow} level={3}>
-    <button class="panel-close" type="button" aria-label={`Close ${title.toLowerCase()}`} onclick={onclose}>×</button>
+<aside {id} class="details-menu {className}" aria-label={title} bind:this={element}>
+  <SectionHeading {title} {eyebrow} level={headingLevel}>
+    {#if closeable && onclose}<button class="panel-close" type="button" aria-label={`Close ${title.toLowerCase()}`} onclick={onclose}>×</button>{/if}
   </SectionHeading>
-  <div class="side-panel-content">{@render children?.()}</div>
+  <div class="details-menu-content">{@render children?.()}</div>
 </aside>
 
 <style>
-  .side-panel {
+  .details-menu {
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
@@ -32,7 +34,7 @@
     box-shadow: 0 10px 28px rgba(23, 38, 28, .06);
   }
 
-  .side-panel > :global(.section-heading) {
+  .details-menu > :global(.section-heading) {
     position: sticky;
     z-index: 3;
     top: -1rem;
@@ -42,7 +44,7 @@
     background: var(--paper);
   }
 
-  .side-panel-content { min-width: 0; }
+  .details-menu-content { min-width: 0; }
 
   .panel-close {
     width: 2rem;

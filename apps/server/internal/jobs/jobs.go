@@ -265,10 +265,17 @@ func validTextUpdate(input TextUpdateInput) bool {
 
 // QueueDispatchError identifies a durable retry that could not be dispatched.
 // The wrapped error remains available to errors.Is and errors.As.
-type QueueDispatchError struct {
+type DispatchFailure struct {
 	JobID     uuid.UUID
 	AttemptID uuid.UUID
-	Err       error
+}
+
+type QueueDispatchError struct {
+	JobID          uuid.UUID
+	AttemptID      uuid.UUID
+	Retried        int
+	FailedAttempts []DispatchFailure
+	Err            error
 }
 
 func (e *QueueDispatchError) Error() string { return "queue dispatch unavailable" }
@@ -416,7 +423,7 @@ func (s *Service) RetryJobs(ctx context.Context, jobType string) (int, error) {
 		}
 		retried++
 		if queueErr := s.queue.EnqueueJob(ctx, queued); queueErr != nil {
-			return retried, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry jobs: %w", ErrQueueUnavailable, queueErr)}
+			return retried, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Retried: retried, Err: fmt.Errorf("%w: retry jobs: %w", ErrQueueUnavailable, queueErr)}
 		}
 	}
 	return retried, nil
@@ -783,18 +790,15 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("load pending jobs: %w", err)
 	}
 	var enqueueErrors []error
-	var firstFailed *QueuedJob
+	var failedAttempts []DispatchFailure
 	for _, job := range pending {
 		if err := s.queue.EnqueueJob(ctx, job); err != nil {
-			if firstFailed == nil {
-				failed := job
-				firstFailed = &failed
-			}
+			failedAttempts = append(failedAttempts, DispatchFailure{JobID: job.JobID, AttemptID: job.AttemptID})
 			enqueueErrors = append(enqueueErrors, fmt.Errorf("enqueue %s: %w", job.JobID, err))
 		}
 	}
-	if firstFailed != nil {
-		return &QueueDispatchError{JobID: firstFailed.JobID, AttemptID: firstFailed.AttemptID, Err: errors.Join(enqueueErrors...)}
+	if len(failedAttempts) > 0 {
+		return &QueueDispatchError{JobID: failedAttempts[0].JobID, AttemptID: failedAttempts[0].AttemptID, FailedAttempts: failedAttempts, Err: errors.Join(enqueueErrors...)}
 	}
 	return nil
 }

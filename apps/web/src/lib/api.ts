@@ -22,6 +22,7 @@ export type Document = {
   transcription_processing_state: string;
   normalization_processing_state: string;
   segmentation_processing_state: string;
+  classification_processing_state: string;
   embedding_processing_state: string;
   created_at: string;
   authors: DocumentAuthor[];
@@ -68,9 +69,11 @@ export function reclassifyDocument(documentId: string) {
 
 export type DocumentSuggestion = { id: string; span_id: string; type: 'transcription_correction' | 'person' | 'relationship' | 'location'; source: 'machine' | 'user'; source_offset: number | null; source_length: number | null; content_offset: number | null; content_length: number | null; original_text: string; suggested_text: string; options?: { text: string; source: 'spellcheck' | 'llm' | 'both' }[]; confidence: number | null; state: 'proposed' | 'accepted' | 'rejected'; person_id?: string };
 
+export type InferenceModel = { provider_type: string; model: string; model_version: string; configuration_version: string };
 export type Transcription = {
   id: string;
   normalization_version_id?: string;
+  normalization?: InferenceModel;
   method: string;
   provider_type: string;
   model: string;
@@ -168,7 +171,7 @@ export type PersonMention = { id: string; span_id: string; page_number: number; 
 export type PersonDocument = { document_id: string; title: string; role: 'author' | 'mention'; mention_count: number; mentions: PersonMention[] };
 export type PersonRelationship = { id: string; group_id: string; person_id: string; first_name: string; last_name: string; gender: Person['gender']; portrait_state: Person['portrait_state']; relationship: string; created_at: string };
 export type AdminJob = { id: string; document_id: string; document_title: string; job_type: 'artifacts' | 'transcription' | 'normalization' | 'segmentation' | 'classification' | 'embedding'; state: string; attempt_id: string; attempt_number: number; retryable: boolean; error_message?: string; updated_at: string };
-export type DocumentJob = { id: string; job_type: AdminJob['job_type']; state: string; current_attempt_id: string };
+export type DocumentJob = { id: string; job_type: AdminJob['job_type']; state: string; current_attempt_id: string; attempt_number?: number; error_code?: string; error_message?: string; provider_type?: string; model?: string; model_version?: string; configuration_version?: string };
 export type QueuedTranscriptionJob = { job_id: string; attempt_id: string; document_id: string; job_type: 'transcription' };
 export type JobStatistic = { job_type: AdminJob['job_type']; state: string; count: number };
 

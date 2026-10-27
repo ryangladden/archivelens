@@ -1,6 +1,6 @@
 # Segment classification implementation
 
-Status: **backend/worker classification and viewer read flow implemented**. Layered taxonomies and the Jev-compatible client, deployment-wide provider defaults, versioned SQL tables, durable queueing, authenticated segment input/result API, worker handler, validation, completion, permission-filtered read endpoint, and per-segment viewer tags are implemented. Editors/owners can start reclassification without replacing historical results. Search integration is not implemented. Migration `000023` is applied in development. Ollama/Nimble is the default classification provider; direct Jev is selectable using `DEFAULT_CLASSIFICATION_PROVIDER=jev`. A private `deploy/.env.jev` may provide `JEV_API_KEY` (never commit this file); Ollama-compatible endpoints may omit `OLLAMA_API_KEY`.
+Status: **segment classification and viewer read/reclassify flows implemented**. Layered taxonomies, provider defaults, versioned run/segment tables, durable independent queueing, authenticated segment input/result APIs, worker processing, result validation, permission-filtered read, and per-segment viewer tags are implemented. Editors/owners can start a new classification run without replacing historical results. Classification labels are not currently search filters. Migration `000023` introduced the classification schema; development databases use the full ordered migration set. Ollama/Nimble is the default provider; direct Jev is selectable with `DEFAULT_CLASSIFICATION_PROVIDER=jev`. A private `deploy/.env.jev` may provide `JEV_API_KEY` (never commit it); Ollama-compatible endpoints may omit `OLLAMA_API_KEY`.
 
 ## Contract
 
@@ -8,10 +8,9 @@ Classify each `document_segments` row using the effective reviewed text saved in
 
 The versioned catalogs live at `workers/python/archive_worker/taxonomies/emotions-v2.json` and `themes-v2.json`; copies embedded in the Go API validate worker results. The implementation is `classification.py`. SystemOne requests use `state`, `questions`, and `model`; Ollama requests additionally pass `options.num_ctx` from `OLLAMA_CLASSIFICATION_NUM_CTX` (default `32768`). Bearer authorization is sent when a key is configured. All stages are per-segment; never send an entire document as the unit of classification. Retain all base/theme scores, the selected secondary, thresholds, taxonomy versions, provider/model version, and the exact segmentation run and segment identity. Do not treat scores as calibrated probabilities. Raw request/response must not go to ordinary logs because they contain document text.
 
-## Remaining implementation
+## Scope and verification notes
 
-1. Classification is not yet part of search. Segment cards link to their first page when page geometry exists; text-block segments without pages use their ordinal, so source span navigation still needs design.
-2. Add PostgreSQL integration and cross-user authorization tests for partial batches, retries, reruns after edits, and historical-version preservation. Unit tests cover taxonomy/score validation, durable requeue, and worker orchestration. Run real Jev smoke tests with a test key and record request IDs safely.
-3. Keep provider API keys only in worker environment/secrets, never in job payloads, browser responses, or logs. Missing credentials for the selected direct OpenAI/Jev provider are a safe configuration failure; Ollama-compatible local endpoints may be unauthenticated.
-
-Custom taxonomies are not exposed in the UI yet. The versioned catalog format and run metadata should make later custom catalogs possible without rewriting historical result interpretation.
+- Classification is not yet exposed as a search filter. Segment cards link to their first page when page geometry exists; text-only segments use their ordinal because they do not have a visual page location.
+- Unit tests cover taxonomy/score validation and worker orchestration. PostgreSQL search/retry integration coverage is documented in the relevant package tests; additional failed-revision and production-like HNSW search coverage remains a separate search follow-up.
+- Keep provider API keys only in worker environment/secrets, never in job payloads, browser responses, or logs. Missing credentials for a selected direct Jev provider are a safe configuration failure; trusted local Ollama endpoints may be unauthenticated.
+- Custom taxonomies are not exposed in the UI. Versioned catalogs and run metadata preserve historical interpretation if custom taxonomy support is added later.

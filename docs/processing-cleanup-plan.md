@@ -1,72 +1,27 @@
-# Processing cleanup: remaining work
+# Processing reliability follow-ups
 
-This tracks the cross-stack review following document search, embedding, classification,
-and worker serialization. Keep changes in small, tested slices; the working tree contains
-uncommitted feature work. Do not delete historical runs or weaken permission checks.
+Reviewed 2026-10-24. The work below is targeted verification of implemented behavior, not an architectural refactor plan. Do not change stage or permission semantics without updating the API/worker contracts.
 
-## 1. Durable inference admission (highest priority)
+## Admission and lifecycle tests
 
-Ollama-bound stages now request admission from the Go internal API. Go exclusively
-owns the Valkey lease shared across worker replicas, with owner checks, renewal,
-expiry, and release; Python has no Valkey dependency. Remote OpenAI/Jev stages do not wait. Waiting
-attempts remain `accepted` and heartbeat, becoming `running` only after admission.
-`CompleteSegmentation` still creates classification and embedding jobs at once.
+Ollama-bound normalization, classification, segment embeddings, and semantic query embeddings request admission from the authenticated Go internal API. Go owns the owner-checked Valkey lease; Python has no Valkey connection. Lease expiry is 60 seconds and renewal runs every 10 seconds. Waiting attempts stay accepted and heartbeat; loss fails closed. OpenAI-compatible and direct Jev requests bypass this shared lease.
 
-Follow up with end-to-end tests of restart/worker loss, renewal failures, cancellation,
-multiple worker replicas, and long jobs. A waiting attempt is `accepted`, not `queued`;
-if queue-only reporting matters, move admission into durable dispatch rather than
-marking the worker attempt accepted. Query embeddings can time out at the API while
-waiting behind a long Ollama job. A naive Asynq concurrency setting is insufficient
-because dispatch returns on FastAPI acceptance, not completion.
+Asynq dispatch concurrency alone cannot serialize model work because the dispatch handler completes when the Python worker accepts the job. Keep the Go lease as the cross-replica control. Expand lifecycle tests for worker loss, timeout/reconciliation, cancellation, renewal failure, long jobs, and duplicate dispatch.
 
-## 2. Processing state and retries
+## Retry and reconciliation tests
 
-`RetryFailed` and `RestartFailed` in `apps/server/internal/jobs/postgres.go` now
-share one atomic `requeueFailed` transition (the bounded five-attempt policy is
-retained). PostgreSQL integration tests cover failed and timed-out states, exhaustion,
-stale attempts, restart numbering, and document-state updates for all six stages.
-Timeout/reconciliation paths still change the same states independently; cover
-duplicate dispatch, cancellation, and worker loss with integration tests before
-consolidating those paths.
+`RetryFailed` and `RestartFailed` share `requeueFailed` and `markRetryQueued`, preserving the five-attempt automatic limit and durable job/attempt history. PostgreSQL tests cover retries, restarts, stale attempts, exhaustion, and processing-state updates. Bulk retry responses now report durable partial progress; reconciliation failures log each failed job/attempt with safe identifiers.
 
-## 3. Focused module boundaries
+Extend integration coverage for timeout reconciliation, cancellation, worker disappearance, and duplicate dispatch across replicas. Do not collapse distinct stage-specific persistence paths without a concrete correctness or maintainability benefit.
 
-* `workers/python/archive_worker/main.py`: keep HTTP routes and authentication there;
-  move stage execution into stage modules with one shared lifecycle owner. Do not
-  introduce a generic provider hierarchy: existing normalization, classification,
-  and embedding providers have different contracts.
-* `apps/server/internal/jobs/postgres.go`: split persistence by stage and review
-  operations within the existing `jobs` package; maintain document-level transaction
-  ordering and lock order.
-* `apps/web/src/routes/documents/[id]/+page.svelte`: split cohesive viewer and review
-  interactions into tested components/state helpers, preserving existing permission
-  guards and keyboard/overlay behavior. Navigation to spans/references/suggestions
-  now shares `viewer-marker.ts`, avoiding URL-derived IDs in CSS selector syntax;
-  suggestion grouping also lives in the tested `document-suggestions.ts` helper.
-  Pure OCR availability and status rules now live in `document-viewer-model.ts`;
-  re-transcription and Person refresh requests live in `document-viewer-presenter.ts`.
-  The correction draft type and Unicode-aware selected-word calculation live in
-  `document-suggestions.ts`; measured page aspect is in `viewer-pages.ts`.
-  The route retains reactive state, DOM navigation, and user interactions. The
-  remaining page orchestration still needs decomposition.
+## Search test follow-up
 
-## 4. Search integration coverage
+Search SQL enforces Document permissions inside exact/fuzzy and semantic retrieval. PostgreSQL tests cover exact/fuzzy access grants/revocations, reviewed/latest normalized text, semantic permissions/revocation, active normalization/segmentation, and embedding-profile matching. Add semantic pagination, failed-revision cases, and production-like HNSW index-plan testing; never replace permission-constrained retrieval with global top-k followed by application filtering.
 
-The SQL in `apps/server/internal/documents/postgres.go` enforces authorization inside
-semantic candidates. PostgreSQL tests now cover exact/fuzzy search with distinct
-owners, revoked permissions, superseded normalization, and reviewed text, plus
-semantic retrieval with grants/revocations, superseded normalization and segmentation,
-and model-version matching. These use isolated temporary tables and exercise the
-production queries (not HNSW index-plan behavior). Still cover semantic pagination,
-failed revisions, and ANN index behavior with production-like indexes before
-simplifying the SQL. Ensure inaccessible snippets never leave the database query. Keep exact/fuzzy/semantic labels separate.
+## Module boundaries
 
-## 5. Outbound request diagnostics
+The Python worker has extracted stage, backend, provider, OCR, typed-document, segmentation, classification, embedding, and reporting modules; `main.py` remains the HTTP/job orchestration boundary. Go stage persistence remains in the `jobs` package, with focused files for independent stage operations. The document viewer route delegates pure model/presentation behavior to `document-viewer-model.ts`, presenter modules, and reusable Svelte components. Continue only with cohesive, tested boundaries; avoid broad moves or generic abstractions.
 
-`httpx` INFO request logging included full presigned artifact URLs. The Python worker
-now suppresses `httpx`/`httpcore` INFO logs and has a regression test. When adding
-outbound clients, log method/status and sanitized path only; never log request bodies,
-Authorization headers, or signed query strings.
+## Verification
 
-No new direct dependencies were needed for the first cleanup slice. After each slice,
-run Go tests, Python tests, web checks, and `git diff --check`.
+Run the relevant focused Go, Python, and web tests for each change, then the full applicable suite and `git diff --check`. The latest local review passed all 157 Python tests, 155 web tests, Svelte diagnostics, and the production web build; the Docker daemon was unavailable for worker-image smoke tests.

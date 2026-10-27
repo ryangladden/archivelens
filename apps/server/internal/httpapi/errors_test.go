@@ -291,7 +291,7 @@ func TestQueueUnavailableErrorIncludesRequestID(t *testing.T) {
 	}
 }
 
-func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
+func TestAdminBulkRetryQueueFailureReportsPartialProgress(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	var logs bytes.Buffer
 	originalLogger := log.Logger
@@ -302,7 +302,7 @@ func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
 	router.Use(RequestID())
 	router.POST("/admin/retry", func(c *gin.Context) {
 		(&AdminJobHandler{}).writeError(c, &jobs.QueueDispatchError{
-			JobID: jobID, AttemptID: attemptID,
+			JobID: jobID, AttemptID: attemptID, Retried: 3,
 			Err: fmt.Errorf("%w: %w", jobs.ErrQueueUnavailable, diagnostics.At(errors.New("redis secret details"))),
 		})
 	})
@@ -313,8 +313,11 @@ func TestAdminRetryQueueFailureLogsDurableAttempt(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode retry error: %v", err)
 	}
-	if response.Code != http.StatusServiceUnavailable || body.Error.Code != "queue_unavailable" || body.Error.RequestID != response.Header().Get("X-Request-ID") {
-		t.Fatalf("retry response changed: status=%d body=%+v", response.Code, body)
+	if response.Code != http.StatusServiceUnavailable || body.Error.Code != "queue_unavailable" || body.Error.RequestID != response.Header().Get("X-Request-ID") || body.Error.Retried != 3 {
+		t.Fatalf("retry response lost partial progress: status=%d body=%+v", response.Code, body)
+	}
+	if !strings.Contains(body.Error.Message, "3 durable retries") {
+		t.Fatalf("bulk retry message does not clarify partial progress: %q", body.Error.Message)
 	}
 	if !strings.Contains(logs.String(), `"job_id":"`+jobID.String()+`"`) || !strings.Contains(logs.String(), `"attempt_id":"`+attemptID.String()+`"`) || !strings.Contains(logs.String(), body.Error.RequestID) {
 		t.Fatalf("retry log does not identify request and durable attempt: %s", logs.String())

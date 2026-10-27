@@ -32,25 +32,26 @@ var (
 )
 
 type Document struct {
-	ID                           uuid.UUID        `json:"id"`
-	Permission                   string           `json:"permission,omitempty"`
-	Title                        string           `json:"title"`
-	DocumentType                 string           `json:"document_type"`
-	Medium                       string           `json:"medium"`
-	Date                         *time.Time       `json:"date,omitempty"`
-	Location                     *string          `json:"location,omitempty"`
-	OriginalFilename             string           `json:"original_filename"`
-	DeclaredMIMEType             string           `json:"declared_mime_type"`
-	UploadState                  string           `json:"upload_state"`
-	ArtifactProcessingState      string           `json:"artifact_processing_state"`
-	TranscriptionProcessingState string           `json:"transcription_processing_state"`
-	NormalizationProcessingState string           `json:"normalization_processing_state"`
-	SegmentationProcessingState  string           `json:"segmentation_processing_state"`
-	EmbeddingProcessingState     string           `json:"embedding_processing_state"`
-	CreatedAt                    time.Time        `json:"created_at"`
-	UpdatedAt                    time.Time        `json:"updated_at"`
-	Authors                      []DocumentAuthor `json:"authors"`
-	Persons                      []DocumentPerson `json:"persons"`
+	ID                            uuid.UUID        `json:"id"`
+	Permission                    string           `json:"permission,omitempty"`
+	Title                         string           `json:"title"`
+	DocumentType                  string           `json:"document_type"`
+	Medium                        string           `json:"medium"`
+	Date                          *time.Time       `json:"date,omitempty"`
+	Location                      *string          `json:"location,omitempty"`
+	OriginalFilename              string           `json:"original_filename"`
+	DeclaredMIMEType              string           `json:"declared_mime_type"`
+	UploadState                   string           `json:"upload_state"`
+	ArtifactProcessingState       string           `json:"artifact_processing_state"`
+	TranscriptionProcessingState  string           `json:"transcription_processing_state"`
+	NormalizationProcessingState  string           `json:"normalization_processing_state"`
+	SegmentationProcessingState   string           `json:"segmentation_processing_state"`
+	ClassificationProcessingState string           `json:"classification_processing_state"`
+	EmbeddingProcessingState      string           `json:"embedding_processing_state"`
+	CreatedAt                     time.Time        `json:"created_at"`
+	UpdatedAt                     time.Time        `json:"updated_at"`
+	Authors                       []DocumentAuthor `json:"authors"`
+	Persons                       []DocumentPerson `json:"persons"`
 }
 
 type DocumentPerson struct {
@@ -164,9 +165,17 @@ type Artifact struct {
 	DeclaredMIMEType string    `json:"declared_mime_type,omitempty"`
 }
 
+type InferenceModel struct {
+	ProviderType         string `json:"provider_type"`
+	Model                string `json:"model"`
+	ModelVersion         string `json:"model_version"`
+	ConfigurationVersion string `json:"configuration_version"`
+}
+
 type Transcription struct {
 	ID                     uuid.UUID           `json:"id"`
 	NormalizationVersionID *uuid.UUID          `json:"normalization_version_id,omitempty"`
+	Normalization          *InferenceModel     `json:"normalization,omitempty"`
 	Method                 string              `json:"method"`
 	ProviderType           string              `json:"provider_type"`
 	Model                  string              `json:"model"`
@@ -211,15 +220,19 @@ type Suggestion struct {
 }
 
 type Job struct {
-	ID               uuid.UUID  `json:"id"`
-	DocumentID       uuid.UUID  `json:"document_id"`
-	Type             string     `json:"job_type"`
-	State            string     `json:"state"`
-	CurrentAttemptID uuid.UUID  `json:"current_attempt_id"`
-	AttemptNumber    int        `json:"attempt_number"`
-	LastHeartbeatAt  *time.Time `json:"last_heartbeat_at,omitempty"`
-	ErrorCode        *string    `json:"error_code,omitempty"`
-	ErrorMessage     *string    `json:"error_message,omitempty"`
+	ID                   uuid.UUID  `json:"id"`
+	DocumentID           uuid.UUID  `json:"document_id"`
+	Type                 string     `json:"job_type"`
+	State                string     `json:"state"`
+	CurrentAttemptID     uuid.UUID  `json:"current_attempt_id"`
+	AttemptNumber        int        `json:"attempt_number"`
+	LastHeartbeatAt      *time.Time `json:"last_heartbeat_at,omitempty"`
+	ErrorCode            *string    `json:"error_code,omitempty"`
+	ErrorMessage         *string    `json:"error_message,omitempty"`
+	ProviderType         string     `json:"provider_type,omitempty"`
+	Model                string     `json:"model,omitempty"`
+	ModelVersion         string     `json:"model_version,omitempty"`
+	ConfigurationVersion string     `json:"configuration_version,omitempty"`
 }
 
 type Store interface {

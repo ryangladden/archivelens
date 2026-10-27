@@ -87,8 +87,9 @@ PDF fallback use PaddleOCR with the English model on CPU and produce visual-line
 confidence, page membership, and source geometry. Tika output is divided into ordered
 `text_block` spans without visual geometry and continues through normalization and segmentation.
 Continuous text documents use their sanitized visible text as the extracted-text artifact and
-follow the same text-block normalization and segmentation path. Vectorization is not part of the
-current pipeline.
+follow the same text-block normalization and segmentation path. Once segmentation succeeds, the
+server independently queues classification and embedding jobs; embeddings feed the separate
+semantic-search mode.
 
 The worker submits visual-line or Tika text-block spans in idempotent batches through the
 internal API. The schema also reserves `audio_section` spans and start/end timestamps for the

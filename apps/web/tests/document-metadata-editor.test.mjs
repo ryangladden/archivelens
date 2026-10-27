@@ -17,7 +17,8 @@ test('metadata editor keeps edit actions for permitted users and suggestions dis
   const { default: MetadataEditor } = await server.ssrLoadModule('/src/lib/DocumentMetadataEditor.svelte');
 
   const editable = render(MetadataEditor, { props: { document, canEdit: true, onDocumentChange: () => {} } }).body;
-  assert.match(editable, /A family letter/);
+  assert.match(editable, /family letter/);
+  assert.doesNotMatch(editable, /<h1|A family letter/);
   assert.match(editable, />Add a date<\/button>/);
   assert.match(editable, />Add Location<\/button>/);
   assert.doesNotMatch(editable, /Suggest Date|Suggest Location/);

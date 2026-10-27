@@ -1,68 +1,40 @@
 # Current status and roadmap
 
-Baseline reviewed 2026-10-17 against repository revision `86029a6`; processing and re-transcription status updated after `95f3ada`. This is the working
-status page for implementation planning. The Go routes, migrations, Python worker,
-and Svelte screens define current behavior; detailed contracts remain in the linked
-design documents. The source review did not run tests or repeat browser-based visual
-checks, so the visual items in the bug ledger remain marked for recheck.
+Reviewed 2026-10-24 against the current source tree. Code, migrations, tests, and deployment files are the executable source of truth; detailed contracts are linked below. This page summarizes available capabilities and remaining product/verification work.
 
-## What works today
+## Implemented
 
 | Area | Current behavior |
 | --- | --- |
-| Accounts | First-user bootstrap, cookie sessions, password reset, administrator account management. |
-| Documents | Paginated list, supported images/PDFs/typed files, ordered directory upload, metadata and author/mention associations. |
-| Persons | Paginated/searchable list, optional cropped portraits, Person detail pages, controlled gender-aware reciprocal relationships. Document Person/relationship suggestions are matched against the user's accessible Persons and each author's accessible relationships, with links, name-prefilled creation, and optional author-specific relationship creation. |
-| Processing | Artifacts, Tika text extraction, PDF.js viewing, OCR fallback, normalization, segmentation, and segment-level layered emotion/theme classification. Nimble/Ollama is the default; direct Jev is supported. Heartbeat expiry, durable retry, and admin retry are supported. The viewer lists segment tags in Advanced details and allows editors/owners to reclassify. |
-| Corrections | OCR spellcheck candidates with optional LLM vetting and context options (both flags default on); one reviewable suggestion can offer several choices without changing OCR text automatically. Review, direct editor/owner text updates, suggestion offset rebasing, segmentation rebuilds, queued missing-line OCR with user confirmation, and re-transcription with optional recovered-line carry-forward are implemented. Earlier versions remain stored; there is not yet a UI to restore one. |
-| Administration | User management and job counts grouped as Queued, Running, Succeeded, and Failed, with individual and bulk retry controls. |
-| Deployment | Compose includes PostgreSQL/VectorChord, Valkey, RustFS, Tika, API, worker, and web app. Ollama remains externally configured. |
+| Accounts and permissions | Password accounts and cookie sessions; first-user administrator bootstrap; resource-scoped Document and Person permissions; protected admin account/job tools. |
+| Documents and Persons | Paginated/searchable libraries, ordered image/PDF/typed-document uploads, metadata, author/mention links, portraits, Person profiles, and gender-aware reciprocal relationships. |
+| Processing | Attempt-scoped artifacts, Tika PDF text extraction with OCR fallback, continuous TXT/Markdown/RTF views, PaddleOCR, review-preserving normalization, 375-token/100-overlap segmentation defaults, layered segment classification, and independently retryable segment embeddings. Historical runs are retained. |
+| Review | Reviewable OCR correction options, direct authorized text edits, Person/relationship suggestions, saved missing-line OCR drafts with confirmation, and re-transcription with optional carry-forward of confirmed recovered lines. Model and spellcheck output never silently overwrites source text. |
+| Search | Separate exact, optional trigram-fuzzy, and semantic modes. Permission checks are inside retrieval SQL. Semantic search uses version/profile-matched vectors and HNSW; it does not silently fall back to lexical search. |
+| Viewer | Document title and metadata in a reusable Details menu; collapsible Persons, Transcription, Classification, and Processing details sections; contained lists and overlay action menus. The same menu component is used by Person details. |
+| Deployment | Development Compose includes the Go API, Svelte web app, Python worker, PostgreSQL/pgvector HNSW, Valkey, RustFS, and Tika. Ollama is externally managed. A separate NVIDIA worker image/Compose override is available. |
 
-## Known gaps and implementation order
+## Remaining product work
 
-### 1. Close the deferred bug ledger
+1. **Processing reliability tests:** broaden lifecycle coverage for worker loss, timeout/reconciliation, cancellation, renewal loss, long-running jobs, and duplicate dispatch. Existing lease and retry behavior is implemented; this is additional failure-path verification.
+2. **Semantic retrieval coverage:** add pagination, failed-revision cases, and production-like HNSW/index-plan tests. Existing PostgreSQL tests cover permissions, revocation, active revisions, and embedding-profile matching.
+3. **Suggestions:** implement review workflows for location suggestions and user proposals for document date/location. Inline transcription correction remains OCR-specific until text anchoring for Tika/continuous text is designed.
+4. **Processing history and observability:** expose attempt history, timestamps, segment/vector counts, and a safe detailed failure view where useful. The current document panel summarizes stage status and latest job metadata.
+5. **Collaboration, collections, and audio:** these require explicit resource-scoped authorization, permissions-aware retrieval, and separate source/navigation contracts.
+6. **Natural-language search and ranking:** query parsing, structured filters, hybrid ranking, and summaries remain planned. Exact/fuzzy/semantic modes are distinct and implemented.
 
-Resolve the confirmed correctness and operational findings first: upload page-order
-validation, the LibreOffice process-limit failure, bulk-retry partial progress,
-reconciliation diagnostics, the Person gender client type, Person search errors, and
-the two missing-line result messages. Recheck the three historical responsive-layout
-findings at desktop and narrow widths before either closing or retaining them. See
-[the refactor bug ledger](refactor-bug-ledger.md) for evidence and acceptance criteria.
+## Operational verification still required
 
-### 2. Extend the search foundation
+- The regular CPU worker and full Python test suite are supported; all 157 Python tests pass on the host. The Docker daemon was unavailable during the latest review, so typed-document conversion inside the built worker image was not re-smoke-tested; Compose configuration and host LibreOffice conversion tests pass.
+- Responsive CSS guards now reserve space for the Person back link and place the collapsed account menu inside the viewport; the photo label wraps its Optional marker. The current test suite has no real-browser viewport harness, so these visual fixes were not screenshot-verified.
+- NVIDIA execution requires a compatible NVIDIA driver and NVIDIA Container Toolkit and remains host-dependent.
+- Full-document classification should be monitored against representative large documents and current Ollama timeouts; synthetic and segment-level tests do not establish that every large live job will complete.
+- Use direct Jev only after rotating any previously exposed API key.
 
-Exact and optional fuzzy search now cover effective normalized transcription with
-permission-constrained HNSW retrieval, snippets, and source locations. Exact/fuzzy and
-semantic search are implemented; hybrid ranking, natural-language parsing, and structured
-filters remain future work. See [search design](search-design.md) and [model providers](model-providers.md).
+## References
 
-### 3. Complete suggestion coverage
-
-Add review workflows for location suggestions, then support
-document date/location suggestions for view-only users. Extend the current OCR-only
-inline correction experience to Tika and continuous-text documents after their text
-selection and anchoring behavior is defined. The viewer's **Suggest Date** and
-**Suggest Location** controls are currently disabled presentation only.
-
-### 4. Add collaboration and collections
-
-Implement collaborator grants and collection membership only with explicit,
-resource-scoped authorization, permission-aware list/search behavior, and tests for
-cross-user access. Collection-derived access must not leak associated Person records
-or documents reachable through unrelated collections.
-
-### 5. Improve search and add audio
-
-Evaluate semantic retrieval and tune ranking against representative archival queries;
-then consider summaries and structured filters. Audio upload, transcription, timestamp
-navigation, and audio-specific search remain a separate workflow with its own source and
-permission contracts.
-
-## Planning rules
-
-- Keep this sequence directional; do not treat it as a release schedule.
-- Update the status table when a capability becomes available or its scope changes.
-- When a ledger item is fixed, record the resolving commit and verification in the
-  ledger before removing it from the open list.
-- Keep proposal documents such as [search design](search-design.md) clearly marked
-  planned until the corresponding routes and behavior exist.
+- [Document processing](document-processing.md)
+- [Search design](search-design.md)
+- [Model providers](model-providers.md)
+- [Deployment](deployment.md)
+- [Processing reliability follow-ups](processing-cleanup-plan.md)

@@ -44,7 +44,8 @@ development configuration.
 
 The `app` and `web` profiles start the Go API, dispatchers, and Python worker. The
 processing path supports ordered images, PDFs, and typed documents through artifact
-generation, transcription, Ollama normalization, and segmentation. Tika extracts PDF body
+generation, transcription, Ollama normalization, segmentation, independent classification, and
+segment embeddings. Tika extracts PDF body
 text; PDFium renders pages for OCR fallback, which uses CPU English PaddleOCR. DOC, DOCX,
 ODT, and FODT are converted with LibreOffice; TXT, Markdown, and RTF use continuous HTML.
 Normalization uses the externally managed Ollama endpoint configured through `OLLAMA_ENDPOINT`.
@@ -57,5 +58,6 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest migration currently is `000020_line_ocr_drafts.up.sql`. Do not rerun migrations
-that are already applied.
+The latest ordered migration currently is `000029_bge_m3_hnsw.up.sql`. Do not rerun migrations
+that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
+mounts only set up a fresh database.

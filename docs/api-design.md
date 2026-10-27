@@ -11,8 +11,8 @@ The public API is rooted at `/api/v1`. It serves browser clients and enforces no
 - Keep authentication credentials separate from user profile data.
 - Use consistent error objects and validation responses.
 
-Failures currently use `{"error":{"code":"...","message":"...","request_id":"..."}}`;
-validation errors may also include `fields`. The same UUID is returned in
+Failures use `{"error":{"code":"...","message":"...","request_id":"..."}}`;
+validation errors may also include `fields`, and bulk retry dispatch failures may include `retried` to report durable partial progress. The same UUID is returned in
 `X-Request-ID`. Messages are safe for users; operators correlate that ID with
 diagnostic logs. See [error handling and logging](error-handling-and-logging.md)
 for classification, privacy, and support conventions.
@@ -23,7 +23,8 @@ for classification, privacy, and support conventions.
 - `/users/me` — current account and password change.
 - `/admin/users` — administrator account management.
 - `/admin/jobs` — administrator job statistics, inspection, and retry.
-- `/documents` — creation, pagination, upload, artifacts, processing, transcription, and suggestions.
+- `/documents` — creation, pagination, upload, artifacts, processing, transcription, suggestions, classification, and reclassification.
+- `/search` — permission-constrained exact/fuzzy or semantic retrieval.
 - `/persons` — pagination/search, metadata, portraits, document associations, and relationships.
 
 `GET /documents/{document_id}` includes a `persons` array with each visible
@@ -78,6 +79,9 @@ POST   /documents/{document_id}/suggestions
 PATCH  /documents/{document_id}/suggestions/{suggestion_id}
 POST   /documents/{document_id}/text-edits
 GET    /documents/{document_id}/processing
+GET    /documents/{document_id}/classifications
+POST   /documents/{document_id}/reclassify
+POST   /search
 GET    /persons
 POST   /persons
 GET    /persons/{person_id}
@@ -136,18 +140,23 @@ as the ordered source list. The worker independently validates every source.
 The PostgreSQL `document_type` enum currently permits only `letter` and `journal`.
 
 `POST /admin/jobs/retry` accepts `job_type` as `all`, `artifacts`, `transcription`,
-`normalization`, or `segmentation`. Individual and bulk manual retries can create the next
-attempt after the automatic five-attempt limit while retaining the same stable job ID.
+`normalization`, `segmentation`, `classification`, or `embedding`. Individual and bulk manual
+retries can create the next attempt after the automatic five-attempt limit while retaining the
+same stable job ID. If bulk dispatch fails partway through, the safe error response reports the
+number of durable retries already created and identifies the attempt whose enqueue failed.
 
 ## Internal API
 
-Worker-only endpoints are rooted at `/internal/v1` and use service credentials. They cover job state, artifact URL exchange, batched transcription, normalization, and segmentation submission, and processing completion. They are not an alternate public API.
+Worker-only endpoints are rooted at `/internal/v1` and use service credentials. They cover job state, artifact URL exchange, batched transcription, normalization, segmentation, classification and embedding input/result submission, processing completion, and Ollama admission. They are not an alternate public API.
 
 The current internal surface is:
 
 ```text
 GET   /internal/v1/jobs/{job_id}
 GET   /internal/v1/jobs/{job_id}/input
+GET   /internal/v1/jobs/{job_id}/classification-input
+GET   /internal/v1/jobs/{job_id}/embedding-input
+POST  /internal/v1/ollama-admission/{acquire|renew|release}
 PATCH /internal/v1/jobs/{job_id}
 POST  /internal/v1/jobs/{job_id}/heartbeat
 POST  /internal/v1/jobs/{job_id}/artifact-outputs
@@ -155,6 +164,8 @@ POST  /internal/v1/documents/{document_id}/artifacts
 POST  /internal/v1/documents/{document_id}/transcription
 POST  /internal/v1/documents/{document_id}/normalization
 POST  /internal/v1/documents/{document_id}/segmentation
+POST  /internal/v1/documents/{document_id}/classification
+POST  /internal/v1/documents/{document_id}/embeddings
 POST  /internal/v1/documents/{document_id}/processing-complete
 ```
 
@@ -210,9 +221,9 @@ safe `queue_unavailable` error and the durable job for reconciliation; the calle
 retry as if no job was created. The viewer requires confirmation before queuing the job, defaults to keeping recovered lines,
 and stores an optional per-user/browser preference to skip future warnings.
 
-The document processing view exposes the document's jobs and each job's current attempt number,
-state, latest heartbeat, and current error through `/processing`. Attempt-history retrieval is
-not currently a public endpoint.
+The document processing view exposes the document's jobs and current attempt number, state,
+latest heartbeat, current error, provider/model/version, and configuration version through
+`/processing`. It returns the latest current attempt, not full attempt history.
 
 ## Planned public surface
 
@@ -225,8 +236,10 @@ document only when their server authorization and behavior are implemented.
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination
 (exact mode also accepts optional `fuzzy: true`). Exact matching runs in the backend against the
-latest successful normalized text. The opt-in fuzzy broadening uses trigram word similarity;
-exact matches rank first. Semantic mode uses permission-constrained HNSW retrieval over the latest
-eligible segment embeddings. Natural-language parsing and hybrid ranking remain planned.
+latest successful normalized text; optional trigram-fuzzy results are labeled separately and
+exact matches rank first. Semantic mode obtains a query embedding from the authenticated worker
+and uses permission-constrained HNSW retrieval over the latest eligible, profile-matched segment
+embeddings. Query-provider failure is explicit; semantic mode never falls back to lexical results.
+Natural-language parsing, structured filters, and hybrid ranking remain planned.
 
 The backend must apply authorization before returning any result, regardless of search mode.

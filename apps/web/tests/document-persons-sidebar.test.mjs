@@ -15,24 +15,25 @@ test('document Persons stay compact and editing controls respect view access', a
   const props = { documentId: '00000000-0000-4000-8000-000000000003', persons, suggestions, onRefresh: async () => {} };
 
   const editor = render(Sidebar, { props: { ...props, editable: true, reviewable: true } }).body;
-  assert.match(editor, /aria-expanded="true"[^>]*>.*Persons<\/button>/);
+  assert.match(editor, /aria-expanded="true"[^>]*>[\s\S]*?Persons/);
   assert.match(editor, /Authors/);
   assert.match(editor, /Mentions/);
   assert.match(editor, /Ada Lovelace/);
   assert.match(editor, /Grace Hopper/);
   assert.match(editor, /aria-pressed="false">Edit<\/button>/);
-  assert.match(editor, /Add author/);
-  assert.match(editor, /Add mention/);
-  assert.match(editor, /Suggested people &amp; relationships/);
+  assert.match(editor, /\+ Add Author/);
+  assert.match(editor, /\+ Add Mention/);
+  assert.match(editor, /Suggested Persons/);
+  assert.match(editor, />Reject<\/button>/);
   assert.match(editor, /Person mentioned in/);
   assert.match(editor, /title="Ada Lovelace"/);
   assert.doesNotMatch(editor, /Remove Ada Lovelace/i);
 
   const reader = render(Sidebar, { props: { ...props, editable: false } }).body;
   assert.match(reader, /Ada Lovelace/);
-  assert.doesNotMatch(reader, />Edit<\/button>|Add author|Add mention|Remove Ada Lovelace/);
+  assert.doesNotMatch(reader, />Edit<\/button>|Add Author|Add Mention|>Reject<\/button>|Remove Ada Lovelace/);
 
   const shared = render(Sidebar, { props: { ...props, editable: true, reviewable: false } }).body;
-  assert.match(shared, /Add author/);
-  assert.doesNotMatch(shared, /Suggested people &amp; relationships/);
+  assert.match(shared, /\+ Add Author/);
+  assert.doesNotMatch(shared, /Suggested Persons/);
 });

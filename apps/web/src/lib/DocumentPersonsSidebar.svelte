@@ -119,8 +119,9 @@
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
   {#each roleGroups as { role, heading, items }}
     <div class="person-role-group">
-      <h4>{heading}</h4>
+      <h4>{heading}<span>{items.length}</span></h4>
       {#if items.length}
+        <div class="person-associations">
         {#each items as person (person.id)}
           <article class="document-person-card">
             <a class="document-person-avatar" href={`/persons/${person.id}`} aria-label={`View ${fullName(person)}`}>
@@ -132,10 +133,11 @@
             {/if}
           </article>
         {/each}
+        </div>
       {:else}<p class="empty-role">No {heading.toLowerCase()} yet.</p>{/if}
-      {#if editable}<button class="add-person-link" type="button" aria-expanded={addingRole === role} onclick={() => openAdd(role)}>+ Add {role}</button>{/if}
+      {#if editable}<button class="add-person-link" type="button" aria-expanded={addingRole === role} aria-controls={`document-person-add-${role}`} onclick={() => openAdd(role)}>+ Add {role === 'author' ? 'Author' : 'Mention'}</button>{/if}
       {#if editable && addingRole === role}
-        <div class="document-person-add">
+        <div id={`document-person-add-${role}`} class="document-person-add">
           <input type="search" value={search} placeholder="Search Persons" aria-label={`Search Persons to add as ${role}`} oninput={(event) => setSearch(event.currentTarget.value)} />
           {#if searchError}<p class="form-message error" role="alert">{searchError}</p>{/if}
           <div class="document-person-options">{#each availableCandidates as candidate (candidate.id)}<button type="button" disabled={busy} onclick={() => void addPerson(candidate)}>{fullName(candidate)}</button>{/each}</div>
@@ -152,8 +154,10 @@
 
 <style>
   .document-persons { display: grid; gap: .5rem; margin: .85rem 0 0; }
-  h4 { margin: 0 0 .28rem; color: var(--ink); font-size: .74rem; font-weight: 800; letter-spacing: .025em; }
-  .person-role-group { min-width: 0; }
+  h4 { display: flex; align-items: center; gap: .45rem; margin: 0; color: var(--ink); font-size: .8rem; font-weight: 800; letter-spacing: .01em; }
+  h4 span { min-width: 1.2rem; padding: .1rem .35rem; border-radius: 99px; background: var(--cream); color: var(--muted); font-size: .62rem; text-align: center; }
+  .person-role-group { position: relative; min-width: 0; display: grid; gap: .35rem; padding-top: .65rem; border-top: 1px solid var(--line); }
+  .person-associations { display: grid; gap: .3rem; max-height: 9rem; overflow-y: auto; padding-right: .15rem; }
   .document-person-card { display: flex; align-items: center; min-width: 0; gap: .45rem; margin: .2rem 0; padding: .32rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); }
   .document-person-avatar { flex: 0 0 1.65rem; width: 1.65rem; height: 1.65rem; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: var(--cream); color: var(--forest-light); font-size: .55rem; font-weight: 800; text-decoration: none; }
   .document-person-name { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); font-size: .76rem; font-weight: 750; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
@@ -164,9 +168,9 @@
   .document-person-remove { flex: 0 0 1.35rem; display: grid; place-items: center; width: 1.35rem; height: 1.35rem; border: 1px solid var(--line); border-radius: 50%; padding: 0; background: transparent; color: var(--clay); font-size: 1rem; font-weight: 700; line-height: 1; }
   .document-person-remove:hover { border-color: var(--clay); background: var(--cream); }
   .empty-role { margin: 0 0 .1rem; color: var(--muted); font-size: .7rem; }
-  .document-person-add { display: grid; gap: .25rem; margin-top: .25rem; }
-  .document-person-add input { width: 100%; padding: .4rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font-size: .7rem; }
-  .document-person-options { display: grid; max-height: 9rem; overflow-y: auto; }
+  .document-person-add { position: absolute; z-index: 8; top: calc(100% + .3rem); right: 0; left: 0; display: grid; gap: .45rem; max-height: min(22rem, 55vh); overflow: hidden; padding: .65rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--paper); box-shadow: 0 14px 32px rgba(23, 38, 28, .18); }
+  .document-person-add input { width: 100%; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--cream); color: var(--ink); font-size: .75rem; }
+  .document-person-options { display: grid; max-height: 11rem; overflow-y: auto; }
   .document-person-options button { border: 0; padding: .3rem .4rem; background: transparent; color: var(--ink); font-size: .72rem; text-align: left; }
   .document-person-options button:hover { background: var(--paper); }
 </style>

@@ -42,7 +42,7 @@ func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Cre
 			original_filename, declared_mime_type, upload_state,
 			artifact_processing_state, transcription_processing_state,
 			normalization_processing_state, segmentation_processing_state,
-			embedding_processing_state, created_at, updated_at`,
+			classification_processing_state, embedding_processing_state, created_at, updated_at`,
 		document.ID, input.Title, input.DocumentType, input.Medium, input.Date,
 		input.Location, input.OriginalFilename, input.DeclaredMIMEType,
 	).Scan(documentScan(&document)...)
@@ -83,7 +83,7 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, limit, offse
 			d.original_filename, d.declared_mime_type, d.upload_state,
 			d.artifact_processing_state, d.transcription_processing_state,
 			d.normalization_processing_state, d.segmentation_processing_state,
-			d.embedding_processing_state, d.created_at, d.updated_at
+			d.classification_processing_state, d.embedding_processing_state, d.created_at, d.updated_at
 		FROM documents d
 		JOIN document_permissions p ON p.document_id = d.id
 		WHERE p.user_id = $1
@@ -336,7 +336,7 @@ func (s *PostgresStore) Get(ctx context.Context, userID, documentID uuid.UUID) (
 			d.original_filename, d.declared_mime_type, d.upload_state,
 			d.artifact_processing_state, d.transcription_processing_state,
 			d.normalization_processing_state, d.segmentation_processing_state,
-			d.embedding_processing_state, d.created_at, d.updated_at, p.permission
+			d.classification_processing_state, d.embedding_processing_state, d.created_at, d.updated_at, p.permission
 		FROM documents d
 		JOIN document_permissions p ON p.document_id = d.id
 		WHERE d.id = $1 AND p.user_id = $2`, documentID, userID,
@@ -526,10 +526,19 @@ func (s *PostgresStore) CompleteUploadAndCreateJob(ctx context.Context, document
 func (s *PostgresStore) Processing(ctx context.Context, userID, documentID uuid.UUID) ([]Job, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT j.id, j.document_id, j.job_type, j.state, j.current_attempt_id,
-			a.attempt_number, a.last_heartbeat_at, a.error_code, a.error_message
+			a.attempt_number, a.last_heartbeat_at, a.error_code, a.error_message,
+			COALESCE(tv.provider_type,nv.provider_type,cr.provider_type,er.provider_type,''),
+			COALESCE(tv.model,nv.model,cr.model,er.model,''),
+			COALESCE(tv.model_version,nv.model_version,cr.model_version,er.model_version,''),
+			COALESCE(tv.configuration_version,nv.configuration_version,sr.configuration_version,cr.configuration_version,er.configuration_version,'')
 		FROM jobs j
 		JOIN job_attempts a ON a.id = j.current_attempt_id
 		JOIN document_permissions p ON p.document_id = j.document_id
+		LEFT JOIN transcription_versions tv ON tv.attempt_id=j.current_attempt_id
+		LEFT JOIN normalization_versions nv ON nv.attempt_id=j.current_attempt_id
+		LEFT JOIN segmentation_runs sr ON sr.attempt_id=j.current_attempt_id
+		LEFT JOIN classification_runs cr ON cr.attempt_id=j.current_attempt_id
+		LEFT JOIN embedding_runs er ON er.attempt_id=j.current_attempt_id
 		WHERE j.document_id = $1 AND p.user_id = $2
 		ORDER BY j.created_at`, documentID, userID)
 	if err != nil {
@@ -541,7 +550,8 @@ func (s *PostgresStore) Processing(ctx context.Context, userID, documentID uuid.
 		var job Job
 		if err := rows.Scan(&job.ID, &job.DocumentID, &job.Type, &job.State,
 			&job.CurrentAttemptID, &job.AttemptNumber, &job.LastHeartbeatAt,
-			&job.ErrorCode, &job.ErrorMessage); err != nil {
+			&job.ErrorCode, &job.ErrorMessage, &job.ProviderType, &job.Model,
+			&job.ModelVersion, &job.ConfigurationVersion); err != nil {
 			return nil, diagnostics.At(err)
 		}
 		result = append(result, job)
@@ -622,13 +632,15 @@ func (s *PostgresStore) Transcription(ctx context.Context, userID, documentID uu
 		return Transcription{}, diagnostics.At(err)
 	}
 	var normalizationID uuid.UUID
-	err = s.db.QueryRow(ctx, `SELECT id FROM normalization_versions WHERE document_id=$1 AND transcription_version_id=$2 AND status='succeeded'
-		AND id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)`, documentID, transcription.ID).Scan(&normalizationID)
+	var normalizationModel InferenceModel
+	err = s.db.QueryRow(ctx, `SELECT id,provider_type,model,model_version,configuration_version FROM normalization_versions WHERE document_id=$1 AND transcription_version_id=$2 AND status='succeeded'
+		AND id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1)`, documentID, transcription.ID).Scan(&normalizationID, &normalizationModel.ProviderType, &normalizationModel.Model, &normalizationModel.ModelVersion, &normalizationModel.ConfigurationVersion)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Transcription{}, diagnostics.At(err)
 	}
 	if err == nil {
 		transcription.NormalizationVersionID = &normalizationID
+		transcription.Normalization = &normalizationModel
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT s.id, s.ordinal, s.span_type, s.original_transcription, s.content,
@@ -718,8 +730,8 @@ func documentScan(document *Document) []any {
 		&document.Date, &document.Location, &document.OriginalFilename, &document.DeclaredMIMEType,
 		&document.UploadState, &document.ArtifactProcessingState,
 		&document.TranscriptionProcessingState, &document.NormalizationProcessingState,
-		&document.SegmentationProcessingState, &document.EmbeddingProcessingState,
-		&document.CreatedAt, &document.UpdatedAt}
+		&document.SegmentationProcessingState, &document.ClassificationProcessingState,
+		&document.EmbeddingProcessingState, &document.CreatedAt, &document.UpdatedAt}
 }
 
 func artifactScan(artifact *Artifact) []any {

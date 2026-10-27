@@ -1,8 +1,8 @@
 # Search design
 
-**In progress.** Exact and optional fuzzy transcription search, durable segment embeddings, and
-HNSW-based semantic retrieval are implemented. Natural-language query parsing, hybrid ranking,
-and structured search filters remain planned.
+**Implemented:** exact search, optional trigram-fuzzy broadening, durable segment embeddings,
+and permission-constrained HNSW semantic retrieval. Natural-language query parsing, hybrid
+ranking, and structured search filters remain planned.
 
 The development database includes pgvector and VectorChord. Semantic retrieval currently uses
 pgvector HNSW cosine indexes for 768-, 1024-, and 1536-dimensional embedding profiles.
@@ -36,11 +36,11 @@ Search is executed by the Go backend without calling the Python worker. The init
 
 ## Segment embedding pipeline
 
-After segmentation completes, the server durably queues both classification and embedding jobs. The worker embeds each segment using the configured Ollama or OpenAI-compatible embedding provider and submits vectors in batches. The server validates content hashes, vector dimensions, job/attempt identity, and segmentation version before persisting versioned embedding runs and segment vectors. Provider/model/version, dimensions, cosine metric, and status are retained; a failed embedding job can be retried independently of classification. This pipeline generates and stores vectors but does not yet expose vector search.
+After segmentation completes, the server durably queues independent classification and embedding jobs. The worker embeds each segment using the configured Ollama or OpenAI-compatible provider and submits vectors in batches. The server validates content hashes, vector dimensions, job/attempt identity, and segmentation version before persisting versioned embedding runs and vectors. Provider/model/version, dimensions, cosine metric, configuration, and status are retained; embedding can be retried independently of classification and semantic retrieval.
 
 ## Semantic vector search
 
-`mode: "semantic"` embeds the query through the configured worker provider, then retrieves the nearest segments with HNSW cosine indexes. The query embedding must match the stored provider, model/version, configuration, dimensions, and metric. Indexed profiles cover the legacy 768-dimensional Nomic model, multilingual 1024-dimensional Ollama `bge-m3`, and 1536-dimensional OpenAI default; unsupported dimensions fail safely rather than falling back to a full scan. Search returns at most 20 segment passages with their document and source location. Exact/fuzzy search remains separate.
+`mode: "semantic"` embeds the query through the authenticated worker endpoint, then retrieves nearest segments with HNSW cosine indexes. The query embedding must match the stored provider, model/version, configuration, dimensions, and metric. Indexed profiles cover the legacy 768-dimensional Nomic model, multilingual 1024-dimensional Ollama `bge-m3`, and 1536-dimensional OpenAI default; unsupported profiles fail explicitly rather than falling back to lexical search or a full scan. Search returns paginated segment passages with document and source location. Exact/fuzzy search remains separate.
 
 The SQL candidate relation requires a `document_permissions` row for the authenticated user before applying the ANN candidate limit. It also restricts to the latest successful segmentation of the latest successful normalization, and the latest successful embedding run for the matching profile. The HNSW scan uses iterative filtering and reranks its authorized candidate set by exact cosine distance. No global top-k result is returned and filtered afterward. PostgreSQL's shared HNSW graph can still traverse graph nodes from other documents internally; those rows cannot enter the authorized candidate set or response. If physical isolation of ANN graph traversal is required, a per-user or per-access-domain index architecture would be a separate design decision.
 

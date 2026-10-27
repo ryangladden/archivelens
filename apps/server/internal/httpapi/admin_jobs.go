@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
@@ -59,7 +60,12 @@ func (h *AdminJobHandler) writeError(c *gin.Context, err error) {
 		message := "The durable retry was created and will dispatch when the queue is available."
 		var dispatchErr *jobs.QueueDispatchError
 		if errors.As(err, &dispatchErr) {
-			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, err, message, dispatchErr.JobID, dispatchErr.AttemptID)})
+			responseError := queueUnavailableError(c, err, message, dispatchErr.JobID, dispatchErr.AttemptID)
+			if dispatchErr.Retried > 0 {
+				responseError.Retried = dispatchErr.Retried
+				responseError.Message = "Bulk retry saved " + strconv.Itoa(dispatchErr.Retried) + " durable retries; dispatch is incomplete and will resume when the queue is available."
+			}
+			c.JSON(http.StatusServiceUnavailable, errorBody{Error: responseError})
 			return
 		}
 		writeErrorWithCause(c, http.StatusServiceUnavailable, "queue_unavailable", message, err)

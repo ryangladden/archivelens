@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Person, PersonRelationship } from '#lib/api.ts';
-  import SectionHeading from '#lib/SectionHeading.svelte';
+  import CollapsibleSection from '#lib/CollapsibleSection.svelte';
   import PersonAvatar from '#lib/PersonAvatar.svelte';
   import { relationshipOptionsForGender } from '#lib/person-relationship-options.ts';
 
@@ -31,8 +31,8 @@
   } = $props();
 </script>
 
+<CollapsibleSection id="person-relationships" title="Related Persons" count={relationships.length}>
 <section class="relationships-panel" aria-label="Related Persons">
-  <SectionHeading title="Related Persons" level={3} count={relationships.length} />
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
 
   {#if relationships.length}
@@ -54,8 +54,10 @@
     <p class="relationships-empty">No relationships yet. Add a related Person to connect this profile to the archive.</p>
   {/if}
 
+  <details class="relationship-add-menu">
+    <summary>Add relationship</summary>
+    <div class="relationship-add-popover">
   <form class="relationship-form" onsubmit={(event) => { event.preventDefault(); onadd(); }}>
-    <p class="form-intro">Add a relationship</p>
     <label>
       <span>Person</span>
       <select bind:value={selectedPersonID} onchange={() => selectedRelationship = ''} required>
@@ -72,20 +74,15 @@
     </label>
     <button class="button primary" type="submit" disabled={busy || !selectedPersonID || !selectedRelationship}>{busy ? 'Saving…' : 'Add relationship'}</button>
   </form>
+    </div>
+  </details>
 </section>
+</CollapsibleSection>
 
 <style>
-  .relationships-panel {
-    display: grid;
-    gap: .9rem;
-    padding: 1.1rem;
-    border: 1px solid var(--line);
-    border-radius: .7rem;
-    background: var(--paper);
-    box-shadow: 0 8px 24px rgba(23, 38, 28, .04);
-  }
+  .relationships-panel { position: relative; display: grid; gap: .7rem; padding: .2rem 0 0; border-top: 1px solid var(--line); }
 
-  .relationship-list { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
+  .relationship-list { display: grid; gap: .45rem; max-height: 14rem; overflow-y: auto; margin: 0; padding: 0 .15rem 0 0; list-style: none; }
   .relationship-list li {
     min-width: 0;
     display: flex;
@@ -105,8 +102,12 @@
   .remove-relationship { width: 2rem; height: 2rem; flex: 0 0 auto; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: var(--muted); font-size: 1.2rem; }
   .remove-relationship:hover:not(:disabled) { border-color: #e8c4bb; background: #fbefeb; color: #9b3926; }
   .relationships-empty { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.6; }
-  .relationship-form { display: grid; gap: .75rem; margin: 0; padding-top: .9rem; border-top: 1px solid var(--line); }
-  .form-intro { margin: 0; color: var(--ink); font-size: .82rem; font-weight: 750; }
+  .relationship-add-menu { position: relative; }
+  .relationship-add-menu > summary { padding: .48rem .6rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--cream); color: var(--forest-light); font-size: .72rem; font-weight: 750; cursor: pointer; list-style: none; }
+  .relationship-add-menu > summary::-webkit-details-marker { display: none; }
+  .relationship-add-menu > summary::before { content: '＋'; margin-right: .35rem; }
+  .relationship-add-popover { position: absolute; z-index: 9; top: calc(100% + .25rem); right: 0; left: 0; padding: .7rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); box-shadow: 0 12px 28px rgba(23, 38, 28, .18); }
+  .relationship-form { display: grid; gap: .75rem; margin: 0; }
   .relationship-form label { gap: .35rem; margin: 0; color: var(--muted); font-size: .72rem; letter-spacing: 0; }
   .relationship-form select { padding: .65rem .7rem; font-size: .78rem; }
   .relationship-form .button { justify-self: start; padding: .62rem .95rem; font-size: .76rem; }

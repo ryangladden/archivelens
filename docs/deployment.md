@@ -155,12 +155,13 @@ The development Compose file mounts all current migrations into PostgreSQL initi
 a fresh volume. This does not migrate an existing volume. Existing installations must apply
 ordered migrations explicitly before starting an incompatible API version. A production
 deployment should use a dedicated migration step rather than relying on initialization mounts.
-The current ordered migration set ends at `000022_suggestion_options.up.sql`. Existing databases
-must apply every unapplied migration in order; continuous text, suggestions, recovered lines,
-and durable OCR drafts were added in later migrations. Rebuild the Python worker when its
-dependencies or image configuration change.
+The ordered migration set currently ends at `000029_bge_m3_hnsw.up.sql`. Existing databases
+must apply every unapplied migration in order. The later migrations add continuous text, reviewable
+suggestions, recovered lines/drafts, segment classification, durable embeddings, and profile-specific
+HNSW indexes. Compose initialization mounts do not migrate an existing volume. Rebuild the Python
+worker when its dependencies or image configuration change.
 
-Infrastructure image upgrades should be tested against the supported application version. Model upgrades create new provider or derived-data versions and must not overwrite prior transcription, embedding, summary, or classification results.
+Infrastructure image upgrades should be tested against the supported application version. Model upgrades create new provider or derived-data versions and must not overwrite prior transcription, embedding, or classification results. Summarization is not implemented yet.
 
 ## Backups and recovery
 
