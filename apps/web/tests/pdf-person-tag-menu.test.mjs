@@ -10,6 +10,7 @@ test('inline Person menu offers review for proposed tags and profile for accepte
   const personId = '00000000-0000-4000-8000-000000000009';
   const props = { documentId: 'doc', onRefresh: async () => {}, onClose: () => {} };
   const proposed = render(Menu, { props: { ...props, suggestion: { id: 'tag', state: 'proposed', original_text: 'Billy', suggested_text: 'Billy' } } }).body;
+  assert.match(proposed, /data-viewer-popup/);
   assert.match(proposed, /Tag “Billy”/);
   assert.match(proposed, /Reject suggestion/);
   const accepted = render(Menu, { props: { ...props, suggestion: { id: 'tag', state: 'accepted', original_text: 'Billy', suggested_text: 'Billy', person_id: personId } } }).body;

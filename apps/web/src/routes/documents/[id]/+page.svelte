@@ -828,9 +828,14 @@
   }
 
   function dismissPopupsOnOutsidePointer(event: PointerEvent) {
-    if ((!activeSuggestionId && !inlineDraft) || !isOutsideViewerPopup(event.composedPath())) return;
-    closeSuggestion();
-    closeSelectionMenu();
+    if (!isOutsideViewerPopup(event.composedPath())) return;
+    if (activeSuggestionId) closeSuggestion();
+    if (inlineDraft) closeSelectionMenu();
+    if (manualPersonDraft || selectedPersonSuggestion) {
+      manualPersonDraft = null;
+      selectedPersonSuggestion = null;
+      personMenuAnchor = null;
+    }
   }
 </script>
 

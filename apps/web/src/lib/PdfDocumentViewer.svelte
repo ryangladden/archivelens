@@ -8,6 +8,7 @@
   import type { PDFDocumentLoadingTask } from 'pdfjs-dist';
   import type { EventBus as PDFEventBus, PDFViewer as PDFViewerAPI } from 'pdfjs-dist/web/pdf_viewer.mjs';
   import workerURL from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+  import { isOutsideViewerPopup } from './viewer-popup.ts';
   import 'pdfjs-dist/legacy/web/pdf_viewer.css';
   import { clampPage, pageFromHash, pageHash, type PageLayout } from './viewer-pages.ts';
 
@@ -63,6 +64,10 @@
     selectedMention = null;
     selectedDraft = null;
     selectedAnchor = null;
+  }
+
+  function dismissPersonMenu(event: PointerEvent) {
+    if ((selectedMention || selectedDraft) && isOutsideViewerPopup(event.composedPath())) closePersonMenu();
   }
 
   function capturePersonSelection(event: MouseEvent) {
@@ -139,6 +144,7 @@
     };
     window.addEventListener('hashchange', handleHashChange);
     window.addEventListener('contextmenu', capturePersonSelection);
+    window.addEventListener('pointerdown', dismissPersonMenu, true);
     container.addEventListener('scroll', closePersonMenu);
     void (async () => {
       try {
@@ -196,6 +202,7 @@
       disposed = true;
       window.removeEventListener('hashchange', handleHashChange);
       window.removeEventListener('contextmenu', capturePersonSelection);
+      window.removeEventListener('pointerdown', dismissPersonMenu, true);
       container.removeEventListener('scroll', closePersonMenu);
       pdfViewer?.setDocument(null);
       void loadingTask?.destroy();

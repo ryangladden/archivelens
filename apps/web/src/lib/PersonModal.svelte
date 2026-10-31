@@ -74,7 +74,7 @@
   }
 </script>
 
-<div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !busy) close(); }}>
+<div class="modal-backdrop" data-viewer-popup role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !busy) close(); }}>
   <div class="upload-modal person-modal" role="dialog" aria-modal="true" aria-labelledby="person-modal-title">
     <div class="modal-header"><div><p class="eyebrow">New Person</p><h2 id="person-modal-title">Add a Person to your archive</h2></div><button class="icon-button" type="button" aria-label="Close Person dialog" onclick={close} disabled={busy}>×</button></div>
     <p class="muted modal-intro">Add their details and optionally choose a photo.</p>

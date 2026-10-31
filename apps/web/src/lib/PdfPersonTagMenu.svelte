@@ -59,7 +59,7 @@
   const parts = $derived(nameParts(name));
 </script>
 
-<div bind:this={menuElement} class="pdf-person-menu" class:anchored={!!anchor} style:left={anchor && position ? `${position.left}px` : undefined} style:top={anchor && position ? `${position.top}px` : undefined} style:width={anchor && position ? `${position.width}px` : undefined} style:max-height={anchor && position ? `${position.maxHeight}px` : undefined} role="group" aria-label={`Tag ${name}`}>
+<div bind:this={menuElement} class="pdf-person-menu" data-viewer-popup class:anchored={!!anchor} style:left={anchor && position ? `${position.left}px` : undefined} style:top={anchor && position ? `${position.top}px` : undefined} style:width={anchor && position ? `${position.width}px` : undefined} style:max-height={anchor && position ? `${position.maxHeight}px` : undefined} role="group" aria-label={`Tag ${name}`}>
   <div class="pdf-person-menu-heading"><strong>{suggestion?.state === 'accepted' ? 'Tagged Person' : `Tag “${name}”`}</strong><button type="button" aria-label="Close Person tag menu" onclick={onClose}>×</button></div>
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
   {#if suggestion?.state === 'accepted' && suggestion.person_id}
