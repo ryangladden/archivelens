@@ -37,7 +37,7 @@ applicable.
 ## Normalization
 
 `DEFAULT_NORMALIZATION_PROVIDER` selects `ollama` (default) or `openai`. Configure `OLLAMA_ENDPOINT` and `OLLAMA_NORMALIZATION_MODEL` (default `qwen3:4b`) for Ollama. Ollama's native chat API is used; optional `OLLAMA_API_KEY` is sent as a bearer token when non-empty. OpenAI-compatible normalization uses `OPENAI_ENDPOINT` (default `https://api.openai.com/v1`), required `OPENAI_API_KEY`, and `OPENAI_NORMALIZATION_MODEL` (default `gpt-6-luna`) through `/chat/completions`. Both providers share the same prompt and validation pipeline. `OPENAI_ENDPOINT` and remote Jev endpoints should use HTTPS; Ollama may use HTTP for trusted local deployments. Provider/model provenance is stored for every normalization run.
-Tika-extracted typed text uses a separate prompt version that normalizes for downstream
+Extracted typed text (PDFium and historical Tika) uses a separate prompt version that normalizes for downstream
 search but does not propose transcription corrections.
 
 For OCR, `LLM_TRANSCRIPTION_SUGGESTIONS` is a strict boolean (default `true`).
@@ -47,7 +47,7 @@ spelling changes and preserve names and historical spelling. New options are sou
 from the LLM; historical spellcheck options remain readable. The LLM's OCR
 `normalized_content` is ignored: OCR text remains unchanged until an editor accepts
 a suggestion or directly edits it. If the flag is off, OCR normalization passes text
-through unchanged without Ollama. Tika/typed-text normalization still uses the
+through unchanged without Ollama. PDFium/typed-text normalization still uses the
 configured provider regardless of the OCR flag. The configuration version records the flag.
 
 ## OCR and handwriting recognition

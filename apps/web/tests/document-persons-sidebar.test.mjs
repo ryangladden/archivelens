@@ -34,6 +34,17 @@ test('document Persons stay compact and editing controls respect view access', a
   assert.match(reader, /Ada Lovelace/);
   assert.doesNotMatch(reader, />Edit<\/button>|Add Author|Add Mention|>Reject<\/button>|Remove Ada Lovelace/);
 
+  const referenceID = '00000000-0000-4000-8000-000000000006';
+  const referenced = render(Sidebar, { props: { ...props, editable: false,
+    spans: [{ id: 'line-1', page_number: 2 }],
+    suggestions: [
+      { id: referenceID, span_id: 'line-1', type: 'person', state: 'accepted', person_id: persons[1].id, original_text: 'Grace' },
+      { id: 'rejected', span_id: 'line-1', type: 'person', state: 'rejected', person_id: persons[1].id, original_text: 'Other' }
+    ] } }).body;
+  assert.match(referenced, /1 reference/);
+  assert.match(referenced, new RegExp(`person_reference=${referenceID}#page=2`));
+  assert.doesNotMatch(referenced, /person_reference=rejected/);
+
   const shared = render(Sidebar, { props: { ...props, editable: true, reviewable: false } }).body;
   assert.match(shared, /\+ Add Author/);
   assert.doesNotMatch(shared, /Suggested Persons/);

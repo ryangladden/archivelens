@@ -25,27 +25,30 @@ var (
 )
 
 type Person struct {
-	ID               uuid.UUID  `json:"id"`
-	FirstName        string     `json:"first_name"`
-	LastName         string     `json:"last_name"`
-	DateOfBirth      *time.Time `json:"date_of_birth,omitempty"`
-	DateOfDeath      *time.Time `json:"date_of_death,omitempty"`
-	PortraitFilename string     `json:"portrait_filename,omitempty"`
-	PortraitMIMEType string     `json:"portrait_mime_type,omitempty"`
-	PortraitState    string     `json:"portrait_state"`
-	Gender           string     `json:"gender"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID                uuid.UUID  `json:"id"`
+	FirstName         string     `json:"first_name"`
+	LastName          string     `json:"last_name"`
+	DateOfBirth       *time.Time `json:"date_of_birth,omitempty"`
+	DateOfDeath       *time.Time `json:"date_of_death,omitempty"`
+	PortraitFilename  string     `json:"portrait_filename,omitempty"`
+	PortraitMIMEType  string     `json:"portrait_mime_type,omitempty"`
+	PortraitState     string     `json:"portrait_state"`
+	Gender            string     `json:"gender"`
+	RelationshipToYou string     `json:"relationship_to_you,omitempty"`
+	Aliases           []string   `json:"aliases,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 type Input struct {
-	FirstName        string
-	LastName         string
-	DateOfBirth      *time.Time
-	DateOfDeath      *time.Time
-	PortraitFilename string
-	PortraitMIMEType string
-	Gender           string
+	FirstName         string
+	LastName          string
+	DateOfBirth       *time.Time
+	DateOfDeath       *time.Time
+	PortraitFilename  string
+	PortraitMIMEType  string
+	Gender            string
+	RelationshipToYou string
 }
 
 type Page struct {
@@ -131,7 +134,7 @@ func NewService(store Store, storage Storage, validator PortraitValidator, maxim
 
 func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, input Input) (Person, error) {
 	input = normalize(input)
-	if !validInput(input, false) || !validOptionalPortrait(input) {
+	if !validInput(input, false) || !validOptionalPortrait(input) || (input.RelationshipToYou != "" && (!validRelationship(input.RelationshipToYou) || !relationshipAllowedForGender(input.RelationshipToYou, input.Gender))) {
 		return Person{}, ErrInvalid
 	}
 	return s.store.Create(ctx, ownerID, input)
@@ -317,6 +320,7 @@ func normalize(input Input) Input {
 	}
 	input.PortraitMIMEType = strings.ToLower(strings.TrimSpace(strings.Split(input.PortraitMIMEType, ";")[0]))
 	input.Gender = strings.ToLower(strings.TrimSpace(input.Gender))
+	input.RelationshipToYou = strings.ToLower(strings.TrimSpace(input.RelationshipToYou))
 	if input.Gender == "" {
 		input.Gender = "unspecified"
 	}

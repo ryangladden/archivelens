@@ -390,13 +390,15 @@ func TestRecordNormalizationRejectsUnboundedSuggestion(t *testing.T) {
 	}
 }
 
-func TestTikaTextCannotReceiveTranscriptionCorrections(t *testing.T) {
-	if allowsSuggestionForSource("tika", "transcription_correction") {
-		t.Fatal("Tika text must not receive transcription corrections")
-	}
-	for _, suggestionType := range []string{"person", "relationship", "location"} {
-		if !allowsSuggestionForSource("tika", suggestionType) {
-			t.Fatalf("Tika text should allow %s suggestions", suggestionType)
+func TestTypedTextCannotReceiveTranscriptionCorrections(t *testing.T) {
+	for _, method := range []string{"tika", "pdfium"} {
+		if allowsSuggestionForSource(method, "transcription_correction") {
+			t.Fatalf("%s text must not receive transcription corrections", method)
+		}
+		for _, suggestionType := range []string{"person", "relationship", "location"} {
+			if !allowsSuggestionForSource(method, suggestionType) {
+				t.Fatalf("%s text should allow %s suggestions", method, suggestionType)
+			}
 		}
 	}
 	if !allowsSuggestionForSource("paddleocr", "transcription_correction") {
@@ -696,6 +698,26 @@ func TestSuggestionProposalRejectsInvalidInputsBeforePersistence(t *testing.T) {
 		_, err := NewService(store, &jobTestStorage{}, &jobTestQueue{}).ProposeSuggestion(context.Background(), uuid.New(), uuid.New(), input)
 		if !errors.Is(err, ErrInvalidProposal) || store.proposalCalled {
 			t.Errorf("invalid proposal %#v yielded %v and reached store %v", input, err, store.proposalCalled)
+		}
+	}
+}
+
+func TestInlinePersonTagRequiresExplicitPersonAndExactName(t *testing.T) {
+	personID := uuid.New()
+	valid := SuggestionProposalInput{NormalizationVersionID: uuid.New(), SpanID: uuid.New(), Type: "person", OriginalText: "Billy", SuggestedText: "Billy", PersonID: &personID}
+	store := &jobTestStore{proposalResult: SuggestionProposalResult{ID: uuid.New(), State: "accepted"}}
+	service := NewService(store, &jobTestStorage{}, &jobTestQueue{})
+	if result, err := service.ProposeSuggestion(context.Background(), uuid.New(), uuid.New(), valid); err != nil || result.State != "accepted" {
+		t.Fatalf("inline tag = (%+v, %v)", result, err)
+	}
+	invalid := []SuggestionProposalInput{
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "person", OriginalText: "Billy", SuggestedText: "William", PersonID: &personID},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "relationship", OriginalText: "Billy", SuggestedText: "Billy", PersonID: &personID},
+		{NormalizationVersionID: valid.NormalizationVersionID, SpanID: valid.SpanID, Type: "person", OriginalText: "\nBilly", SuggestedText: "\nBilly", PersonID: &personID},
+	}
+	for _, input := range invalid {
+		if _, err := service.ProposeSuggestion(context.Background(), uuid.New(), uuid.New(), input); !errors.Is(err, ErrInvalidProposal) {
+			t.Errorf("invalid tag returned %v", err)
 		}
 	}
 }

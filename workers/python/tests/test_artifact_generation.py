@@ -1,8 +1,8 @@
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 from archive_worker import artifact_generation
+from archive_worker.models import TranscriptionSpan
 
 
 def test_continuous_source_uses_continuous_generator(monkeypatch, tmp_path) -> None:
@@ -16,18 +16,14 @@ def test_continuous_source_uses_continuous_generator(monkeypatch, tmp_path) -> N
         return [generated]
 
     monkeypatch.setattr(artifact_generation, "generate_continuous_artifacts", generate)
-    tika = type("TikaStub", (), {"extract_pdf_text": AsyncMock()})()
-
     result = asyncio.run(artifact_generation.generate_artifact_files(
-        [source], ["documents/document/original/source.txt"], tmp_path / "outputs", tika,
+        [source], ["documents/document/original/source.txt"], tmp_path / "outputs",
     ))
-
     assert result == [generated]
     assert calls == [(source, "documents/document/original/source.txt", tmp_path / "outputs", None)]
-    tika.extract_pdf_text.assert_not_awaited()
 
 
-def test_typed_source_converts_before_tika_and_pdf_generation(monkeypatch, tmp_path) -> None:
+def test_typed_source_converts_before_pdfium_and_pdf_generation(monkeypatch, tmp_path) -> None:
     source = tmp_path / "source.docx"
     normalized_pdf = tmp_path / "normalized.pdf"
     generated = object()
@@ -43,15 +39,22 @@ def test_typed_source_converts_before_tika_and_pdf_generation(monkeypatch, tmp_p
 
     monkeypatch.setattr(artifact_generation, "convert_to_pdf", convert)
     monkeypatch.setattr(artifact_generation, "generate_pdf_artifacts", generate)
-    tika = type("TikaStub", (), {"extract_pdf_text": AsyncMock(return_value="Readable text")})()
-
+    monkeypatch.setattr(artifact_generation, "extract_pdf_text", lambda path: [TranscriptionSpan(ordinal=0, original_transcription="Readable text")])
     result = asyncio.run(artifact_generation.generate_artifact_files(
-        [source], ["documents/document/original/source.docx"], tmp_path / "outputs", tika,
+        [source], ["documents/document/original/source.docx"], tmp_path / "outputs",
     ))
-
     assert result == [generated]
-    tika.extract_pdf_text.assert_awaited_once_with(normalized_pdf)
-    assert calls == [
-        ("convert", source, tmp_path / "outputs" / "conversion"),
-        ("generate", normalized_pdf, tmp_path / "outputs", normalized_pdf, "Readable text"),
-    ]
+    assert calls[0] == ("convert", source, tmp_path / "outputs" / "conversion")
+    assert calls[1][:4] == ("generate", normalized_pdf, tmp_path / "outputs", normalized_pdf)
+    assert '"format": "archive-pdfium-spans-v1"' in calls[1][4]
+
+
+def test_pdf_without_extractable_text_uses_ocr_artifacts(monkeypatch, tmp_path) -> None:
+    source = tmp_path / "source.pdf"
+    monkeypatch.setattr(artifact_generation, "extract_pdf_text", lambda path: [])
+    calls = []
+    monkeypatch.setattr(artifact_generation, "generate_pdf_artifacts", lambda *args: calls.append(args) or [])
+    asyncio.run(artifact_generation.generate_artifact_files(
+        [source], ["documents/document/original/source.pdf"], tmp_path / "outputs",
+    ))
+    assert calls == [(source, tmp_path / "outputs", None, None)]

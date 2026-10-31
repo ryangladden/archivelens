@@ -12,6 +12,15 @@ test('name suggestions rank accessible exact and close person records first', ()
   assert.deepEqual(rankPersonNameMatches('Jane Smith', people).map(({ id }) => id), ['2', '1']);
 });
 
+test('confirmed nicknames suggest all matching people but do not choose one automatically', () => {
+  const people = [
+    { id: 'william', first_name: 'William', last_name: 'Brown', aliases: ['Billy'] },
+    { id: 'william-2', first_name: 'William', last_name: 'Jones', aliases: ['Billy'] },
+    { id: 'robert', first_name: 'Robert', last_name: 'Smith' }
+  ];
+  assert.deepEqual(rankPersonNameMatches('Billy', people).map(({ id }) => id), ['william', 'william-2']);
+});
+
 test('relationship matching checks every document author', () => {
   const authors = [{ id: 'a', first_name: 'Author', last_name: 'One' }, { id: 'b', first_name: 'Author', last_name: 'Two' }];
   const relationships = {
@@ -24,5 +33,8 @@ test('relationship matching checks every document author', () => {
 test('relationship references normalize into relationship type keys', () => {
   assert.equal(canonicalRelationship('my wife'), 'wife');
   assert.equal(canonicalRelationship('my sister-in-law'), 'sister_in_law');
-  assert.deepEqual(nameParts('Jane Marie Smith'), { firstName: 'Jane', lastName: 'Marie Smith' });
+  assert.deepEqual(nameParts('Jane Marie Smith'), { firstName: 'Jane Marie', lastName: 'Smith' });
+  assert.deepEqual(nameParts('Mary Jane Smith'), { firstName: 'Mary Jane', lastName: 'Smith' });
+  assert.deepEqual(nameParts('Madonna'), { firstName: 'Madonna', lastName: '' });
+  assert.deepEqual(nameParts('  Jane   Smith  '), { firstName: 'Jane', lastName: 'Smith' });
 });

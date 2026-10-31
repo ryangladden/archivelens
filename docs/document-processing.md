@@ -44,12 +44,14 @@ The artifacts stage creates a WEBP thumbnail, then selects a viewing branch:
   external URLs, scripts, and inline styling are removed. The browser shows this content in an
   isolated, continuous-scroll viewer with text-size controls. These files are not converted to PDF.
 
-- PDFs and converted typed documents are sent to Apache Tika's body-text endpoint.
-- If meaningful body text is returned, the original PDF (or normalized PDF for typed documents)
-  is retained, only a first-page thumbnail is created, and text is stored as an attempt-scoped
-  artifact. The browser displays the PDF with PDF.js; no image previews are generated.
-- If Tika returns no meaningful text, a WEBP preview and lossless PNG transcription source are
-  generated for every PDF page.
+- PDFs and converted paginated typed documents use PDFium's page-aware text extraction.
+- If meaningful text is returned, the original PDF (or normalized PDF for typed documents)
+  is retained, only a first-page thumbnail is created, and page-aware text and line geometry
+  are stored in an attempt-scoped extracted-text artifact. The browser displays the PDF with
+  PDF.js; no image previews are generated.
+- If PDFium returns no meaningful text on any page (including mixed scanned PDFs), a WEBP
+  preview and lossless PNG transcription source are generated for every PDF page and
+  PaddleOCR transcribes them. Blank pages in a mixed PDF also trigger this fallback.
 - Image documents generate those per-page previews and transcription sources directly.
 - DOC, DOCX, ODT, and FODT originals are retained and converted to an attempt-scoped normalized PDF.
 
@@ -79,31 +81,30 @@ attempt-scoped machine output without claiming that edits were automatically car
 
 ## Current transcription
 
-PDF and converted paginated typed-document transcription uses Apache Tika's `/tika/text` endpoint. The
-worker accepts body text containing at least 20 alphanumeric characters; empty or metadata-only extraction
-falls back to PaddleOCR on rendered pages. Tika transport/service errors fail the artifact
-attempt retryably rather than silently treating an outage as an OCR result. Image documents and
-PDF fallback use PaddleOCR with the English model on CPU and produce visual-line spans with
-confidence, page membership, and source geometry. Tika output is divided into ordered
-`text_block` spans without visual geometry and continues through normalization and segmentation.
+PDF and converted paginated typed-document transcription uses PDFium text extraction. The
+worker accepts text containing at least 20 alphanumeric characters; empty extraction falls
+back to PaddleOCR on rendered pages. Image documents and PDF fallback use PaddleOCR with the
+English model on CPU and produce visual-line spans with confidence, page membership, and
+source geometry. PDFium output produces page-aware `text_block` line spans with relative
+line geometry and continues through normalization and segmentation. Historical Tika
+transcriptions remain readable.
 Continuous text documents use their sanitized visible text as the extracted-text artifact and
 follow the same text-block normalization and segmentation path. Once segmentation succeeds, the
 server independently queues classification and embedding jobs; embeddings feed the separate
 semantic-search mode.
 
-The worker submits visual-line or Tika text-block spans in idempotent batches through the
+The worker submits visual-line or extracted text-block spans in idempotent batches through the
 internal API. The schema also reserves `audio_section` spans and start/end timestamps for the
 planned audio workflow, but the current worker does not produce them.
 
 Pages are representation and navigation records for the image/OCR viewer. It retrieves
 attempt-current page previews and shows OCR spans on their corresponding page, in paged or
-continuous layout. Tika PDF text is
-associated with logical page one for normalization and segmentation, while PDF.js manages the
-source PDF's own page navigation.
+continuous layout. PDFium text spans retain their PDF page number; PDF.js manages the
+source PDF's page navigation. Historical Tika PDF text is still associated with logical page one.
 
 ## Normalization and suggestions
 
-Tika `text_block` spans are normalized through the configured external Ollama endpoint.
+Typed `text_block` spans (PDFium and historical Tika) are normalized through the configured model provider.
 OCR spans use LLM-generated, context-aware correction suggestions when enabled.
 The model is instructed to avoid speculative dictionary substitutions, preserve names and historical spelling,
 and propose only plausible OCR recognition corrections. When LLM correction suggestions are disabled,
@@ -112,9 +113,13 @@ Neither stage changes OCR text: returned OCR `normalized_content` is the origina
 source span until a user reviews a suggestion or directly edits the span. Results are stored in an attempt-scoped normalization version before
 being promoted to the current span view and segmented for future vector and natural-language
 search. OCR normalization may produce transcription-correction, Person, relationship, and
-location suggestions. Tika text is treated as typed source text: it may produce Person,
+location suggestions. PDFium and Tika text are treated as typed source text: they may produce Person,
 relationship, and location suggestions, but never transcription-correction suggestions.
 Suggestions use Unicode text offsets and lengths and remain reviewable records.
+For new PDFium transcriptions the PDF.js viewer highlights person suggestions when its text
+layer has an exact occurrence near the PDFium line geometry. Ambiguous or unmatched occurrences
+remain reviewable in the Persons panel instead of being guessed. Editors can click a pending
+highlight to select an accessible Person or create one, without changing the PDF text.
 The document Persons panel handles Person and relationship suggestions: explicit names are
 matched against only the current user's accessible Persons, with likely matches ranked first
 and the full accessible list available after them. Relationship references are checked against

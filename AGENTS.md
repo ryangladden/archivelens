@@ -7,7 +7,7 @@ Archive Lens is split into a Go control plane and Python processing workers.
 - `apps/server` is the Go API, authentication layer, job store, Asynq dispatcher, PostgreSQL client, RustFS client, and public API.
 - `apps/web` is the Svelte frontend.
 - `workers/python` contains stateless workers. Workers communicate with the Go API through authenticated internal HTTP endpoints and use pre-signed object-storage URLs. They must not connect directly to PostgreSQL, Valkey, or RustFS with service credentials.
-- `deploy/compose.dev.yaml` runs the development stack: PostgreSQL/VectorChord, Valkey, RustFS, Tika, Adminer, Valkey Admin, the API, the Python worker, and the frontend.
+- `deploy/compose.dev.yaml` runs the development stack: PostgreSQL/VectorChord, Valkey, RustFS, Adminer, Valkey Admin, the API, the Python worker, and the frontend. Tika is opt-in for PDF extraction comparisons (`pdf-compare` profile).
 - `docs` is the architecture and protocol source of truth. Read `docs/overview.md`, `docs/document-processing.md`, `docs/worker-protocol.md`, and `docs/data-model.md` before changing processing behavior.
 
 ## Error handling and logging
@@ -34,11 +34,11 @@ Artifact processing creates a thumbnail and branches for PDFs, paginated typed d
 and continuous text documents. DOC, DOCX, ODT, and FODT are converted with headless LibreOffice
 to an attempt-scoped normalized PDF. TXT, Markdown, and RTF receive a sanitized, attempt-scoped
 HTML view and extracted text without PDF conversion; RTF uses LibreOffice HTML conversion.
-PDFs are sent to Apache Tika through `TIKA_ENDPOINT`. When Tika returns body text, the worker
-stores an attempt-scoped extracted-text artifact and only a first-page thumbnail; the browser
-uses PDF.js to view the PDF, while Tika text becomes `text_block` spans for normalization and
-segmentation. If Tika returns no meaningful text, PDFium renders per-page previews and
-transcription sources and PaddleOCR runs on CPU. Images use the per-page preview and PaddleOCR
+PDFium extracts page-aware text and line geometry from PDFs, storing an attempt-scoped
+extracted-text artifact and only a first-page thumbnail when text is available. The browser
+uses PDF.js to view the PDF, while PDFium text becomes `text_block` spans for normalization,
+segmentation, and reviewable Person suggestions. If PDFium returns no meaningful text on a
+page, it renders per-page previews and transcription sources and PaddleOCR runs on CPU. Images use the per-page preview and PaddleOCR
 path. Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
 
 Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and semantic search are implemented separately; natural-language parsing and audio remain future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
@@ -46,7 +46,7 @@ Normalization uses deployment-configured providers (Ollama by default); Compose 
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
-`000029_bge_m3_hnsw.up.sql`.
+`000030_person_user_context.up.sql`.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
 

@@ -32,7 +32,7 @@ POST /v1/transcribe/line
 
 Job endpoints resolve current dispatch details from Go and safely resume duplicate delivery for the same current attempt. Normalization and segmentation input comes from `/internal/v1/jobs/{job_id}/input`; classification and embedding use their segment-scoped input endpoints. Artifact jobs validate sources before accepting. Workers heartbeat, submit results, and report completion against the active attempt.
 
-Artifact generation requests attempt-scoped upload URLs after conversion/rendering establishes outputs. Continuous TXT/Markdown/RTF outputs use sanitized `continuous_html` and `extracted_text`; Tika-readable PDFs use extracted text without page previews; image documents and PDFs without meaningful Tika text use per-page preview/transcription-source pairs. Paginated typed documents may also produce a normalized PDF. Go verifies the required artifact set before marking the stage successful.
+Artifact generation requests attempt-scoped upload URLs after conversion/rendering establishes outputs. Continuous TXT/Markdown/RTF outputs use sanitized `continuous_html` and `extracted_text`; PDFium-readable PDFs use page-aware extracted text without page previews; image documents and PDFs without meaningful PDFium text use per-page preview/transcription-source pairs. Paginated typed documents may also produce a normalized PDF. Go verifies the required artifact set before marking the stage successful.
 
 The public missing-line workflow first stores a durable OCR draft. A Go background processor obtains a signed transcription-source URL and sends page geometry to `/v1/transcribe/line`. The worker returns candidate text only; the user must confirm it before Go changes document text and queues segmentation.
 

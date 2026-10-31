@@ -101,7 +101,20 @@ DELETE /persons/{person_id}/relationships/{relationship_id}
 
 `GET /documents` and `GET /persons` accept `page` and `limit`. Supported limits are
 `10`, `20`, `30`, `50`, `75`, and `100`; invalid values fall back to `20`.
-`GET /persons` also accepts `q` for name filtering. Paginated responses contain `items`,
+`POST /persons` optionally accepts `relationship_to_you` from the controlled Person
+relationship vocabulary. The relationship belongs to the authenticated user and is
+created atomically with the Person. `GET /persons` and `GET /persons/{person_id}`
+include that user's `relationship_to_you` and confirmed `aliases` where present;
+`q` searches the user's aliases as well as Person names. Linking a Person suggestion
+to an existing Person learns a user-scoped alias when the tagged name differs from
+that Person's canonical name. An alias suggests candidates, never auto-accepts a
+match. Editors and owners can also `POST /documents/{document_id}/suggestions` with
+`type: "person"`, `person_id`, matching `original_text`/`suggested_text`, current
+`normalization_version_id`, `span_id`, and Unicode-code-point `content_offset` to
+create an accepted inline Person tag without a machine suggestion. The server
+validates the current text anchor, document permission, Person visibility and
+non-overlap with existing accepted tags, and records the reviewer's alias in the
+same transaction. `GET /persons` also accepts `q` for name filtering. Paginated responses contain `items`,
 `page`, `limit`, `total`, and `total_pages`.
 
 Portrait creation is optional. When supplied, the browser uploads a 512×512 WEBP portrait

@@ -11,7 +11,8 @@ from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
 PROMPT_VERSION = "archive-normalization-v7-contextual-ocr"
-TIKA_PROMPT_VERSION = "archive-normalization-tika-v4-conservative-typed"
+TYPED_PROMPT_VERSION = "archive-normalization-typed-v5-conservative-extracted"
+TIKA_PROMPT_VERSION = TYPED_PROMPT_VERSION  # legacy import for historical integrations
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
 
@@ -176,7 +177,7 @@ class OllamaNormalizer:
     async def normalize(self, spans: list[TextSpan], *, source_method: str = "paddleocr",
                         transcription_suggestions: bool = True) -> list[NormalizedSpan]:
         source = {span.id: span.content for span in spans}
-        tika_text = source_method == "tika"
+        typed_text = source_method in ("tika", "pdfium")
         instructions = (
             "Normalize extracted typed text conservatively for search. Preserve meaning, names, dates, and span identity. "
             "Return exactly one result for every span_id. Fix extraction whitespace and broken word spacing in normalized_content. "
@@ -189,7 +190,7 @@ class OllamaNormalizer:
             "is only the concise relationship term (for example wife or sister). Do not infer who the person is. "
             "You may also suggest locations. Suggestion type must be person, relationship, or location. "
             "All original_text values must be exact, contiguous substrings of the input span. Do not invent facts."
-        ) if tika_text else (
+        ) if typed_text else (
             "Return exactly one result for every span_id. Copy the original OCR text exactly into normalized_content: "
             "do not correct or rewrite any text directly. "
             + ("Propose transcription_correction only for a likely OCR recognition error when the surrounding text supports a specific reading. "
@@ -238,7 +239,7 @@ class OllamaNormalizer:
         normalized: list[NormalizedSpan] = []
         for span in spans:
             item = by_id[span.id]
-            effective_content = item.normalized_content if tika_text else span.content
+            effective_content = item.normalized_content if typed_text else span.content
             if not effective_content.strip():
                 raise RuntimeError("Ollama returned empty normalized content")
             suggestions: list[Suggestion] = []
@@ -246,7 +247,7 @@ class OllamaNormalizer:
             alignment_opcodes = alignment.get_opcodes()
             search_from = 0
             for proposed in item.suggestions:
-                if proposed.type == "transcription_correction" and (tika_text or not transcription_suggestions):
+                if proposed.type == "transcription_correction" and (typed_text or not transcription_suggestions):
                     continue
                 if proposed.type not in ALLOWED_SUGGESTIONS or not proposed.original_text or not proposed.suggested_text:
                     continue

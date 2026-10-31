@@ -9,7 +9,7 @@ frontend, and Python-worker images; infrastructure services use existing images.
 api (Go API and job dispatcher)
 web (Svelte frontend)
 python-worker
-tika
+tika (optional `pdf-compare` profile)
 postgres (VectorChord PostgreSQL image)
 valkey
 rustfs
@@ -19,10 +19,10 @@ valkey-admin
 
 Ollama is not a Compose service. Normalization connects to an externally managed Ollama
 endpoint through `OLLAMA_ENDPOINT`.
-Apache Tika runs as a private Compose service for PDF body-text extraction. The worker uses
-`TIKA_ENDPOINT`, which defaults to `http://tika:9998/tika/text` in Compose and can be overridden
-for an externally managed compatible Tika server. The Compose Tika service is not published on a
-host port and is isolated with the worker on a dedicated internal network.
+PDF text extraction now runs locally through PDFium in the worker. Tika is opt-in for the
+local PDF comparison tool (`docker compose -f deploy/compose.dev.yaml --profile pdf-compare up -d tika`),
+and listens only on `127.0.0.1:9998` by default. New processing jobs do not call it.
+It is not required for production PDF processing.
 RustFS CORS exposes the response headers PDF.js needs for ranged reads. On an existing
 development bucket, reapply the CORS configuration with
 `docker compose -f deploy/compose.dev.yaml run --rm rustfs-init`.
@@ -50,9 +50,8 @@ development. It has no database, queue, object-storage, or worker service creden
 
 The Python worker image contains document-processing code and its configured local model runtimes. Workers are stateless apart from temporary working files and optional model caches.
 
-Workers communicate with the API, use pre-signed RustFS URLs, call the private or externally
-managed Tika endpoint for PDF text, and call the externally managed Ollama endpoint when
-normalization is configured. PDFium renders PDF pages and LibreOffice converts supported typed
+Workers communicate with the API, use pre-signed RustFS URLs, and call the externally managed
+Ollama endpoint when normalization is configured. PDFium renders PDF pages and LibreOffice converts supported typed
 documents locally. Workers do not access PostgreSQL, Valkey, or RustFS with service credentials.
 
 Multiple worker replicas may run concurrently. Job attempts must be idempotent so a retry or duplicate delivery cannot corrupt document state.
@@ -75,15 +74,15 @@ Image names and versions are deployment configuration rather than application so
 Application containers communicate over the Compose network. In development, the frontend,
 API, RustFS API/console, PostgreSQL, Adminer, and Valkey Admin expose configurable host ports.
 A production deployment should expose only the frontend/API entry point and the RustFS endpoint
-needed for valid pre-signed browser requests. Tika is only reachable from the Python worker on
-their dedicated internal Compose network.
+needed for valid pre-signed browser requests. The optional comparison-only Tika service
+binds to localhost rather than a public interface.
 
 ```text
 Browser ──HTTPS──> web ──> api
                             ├── PostgreSQL / VectorChord
                             ├── Valkey
                             ├── RustFS
-                            └── Python worker ──> Tika (private) / Ollama (external, optional)
+                            └── Python worker ──> Ollama (external, optional)
 ```
 
 PostgreSQL, Valkey, administration tools, and model providers should not be exposed directly to
@@ -155,7 +154,7 @@ The development Compose file mounts all current migrations into PostgreSQL initi
 a fresh volume. This does not migrate an existing volume. Existing installations must apply
 ordered migrations explicitly before starting an incompatible API version. A production
 deployment should use a dedicated migration step rather than relying on initialization mounts.
-The ordered migration set currently ends at `000029_bge_m3_hnsw.up.sql`. Existing databases
+The ordered migration set currently ends at `000030_person_user_context.up.sql`. Existing databases
 must apply every unapplied migration in order. The later migrations add continuous text, reviewable
 suggestions, recovered lines/drafts, segment classification, durable embeddings, and profile-specific
 HNSW indexes. Compose initialization mounts do not migrate an existing volume. Rebuild the Python

@@ -689,7 +689,7 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 		WHERE suggestion.document_id=$1 AND suggestion.normalization_version_id=(
 			SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1
 		)
-		AND (suggestion.source='user' OR transcription.method <> 'tika' OR suggestion.suggestion_type <> 'transcription_correction')
+		AND (suggestion.source='user' OR transcription.method NOT IN ('tika','pdfium') OR suggestion.suggestion_type <> 'transcription_correction')
 		ORDER BY suggestion.span_id,suggestion.content_offset,suggestion.id`, documentID, userID)
 	if err != nil {
 		return nil, diagnostics.At(err)

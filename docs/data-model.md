@@ -76,7 +76,7 @@ derived outputs belong in their version/run tables.
 Ordered originals and generated pages are stored in `artifacts`. Each row has a positive
 `page_number`; original rows retain their relative source filename and declared MIME type.
 Generated normalized-PDF, continuous-HTML, extracted-text, thumbnail, preview, and transcription-source rows
-also carry `attempt_id`. A Tika-readable PDF has an extracted-text artifact and no page preview;
+also carry `attempt_id`. A PDFium-readable PDF has an extracted-text artifact (serialized page-aware spans) and no page preview;
 PDF.js reads the original or normalized PDF through a permission-checked artifact endpoint.
 Continuous text documents use an attempt-current, permission-checked `continuous_html` artifact
 and an extracted-text artifact, without a normalized PDF or page previews.
@@ -286,7 +286,7 @@ person_metadata_suggestions
 The public API exposes machine suggestions and supports `reject`, `accept`, or `change` review
 actions. A custom change requires replacement text. Only users with edit or own permission may
 review; suggestions and effective text are shared across document editors.
-Transcription-correction suggestions are restricted to OCR-sourced transcriptions; Tika-sourced
+Transcription-correction suggestions are restricted to OCR-sourced transcriptions; PDFium- and Tika-sourced
 text can still have Person, relationship, and location suggestions.
 
 ```text
@@ -342,7 +342,18 @@ gender-neutral value such as `child`, `sibling`, or `spouse`. The relationship v
 `query-prompt.md` is proposed search-parser material and must be reconciled with this enum before
 that prompt is used.
 
-User-to-Person relationships are planned and are not present in the current schema.
+`user_person_relationships` stores one optional relationship per `(user_id, person_id)`,
+from the signed-in user's perspective (for example, `brother` means this Person is my
+brother). The optional value can be set when creating a Person. It is private to that
+user and does not create a reciprocal Person-to-Person relationship. Search parsing of
+phrases like “my brother” remains future work.
+
+`person_aliases` stores user-scoped names learned when a reviewer explicitly links a
+Person suggestion to an accessible Person. The suggested name is saved if it differs
+from the Person's first, last, and full name; repeat reviews are idempotent. Other
+users do not inherit the alias. Alias matches appear as candidates in future Person
+suggestion pickers and in the Person library's name search; ambiguous names never
+silently resolve to one Person.
 
 ## Normalization and segmentation
 

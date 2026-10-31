@@ -1,22 +1,24 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import PersonModal from './PersonModal.svelte';
-  import { formatApiError, getPersonPortrait, listPersons, type DocumentAuthor, type DocumentPerson, type DocumentSuggestion, type Person } from './api.ts';
+  import { formatApiError, getPersonPortrait, listPersons, type DocumentAuthor, type DocumentPerson, type DocumentSuggestion, type Person, type TranscriptionSpan } from './api.ts';
   import { addDocumentPerson, removeDocumentPerson } from './document-persons-presenter.ts';
   import DocumentSuggestedPeople from './DocumentSuggestedPeople.svelte';
   import PersonAvatar from './PersonAvatar.svelte';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
-  let { documentId, persons, documentAuthors = [], editable, reviewable = false, onRefresh, suggestions = [], showInlinePersons = true, onToggleInlinePersons }: {
+  let { documentId, persons, documentAuthors = [], editable, reviewable = false, onRefresh, suggestions = [], spans = [], showInlinePersons = true, onToggleInlinePersons, onReference }: {
     documentId: string;
     persons: DocumentPerson[];
     documentAuthors?: DocumentAuthor[];
     suggestions?: DocumentSuggestion[];
+    spans?: TranscriptionSpan[];
     editable: boolean;
     reviewable?: boolean;
     onRefresh: () => Promise<void>;
     showInlinePersons?: boolean;
     onToggleInlinePersons?: (show: boolean) => void;
+    onReference?: (suggestionId: string) => void;
   } = $props();
 
   let portraits = $state<Record<string, string>>({});
@@ -35,6 +37,7 @@
 
   const authors = $derived(persons.filter((person) => person.role === 'author'));
   const mentions = $derived(persons.filter((person) => person.role === 'mention'));
+  const mentionReferences = (personID: string) => suggestions.filter((item) => item.type === 'person' && item.state === 'accepted' && item.person_id === personID).map((item) => ({ suggestion: item, span: spans.find((span) => span.id === item.span_id) })).filter((item) => item.span);
   const roleGroups = $derived([
     { role: 'author' as const, heading: 'Authors', items: authors },
     { role: 'mention' as const, heading: 'Mentions', items: mentions }
@@ -123,6 +126,10 @@
               <PersonAvatar firstName={person.first_name} lastName={person.last_name} src={portraits[person.id]} size="small" />
             </a>
             <a class="document-person-name" href={`/persons/${person.id}`} title={fullName(person)}>{fullName(person)}</a>
+            {#if role === 'mention'}
+              {@const references = mentionReferences(person.id)}
+              <details class="document-person-references"><summary>{references.length} {references.length === 1 ? 'reference' : 'references'}</summary><ul>{#each references as reference (reference.suggestion.id)}<li><a href={`?person_reference=${encodeURIComponent(reference.suggestion.id)}#page=${reference.span!.page_number}`} onclick={(event) => { if (onReference) { event.preventDefault(); onReference(reference.suggestion.id); } }}><q>{reference.suggestion.original_text}</q> · page {reference.span!.page_number}</a></li>{/each}</ul></details>
+            {/if}
             {#if editable && editing}
               <button class="document-person-remove" type="button" aria-label={`Remove ${fullName(person)} from this document`} title={`Remove ${fullName(person)}`} disabled={busy} onclick={() => void removePerson(person)}>−</button>
             {/if}
@@ -153,11 +160,16 @@
   h4 { display: flex; align-items: center; gap: .45rem; margin: 0; color: var(--ink); font-size: .8rem; font-weight: 800; letter-spacing: .01em; }
   h4 span { min-width: 1.2rem; padding: .1rem .35rem; border-radius: 99px; background: var(--cream); color: var(--muted); font-size: .62rem; text-align: center; }
   .person-role-group { position: relative; min-width: 0; display: grid; gap: .35rem; padding-top: .65rem; border-top: 1px solid var(--line); }
-  .person-associations { display: grid; gap: .3rem; max-height: 9rem; overflow-y: auto; padding-right: .15rem; }
-  .document-person-card { display: flex; align-items: center; min-width: 0; gap: .45rem; margin: .2rem 0; padding: .32rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); }
+  .person-associations { display: grid; gap: .3rem; max-height: min(20rem, 45vh); overflow-y: auto; padding-right: .15rem; }
+  .document-person-card { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: .45rem; margin: .2rem 0; padding: .32rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--paper); }
   .document-person-avatar { flex: 0 0 1.65rem; width: 1.65rem; height: 1.65rem; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: var(--cream); color: var(--forest-light); font-size: .55rem; font-weight: 800; text-decoration: none; }
   .document-person-name { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); font-size: .76rem; font-weight: 750; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
   .document-person-name:hover { color: var(--forest-light); text-decoration: underline; }
+  .document-person-references { margin-left: auto; font-size: .65rem; color: var(--muted); }
+  .document-person-references summary { cursor: pointer; white-space: nowrap; }
+  .document-person-references[open] { flex: 0 0 100%; order: 3; margin-left: 0; }
+  .document-person-references ul { max-height: 10rem; overflow: auto; margin: .25rem 0; padding: .5rem 1.4rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--paper); }
+  .document-person-references a { color: var(--forest-light); }
   .persons-edit-toggle, .add-person-link, .create-person-link { justify-self: start; border: 0; padding: .1rem 0; background: transparent; color: var(--forest-light); font-size: .7rem; font-weight: 700; }
   .persons-edit-toggle { margin-left: auto; }
   .persons-edit-toggle:hover, .add-person-link:hover, .create-person-link:hover { text-decoration: underline; }

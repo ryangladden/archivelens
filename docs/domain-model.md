@@ -22,9 +22,9 @@ audio media for future support. Documents may have:
 - zero or more collections (planned);
 - zero or more tags and user-created annotations (planned).
 
-The current workflow derives thumbnails, page previews, transcription sources or Tika/continuous-text
+The current workflow derives thumbnails, page previews, transcription sources or PDFium/continuous-text
 artifacts, visual-line or text-block spans, normalized spans, suggestions, and overlapping segments.
-Tika-readable PDFs are viewed through PDF.js. Segment classification and versioned embeddings are
+PDFium-readable PDFs are viewed through PDF.js. Segment classification and versioned embeddings are
 persisted, and semantic retrieval uses permission-constrained HNSW. Summaries remain planned. Audio
 media is reserved in the schema but is not accepted by the current upload workflow.
 
@@ -33,7 +33,7 @@ media is reserved in the schema but is not accepted by the current upload workfl
 Transcriptions are versioned and the original output of each processing run is retained. A transcription version records the source artifact, transcription method and model version, configuration or prompt version, creation time, and processing status. New models create new versions rather than overwriting previous output.
 
 Spans belong to a transcription version. `visual_line` spans have OCR geometry, while
-`text_block` spans contain Tika-extracted PDF or continuous-text body text without visual
+`text_block` spans contain PDFium-extracted PDF or continuous-text body text, with PDFium spans carrying visual
 geometry. The document identifies which version is active for processing and display. Editors
 and owners can directly update normalized OCR text; any user with document access can submit a
 pending correction. Machine transcription and normalization remain as provenance. Confirmed

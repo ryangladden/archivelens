@@ -22,6 +22,7 @@
       openai: 'OpenAI-compatible',
       jev: 'TypeSafe AI',
       paddleocr_local: 'PaddleOCR',
+      pdfium_local: 'PDFium',
       apache_tika: 'Apache Tika',
       hunspell_local: 'Local spellcheck',
       identity: 'No language model'

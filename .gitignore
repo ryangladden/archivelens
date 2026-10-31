@@ -18,6 +18,7 @@ __pycache__/
 .venv/
 old-code/
 workers/python/ocr_compare_app/
+workers/python/pdf_extract/
 workers/python/tests/test_ocr_compare_app.py
 *.pem
 *.key

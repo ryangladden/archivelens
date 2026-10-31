@@ -144,6 +144,8 @@ export type Person = {
   portrait_filename?: string;
   portrait_mime_type?: string;
   gender: 'unspecified' | 'female' | 'male' | 'other';
+  relationship_to_you?: string;
+  aliases?: string[];
   portrait_state: 'created' | 'pending' | 'available' | 'rejected';
   created_at: string;
   updated_at: string;
@@ -157,6 +159,7 @@ export type PersonInput = {
   portrait_filename?: string;
   portrait_mime_type?: string;
   gender?: Person['gender'];
+  relationship_to_you?: string;
 };
 
 export type PersonPage = {
@@ -408,6 +411,14 @@ export type SuggestionProposalInput = {
   original_text: string;
   suggested_text: string;
 };
+
+export type PersonTagDraft = { normalization_version_id: string; span_id: string; content_offset: number; original_text: string };
+
+export function tagDocumentPerson(documentId: string, draft: PersonTagDraft, personId: string) {
+  return request<{ id: string; state: 'accepted' }>(`/api/v1/documents/${documentId}/suggestions`, {
+    method: 'POST', body: JSON.stringify({ ...draft, type: 'person', suggested_text: draft.original_text, person_id: personId })
+  });
+}
 
 export function proposeDocumentSuggestion(documentId: string, input: SuggestionProposalInput) {
   return request<{ id: string; state: 'proposed' }>(`/api/v1/documents/${documentId}/suggestions`, {

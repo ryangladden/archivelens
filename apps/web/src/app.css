@@ -278,6 +278,8 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: var(-
 .viewer-page > .viewer-back-button span:first-child { height: auto; line-height: 1; transform: translateY(-.04em); }
 .viewer-page > .viewer-back-button:hover { border-color: var(--forest-light); background: var(--cream); color: var(--forest-light); }
 .document-viewer { min-height: 0; margin-top: .1rem; padding: 0; background: transparent; border: 0; flex: 1; display: flex; flex-direction: column; }
+.ocr-person-tag-popup { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+.ocr-person-tag-popup > * { pointer-events: auto; }
 .transcription-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border-bottom: 1px solid var(--line); padding-bottom: .45rem; margin-bottom: .45rem; }
 .viewer-heading { position: sticky; z-index: 4; top: 0; padding-top: .1rem; background: var(--cream); }
 .library-heading, .viewer-heading { padding-left: 3rem; }
@@ -329,7 +331,7 @@ input:focus, select:focus { border-color: var(--forest-light); box-shadow: var(-
 .inline-suggestion { display: inline; margin: 0; border: 0; border-radius: .12em; padding: 0 .025em; background: rgba(227, 188, 105, .38); box-shadow: inset 0 -2px #b97839; color: inherit; font: inherit; line-height: inherit; text-align: inherit; white-space: inherit; overflow-wrap: inherit; pointer-events: auto; user-select: text; cursor: pointer; }
 .inline-suggestion:hover, .inline-suggestion.active { background: rgba(227, 155, 95, .5); box-shadow: inset 0 -2px #a75a2d; }
 .inline-suggestion:focus-visible { outline: 2px solid var(--forest-light); outline-offset: 2px; }
-.person-tag { border-radius: .12em; padding: 0 .025em; }
+.person-tag { border: 0; border-radius: .12em; padding: 0 .025em; background: transparent; color: inherit; font: inherit; line-height: inherit; text-decoration: none; cursor: pointer; }
 .person-tag-suggested:not(.inline-suggestion) { background: rgba(242, 150, 55, .28); box-shadow: inset 0 -2px #df7d18; }
 .person-tag-accepted:not(.inline-suggestion) { background: rgba(63, 133, 224, .24); box-shadow: inset 0 -2px #2870c7; }
 .person-tag-active { outline: 2px solid #2870c7; outline-offset: 2px; }

@@ -16,12 +16,14 @@ type testStore struct {
 	relationship string
 	inverse      string
 	people       map[uuid.UUID]Person
+	createdInput Input
 }
 
-func (s *testStore) Create(_ context.Context, userID uuid.UUID, _ Input) (Person, error) {
+func (s *testStore) Create(_ context.Context, userID uuid.UUID, input Input) (Person, error) {
 	if userID != s.allowedUser {
 		return Person{}, ErrForbidden
 	}
+	s.createdInput = input
 	return Person{ID: uuid.New()}, nil
 }
 func (s *testStore) List(_ context.Context, userID uuid.UUID, query string, limit, offset int) ([]Person, int, error) {
@@ -145,6 +147,23 @@ func TestCreateValidatesPersonAndPortrait(t *testing.T) {
 	} {
 		if _, err := service.Create(context.Background(), owner, invalid); err != ErrInvalid {
 			t.Fatalf("invalid Person returned %v", err)
+		}
+	}
+}
+
+func TestCreateValidatesRelationshipToCurrentUser(t *testing.T) {
+	owner := uuid.New()
+	store := &testStore{allowedUser: owner}
+	service := NewService(store, nil, nil, 1)
+	if _, err := service.Create(context.Background(), owner, Input{FirstName: "Billy", Gender: "male", RelationshipToYou: " brother "}); err != nil {
+		t.Fatal(err)
+	}
+	if store.createdInput.RelationshipToYou != "brother" {
+		t.Fatalf("relationship = %q", store.createdInput.RelationshipToYou)
+	}
+	for _, relationship := range []string{"sister", "invented", "husband'); DROP TABLE persons; --"} {
+		if _, err := service.Create(context.Background(), owner, Input{FirstName: "Billy", Gender: "male", RelationshipToYou: relationship}); err != ErrInvalid {
+			t.Fatalf("relationship %q returned %v", relationship, err)
 		}
 	}
 }

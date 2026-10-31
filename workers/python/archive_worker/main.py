@@ -21,12 +21,12 @@ from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, Norm
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .job_sources import download_artifact_sources, download_transcription_sources
 from .job_reporting import report_processing_failure, safe_log_summary as _safe_log_summary
-from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
+from .normalization import OllamaNormalizer, PROMPT_VERSION, TYPED_PROMPT_VERSION, retryable_provider_error
+from .pdf_text import PDFIUM_ARTIFACT_FORMAT, decode_pdfium_spans
 from .ocr import ImageTranscriber
 from .ollama_admission import OllamaAdmission
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
-from .tika_client import TikaTextExtractor
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -43,7 +43,6 @@ model_inference_lock = asyncio.Lock()
 ollama_admission = OllamaAdmission(backend)
 transcriber: ImageTranscriber | None = None
 transcriber_lock = asyncio.Lock()
-tika_extractor = TikaTextExtractor(settings.tika_endpoint, settings.tika_timeout_seconds)
 
 
 @asynccontextmanager
@@ -369,7 +368,7 @@ async def process_artifacts(details: DispatchDetails, source_paths: list[Path], 
         sources = details.sources or ([details.source] if details.source else [])
         output_directory = temporary_directory / "outputs"
         source_keys = [source.object_key for source in sources]
-        artifact_files = await generate_artifact_files(source_paths, source_keys, output_directory, tika_extractor)
+        artifact_files = await generate_artifact_files(source_paths, source_keys, output_directory)
         requests = await backend.prepare_artifact_outputs(details.job_id, details.attempt_id, [GeneratedArtifact(kind=item.kind,object_key="",mime_type=item.mime_type,page_number=item.page_number) for item in artifact_files])
         outputs = {(output["kind"],output["page_number"]): output for output in requests}
         generated: list[GeneratedArtifact] = []
@@ -417,10 +416,15 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
         await backend.update_state(details.job_id, details.attempt_id, "running")
         heartbeat_task = asyncio.create_task(_heartbeat(details, heartbeat_stop))
         spans = []
-        used_tika_text = extracted_text_path is not None
-        if used_tika_text:
+        used_extracted_text = extracted_text_path is not None
+        used_pdfium = False
+        if used_extracted_text:
             extracted_text = await asyncio.to_thread(extracted_text_path.read_text, encoding="utf-8")
-            spans = _text_block_spans(extracted_text)
+            if extracted_text.startswith('{"format": "' + PDFIUM_ARTIFACT_FORMAT + '"'):
+                spans = decode_pdfium_spans(extracted_text)
+                used_pdfium = True
+            else:
+                spans = _text_block_spans(extracted_text)
             if not spans:
                 raise InvalidSource("the extracted text artifact contains no usable text")
         else:
@@ -437,11 +441,11 @@ async def process_transcription(details: DispatchDetails, source_paths: list[Pat
                 details.job_id,
                 details.attempt_id,
                 spans[start : start + 100],
-                len(spans), method="tika" if used_tika_text else "paddleocr",
-                provider_type="apache_tika" if used_tika_text else "paddleocr_local",
-                model="Apache Tika" if used_tika_text else "PP-OCRv5_mobile",
-                model_version="4.x" if used_tika_text else "3",
-                configuration_version="body-text-v1" if used_tika_text else "english-cpu-v1",
+                len(spans), method="pdfium" if used_pdfium else "tika" if used_extracted_text else "paddleocr",
+                provider_type="pdfium_local" if used_pdfium else "apache_tika" if used_extracted_text else "paddleocr_local",
+                model="PDFium" if used_pdfium else "Apache Tika" if used_extracted_text else "PP-OCRv5_mobile",
+                model_version="5.13.0" if used_pdfium else "4.x" if used_extracted_text else "3",
+                configuration_version="page-lines-v1" if used_pdfium else "body-text-v1" if used_extracted_text else "english-cpu-v1",
             )
         await backend.complete_transcription(details.document_id, details.job_id, details.attempt_id)
         logger.info("transcription job %s attempt %s completed with %d spans", details.job_id, details.attempt_id, len(spans))
@@ -543,7 +547,7 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
     normalizer: OllamaNormalizer | None = None
     try:
         source = await backend.processing_input(details.job_id, details.attempt_id)
-        use_llm = source.source_method == "tika" or settings.llm_transcription_suggestions
+        use_llm = source.source_method in ("tika", "pdfium") or settings.llm_transcription_suggestions
         provider = settings.default_normalization_provider
         model = settings.openai_normalization_model if provider == "openai" else settings.ollama_model
         endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
@@ -567,7 +571,7 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
                     transcription_suggestions=settings.llm_transcription_suggestions)
             else:
                 normalized = [NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in batch]
-            prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else (PROMPT_VERSION if use_llm else "archive-identity-v1")
+            prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else (PROMPT_VERSION if use_llm else "archive-identity-v1")
             config_version = f"structured-span-batches-v4-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}"
             await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version,
                 provider_type=provider if use_llm else "identity",

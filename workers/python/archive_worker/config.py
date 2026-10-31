@@ -53,8 +53,6 @@ class Settings:
     text_segmentation_target_tokens: int
     text_segmentation_overlap: int
     ollama_timeout_seconds: float
-    tika_endpoint: str
-    tika_timeout_seconds: float
     llm_transcription_suggestions: bool = True
     jev_api_key: str = ""
     jev_endpoint: str = "https://api.typesafe.ai/v1/systemone"
@@ -112,8 +110,6 @@ class Settings:
             text_segmentation_target_tokens=segmentation_target,
             text_segmentation_overlap=segmentation_overlap,
             ollama_timeout_seconds=float(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "300")),
-            tika_endpoint=os.environ.get("TIKA_ENDPOINT", "").strip(),
-            tika_timeout_seconds=float(os.environ.get("TIKA_TIMEOUT_SECONDS", "180")),
             llm_transcription_suggestions=environment_bool("LLM_TRANSCRIPTION_SUGGESTIONS"),
             jev_api_key=os.environ.get("JEV_API_KEY", "").strip(),
             jev_endpoint=jev_endpoint,

@@ -17,13 +17,14 @@ func NewPersonHandler(service *persons.Service) *PersonHandler {
 }
 
 type personInput struct {
-	FirstName        string  `json:"first_name" binding:"required"`
-	LastName         string  `json:"last_name"`
-	DateOfBirth      *string `json:"date_of_birth"`
-	DateOfDeath      *string `json:"date_of_death"`
-	PortraitFilename string  `json:"portrait_filename"`
-	PortraitMIMEType string  `json:"portrait_mime_type"`
-	Gender           string  `json:"gender"`
+	FirstName         string  `json:"first_name" binding:"required"`
+	LastName          string  `json:"last_name"`
+	DateOfBirth       *string `json:"date_of_birth"`
+	DateOfDeath       *string `json:"date_of_death"`
+	PortraitFilename  string  `json:"portrait_filename"`
+	PortraitMIMEType  string  `json:"portrait_mime_type"`
+	Gender            string  `json:"gender"`
+	RelationshipToYou string  `json:"relationship_to_you"`
 }
 
 func (h *PersonHandler) Create(c *gin.Context) {
@@ -271,7 +272,7 @@ func parsePersonInput(c *gin.Context, input personInput) (persons.Input, bool) {
 	if !ok {
 		return persons.Input{}, false
 	}
-	return persons.Input{FirstName: input.FirstName, LastName: input.LastName, DateOfBirth: birth, DateOfDeath: death, PortraitFilename: input.PortraitFilename, PortraitMIMEType: input.PortraitMIMEType, Gender: input.Gender}, true
+	return persons.Input{FirstName: input.FirstName, LastName: input.LastName, DateOfBirth: birth, DateOfDeath: death, PortraitFilename: input.PortraitFilename, PortraitMIMEType: input.PortraitMIMEType, Gender: input.Gender, RelationshipToYou: input.RelationshipToYou}, true
 }
 func parseOptionalDate(c *gin.Context, field string, value *string) (*time.Time, bool) {
 	if value == nil || *value == "" {

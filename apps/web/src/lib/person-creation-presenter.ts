@@ -8,6 +8,7 @@ type PersonInput = {
   dateOfBirth: string;
   dateOfDeath: string;
   gender: Person['gender'];
+  relationshipToYou?: string;
   selectedFileCount: number;
   cropSource?: File;
   portrait?: File;
@@ -49,7 +50,7 @@ export async function submitPersonCreation(
       person = await dependencies.create({
         first_name: input.firstName, last_name: input.lastName,
         date_of_birth: input.dateOfBirth || undefined, date_of_death: input.dateOfDeath || undefined,
-        gender: input.gender, portrait_filename: input.portrait ? 'portrait.webp' : undefined,
+        gender: input.gender, relationship_to_you: input.relationshipToYou || undefined, portrait_filename: input.portrait ? 'portrait.webp' : undefined,
         portrait_mime_type: input.portrait ? 'image/webp' : undefined
       });
     }

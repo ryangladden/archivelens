@@ -8,6 +8,7 @@
   export let left: number;
   export let top: number;
   export let onClose: () => void;
+  export let onTagPerson: (event: MouseEvent) => void = () => {};
   export let onSubmit: (action: 'update' | 'suggest', replacement: string) => void;
 
   let replacement = '';
@@ -48,6 +49,7 @@
     <label for="inline-replacement">Replacement text</label>
     <input id="inline-replacement" type="text" bind:this={replacementInput} bind:value={replacement} required spellcheck="true" />
     <div class="form-actions">
+      {#if canUpdate && Array.from(originalText).length <= 200}<button type="button" disabled={busy} onclick={onTagPerson}>Tag Person</button>{/if}
       {#if canUpdate}<button type="button" disabled={busy || !validReplacement} onclick={() => onSubmit('update', replacement)}>Update</button>{/if}
       <button type="button" disabled={busy || !validReplacement} onclick={() => onSubmit('suggest', replacement)}>Add to suggestions</button>
     </div>

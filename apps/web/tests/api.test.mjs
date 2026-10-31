@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, searchDocuments, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, searchDocuments, tagDocumentPerson, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -140,6 +140,20 @@ test('accepting a person occurrence links the selected person without changing t
     return Response.json({ suggestion_id: jobId, state: 'accepted', content: 'Ada wrote this', content_changed: false });
   });
   await reviewDocumentSuggestion(documentId, jobId, 'accept_person', undefined, undefined, personId);
+});
+
+test('a selected handwritten or PDF name creates an accepted anchored Person tag', async (t) => {
+  const personId = '00000000-0000-4000-8000-000000000004';
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/suggestions`);
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(JSON.parse(init.body), {
+      normalization_version_id: attemptId, span_id: jobId, content_offset: 5,
+      original_text: 'Billy', suggested_text: 'Billy', type: 'person', person_id: personId
+    });
+    return Response.json({ id: jobId, state: 'accepted' }, { status: 201 });
+  });
+  assert.equal((await tagDocumentPerson(documentId, { normalization_version_id: attemptId, span_id: jobId, content_offset: 5, original_text: 'Billy' }, personId)).state, 'accepted');
 });
 
 test('accepting an alternative sends exactly the selected stored option', async (t) => {

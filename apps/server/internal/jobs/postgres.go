@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -857,6 +858,17 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 		if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET state='accepted',person_id=$2,reviewed_by=$3,reviewed_at=now() WHERE id=$1`, suggestionID, *input.PersonID, userID); err != nil {
 			return SuggestionReviewResult{}, diagnostics.At(err)
 		}
+		// Learn a name only after an explicit person-link decision. Aliases belong to the
+		// reviewer, not to every user with access to the shared Person.
+		alias := strings.TrimSpace(originalText)
+		if len([]rune(alias)) <= 200 && alias != "" && !strings.ContainsAny(alias, "\n\r") {
+			if _, err = tx.Exec(ctx, `INSERT INTO person_aliases (id,user_id,person_id,alias)
+				SELECT $1,$2,p.id,$4 FROM persons p WHERE p.id=$3
+				AND lower($4) NOT IN (lower(trim(p.first_name || ' ' || p.last_name)),lower(p.first_name),lower(p.last_name))
+				ON CONFLICT DO NOTHING`, uuid.New(), userID, *input.PersonID, alias); err != nil {
+				return SuggestionReviewResult{}, diagnostics.At(err)
+			}
+		}
 		result.State = "accepted"
 		if err := tx.Commit(ctx); err != nil {
 			return SuggestionReviewResult{}, diagnostics.At(err)
@@ -1059,7 +1071,7 @@ func (s *PostgresStore) ProposeSuggestion(ctx context.Context, userID, documentI
 	if err != nil {
 		return SuggestionProposalResult{}, diagnostics.At(err)
 	}
-	if !canProposeSuggestion(permission) {
+	if !canProposeSuggestion(permission) || (input.PersonID != nil && !canReviewSuggestion(permission)) {
 		return SuggestionProposalResult{}, ErrForbidden
 	}
 	if normalizationState == "queued" || normalizationState == "processing" {
@@ -1095,6 +1107,43 @@ func (s *PostgresStore) ProposeSuggestion(ctx context.Context, userID, documentI
 		return SuggestionProposalResult{}, ErrProposalConflict
 	}
 
+	if input.PersonID != nil {
+		var visible bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM person_permissions WHERE person_id=$1 AND user_id=$2)`, *input.PersonID, userID).Scan(&visible); err != nil {
+			return SuggestionProposalResult{}, diagnostics.At(err)
+		}
+		if !visible {
+			return SuggestionProposalResult{}, ErrNotFound
+		}
+		var overlaps bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM document_suggestions WHERE normalization_version_id=$1 AND span_id=$2
+			AND suggestion_type='person' AND state='accepted' AND content_offset < $3 AND content_offset + content_length > $4)`,
+			versionID, input.SpanID, input.ContentOffset+len(originalRunes), input.ContentOffset).Scan(&overlaps); err != nil {
+			return SuggestionProposalResult{}, diagnostics.At(err)
+		}
+		if overlaps {
+			return SuggestionProposalResult{}, ErrProposalConflict
+		}
+		result := SuggestionProposalResult{ID: uuid.New(), State: "accepted"}
+		_, err = tx.Exec(ctx, `INSERT INTO document_suggestions
+			(id,document_id,normalization_version_id,span_id,suggestion_type,content_offset,content_length,original_text,suggested_text,source,created_by,state,person_id,reviewed_by,reviewed_at)
+			VALUES ($1,$2,$3,$4,'person',$5,$6,$7,$7,'user',$8,'accepted',$9,$8,now())`,
+			result.ID, documentID, versionID, input.SpanID, input.ContentOffset, len(originalRunes), input.OriginalText, userID, *input.PersonID)
+		if err != nil {
+			return SuggestionProposalResult{}, diagnostics.At(err)
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO persons_documents (person_id,document_id,role) VALUES ($1,$2,'mention') ON CONFLICT (person_id,document_id) DO NOTHING`, *input.PersonID, documentID); err != nil {
+			return SuggestionProposalResult{}, diagnostics.At(err)
+		}
+		alias := strings.TrimSpace(input.OriginalText)
+		if _, err = tx.Exec(ctx, `INSERT INTO person_aliases (id,user_id,person_id,alias)
+			SELECT $1,$2,p.id,$4 FROM persons p WHERE p.id=$3
+			AND lower($4) NOT IN (lower(trim(p.first_name || ' ' || p.last_name)),lower(p.first_name),lower(p.last_name))
+			ON CONFLICT DO NOTHING`, uuid.New(), userID, *input.PersonID, alias); err != nil {
+			return SuggestionProposalResult{}, diagnostics.At(err)
+		}
+		return result, diagnostics.At(tx.Commit(ctx))
+	}
 	result := SuggestionProposalResult{ID: uuid.New(), State: "proposed"}
 	_, err = tx.Exec(ctx, `INSERT INTO document_suggestions
 		(id,document_id,normalization_version_id,span_id,suggestion_type,content_offset,content_length,original_text,suggested_text,source,created_by)
@@ -1224,7 +1273,7 @@ func cancelActiveSegmentationJobs(ctx context.Context, tx pgx.Tx, documentID uui
 }
 
 func allowsSuggestionForSource(sourceMethod, suggestionType string) bool {
-	return sourceMethod != "tika" || suggestionType != "transcription_correction"
+	return (sourceMethod != "tika" && sourceMethod != "pdfium") || suggestionType != "transcription_correction"
 }
 
 func (s *PostgresStore) CompleteNormalization(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {

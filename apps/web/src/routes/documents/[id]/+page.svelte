@@ -8,6 +8,9 @@
   import ToggleSwitch from '#lib/ToggleSwitch.svelte';
   import SegmentedControl from '#lib/SegmentedControl.svelte';
   import PdfDocumentViewer from '#lib/PdfDocumentViewer.svelte';
+  import PdfPersonTagMenu from '#lib/PdfPersonTagMenu.svelte';
+  import type { PersonMenuAnchor } from '#lib/person-menu-position.ts';
+  import { pdfPersonMentions } from '#lib/pdf-person-highlights.ts';
   import ContinuousDocumentViewer from '#lib/ContinuousDocumentViewer.svelte';
   import DocumentSuggestionSidebar from '#lib/DocumentSuggestionSidebar.svelte';
   import DocumentPersonsSidebar from '#lib/DocumentPersonsSidebar.svelte';
@@ -26,10 +29,11 @@
   import { clampPage, pageAspect as pageAspectForSize, pageAtViewportAnchor, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { findViewerMarker } from '#lib/viewer-marker.ts';
+  import { personHighlightDraft } from '#lib/person-highlight-context.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
   import { canReviewInlineSuggestion, canUpdateTranscription, inlineDocumentParts, selectedTextMatches, selectedWordDraft, suggestionsBySpan, type CorrectionDraft } from '#lib/document-suggestions.ts';
   import { submitTranscriptionCorrection, reviewTranscriptionSuggestion, type CorrectionAction } from '#lib/document-suggestion-presenter.ts';
-  import { currentUser, formatApiError, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, type Document, type DocumentJob, type DocumentSuggestion, type LineOCRDraft, type Transcription, type TranscriptionSpan, type PersonTagDraft, type User } from '#lib/api.ts';
 
   let user = $state<User | null>(null);
   let document = $state<Document | null>(null);
@@ -77,13 +81,20 @@
   let showSuggestions = $state(false);
   let showInlinePersonTags = $state(true);
   let activePersonReferenceId = $state('');
+  let pdfReferenceId = $state('');
+  let continuousReferenceId = $state('');
+  let referenceRequest = $state(0);
   let activeSearchSpanId = $state('');
   let activeSuggestionId = $state<string | null>(null);
   let suggestionMenuVisible = $state(false);
   let suggestionMenuLeft = $state(0);
   let suggestionMenuTop = $state(0);
   let proposalDraft = $state<CorrectionDraft | null>(null);
+  let manualPersonDraft = $state<PersonTagDraft | null>(null);
+  let selectedPersonSuggestion = $state<DocumentSuggestion | null>(null);
+  let personMenuAnchor = $state<PersonMenuAnchor | null>(null);
   let inlineDraft = $state<CorrectionDraft | null>(null);
+  let inlinePersonSuggestion = $state<DocumentSuggestion | null>(null);
   let inlineMenuLeft = $state(0);
   let inlineMenuTop = $state(0);
   let inlineError = $state('');
@@ -104,12 +115,13 @@
   let lineOCRDrafts = $state<LineOCRDraft[]>([]);
   let lineDraftsError = $state('');
 
-  let ocrSuggestionTools = $derived(canUseOcrSuggestions(transcription, pdfUrl, continuousHtmlUrl));
+  let ocrPageView = $derived(!continuousHtmlUrl && (!pdfUrl || (transcription?.method === 'paddleocr' && previewPages.length > 0)));
+  let ocrSuggestionTools = $derived(canUseOcrSuggestions(transcription, ocrPageView ? '' : pdfUrl, continuousHtmlUrl));
   let canRecoverLine = $derived(ocrSuggestionTools && (document?.permission === 'edit' || document?.permission === 'own') && !!previewUrl);
   let canEditDocument = $derived(document?.permission === 'edit' || document?.permission === 'share' || document?.permission === 'own');
   let activeSuggestion = $derived(suggestions.find((suggestion) => suggestion.id === activeSuggestionId) ?? null);
   let suggestionLookup = $derived(suggestionsBySpan(suggestions));
-  let suggestionAvailability = $derived(modelSuggestionAvailability(transcription, pdfUrl, continuousHtmlUrl));
+  let suggestionAvailability = $derived(modelSuggestionAvailability(transcription, ocrPageView ? '' : pdfUrl, continuousHtmlUrl));
 
   onMount(() => {
     scrollLocked = localStorage.getItem('archivelens.viewer-scroll-lock') !== 'unlocked';
@@ -212,6 +224,15 @@
     const reference = suggestions.find((item) => item.id === referenceID && item.type === 'person' && item.state === 'accepted');
     const span = reference && transcription?.spans.find((item) => item.id === reference.span_id);
     if (!reference || !span) return;
+    referenceRequest++;
+    if (pdfUrl && transcription?.method === 'pdfium') {
+      pdfReferenceId = referenceID;
+      return;
+    }
+    if (continuousHtmlUrl) {
+      continuousReferenceId = referenceID;
+      return;
+    }
     showInlinePersonTags = true;
     mode = 'both';
     if (span.page_number !== selectedPage) await showPage(span.page_number, false);
@@ -221,6 +242,17 @@
     marker.scrollIntoView({ block: 'center', behavior: 'smooth' });
     activePersonReferenceId = referenceID;
     setTimeout(() => { if (activePersonReferenceId === referenceID) activePersonReferenceId = ''; }, 2500);
+  }
+
+  async function navigatePersonReference(referenceID: string) {
+    const reference = suggestions.find((item) => item.id === referenceID && item.type === 'person' && item.state === 'accepted');
+    const span = reference && transcription?.spans.find((item) => item.id === reference.span_id);
+    if (!span) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('person_reference', referenceID);
+    url.hash = pageHash(span.page_number);
+    window.history.pushState(window.history.state, '', url);
+    await scrollToPersonReference(referenceID);
   }
 
   async function refreshLineOCRDrafts(documentId: string) {
@@ -518,6 +550,7 @@
 
   function closeSelectionMenu() {
     inlineDraft = null;
+    inlinePersonSuggestion = null;
     inlineError = '';
   }
 
@@ -619,6 +652,25 @@
     void tick().then(() => requestAnimationFrame(() => metadataPanel?.querySelector<HTMLElement>('.suggestion-proposal')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })));
   }
 
+  function openPersonSuggestion(suggestion: DocumentSuggestion, target: HTMLElement) {
+    const rect = target.getBoundingClientRect();
+    personMenuAnchor = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    selectedPersonSuggestion = suggestion; manualPersonDraft = null;
+  }
+
+  function tagSelectedPerson(selection: CorrectionDraft | null, target: EventTarget | null) {
+    if (!document || !transcription?.normalization_version_id || !selection || !(target instanceof HTMLElement) || !canUpdateTranscription(document.permission)) return;
+    const word = selectedWordDraft(selection);
+    if (!word || Array.from(word.originalText).length > 200 || /[\r\n]/u.test(word.originalText)) return;
+    const selectionRange = window.getSelection();
+    const range = selectionRange?.rangeCount ? selectionRange.getRangeAt(0) : null;
+    const rect = range && range.toString() === selection.originalText ? range.getBoundingClientRect() : target.getBoundingClientRect();
+    personMenuAnchor = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    manualPersonDraft = { normalization_version_id: transcription.normalization_version_id, span_id: word.spanId, content_offset: word.offset, original_text: word.originalText };
+    proposalDraft = null;
+    closeSelectionMenu();
+  }
+
   function dismissProposalDraft() {
     proposalDraft = null;
     proposalError = '';
@@ -646,15 +698,30 @@
     });
   }
 
-  function openSelectedWordMenu(event: MouseEvent) {
-    const selected = selectedTranscriptionRange(event);
+  function openSelectionContextMenu(event: MouseEvent) {
+    if (event.type !== 'contextmenu' || !ocrSuggestionTools || !(event.target instanceof Element)) return;
+    const highlight = event.target.closest<HTMLElement>('[data-person-suggestion-id], [data-person-reference-id]');
+    let highlightSuggestion: DocumentSuggestion | null = null;
+    let selected = highlight ? null : selectedTranscriptionRange(event);
+    if (highlight && transcriptionScroller?.contains(highlight)) {
+      const id = highlight.dataset.personSuggestionId ?? highlight.dataset.personReferenceId;
+      const suggestion = suggestions.find((item) => item.id === id && item.type === 'person' && (item.state === 'proposed' || item.state === 'accepted'));
+      const span = suggestion && transcription?.spans.find((item) => item.id === suggestion.span_id);
+      const draft = suggestion && span ? personHighlightDraft(suggestion, span) : null;
+      if (suggestion && draft) {
+        highlightSuggestion = suggestion;
+        selected = { draft, rect: highlight.getBoundingClientRect() };
+      }
+    }
     if (!selected) return;
     const wordDraft = selectedWordDraft(selected.draft);
     if (!wordDraft) return;
+    event.preventDefault();
     closeSuggestion();
     proposalDraft = null;
     proposalError = '';
     inlineDraft = wordDraft;
+    inlinePersonSuggestion = highlightSuggestion;
     inlineError = '';
     inlineMenuLeft = Math.max(8, Math.min(selected.rect.left, window.innerWidth - 280));
     inlineMenuTop = selected.rect.bottom + 288 < window.innerHeight
@@ -767,7 +834,7 @@
   }
 </script>
 
-<svelte:window onresize={() => { positionSuggestionMenu(); closeSelectionMenu(); }} onkeydown={handleViewerKeydown} onpointerdowncapture={dismissPopupsOnOutsidePointer} onmouseup={captureTranscriptionSelection} ondblclick={openSelectedWordMenu} />
+<svelte:window onresize={() => { positionSuggestionMenu(); closeSelectionMenu(); }} onkeydown={handleViewerKeydown} onpointerdowncapture={dismissPopupsOnOutsidePointer} onmouseup={captureTranscriptionSelection} oncontextmenu={openSelectionContextMenu} />
 <svelte:document onselectionchange={clearProposalWhenSelectionEnds} />
 
 <svelte:head><title>{document ? `${document.title} · Archive Lens` : 'Document · Archive Lens'}</title></svelte:head>
@@ -782,9 +849,13 @@
     {:else if document}
       <section class="document-viewer" aria-live="polite" aria-label="Document viewer">
         {#if processingLookupError}<p class="form-message error" role="alert">{processingLookupError} Give the administrator document ID {document.id}.</p>{/if}
+        {#if manualPersonDraft || selectedPersonSuggestion}<div class="ocr-person-tag-popup"><PdfPersonTagMenu suggestion={selectedPersonSuggestion ?? undefined} draft={manualPersonDraft ?? undefined} anchor={personMenuAnchor ?? undefined} documentId={document.id} onRefresh={async () => {
+          const refreshed = await refreshViewerPersons(document!.id);
+          document = refreshed.document; suggestions = refreshed.suggestions;
+        }} onClose={() => { manualPersonDraft = null; selectedPersonSuggestion = null; personMenuAnchor = null; }} /></div>{/if}
         <div class="transcription-heading viewer-heading">
           <div class="viewer-actions">
-            {#if !pdfUrl && !continuousHtmlUrl}
+            {#if ocrPageView}
               {#if previewPages.length > 1}
                 <div class="viewer-page-nav" aria-label="Page navigation">
                   <button type="button" aria-label="Previous page" disabled={selectedPage <= 1 || recoveringLine} onclick={() => void showPage(selectedPage - 1)}>‹</button>
@@ -799,8 +870,8 @@
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
         {#if document.segmentation_processing_state === 'failed'}<p class="form-message error" role="alert">Text segmentation failed. {failureReference('segmentation')}</p>{/if}
         <div class:with-metadata={metadataOpen} class="viewer-layout">
-          <div class="viewer-canvas" class:viewer-both={!pdfUrl && !continuousHtmlUrl && mode === 'both'} class:with-page-layout={!pdfUrl && !continuousHtmlUrl && previewPages.length > 1}>
-            {#if !pdfUrl && !continuousHtmlUrl}
+          <div class="viewer-canvas" class:viewer-both={ocrPageView && mode === 'both'} class:with-page-layout={ocrPageView && previewPages.length > 1}>
+            {#if ocrPageView}
               <div class="viewer-layout-controls">
                 <SegmentedControl
                   label="Page layout"
@@ -821,9 +892,14 @@
               </div>
             {/if}
             {#if continuousHtmlUrl}
-              <ContinuousDocumentViewer url={continuousHtmlUrl} />
-            {:else if pdfUrl}
-              <PdfDocumentViewer url={pdfUrl} />
+              <ContinuousDocumentViewer url={continuousHtmlUrl} referenceId={continuousReferenceId} {referenceRequest} {suggestions} spans={transcription?.spans ?? []} normalizationVersionId={transcription?.normalization_version_id ?? ''} canTag={document.permission === 'edit' || document.permission === 'own'} onTagSelection={(draft, anchor) => { manualPersonDraft = draft; selectedPersonSuggestion = null; personMenuAnchor = anchor; }} onSuggestionOpen={(suggestion, anchor) => { selectedPersonSuggestion = suggestion; manualPersonDraft = null; personMenuAnchor = anchor; }} onPersonOpen={(id) => void goto(`/persons/${id}`)} />
+            {:else if pdfUrl && !ocrPageView}
+              <PdfDocumentViewer url={pdfUrl} spans={transcription?.method === 'pdfium' ? transcription.spans : []} normalizationVersionId={transcription?.normalization_version_id ?? ''} mentions={transcription?.method === 'pdfium' ? pdfPersonMentions(transcription.spans, suggestions) : []} documentId={document.id} canTag={document.permission === 'edit' || document.permission === 'own'} referenceId={pdfReferenceId} {referenceRequest} onRefresh={async () => {
+                if (!document) return;
+                const refreshed = await refreshViewerPersons(document.id);
+                document = refreshed.document;
+                suggestions = refreshed.suggestions;
+              }} />
             {:else}
             {#if mode !== 'transcription'}
               <div class="viewer-pane"><div class="viewer-pane-heading"><p class="viewer-label">Original preview</p><div class="viewer-tools" aria-label="Original preview controls"><button type="button" aria-label="Zoom out" title="Zoom out" disabled={originalZoom <= .5} onclick={() => setOriginalZoom(originalZoom - .25)}>−</button><span aria-live="polite">{Math.round(originalZoom * 100)}%</span><button type="button" aria-label="Zoom in" title="Zoom in" disabled={originalZoom >= 2.5} onclick={() => setOriginalZoom(originalZoom + .25)}>+</button><button type="button" aria-label="Fit width" title="Fit width" onclick={() => setOriginalZoom(1)}>Fit width</button></div></div>
@@ -866,13 +942,13 @@
                         <span role="group" aria-label={`Transcription line ${span.ordinal + 1}`} data-span-id={span.id} class="transcription-outline" class:search-hit={activeSearchSpanId === span.id} style:font-size={scaledTranscriptionFontSize(transcriptionFontSize, originalZoom)} onmouseenter={() => hover(span.ordinal)} onmouseleave={() => hover(null)}>
                           {#each inlineDocumentParts(span.normalized_content ?? span.content, suggestionLookup.get(span.id) ?? [], showSuggestions, activeSuggestionId, showInlinePersonTags) as part}
                             {#if part.correction}
-                              <span class="inline-suggestion" class:active={activeSuggestionId === part.correction.id} role="button" tabindex="0" data-suggestion-id={part.correction.id} aria-label={`Open transcription suggestion for ${part.text}`} onclick={() => { if (!window.getSelection() || window.getSelection()?.isCollapsed) void openSuggestion(part.correction!, true); }} onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void openSuggestion(part.correction!, true); } }}>
-                                {#if part.personTags.length}{@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}{@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}<span class:person-tag={true} class:person-tag-suggested={suggestedPersons.length > 0} class:person-tag-accepted={!!acceptedPerson} class:person-tag-active={!!acceptedPerson && activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson?.id}>{part.text}</span>{:else}{part.text}{/if}
+                              <span class="inline-suggestion" class:active={activeSuggestionId === part.correction.id} role="button" tabindex="0" data-suggestion-id={part.correction.id} aria-label={`Open transcription suggestion for ${part.text}`} onclick={(event) => { if (event.target instanceof Element && event.target.closest('.person-tag')) return; if (!window.getSelection() || window.getSelection()?.isCollapsed) void openSuggestion(part.correction!, true); }} onkeydown={(event) => { if (event.target instanceof Element && event.target.closest('.person-tag')) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void openSuggestion(part.correction!, true); } }}>
+                                {#if part.personTags.length}{@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}{@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}{#if acceptedPerson?.person_id}<a class="person-tag person-tag-accepted" class:person-tag-active={activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson.id} href={`/persons/${acceptedPerson.person_id}`} aria-label={`View ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'tagged Person'}`}>{part.text}</a>{:else}{#if suggestedPersons.length}<button type="button" class="person-tag person-tag-suggested" data-person-suggestion-id={suggestedPersons[0].id} onclick={(event) => openPersonSuggestion(suggestedPersons[0], event.currentTarget)}>{part.text}</button>{:else}<span>{part.text}</span>{/if}{/if}{:else}{part.text}{/if}
                               </span>
                             {:else if part.personTags.length}
                               {@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}
                               {@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}
-                              <span class:person-tag={true} class:person-tag-suggested={suggestedPersons.length > 0} class:person-tag-accepted={!!acceptedPerson} class:person-tag-active={!!acceptedPerson && activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson?.id} aria-label={acceptedPerson ? `Person reference: ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'Person'}` : `Suggested Person: ${suggestedPersons.map((item) => item.suggested_text).join(', ')}`}>{part.text}</span>
+                              {#if acceptedPerson?.person_id}<a class="person-tag person-tag-accepted" class:person-tag-active={activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson.id} href={`/persons/${acceptedPerson.person_id}`} aria-label={`View ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'tagged Person'}`}>{part.text}</a>{:else if suggestedPersons.length}<button type="button" class="person-tag person-tag-suggested" data-person-suggestion-id={suggestedPersons[0].id} onclick={(event) => openPersonSuggestion(suggestedPersons[0], event.currentTarget)}>{part.text}</button>{/if}
                             {:else}{part.text}{/if}
                           {/each}
                         </span>
@@ -909,10 +985,12 @@
                 persons={document.persons ?? []}
                 documentAuthors={document.authors ?? []}
                 {suggestions}
+                spans={transcription?.spans ?? []}
                 editable={canEditDocument}
                 reviewable={document?.permission === 'edit' || document?.permission === 'own'}
                 showInlinePersons={showInlinePersonTags}
                 onToggleInlinePersons={(show) => showInlinePersonTags = show}
+                onReference={(id) => void navigatePersonReference(id)}
                 onRefresh={async () => {
                   if (!document) return;
                   const refreshed = await refreshViewerPersons(document.id);
@@ -936,6 +1014,7 @@
                 error={proposalError || suggestionsError}
                 onSelect={(suggestion) => void openSuggestion(suggestion)}
                 onSubmit={(action, replacement) => void submitCorrection(action, replacement)}
+                onTagPerson={(event) => tagSelectedPerson(proposalDraft, event.currentTarget)}
                 onCancel={() => { proposalDraft = null; proposalError = ''; window.getSelection()?.removeAllRanges(); }}
               />
               <div class="metadata-actions">
@@ -1012,6 +1091,7 @@
               left={inlineMenuLeft}
               top={inlineMenuTop}
               onClose={closeSelectionMenu}
+              onTagPerson={(event) => { if (inlinePersonSuggestion) { openPersonSuggestion(inlinePersonSuggestion, event.currentTarget as HTMLElement); closeSelectionMenu(); } else tagSelectedPerson(inlineDraft, event.currentTarget); }}
               onSubmit={(action, replacement) => void submitInlineCorrection(action, replacement)}
             />
           {/key}

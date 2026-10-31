@@ -35,6 +35,12 @@ func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Inp
 	if _, err = tx.Exec(ctx, `INSERT INTO person_permissions (person_id, user_id, permission) VALUES ($1,$2,'own')`, person.ID, ownerID); err != nil {
 		return Person{}, diagnostics.At(err)
 	}
+	if input.RelationshipToYou != "" {
+		if _, err = tx.Exec(ctx, `INSERT INTO user_person_relationships (user_id,person_id,relationship) VALUES ($1,$2,$3)`, ownerID, person.ID, input.RelationshipToYou); err != nil {
+			return Person{}, diagnostics.At(err)
+		}
+		person.RelationshipToYou = input.RelationshipToYou
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return Person{}, diagnostics.At(err)
 	}
@@ -52,14 +58,14 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, query string
 	var total int
 	if err := s.db.QueryRow(ctx, `
 		SELECT count(*) FROM persons p JOIN person_permissions permission ON permission.person_id=p.id
-		WHERE permission.user_id=$1 AND ($2='' OR position(lower($2) in lower(concat_ws(' ',p.first_name,p.last_name))) > 0)`, userID, query).Scan(&total); err != nil {
+		WHERE permission.user_id=$1 AND ($2='' OR position(lower($2) in lower(concat_ws(' ',p.first_name,p.last_name))) > 0 OR EXISTS (SELECT 1 FROM person_aliases a WHERE a.user_id=$1 AND a.person_id=p.id AND position(lower($2) in lower(a.alias)) > 0))`, userID, query).Scan(&total); err != nil {
 		return nil, 0, diagnostics.At(err)
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.date_of_death,
 			coalesce(p.portrait_filename,''), coalesce(p.portrait_mime_type,''), p.portrait_state, p.gender::text, p.created_at, p.updated_at
 		FROM persons p JOIN person_permissions permission ON permission.person_id=p.id
-		WHERE permission.user_id=$1 AND ($2='' OR position(lower($2) in lower(concat_ws(' ',p.first_name,p.last_name))) > 0)
+		WHERE permission.user_id=$1 AND ($2='' OR position(lower($2) in lower(concat_ws(' ',p.first_name,p.last_name))) > 0 OR EXISTS (SELECT 1 FROM person_aliases a WHERE a.user_id=$1 AND a.person_id=p.id AND position(lower($2) in lower(a.alias)) > 0))
 		ORDER BY p.last_name, p.first_name, p.id LIMIT $3 OFFSET $4`, userID, query, limit, offset)
 	if err != nil {
 		return nil, 0, diagnostics.At(err)
@@ -73,7 +79,11 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, query string
 		}
 		result = append(result, person)
 	}
-	return result, total, diagnostics.At(rows.Err())
+	if err := rows.Err(); err != nil {
+		return nil, 0, diagnostics.At(err)
+	}
+	rows.Close()
+	return result, total, s.loadContext(ctx, userID, result)
 }
 
 func (s *PostgresStore) Get(ctx context.Context, userID, personID uuid.UUID) (Person, error) {
@@ -86,7 +96,48 @@ func (s *PostgresStore) Get(ctx context.Context, userID, personID uuid.UUID) (Pe
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Person{}, ErrNotFound
 	}
-	return person, diagnostics.At(err)
+	if err != nil {
+		return Person{}, diagnostics.At(err)
+	}
+	people := []Person{person}
+	if err := s.loadContext(ctx, userID, people); err != nil {
+		return Person{}, err
+	}
+	return people[0], nil
+}
+
+func (s *PostgresStore) loadContext(ctx context.Context, userID uuid.UUID, people []Person) error {
+	if len(people) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(people))
+	byID := make(map[uuid.UUID]int, len(people))
+	for i, person := range people {
+		ids[i] = person.ID
+		byID[person.ID] = i
+	}
+	rows, err := s.db.Query(ctx, `SELECT p.id, coalesce(r.relationship,''),
+		coalesce((SELECT array_agg(a.alias ORDER BY a.alias) FROM person_aliases a WHERE a.user_id=$1 AND a.person_id=p.id), ARRAY[]::text[])
+		FROM persons p JOIN person_permissions permission ON permission.person_id=p.id AND permission.user_id=$1
+		LEFT JOIN user_person_relationships r ON r.person_id=p.id AND r.user_id=$1
+		WHERE p.id = ANY($2::uuid[])`, userID, ids)
+	if err != nil {
+		return diagnostics.At(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var relationship string
+		var aliases []string
+		if err := rows.Scan(&id, &relationship, &aliases); err != nil {
+			return diagnostics.At(err)
+		}
+		if i, ok := byID[id]; ok {
+			people[i].RelationshipToYou = relationship
+			people[i].Aliases = aliases
+		}
+	}
+	return diagnostics.At(rows.Err())
 }
 
 func (s *PostgresStore) Update(ctx context.Context, userID, personID uuid.UUID, input Input) (Person, error) {

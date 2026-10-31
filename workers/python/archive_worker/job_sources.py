@@ -6,6 +6,7 @@ from pathlib import Path
 from .artifacts import InvalidSource, validate_source
 from .backend import BackendClient
 from .models import DispatchDetails
+from .pdf_text import decode_pdfium_spans
 
 
 async def download_artifact_sources(
@@ -56,6 +57,8 @@ async def download_transcription_sources(
                 raise InvalidSource("the extracted text artifact is unreadable") from error
             if not text or not any(character.isalnum() for character in text):
                 raise InvalidSource("the extracted text artifact is empty")
+            if text.startswith('{"format":'):
+                await asyncio.to_thread(decode_pdfium_spans, text)
         else:
             await asyncio.to_thread(validate_source, path, source.object_key, content_type)
             source_paths.append(path)

@@ -335,6 +335,29 @@ def test_normalization_close_failure_still_releases_attempt(monkeypatch, tmp_pat
     assert "private socket detail" not in caplog.text
 
 
+def test_pdfium_extracted_spans_keep_page_geometry_and_provider(monkeypatch, tmp_path) -> None:
+    import json
+    worker = importlib.import_module("archive_worker.main")
+    directory = tmp_path / "pdfium-job"
+    directory.mkdir()
+    extracted = directory / "source.txt"
+    geometry = [[.1, .2], [.4, .2], [.4, .3], [.1, .3]]
+    extracted.write_text(json.dumps({"format": "archive-pdfium-spans-v1", "spans": [
+        {"ordinal": 0, "span_type": "text_block", "page_number": 3,
+         "original_transcription": "Dear Mary Smith", "source_geometry": geometry}
+    ]}), encoding="utf-8")
+    record = AsyncMock()
+    monkeypatch.setattr(worker.backend, "update_state", AsyncMock())
+    monkeypatch.setattr(worker.backend, "record_transcription", record)
+    monkeypatch.setattr(worker.backend, "complete_transcription", AsyncMock())
+    details = DispatchDetails(job_id="job", attempt_id="pdfium-job", document_id="document", job_type="transcription", state="accepted")
+    asyncio.run(worker.process_transcription(details, [], extracted, directory))
+    assert record.await_args.kwargs["method"] == "pdfium"
+    assert record.await_args.kwargs["provider_type"] == "pdfium_local"
+    assert record.await_args.args[3][0].page_number == 3
+    assert record.await_args.args[3][0].source_geometry == geometry
+
+
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription", "segmentation"])
 def test_processing_failures_do_not_report_raw_exception_text(monkeypatch, tmp_path, caplog, job_type: str) -> None:
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
@@ -439,25 +462,20 @@ def test_artifact_processing_uses_single_source_fallback(monkeypatch, tmp_path, 
     assert "artifact job job attempt single-source completed" in caplog.text
 
 
-@pytest.mark.parametrize(("provider_status", "retryable"), [(400, False), (408, True), (429, True), (503, True)])
-def test_artifact_tika_http_status_classifies_retry(monkeypatch, tmp_path, provider_status: int, retryable: bool) -> None:
+def test_artifact_pdfium_failure_is_recorded_without_source_details(monkeypatch, tmp_path) -> None:
     worker = importlib.import_module("archive_worker.main")
     source = SignedRequest(kind="original", method="GET", url="http://storage/source", object_key="documents/document/original/source.pdf", page_number=1)
-    details = DispatchDetails(job_id="job", attempt_id=f"tika-{provider_status}", document_id="document", job_type="artifacts", state="accepted", source=source)
-    request = httpx.Request("PUT", "http://tika/tika")
-    response = httpx.Response(provider_status, request=request)
-    error = httpx.HTTPStatusError("private provider response", request=request, response=response)
-    monkeypatch.setattr(worker.tika_extractor, "extract_pdf_text", AsyncMock(side_effect=error))
+    details = DispatchDetails(job_id="job", attempt_id="pdfium-error", document_id="document", job_type="artifacts", state="accepted", source=source)
     update_state = AsyncMock()
     monkeypatch.setattr(worker.backend, "update_state", update_state)
-    directory = tmp_path / f"tika-{provider_status}"
+    directory = tmp_path / "pdfium-error"
     directory.mkdir()
 
     asyncio.run(worker.process_artifacts(details, [directory / "source.pdf"], directory))
 
     assert update_state.await_args.args[2] == "failed"
-    assert update_state.await_args.kwargs["retryable"] is retryable
-    assert "private provider response" not in update_state.await_args.kwargs["error_message"]
+    assert update_state.await_args.kwargs["retryable"] is True
+    assert "source.pdf" not in update_state.await_args.kwargs["error_message"]
 
 
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription"])

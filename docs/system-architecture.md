@@ -1,12 +1,11 @@
 # System architecture
 
-Archive Lens consists of a browser application, a Go control plane, Python processing workers, PostgreSQL with pgvector, S3-compatible object storage, and Valkey/Asynq. Apache Tika is used for PDF body-text extraction. Ollama is externally managed.
+Archive Lens consists of a browser application, a Go control plane, Python processing workers, PostgreSQL with pgvector, S3-compatible object storage, and Valkey/Asynq. PDFium extracts page-aware PDF text locally. Ollama is externally managed.
 
 ```text
 Browser → Svelte frontend → Go API ───── PostgreSQL + pgvector/HNSW
                                   ├───── S3-compatible object storage
                                   └───── Valkey / Asynq → Python workers
-                                                               ├→ Tika
                                                                └→ external model providers
 ```
 
@@ -22,7 +21,7 @@ The Svelte 5/SvelteKit application calls the Go API and performs browser-side di
 
 ## Python workers
 
-Workers validate sources, create artifacts, extract text, perform OCR, normalize text, segment content, classify segments, and generate embeddings. They report all durable state through authenticated Go internal APIs. They receive only scoped, pre-signed storage URLs, not database, Valkey, or storage credentials. Image/PDF rendering uses PDFium/PaddleOCR; supported typed formats use LibreOffice or continuous HTML; Tika extracts text from readable PDFs.
+Workers validate sources, create artifacts, extract text, perform OCR, normalize text, segment content, classify segments, and generate embeddings. They report all durable state through authenticated Go internal APIs. They receive only scoped, pre-signed storage URLs, not database, Valkey, or storage credentials. PDFium extracts text and renders PDF pages; PaddleOCR handles image documents and PDF fallback. Supported typed formats use LibreOffice or continuous HTML.
 
 Classification and embedding are independent, versioned stages after segmentation. Semantic search requests query embeddings from the worker, while Go owns permission-constrained SQL retrieval and HNSW access. Summarization, audio transcription, and natural-language query parsing remain planned.
 

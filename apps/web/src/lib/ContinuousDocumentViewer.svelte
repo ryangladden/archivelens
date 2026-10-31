@@ -1,13 +1,115 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { continuousReferenceRange, continuousSuggestionRange } from './continuous-person-reference.ts';
+  import type { DocumentSuggestion, PersonTagDraft, TranscriptionSpan } from './api.ts';
+  import type { PersonMenuAnchor } from './person-menu-position.ts';
 
   export let url: string;
+  export let spans: TranscriptionSpan[] = [];
+  export let normalizationVersionId = '';
+  export let referenceId = '';
+  export let referenceRequest = 0;
+  export let suggestions: DocumentSuggestion[] = [];
+  export let canTag = false;
+  export let onTagSelection: (draft: PersonTagDraft, anchor: PersonMenuAnchor) => void = () => {};
+  export let onSuggestionOpen: (suggestion: DocumentSuggestion, anchor: PersonMenuAnchor) => void = () => {};
+  export let onPersonOpen: (personId: string) => void = () => {};
 
   let content = '';
   let error = '';
   let loading = true;
   let textScale = 1;
   let dark = false;
+  let frame: HTMLIFrameElement;
+
+  $: if (referenceId && referenceRequest && frame && content) void tick().then(() => requestAnimationFrame(navigateReference));
+  $: if (frame && content && suggestions) void tick().then(() => requestAnimationFrame(renderHighlights));
+
+  function rangeForSuggestion(doc: Document, suggestion: DocumentSuggestion, allowProposed = false): Range | null {
+    if (!doc.body) return null;
+    const span = spans.find((item) => item.id === suggestion.span_id);
+    if (!span) return null;
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    let node: Node | null;
+    while ((node = walker.nextNode())) if (node instanceof Text && !node.parentElement?.closest('.archive-person-highlight')) nodes.push(node);
+    const text = nodes.map((item) => item.data).join('');
+    const indices = allowProposed ? continuousSuggestionRange(text, span, suggestion) : continuousReferenceRange(text, span, suggestion);
+    if (!indices) return null;
+    let position = 0;
+    let first: { node: Text; offset: number } | null = null;
+    let last: { node: Text; offset: number } | null = null;
+    for (const item of nodes) {
+      if (!first && indices.start >= position && indices.start < position + item.length) first = { node: item, offset: indices.start - position };
+      if (indices.end > position && indices.end <= position + item.length) { last = { node: item, offset: indices.end - position }; break; }
+      position += item.length;
+    }
+    if (!first || !last) return null;
+    const range = doc.createRange();
+    range.setStart(first.node, first.offset); range.setEnd(last.node, last.offset);
+    return range;
+  }
+
+  function navigateReference() {
+    const doc = frame?.contentDocument;
+    const suggestion = suggestions.find((item) => item.id === referenceId && item.state === 'accepted');
+    if (!doc || !suggestion) return;
+    const range = rangeForSuggestion(doc, suggestion);
+    if (!range) return;
+    const rect = range.getBoundingClientRect();
+    frame.contentWindow?.scrollBy({ top: rect.top - frame.clientHeight / 2, behavior: 'smooth' });
+    const selection = doc.getSelection();
+    selection?.removeAllRanges(); selection?.addRange(range);
+  }
+
+  function renderHighlights() {
+    const doc = frame?.contentDocument;
+    if (!doc?.body) return;
+    doc.querySelectorAll('.archive-person-highlight').forEach((item) => item.remove());
+    for (const suggestion of suggestions) {
+      if (suggestion.type !== 'person' || (suggestion.state !== 'accepted' && (suggestion.state !== 'proposed' || !canTag))) continue;
+      const range = rangeForSuggestion(doc, suggestion, true);
+      if (!range) continue;
+      for (const rect of range.getClientRects()) {
+        if (!rect.width || !rect.height) continue;
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.className = 'archive-person-highlight';
+        button.setAttribute('aria-label', suggestion.state === 'accepted' ? `View tagged Person: ${suggestion.original_text}` : `Tag suggested Person: ${suggestion.original_text}`);
+        button.style.cssText = `position:absolute;z-index:2;left:${rect.left + (frame.contentWindow?.scrollX ?? 0)}px;top:${rect.top + (frame.contentWindow?.scrollY ?? 0)}px;width:${rect.width}px;height:${rect.height}px;border:0;padding:0;cursor:pointer;background:${suggestion.state === 'accepted' ? 'rgba(63,133,224,.25)' : 'rgba(242,150,55,.35)'};box-shadow:inset 0 -2px ${suggestion.state === 'accepted' ? '#2870c7' : '#df7d18'};`;
+        const anchor = (): PersonMenuAnchor => { const bounds = button.getBoundingClientRect(); const frameBounds = frame.getBoundingClientRect(); return { left: frameBounds.left + bounds.left, top: frameBounds.top + bounds.top, right: frameBounds.left + bounds.right, bottom: frameBounds.top + bounds.bottom }; };
+        const open = () => suggestion.state === 'accepted' && suggestion.person_id ? onPersonOpen(suggestion.person_id) : onSuggestionOpen(suggestion, anchor());
+        button.onclick = open;
+        button.oncontextmenu = (event) => { event.preventDefault(); event.stopPropagation(); open(); };
+        doc.body.appendChild(button);
+      }
+    }
+  }
+
+  function frameLoaded() {
+    const doc = frame?.contentDocument;
+    if (!doc) return;
+    renderHighlights();
+    navigateReference();
+    if (!canTag) return;
+    doc.addEventListener('contextmenu', (event) => {
+      const selection = doc.getSelection();
+      const text = selection?.toString().trim() ?? '';
+      if (!text || Array.from(text).length > 200 || /[\\r\\n]/u.test(text) || !normalizationVersionId) return;
+      const matches = spans.flatMap((span) => {
+        const content = span.normalized_content ?? span.content;
+        const offset = content.indexOf(text);
+        return offset >= 0 && offset === content.lastIndexOf(text) ? [{ span, offset: Array.from(content.slice(0, offset)).length }] : [];
+      });
+      if (matches.length !== 1) return;
+      event.preventDefault();
+      const rect = selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null;
+      const frameRect = frame.getBoundingClientRect();
+      const anchor = rect && rect.width && rect.height ? { left: frameRect.left + rect.left, top: frameRect.top + rect.top, right: frameRect.left + rect.right, bottom: frameRect.top + rect.bottom }
+        : { left: frameRect.left + event.clientX, top: frameRect.top + event.clientY, right: frameRect.left + event.clientX, bottom: frameRect.top + event.clientY };
+      onTagSelection({ normalization_version_id: normalizationVersionId, span_id: matches[0].span.id, content_offset: matches[0].offset, original_text: text }, anchor);
+    });
+  }
 
   onMount(() => {
     const controller = new AbortController();
@@ -47,7 +149,7 @@
 
 <section class="continuous-viewer" aria-label="Continuous document viewer">
   <div class="continuous-toolbar"><span>Continuous view</span><div class="size-controls" aria-label="Text size"><button type="button" aria-label="Decrease text size" disabled={textScale <= .75} onclick={() => textScale = Math.max(.75, textScale - .125)}>A−</button><span>{Math.round(textScale * 100)}%</span><button type="button" aria-label="Increase text size" disabled={textScale >= 1.75} onclick={() => textScale = Math.min(1.75, textScale + .125)}>A+</button></div></div>
-  {#if loading}<p class="viewer-status muted">Loading document text…</p>{:else if error}<p class="viewer-status form-message error" role="alert">{error}</p>{:else}<iframe title="Document text" sandbox="" srcdoc={source}></iframe>{/if}
+  {#if loading}<p class="viewer-status muted">Loading document text…</p>{:else if error}<p class="viewer-status form-message error" role="alert">{error}</p>{:else}<iframe bind:this={frame} title="Document text" sandbox="allow-same-origin" srcdoc={source} onload={frameLoaded}></iframe>{/if}
 </section>
 
 <style>

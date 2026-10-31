@@ -35,6 +35,9 @@ export function rankPersonNameMatches(name: string, people: Person[]) {
     if (targetLast && candidateLast && firstScore >= 0.6 && lastScore >= 0.6) similarity = firstScore * 0.65 + lastScore * 0.35;
     else if (!targetLast && candidateParts[0] === target) similarity = 0.9;
     else if (candidateLast === target) similarity = 0.8;
+    // A confirmed alias is a candidate, not an automatic identity decision:
+    // multiple people can have the same nickname.
+    if (person.aliases?.some((alias) => normalizeName(alias) === target)) similarity = 1;
     return { person, similarity };
   }).filter((item) => item.similarity >= 0.75)
     .sort((a, b) => b.similarity - a.similarity || normalizeName(`${a.person.first_name} ${a.person.last_name}`).localeCompare(normalizeName(`${b.person.first_name} ${b.person.last_name}`)))
@@ -63,7 +66,8 @@ export function matchingAuthorRelationships(value: string, authors: DocumentAuth
 
 export function nameParts(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
-  return { firstName: parts[0] ?? '', lastName: parts.slice(1).join(' ') };
+  if (parts.length < 2) return { firstName: parts[0] ?? '', lastName: '' };
+  return { firstName: parts.slice(0, -1).join(' '), lastName: parts.at(-1) ?? '' };
 }
 
 export function relationshipSuggestions(suggestions: DocumentSuggestion[]) {

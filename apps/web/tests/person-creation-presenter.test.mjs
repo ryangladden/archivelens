@@ -36,9 +36,15 @@ test('person creation uploads a cropped portrait and preserves payload/progress'
   assert.deepEqual(steps, ['Creating Person…', 'Uploading portrait…']);
   assert.deepEqual(calls[0], ['create', {
     first_name: 'Ada', last_name: 'Lovelace', date_of_birth: undefined, date_of_death: undefined,
-    gender: 'female', portrait_filename: 'portrait.webp', portrait_mime_type: 'image/webp'
+    gender: 'female', relationship_to_you: undefined, portrait_filename: 'portrait.webp', portrait_mime_type: 'image/webp'
   }]);
   assert.deepEqual(calls[1], ['upload', person, portrait, portrait]);
+});
+
+test('person creation sends relationship to the current user', async () => {
+  let payload;
+  await submitPersonCreation({ ...input, relationshipToYou: 'sister' }, () => {}, dependencies({ create: async (value) => { payload = value; return person; } }));
+  assert.equal(payload.relationship_to_you, 'sister');
 });
 
 test('a failed portrait upload retains the created Person for retry', async () => {

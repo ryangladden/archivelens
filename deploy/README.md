@@ -8,7 +8,7 @@
 - Valkey Admin, preconfigured to connect to Valkey;
 - RustFS with a persistent volume, health check, development CORS policy, and an
   automatically created `archivelens` bucket;
-- Apache Tika on a private worker network for PDF text extraction;
+- optional Apache Tika (`pdf-compare` profile) for the local PDF extraction comparison UI;
 - the Python worker, available only on the private Compose network; it handles artifacts,
   transcription, normalization, segmentation, and portrait validation.
 
@@ -45,10 +45,11 @@ development configuration.
 The `app` and `web` profiles start the Go API, dispatchers, and Python worker. The
 processing path supports ordered images, PDFs, and typed documents through artifact
 generation, transcription, Ollama normalization, segmentation, independent classification, and
-segment embeddings. Tika extracts PDF body
-text; PDFium renders pages for OCR fallback, which uses CPU English PaddleOCR. DOC, DOCX,
+segment embeddings. PDFium extracts page-aware PDF text and renders pages for OCR
+fallback, which uses CPU English PaddleOCR. DOC, DOCX,
 ODT, and FODT are converted with LibreOffice; TXT, Markdown, and RTF use continuous HTML.
 Normalization uses the externally managed Ollama endpoint configured through `OLLAMA_ENDPOINT`.
+To run the comparison-only Tika service, use `docker compose -f deploy/compose.dev.yaml --profile pdf-compare up -d tika`.
 
 PostgreSQL initialization scripts run only when its named volume is first created.
 To exercise a migration again from a clean development database, remove the stack's
@@ -58,6 +59,6 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest ordered migration currently is `000029_bge_m3_hnsw.up.sql`. Do not rerun migrations
+The latest ordered migration currently is `000030_person_user_context.up.sql`. Do not rerun migrations
 that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
 mounts only set up a fresh database.

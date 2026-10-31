@@ -14,6 +14,7 @@
   export let onSelect: (suggestion: DocumentSuggestion) => void;
   export let onSubmit: (action: 'update' | 'suggest', replacement: string) => void;
   export let onCancel: () => void;
+  export let onTagPerson: (event: MouseEvent) => void = () => {};
 
   let replacement = '';
   let draftKey = '';
@@ -32,7 +33,7 @@
       <label for="suggested-transcription">Replacement text</label>
       <textarea id="suggested-transcription" bind:value={replacement} rows="3" required></textarea>
       <div class="suggestion-form-actions">
-        {#if canUpdate}<button type="button" disabled={submitting || !replacement.trim() || replacement === draft.originalText || Array.from(replacement).length > 2000} onclick={() => onSubmit('update', replacement)}>Update</button>{/if}
+        {#if canUpdate}<button type="button" disabled={submitting || !draft.originalText.trim() || Array.from(draft.originalText.trim()).length > 200} onclick={onTagPerson}>Tag Person</button><button type="button" disabled={submitting || !replacement.trim() || replacement === draft.originalText || Array.from(replacement).length > 2000} onclick={() => onSubmit('update', replacement)}>Update</button>{/if}
         <button type="submit" disabled={submitting || !replacement.trim() || replacement === draft.originalText || Array.from(replacement).length > 2000}>Suggest</button>
         <button type="button" disabled={submitting} onclick={onCancel}>Cancel</button>
       </div>

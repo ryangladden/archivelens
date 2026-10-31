@@ -37,6 +37,11 @@ services:
       - ../apps/server/migrations/000023_segment_classification.up.sql:/docker-entrypoint-initdb.d/023-segment-classification.sql:ro
       - ../apps/server/migrations/000024_person_suggestion_references.up.sql:/docker-entrypoint-initdb.d/024-person-suggestion-references.sql:ro
       - ../apps/server/migrations/000025_segment_embeddings.up.sql:/docker-entrypoint-initdb.d/025-segment-embeddings.sql:ro
+      - ../apps/server/migrations/000026_embedding_metric.up.sql:/docker-entrypoint-initdb.d/026-embedding-metric.sql:ro
+      - ../apps/server/migrations/000027_segment_embedding_hnsw.up.sql:/docker-entrypoint-initdb.d/027-segment-embedding-hnsw.sql:ro
+      - ../apps/server/migrations/000028_active_segment_embeddings.up.sql:/docker-entrypoint-initdb.d/028-active-segment-embeddings.sql:ro
+      - ../apps/server/migrations/000029_bge_m3_hnsw.up.sql:/docker-entrypoint-initdb.d/029-bge-m3-hnsw.sql:ro
+      - ../apps/server/migrations/000030_person_user_context.up.sql:/docker-entrypoint-initdb.d/030-person-user-context.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -178,9 +183,6 @@ services:
     pids_limit: 1024
     volumes:
       - paddle-model-cache:/var/lib/archivelens/paddle-cache
-    depends_on:
-      tika:
-        condition: service_started
     build:
       context: ..
       dockerfile: workers/python/Dockerfile
@@ -208,8 +210,6 @@ services:
       DEFAULT_NORMALIZATION_PROVIDER: ${DEFAULT_NORMALIZATION_PROVIDER:-ollama}
       DEFAULT_CLASSIFICATION_PROVIDER: ${DEFAULT_CLASSIFICATION_PROVIDER:-ollama}
       DEFAULT_EMBEDDING_PROVIDER: ${DEFAULT_EMBEDDING_PROVIDER:-ollama}
-      TIKA_ENDPOINT: ${TIKA_ENDPOINT:-http://tika:9998/tika/text}
-      TIKA_TIMEOUT_SECONDS: ${TIKA_TIMEOUT_SECONDS:-180}
       JEV_ENDPOINT: ${JEV_ENDPOINT:-https://api.typesafe.ai/v1/systemone}
       JEV_CLASSIFICATION_MODEL: ${JEV_CLASSIFICATION_MODEL:-jev-latest}
       TEXT_SEGMENTATION_TARGET_TOKENS: ${TEXT_SEGMENTATION_TARGET_TOKENS:-375}
@@ -228,9 +228,6 @@ services:
       FLAGS_use_mkldnn: "0"
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    networks:
-      - default
-      - tika-private
     expose:
       - "8000"
     healthcheck:
@@ -242,12 +239,11 @@ services:
     restart: unless-stopped
 
   tika:
-    profiles: ["app", "web"]
+    # Opt-in for the local PDF extraction comparison tool, not the processing pipeline.
+    profiles: ["pdf-compare"]
     image: apache/tika:4.1.0-1
-    networks:
-      - tika-private
-    expose:
-      - "9998"
+    ports:
+      - "127.0.0.1:${TIKA_COMPARE_PORT:-9998}:9998"
     restart: unless-stopped
 
   web:
@@ -268,7 +264,3 @@ volumes:
   postgres-data:
   valkey-data:
   rustfs-data:
-
-networks:
-  tika-private:
-    internal: true

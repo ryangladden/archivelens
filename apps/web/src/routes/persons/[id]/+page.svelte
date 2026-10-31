@@ -84,7 +84,7 @@
       <DetailsMenu id="person-details" className="person-details-menu" eyebrow="Person details" title={`${person.first_name} ${person.last_name}`.trim()} closeable={false}>
         <div class="person-profile-photo"><PersonAvatar firstName={person.first_name} lastName={person.last_name} src={portrait} alt="Portrait of {person.first_name} {person.last_name}" size="large" /></div>
         <CollapsibleSection id="person-profile-facts" title="Profile">
-          <dl class="person-facts"><div><dt>Born</dt><dd>{formatDate(person.date_of_birth)}</dd></div><div><dt>Died</dt><dd>{formatDate(person.date_of_death)}</dd></div><div><dt>Gender</dt><dd>{person.gender === 'unspecified' ? 'Not specified' : person.gender}</dd></div></dl>
+          <dl class="person-facts"><div><dt>Born</dt><dd>{formatDate(person.date_of_birth)}</dd></div><div><dt>Died</dt><dd>{formatDate(person.date_of_death)}</dd></div><div><dt>Gender</dt><dd>{person.gender === 'unspecified' ? 'Not specified' : person.gender}</dd></div>{#if person.relationship_to_you}<div><dt>Relationship to you</dt><dd>{person.relationship_to_you.replaceAll('_', ' ')}</dd></div>{/if}{#if person.aliases?.length}<div><dt>Names used in documents</dt><dd>{person.aliases.join(', ')}</dd></div>{/if}</dl>
         </CollapsibleSection>
         <PersonRelationshipsPanel
           {persons}

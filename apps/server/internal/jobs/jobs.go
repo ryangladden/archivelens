@@ -195,12 +195,13 @@ type SuggestionReviewInput struct {
 }
 
 type SuggestionProposalInput struct {
-	NormalizationVersionID uuid.UUID `json:"normalization_version_id"`
-	SpanID                 uuid.UUID `json:"span_id"`
-	Type                   string    `json:"type"`
-	ContentOffset          int       `json:"content_offset"`
-	OriginalText           string    `json:"original_text"`
-	SuggestedText          string    `json:"suggested_text"`
+	PersonID               *uuid.UUID `json:"person_id,omitempty"`
+	NormalizationVersionID uuid.UUID  `json:"normalization_version_id"`
+	SpanID                 uuid.UUID  `json:"span_id"`
+	Type                   string     `json:"type"`
+	ContentOffset          int        `json:"content_offset"`
+	OriginalText           string     `json:"original_text"`
+	SuggestedText          string     `json:"suggested_text"`
 }
 
 type TextUpdateInput struct {
@@ -242,9 +243,12 @@ func canProposeSuggestion(permission string) bool {
 }
 
 func validSuggestionProposal(input SuggestionProposalInput) bool {
+	if input.PersonID != nil && (*input.PersonID == uuid.Nil || input.Type != "person" || input.OriginalText != input.SuggestedText || strings.TrimSpace(input.OriginalText) == "" || len([]rune(input.OriginalText)) > 200 || strings.ContainsAny(input.OriginalText, "\r\n")) {
+		return false
+	}
 	if input.NormalizationVersionID == uuid.Nil || input.SpanID == uuid.Nil || input.ContentOffset < 0 ||
 		input.OriginalText == "" || strings.TrimSpace(input.SuggestedText) == "" ||
-		input.OriginalText == input.SuggestedText || len([]rune(input.OriginalText)) > 2000 ||
+		(input.PersonID == nil && input.OriginalText == input.SuggestedText) || len([]rune(input.OriginalText)) > 2000 ||
 		len([]rune(input.SuggestedText)) > 2000 {
 		return false
 	}
