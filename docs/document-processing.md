@@ -104,9 +104,10 @@ source PDF's own page navigation.
 ## Normalization and suggestions
 
 Tika `text_block` spans are normalized through the configured external Ollama endpoint.
-OCR spans use a configurable spellcheck/LLM correction-suggestion pipeline. The LLM
-vets local Hunspell candidates when both are enabled and may add options of its own;
-when LLM correction suggestions are disabled, OCR spans can run without Ollama.
+OCR spans use LLM-generated, context-aware correction suggestions when enabled.
+The model is instructed to avoid speculative dictionary substitutions, preserve names and historical spelling,
+and propose only plausible OCR recognition corrections. When LLM correction suggestions are disabled,
+OCR spans pass through unchanged without requiring a model.
 Neither stage changes OCR text: returned OCR `normalized_content` is the original
 source span until a user reviews a suggestion or directly edits the span. Results are stored in an attempt-scoped normalization version before
 being promoted to the current span view and segmented for future vector and natural-language

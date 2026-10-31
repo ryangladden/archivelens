@@ -24,8 +24,6 @@ RUN apt-get update \
         libxrender1 \
         libgomp1 \
         libreoffice-writer-nogui \
-        hunspell \
-        hunspell-en-us \
         fonts-dejavu-core \
         fonts-liberation \
     && rm -rf /var/lib/apt/lists/*

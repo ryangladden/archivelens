@@ -17,13 +17,11 @@ from .backend import BackendClient, BackendError
 from .config import Settings
 from .classification import ClassificationConfig, JevClassifier
 from .embeddings import SegmentEmbedder
-from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, PortraitValidationRequest, TranscriptionSpan
+from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, NormalizedSpan, PortraitValidationRequest, TranscriptionSpan
 from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
 from .job_sources import download_artifact_sources, download_transcription_sources
 from .job_reporting import report_processing_failure, safe_log_summary as _safe_log_summary
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TIKA_PROMPT_VERSION, retryable_provider_error
-from .spellcheck import spelling_candidates
-from .suggestion_candidates import spellcheck_only
 from .ocr import ImageTranscriber
 from .ollama_admission import OllamaAdmission
 from .portraits import validate_person_portrait
@@ -493,7 +491,7 @@ async def _job_provider(details: DispatchDetails) -> str:
     if details.job_type == "normalization":
         provider = settings.default_normalization_provider
         if not settings.llm_transcription_suggestions and provider == "ollama":
-            # OCR spellcheck-only runs do not use Ollama; typed text still does.
+            # OCR correction suggestions can be disabled without requiring a model.
             source = await backend.processing_input(details.job_id, details.attempt_id)
             if source.source_method == "paddleocr":
                 return "local"
@@ -561,21 +559,19 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
                 provider=provider, api_key=api_key)
             model_version = await normalizer.model_version()
         else:
-            model_version = "en_US-v1" if settings.spellcheck_transcription_suggestions else "identity-v1"
+            model_version = "identity-v1"
         for start in range(0, len(source.spans), 20):
             batch = source.spans[start:start + 20]
-            candidates = ({span.id: await asyncio.to_thread(spelling_candidates, span.content) for span in batch}
-                          if source.source_method == "paddleocr" and settings.spellcheck_transcription_suggestions else {})
             if normalizer is not None:
                 normalized = await normalizer.normalize_resilient(batch, source_method=source.source_method,
-                    spellcheck_candidates=candidates, transcription_suggestions=settings.llm_transcription_suggestions)
+                    transcription_suggestions=settings.llm_transcription_suggestions)
             else:
-                normalized = spellcheck_only(batch, candidates)
-            prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else (PROMPT_VERSION if use_llm else "archive-spellcheck-only-v1")
-            config_version = f"structured-span-batches-v3-{provider if use_llm else 'local'}-spellcheck-{int(settings.spellcheck_transcription_suggestions)}-llm-{int(settings.llm_transcription_suggestions)}"
+                normalized = [NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in batch]
+            prompt_version = TIKA_PROMPT_VERSION if source.source_method == "tika" else (PROMPT_VERSION if use_llm else "archive-identity-v1")
+            config_version = f"structured-span-batches-v4-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}"
             await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version,
-                provider_type=provider if use_llm else "hunspell_local" if settings.spellcheck_transcription_suggestions else "identity",
-                model=model if use_llm else "en_US" if settings.spellcheck_transcription_suggestions else "identity",
+                provider_type=provider if use_llm else "identity",
+                model=model if use_llm else "identity",
                 configuration_version=config_version)
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
         logger.info("normalization job %s attempt %s completed with %d spans", details.job_id, details.attempt_id, len(source.spans))

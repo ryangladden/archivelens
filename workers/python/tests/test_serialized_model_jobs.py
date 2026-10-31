@@ -91,7 +91,7 @@ def test_waiting_ollama_job_is_not_marked_running_before_admission(monkeypatch, 
     assert processed.is_set() and not directory.exists()
 
 
-def test_spellcheck_only_ocr_does_not_take_ollama_slot(monkeypatch) -> None:
+def test_identity_only_ocr_does_not_take_ollama_slot(monkeypatch) -> None:
     worker = importlib.import_module("archive_worker.main")
     monkeypatch.setattr(worker, "settings", replace(worker.settings, llm_transcription_suggestions=False))
     read_input = AsyncMock(return_value=SimpleNamespace(source_method="paddleocr"))

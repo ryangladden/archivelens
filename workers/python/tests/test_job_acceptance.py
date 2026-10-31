@@ -12,7 +12,6 @@ import pytest
 from archive_worker.backend import BackendError
 from archive_worker import artifact_generation
 from archive_worker.models import ArtifactJobRequest, DispatchDetails, EmbeddingInput, EmbeddingSegment, ProcessingInput, SignedRequest, TextSpan
-from archive_worker.spellcheck import SpellingCandidate
 
 
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation", "embedding"])
@@ -289,14 +288,12 @@ def test_classification_runs_layered_after_segmentation(monkeypatch, tmp_path, p
     complete.assert_awaited_once()
 
 
-def test_ocr_normalization_without_llm_uses_reviewable_spellcheck_only(monkeypatch, tmp_path) -> None:
+def test_ocr_normalization_without_llm_preserves_text_without_suggestions(monkeypatch, tmp_path) -> None:
     worker = importlib.import_module("archive_worker.main")
-    monkeypatch.setattr(worker, "settings", replace(worker.settings, ollama_endpoint="", llm_transcription_suggestions=False,
-        spellcheck_transcription_suggestions=True))
+    monkeypatch.setattr(worker, "settings", replace(worker.settings, ollama_endpoint="", llm_transcription_suggestions=False))
     monkeypatch.setattr(worker.backend, "processing_input", AsyncMock(return_value=ProcessingInput(
         document_id="document", version_id="version", source_method="paddleocr", spans=[TextSpan(id="span", ordinal=0, content="litle")]
     )))
-    monkeypatch.setattr(worker, "spelling_candidates", lambda text: [SpellingCandidate(0, "litle", ("little",))])
     record = AsyncMock()
     monkeypatch.setattr(worker.backend, "record_normalization", record)
     monkeypatch.setattr(worker.backend, "complete_processing", AsyncMock())
@@ -307,8 +304,8 @@ def test_ocr_normalization_without_llm_uses_reviewable_spellcheck_only(monkeypat
     asyncio.run(worker.process_normalization(details, directory))
     assert record.await_count == 1
     assert record.await_args.args[3][0].normalized_content == "litle"
-    assert record.await_args.args[3][0].suggestions[0].options[0].text == "little"
-    assert record.await_args.kwargs["provider_type"] == "hunspell_local"
+    assert record.await_args.args[3][0].suggestions == []
+    assert record.await_args.kwargs["provider_type"] == "identity"
 
 
 def test_normalization_close_failure_still_releases_attempt(monkeypatch, tmp_path, caplog) -> None:

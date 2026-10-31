@@ -7,12 +7,11 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
-from .spellcheck import SpellingCandidate
 
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
-PROMPT_VERSION = "archive-normalization-v6-exhaustive-person-suggestions"
-TIKA_PROMPT_VERSION = "archive-normalization-tika-v3-exhaustive-person-suggestions"
+PROMPT_VERSION = "archive-normalization-v7-contextual-ocr"
+TIKA_PROMPT_VERSION = "archive-normalization-tika-v4-conservative-typed"
 CONFIGURATION_VERSION = "structured-span-batches-v1"
 
 
@@ -175,14 +174,13 @@ class OllamaNormalizer:
         return self.model
 
     async def normalize(self, spans: list[TextSpan], *, source_method: str = "paddleocr",
-                        spellcheck_candidates: dict[str, list[SpellingCandidate]] | None = None,
                         transcription_suggestions: bool = True) -> list[NormalizedSpan]:
         source = {span.id: span.content for span in spans}
         tika_text = source_method == "tika"
         instructions = (
             "Normalize extracted typed text conservatively for search. Preserve meaning, names, dates, and span identity. "
             "Return exactly one result for every span_id. Fix extraction whitespace and broken word spacing in normalized_content. "
-            "The source is not OCR: do not suggest transcription corrections. "
+            "The source is not OCR: do not suggest transcription corrections, spelling changes, or stylistic rewrites. "
             "Exhaustively inventory the entire provided batch: do not stop after the first name or relationship. Return a separate suggestion for every explicit person's name and every kinship-reference occurrence, across all spans, including names in lists and signatures. "
             "Suggest people and family relationships for human review. For every explicit person's name, emit a person suggestion "
             "whose original_text is the exact name in the source and whose suggested_text is the full name as written; "
@@ -194,8 +192,9 @@ class OllamaNormalizer:
         ) if tika_text else (
             "Return exactly one result for every span_id. Copy the original OCR text exactly into normalized_content: "
             "do not correct or rewrite any text directly. "
-            + ("Vet the supplied spellcheck candidates: discard implausible options and return credible ones, "
-               "then add contextual transcription_correction suggestions that spellcheck missed. "
+            + ("Propose transcription_correction only for a likely OCR recognition error when the surrounding text supports a specific reading. "
+               "Do not flag valid words merely because another word is more common. Preserve unusual names, historical spelling, dialect, punctuation and capitalization unless clearly misread. "
+               "If uncertain, omit the correction rather than guess; alternatives must each be plausible in context, not dictionary neighbors. "
                "A correction may have additional replacement options in alternatives. "
                if transcription_suggestions else "Do not propose transcription_correction suggestions. ") +
             "A correction may replace one word or a contiguous multi-word phrase "
@@ -203,7 +202,7 @@ class OllamaNormalizer:
             "For every suggestion, original_text must be an exact, contiguous substring of the input span; "
             "suggested_text must be the full replacement for that substring, not just one changed word. "
             "Do not split one phrase correction into overlapping suggestions, repeat unchanged text as a correction, "
-            "or invent text or facts. Exhaustively inventory the entire provided batch: do not stop after the first name or relationship. Return a separate suggestion for every explicit person's name and every kinship-reference occurrence, across all spans, including names in lists and signatures. Also identify every explicit person's name as a person suggestion: original_text must be "
+            "or invent text or facts. Use confidence to reflect uncertainty; omit speculative entities. Exhaustively inventory the entire provided batch: do not stop after the first name or relationship. Return a separate suggestion for every explicit person's name and every kinship-reference occurrence, across all spans, including names in lists and signatures. Also identify every explicit person's name as a person suggestion: original_text must be "
             "the exact name in the source and suggested_text the full name as written, without inferring missing name parts. "
             "Identify every explicit kinship reference (for example 'my wife' or 'my sister') as a relationship suggestion: "
             "original_text is the exact phrase and suggested_text is only the concise relationship term (for example wife or sister). "
@@ -214,11 +213,7 @@ class OllamaNormalizer:
             instructions = ("Return a JSON object with a top-level spans array; each item must contain span_id, normalized_content, and suggestions. Use valid JSON only. " + instructions)
         messages = [
             {"role": "system", "content": instructions},
-            {"role": "user", "content": json.dumps([
-                {**span.model_dump(), "spellcheck_candidates": [
-                    {"offset": candidate.offset, "original": candidate.original, "options": candidate.options}
-                    for candidate in (spellcheck_candidates or {}).get(span.id, [])]}
-                for span in spans], ensure_ascii=False)},
+            {"role": "user", "content": json.dumps([span.model_dump() for span in spans], ensure_ascii=False)},
         ]
         if self.provider == "openai":
             response = await self.client.post(f"{self.endpoint}/chat/completions", json={
@@ -281,18 +276,13 @@ class OllamaNormalizer:
                 content_offset, content_length = content_range
                 options: list[SuggestionOption] = []
                 if proposed.type == "transcription_correction":
-                    spellcheck_options = {
-                        (candidate.offset, candidate.original, choice)
-                        for candidate in (spellcheck_candidates or {}).get(span.id, []) for choice in candidate.options
-                    }
                     seen: set[str] = set()
                     for choice in [suggested_text, *proposed.alternatives]:
                         if (not choice.strip() or len(choice) > 2000 or choice == original_text or
                                 choice in seen):
                             continue
                         seen.add(choice)
-                        origin = "both" if (offset, original_text, choice) in spellcheck_options else "llm"
-                        options.append(SuggestionOption(text=choice, source=origin))
+                        options.append(SuggestionOption(text=choice, source="llm"))
                         if len(options) == 8:
                             break
                     if not options:

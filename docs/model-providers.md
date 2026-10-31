@@ -26,7 +26,7 @@ Provider settings should support an installation default and an optional user-sp
 
 Remote providers do not use the local device setting. Provider credentials are stored as secrets and are never included in ordinary job payloads or processing results.
 
-Only Ollama-bound normalization, classification, segment embedding, and semantic query embedding request admission from the authenticated Go internal API; spellcheck-only OCR normalization does not. **Only the Go API talks to Valkey** and owns the shared lease (using its existing `VALKEY_ADDRESS`); Python has no Valkey connection or Redis dependency. Go renews/releases leases only for the current owner. The lease expires after 60 seconds if a worker disappears; renewal loss cancels work and fails closed. Waiting document attempts stay accepted and continue heartbeating; they become running only after admission. OpenAI-compatible and direct Jev jobs bypass admission and can run concurrently. All Go API replicas sharing one Ollama resource must use the same Valkey. A query waiting behind long Ollama work may hit the API timeout and return an unavailable error; it never falls back to lexical search.
+Only Ollama-bound normalization, classification, segment embedding, and semantic query embedding request admission from the authenticated Go internal API; identity-only OCR normalization does not. **Only the Go API talks to Valkey** and owns the shared lease (using its existing `VALKEY_ADDRESS`); Python has no Valkey connection or Redis dependency. Go renews/releases leases only for the current owner. The lease expires after 60 seconds if a worker disappears; renewal loss cancels work and fails closed. Waiting document attempts stay accepted and continue heartbeating; they become running only after admission. OpenAI-compatible and direct Jev jobs bypass admission and can run concurrently. All Go API replicas sharing one Ollama resource must use the same Valkey. A query waiting behind long Ollama work may hit the API timeout and return an unavailable error; it never falls back to lexical search.
 
 Derived stages retain the provenance applicable to that stage. Current transcription and
 normalization records include provider, model, model version, and configuration/prompt
@@ -40,17 +40,15 @@ applicable.
 Tika-extracted typed text uses a separate prompt version that normalizes for downstream
 search but does not propose transcription corrections.
 
-The worker image includes Hunspell and an English dictionary. For OCR only,
-`SPELLCHECK_TRANSCRIPTION_SUGGESTIONS` and `LLM_TRANSCRIPTION_SUGGESTIONS` are strict
-booleans (default `true`). Spellcheck proposes candidates without changing text; when
-the LLM is enabled it vets those candidates, may add its own choices, and emits one
-reviewable suggestion per source range with up to eight replacement options.
-Options indicate whether they came from spellcheck, the LLM, or both. The LLM's OCR
+For OCR, `LLM_TRANSCRIPTION_SUGGESTIONS` is a strict boolean (default `true`).
+The LLM proposes contextually supported OCR corrections and may include up to eight
+reviewable replacement options per source range. It is instructed to avoid speculative
+spelling changes and preserve names and historical spelling. New options are sourced
+from the LLM; historical spellcheck options remain readable. The LLM's OCR
 `normalized_content` is ignored: OCR text remains unchanged until an editor accepts
-a suggestion or directly edits it. If the LLM flag is off, OCR normalization works
-without Ollama and uses unvetted spellcheck options (or no options when both flags
-are off). Tika/typed-text normalization still uses Ollama regardless of these OCR
-suggestion flags. The configuration version records both flag values.
+a suggestion or directly edits it. If the flag is off, OCR normalization passes text
+through unchanged without Ollama. Tika/typed-text normalization still uses the
+configured provider regardless of the OCR flag. The configuration version records the flag.
 
 ## OCR and handwriting recognition
 
