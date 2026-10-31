@@ -48,14 +48,9 @@
 <section class="classification-tags" aria-label="Segment emotions and themes">
   <div class="tag-actions"><strong>Segment tags</strong><button type="button" class="text-button" disabled={loading || busy} onclick={refresh}>Refresh</button></div>
   {#if canReclassify}
-    <details class="classification-actions">
-      <summary>Classification actions</summary>
-      <div class="classification-action-menu">
-        <button type="button" class="button quiet" disabled={busy || loading || data?.state === 'queued' || data?.state === 'processing'} onclick={reclassify}>{busy ? 'Queuing…' : 'Reclassify document'}</button>
-        {#if message}<p class="form-message" role="status">{message}</p>{/if}
-      </div>
-    </details>
+    <button type="button" class="button quiet reclassify-button" disabled={busy || loading || data?.state === 'queued' || data?.state === 'processing'} onclick={reclassify}>{busy ? 'Queuing…' : 'Reclassify document'}</button>
   {/if}
+  {#if message}<p class="form-message" role="status">{message}</p>{/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
   {#if loading && !data}<p class="muted">Loading segment tags…</p>{/if}
   {#if data}
@@ -80,13 +75,8 @@
   .classification-tags { position: relative; display: grid; gap: .55rem; }
   .tag-actions { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
   .tag-actions strong { font-size: .78rem; }
-  .classification-actions { position: relative; }
-  .classification-actions > summary { padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--cream); color: var(--ink); font-size: .72rem; font-weight: 750; cursor: pointer; list-style: none; }
-  .classification-actions > summary::-webkit-details-marker { display: none; }
-  .classification-actions > summary::before { content: '›'; margin-right: .4rem; color: var(--forest-light); }
-  .classification-actions[open] > summary::before { content: '⌄'; }
-  .classification-action-menu { position: absolute; z-index: 8; top: calc(100% + .25rem); right: 0; left: 0; display: grid; gap: .45rem; padding: .6rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); box-shadow: 0 12px 28px rgba(23, 38, 28, .16); }
-  .classification-action-menu .button { justify-self: start; }
+  .reclassify-button { width: 100%; justify-content: flex-start; padding: .58rem .7rem; font-size: .74rem; }
+  .reclassify-button:disabled { opacity: .48; cursor: not-allowed; }
   .tag-state { margin: 0; color: var(--muted); font-size: .7rem; }
   .classification-tags > :global(.segment-tag-list) { display: grid; gap: .45rem; max-height: 24rem; overflow-y: auto; }
   .segment-tag { position: relative; padding: .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); }

@@ -15,7 +15,8 @@ test('document Persons stay compact and editing controls respect view access', a
   const props = { documentId: '00000000-0000-4000-8000-000000000003', persons, suggestions, onRefresh: async () => {} };
 
   const editor = render(Sidebar, { props: { ...props, editable: true, reviewable: true } }).body;
-  assert.match(editor, /aria-expanded="true"[^>]*>[\s\S]*?Persons/);
+  assert.match(editor, /<h3[^>]*>Persons<\/h3>/);
+  assert.doesNotMatch(editor, /id="document-persons-content"|aria-controls="document-persons-content"/);
   assert.match(editor, /Authors/);
   assert.match(editor, /Mentions/);
   assert.match(editor, /Ada Lovelace/);

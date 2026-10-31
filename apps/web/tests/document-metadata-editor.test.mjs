@@ -10,7 +10,7 @@ const document = {
   location: undefined
 };
 
-test('metadata editor keeps edit actions for permitted users and suggestions disabled', async (t) => {
+test('metadata editor shows editable missing values and plain read-only placeholders', async (t) => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
   t.after(() => server.close());
   const { render } = await server.ssrLoadModule('svelte/server');
@@ -24,8 +24,8 @@ test('metadata editor keeps edit actions for permitted users and suggestions dis
   assert.doesNotMatch(editable, /Suggest Date|Suggest Location/);
 
   const readOnly = render(MetadataEditor, { props: { document, canEdit: false, onDocumentChange: () => {} } }).body;
-  assert.match(readOnly, /Suggest Date/);
-  assert.match(readOnly, /Suggest Location/);
+  assert.match(readOnly, /Not specified/);
+  assert.doesNotMatch(readOnly, /Suggest Date|Suggest Location|<button/);
   assert.doesNotMatch(readOnly, />Add a date<\/button>|>Add Location<\/button>/);
 });
 

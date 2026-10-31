@@ -12,7 +12,6 @@
   let documents: Document[] = [];
   let searchText = '';
   let searchMode: 'exact' | 'semantic' = 'exact';
-  let includeFuzzyMatches = true;
   let submittedSearch = '';
   let searchResults: ExactSearchResult[] = [];
   let searchPage = 1;
@@ -86,7 +85,7 @@
     if (!submittedSearch) return;
     searchLoading = true; searchError = '';
     try {
-      const result = await searchDocuments(submittedSearch, searchPage, 20, includeFuzzyMatches, searchMode);
+      const result = await searchDocuments(submittedSearch, searchPage, 20, true, searchMode);
       searchResults = result.items;
       searchPage = result.page;
       searchTotal = result.total;
@@ -120,9 +119,13 @@
         <button class="button quiet" onclick={() => personOpen = true}><span aria-hidden="true">＋</span> Add Person</button>
       </LibraryPageHeading>
       <form class="document-text-search" role="search" onsubmit={submitSearch}>
-        <label for="document-search-mode">Search document text</label>
-        <div class="document-text-search-controls"><select id="document-search-mode" bind:value={searchMode} aria-label="Search mode" onchange={changeSearchMode}><option value="exact">Exact and fuzzy text</option><option value="semantic">Semantic meaning</option></select><input id="document-text-search" type="search" bind:value={searchText} maxlength="200" placeholder={searchMode === 'exact' ? 'Enter an exact word or phrase' : 'Describe what you are looking for'} /><button class="button primary" type="submit" disabled={!searchText.trim() || searchLoading}>{searchLoading ? 'Searching…' : searchMode === 'exact' ? 'Search text' : 'Search meaning'}</button>{#if submittedSearch}<button class="button quiet" type="button" onclick={clearSearch}>Clear</button>{/if}</div>
-        {#if searchMode === 'exact'}<label class="fuzzy-search-toggle"><input type="checkbox" bind:checked={includeFuzzyMatches} /> Include fuzzy matches <span>Find close spellings and common OCR errors too.</span></label>{/if}
+        <label for="document-text-search">Search documents</label>
+        <div class="document-text-search-controls">
+          <input id="document-text-search" type="search" bind:value={searchText} maxlength="200" placeholder={searchMode === 'exact' ? 'Search words or phrases…' : 'Describe what you are looking for…'} />
+          <select id="document-search-mode" bind:value={searchMode} aria-label="Search mode" onchange={changeSearchMode}><option value="exact">Text + fuzzy</option><option value="semantic">Meaning</option></select>
+          <button class="button quiet" type="submit" disabled={!searchText.trim() || searchLoading}>{searchLoading ? 'Searching…' : 'Search'}</button>
+          {#if submittedSearch}<button class="text-button" type="button" onclick={clearSearch}>Clear</button>{/if}
+        </div>
       </form>
       {#if submittedSearch}
         <section class="exact-search-results" aria-live="polite" aria-label={searchMode === 'semantic' ? 'Semantic search results' : 'Exact text search results'}>

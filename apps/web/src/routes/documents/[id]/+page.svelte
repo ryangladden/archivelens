@@ -23,7 +23,7 @@
   import { loadDocumentViewerData, queueDocumentRetranscription, refreshViewerPersons } from '#lib/document-viewer-presenter.ts';
   import { canUseOcrSuggestions, suggestionAvailability as modelSuggestionAvailability, failureReference as modelFailureReference, previewStatus, transcriptionStatus } from '#lib/document-viewer-model.ts';
   import { isOutsideViewerPopup } from '#lib/viewer-popup.ts';
-  import { clampPage, pageAspect as pageAspectForSize, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
+  import { clampPage, pageAspect as pageAspectForSize, pageAtViewportAnchor, pageFromHash, pageHash, type PageLayout } from '#lib/viewer-pages.ts';
   import { boundingBoxStyle } from '#lib/viewer-geometry.ts';
   import { findViewerMarker } from '#lib/viewer-marker.ts';
   import { previewStageWidth, scaledTranscriptionFontSize } from '#lib/viewer-scale.ts';
@@ -64,7 +64,8 @@
   let suggestionsError = $state('');
   let mode = $state<'original' | 'transcription' | 'both'>('both');
   let metadataOpen = $state(true);
-  let transcriptionOpen = $state(true);
+  let detailsView = $state<'overview' | 'people' | 'text' | 'activity'>('overview');
+  let processingOpen = $state(false);
   let hovered = $state<number | null>(null);
   let scrollLocked = $state(true);
   let originalZoom = $state(1);
@@ -312,10 +313,12 @@
     if (pageLayout !== 'continuous' || recoveringLine || navigatingPage || synchronizingScroll) return;
     const stages = [...scroller.querySelectorAll<HTMLElement>('[data-page-number]')];
     if (!stages.length) return;
-    const top = scroller.getBoundingClientRect().top;
-    const visible = stages.findLast((stage) => stage.getBoundingClientRect().top <= top + 32) ?? stages[0];
-    const pageNumber = Number(visible.dataset.pageNumber);
-    if (pageNumber !== selectedPage) {
+    const bounds = scroller.getBoundingClientRect();
+    const pageNumber = pageAtViewportAnchor(
+      stages.map((stage) => ({ pageNumber: Number(stage.dataset.pageNumber), top: stage.getBoundingClientRect().top })),
+      bounds.top, bounds.height
+    );
+    if (pageNumber !== null && pageNumber !== selectedPage) {
       selectedPage = pageNumber;
       previewUrl = previewPages.find((item) => item.page_number === pageNumber)?.url ?? previewUrl;
       previewNaturalWidth = pageDimensions[pageNumber]?.width ?? 0;
@@ -471,7 +474,7 @@
         cancelLineRecovery();
         lineMessage = result.message;
         metadataOpen = true;
-        transcriptionOpen = true;
+        detailsView = 'text';
       } else if (result.status === 'failed') {
         lineError = result.message;
       }
@@ -541,7 +544,7 @@
     if (!span || suggestion.content_offset === null || suggestion.content_length === null || suggestion.content_length < 1) {
       proposalError = 'This suggestion cannot be located in the current transcription.';
       metadataOpen = true;
-      transcriptionOpen = true;
+      detailsView = 'text';
       return;
     }
     proposalDraft = null;
@@ -556,7 +559,7 @@
     if (!marker) {
       proposalError = 'This suggestion cannot be located in the current transcription.';
       metadataOpen = true;
-      transcriptionOpen = true;
+      detailsView = 'text';
       closeSuggestion();
       return;
     }
@@ -584,6 +587,7 @@
     if (!outline || outline !== containingOutline(range.endContainer)) {
       proposalError = 'Select text within one transcription line.';
       metadataOpen = true;
+      detailsView = 'text';
       return null;
     }
     const span = transcription?.spans.find((item) => item.id === outline.dataset.spanId);
@@ -596,6 +600,7 @@
     if (!selectedTextMatches(span.normalized_content ?? span.content, offset, originalText)) {
       proposalError = 'Select up to 2,000 characters within one transcription line.';
       metadataOpen = true;
+      detailsView = 'text';
       return null;
     }
     return { draft: { spanId: span.id, offset, originalText }, rect: range.getBoundingClientRect() };
@@ -610,8 +615,8 @@
     proposalDraft = selected.draft;
     proposalError = '';
     metadataOpen = true;
-    transcriptionOpen = true;
-    requestAnimationFrame(() => metadataPanel?.querySelector<HTMLElement>('.suggestion-proposal')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    detailsView = 'text';
+    void tick().then(() => requestAnimationFrame(() => metadataPanel?.querySelector<HTMLElement>('.suggestion-proposal')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })));
   }
 
   function dismissProposalDraft() {
@@ -711,7 +716,7 @@
         closeSelectionMenu();
         proposalError = result.message;
         metadataOpen = true;
-        transcriptionOpen = true;
+        detailsView = 'text';
       } else if (result.status === 'failed') {
         inlineError = result.message;
       }
@@ -741,7 +746,7 @@
         closeSuggestion();
         proposalError = result.message;
         metadataOpen = true;
-        transcriptionOpen = true;
+        detailsView = 'text';
       } else if (result.status === 'failed') {
         reviewError = result.message;
       }
@@ -885,11 +890,20 @@
 
           {#if metadataOpen}
             <DetailsMenu id="document-details" className="metadata-panel" eyebrow="Document details" title={document.title} bind:element={metadataPanel} onclose={() => { cancelLineRecovery(); metadataOpen = false; }}>
+              <nav class="details-navigation" aria-label="Details sections">
+                {#each ([['overview', 'Overview'], ['people', 'People'], ['text', 'Text'], ['activity', 'Activity']] as const) as [view, label]}
+                  <button type="button" class:active={detailsView === view} aria-pressed={detailsView === view} onclick={() => { if (detailsView === 'text' && view !== 'text' && recoveringLine) cancelLineRecovery(); detailsView = view; metadataPanel?.scrollTo(0, 0); }}>{label}</button>
+                {/each}
+              </nav>
+              {#if detailsView === 'overview'}
+              <div class="details-intro"><p class="eyebrow">At a glance</p><p>Document information and access</p></div>
               <DocumentMetadataEditor
                 {document}
                 canEdit={canEditDocument}
                 onDocumentChange={(updated) => document = updated}
               />
+              {:else if detailsView === 'people'}
+              <div class="details-intro"><p class="eyebrow">People</p><p>Authors, mentions, and suggested connections</p></div>
               <DocumentPersonsSidebar
                 documentId={document.id}
                 persons={document.persons ?? []}
@@ -906,8 +920,9 @@
                   suggestions = refreshed.suggestions;
                 }}
               />
+              {:else if detailsView === 'text'}
+              <div class="details-intro"><p class="eyebrow">Text</p><p>Review transcription and correct missing lines</p></div>
               <section class="metadata-transcription" aria-label="Transcription tools">
-                <CollapsibleSection id="document-transcription-tools" title="Transcription" bind:expanded={transcriptionOpen}>
                   <div class="transcription-stage-state"><span>Current transcription</span><strong class:failed={document.transcription_processing_state === 'failed'}>{stageStatusLabel(document.transcription_processing_state)}</strong></div>
                   <ToggleSwitch label="Show suggestions inline" bind:checked={showSuggestions} disabled={!ocrSuggestionTools} onchange={() => requestAnimationFrame(positionSuggestionMenu)} />
               <DocumentSuggestionSidebar
@@ -923,12 +938,10 @@
                 onSubmit={(action, replacement) => void submitCorrection(action, replacement)}
                 onCancel={() => { proposalDraft = null; proposalError = ''; window.getSelection()?.removeAllRanges(); }}
               />
-              <details class="metadata-actions">
-                <summary>Document actions</summary>
+              <div class="metadata-actions">
                 <div class="metadata-action-popover">
                   <button class="button quiet" class:active={recoveringLine} type="button" aria-pressed={recoveringLine} disabled={!canRecoverLine} title={canRecoverLine ? 'Draw a missing OCR line' : 'Available for normalized OCR documents'} onclick={() => { if (recoveringLine) cancelLineRecovery(); else { lineMessage = ''; recoveringLine = true; mode = 'both'; closeSuggestion(); closeSelectionMenu(); } }}>Add missing line</button>
                   <button class="button quiet" type="button" disabled={retranscribeBusy || transcription?.method !== 'paddleocr' || !(document.permission === 'edit' || document.permission === 'own') || ['queued', 'processing'].includes(document.transcription_processing_state) || ['queued', 'processing'].includes(document.normalization_processing_state) || ['queued', 'processing'].includes(document.segmentation_processing_state)} onclick={openRetranscription}>Re-transcribe</button>
-                  <button class="button quiet" type="button" disabled title="Re-normalization is not available yet">Re-normalize</button>
                   {#if retranscribeMessage}<p role="status">{retranscribeMessage}</p>{/if}
                   {#if retranscribeError}<p class="form-message error" role="alert">{retranscribeError}</p>{/if}
                   {#if lineMessage}<p class="form-message" role="status">{lineMessage}</p>{/if}
@@ -960,15 +973,18 @@
                     </section>
                   {/if}
                 </div>
-              </details>
-                </CollapsibleSection>
+              </div>
               </section>
-              <CollapsibleSection id="document-classification" title="Classification">
+              {:else}
+              <div class="details-intro"><p class="eyebrow">Activity</p><p>Analysis and processing history</p></div>
+              <section class="details-activity-section" aria-label="Classification">
+                <h3>Classification</h3>
                 <DocumentClassificationSidebar documentId={document.id} permission={document.permission} segmentationState={document.segmentation_processing_state} />
-              </CollapsibleSection>
-              <CollapsibleSection id="document-processing-details" title="Processing details">
+              </section>
+              <CollapsibleSection id="document-processing-details" title="Processing details" bind:expanded={processingOpen}>
                 <DocumentProcessingDetails {document} {transcription} jobs={processingJobs} pageCount={previewPages.length} />
               </CollapsibleSection>
+              {/if}
             </DetailsMenu>
           {/if}
         </div>

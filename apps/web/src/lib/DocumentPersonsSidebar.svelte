@@ -5,7 +5,6 @@
   import { addDocumentPerson, removeDocumentPerson } from './document-persons-presenter.ts';
   import DocumentSuggestedPeople from './DocumentSuggestedPeople.svelte';
   import PersonAvatar from './PersonAvatar.svelte';
-  import CollapsibleSection from './CollapsibleSection.svelte';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
   let { documentId, persons, documentAuthors = [], editable, reviewable = false, onRefresh, suggestions = [], showInlinePersons = true, onToggleInlinePersons }: {
@@ -29,7 +28,6 @@
   let candidates = $state<Person[]>([]);
   let searchError = $state('');
   let editing = $state(false);
-  let expanded = $state(true);
   let showCreate = $state(false);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let searchVersion = 0;
@@ -110,10 +108,7 @@
 </script>
 
 <section class="document-persons" aria-label="Persons associated with this document">
-  <CollapsibleSection id="document-persons-content" title="Persons" bind:expanded>
-    {#snippet actions()}
-      {#if editable}<button type="button" class="persons-edit-toggle" aria-pressed={editing} onclick={() => { expanded = true; editing = !editing; }}>{editing ? 'Done' : 'Edit'}</button>{/if}
-    {/snippet}
+  <div class="persons-heading"><h3>Persons</h3>{#if editable}<button type="button" class="persons-edit-toggle" aria-pressed={editing} onclick={() => editing = !editing}>{editing ? 'Done' : 'Edit'}</button>{/if}</div>
   <ToggleSwitch label="Show inline Persons tags" checked={showInlinePersons} onchange={(show) => onToggleInlinePersons?.(show)} />
   {#if detailsError}<p class="form-message error" role="alert">{detailsError}</p>{/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
@@ -147,13 +142,14 @@
     </div>
   {/each}
   <DocumentSuggestedPeople {documentId} authors={documentAuthors} {persons} {suggestions} editable={reviewable} {onRefresh} />
-  </CollapsibleSection>
 </section>
 
 {#if editable && showCreate}<PersonModal onclose={() => showCreate = false} onsuccess={(_message, person) => { showCreate = false; void addPerson(person); }} />{/if}
 
 <style>
-  .document-persons { display: grid; gap: .5rem; margin: .85rem 0 0; }
+  .document-persons { display: grid; gap: .75rem; margin: 0; }
+  .persons-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+  .persons-heading h3 { margin: 0; color: var(--ink); font-family: Georgia, serif; font-size: 1.15rem; font-weight: 600; }
   h4 { display: flex; align-items: center; gap: .45rem; margin: 0; color: var(--ink); font-size: .8rem; font-weight: 800; letter-spacing: .01em; }
   h4 span { min-width: 1.2rem; padding: .1rem .35rem; border-radius: 99px; background: var(--cream); color: var(--muted); font-size: .62rem; text-align: center; }
   .person-role-group { position: relative; min-width: 0; display: grid; gap: .35rem; padding-top: .65rem; border-top: 1px solid var(--line); }

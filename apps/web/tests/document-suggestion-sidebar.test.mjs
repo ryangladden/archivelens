@@ -15,7 +15,7 @@ test('details-panel correction offers Update only to owners and editors, with a 
   };
 
   const editor = render(Sidebar, { props: { ...props, canUpdate: true } }).body;
-  assert.match(editor, /<details class="suggestion-group[^\"]*">/);
+  assert.match(editor, /<details class="suggestion-group[^\"]*" open(?:="")?>/);
   assert.match(editor, /Suggested Edits/);
   assert.match(editor, />Update<\/button>/);
   assert.match(editor, />Suggest<\/button>/);

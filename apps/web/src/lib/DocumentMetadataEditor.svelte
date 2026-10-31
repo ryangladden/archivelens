@@ -57,55 +57,49 @@
   }
 </script>
 
-<div class="viewer-document-meta">
-    <span class="viewer-document-type">{document.document_type.replaceAll('_', ' ')}</span>
-    <span class="viewer-meta-separator" aria-hidden="true">•</span>
+<dl class="viewer-document-meta">
+  <div class="meta-row"><dt>Type</dt><dd class="document-type">{document.document_type.replaceAll('_', ' ')}</dd></div>
+  <div class="meta-row"><dt>Date</dt><dd>
     {#if document.date}
-      <span class="viewer-document-date">{formatDocumentDate(document.date)}</span>
+      {formatDocumentDate(document.date)}
     {:else if canEdit}
       {#if dateEditing}
-        <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveDate(); }}>
+        <form class="meta-form" onsubmit={(event) => { event.preventDefault(); void saveDate(); }}>
           <CalendarDateInput id="viewer-document-date" label="Document date" bind:value={dateDraft} disabled={dateSaving} compact />
-          <button class="text-button" type="submit" disabled={dateSaving || !dateDraft}>{dateSaving ? 'Saving…' : 'Save'}</button>
-          <button class="text-button" type="button" disabled={dateSaving} onclick={() => { dateEditing = false; dateError = ''; }}>Cancel</button>
+          <div class="meta-form-actions"><button class="text-button" type="submit" disabled={dateSaving || !dateDraft}>{dateSaving ? 'Saving…' : 'Save'}</button><button class="text-button" type="button" disabled={dateSaving} onclick={() => { dateEditing = false; dateError = ''; }}>Cancel</button></div>
         </form>
-      {:else}
-        <button class="viewer-add-date" type="button" onclick={() => { dateDraft = ''; dateError = ''; dateEditing = true; }}>Add a date</button>
-      {/if}
-    {:else}
-      <button class="viewer-add-date" type="button" disabled title="Not available yet">Suggest Date</button>
-    {/if}
-    <span class="viewer-meta-separator" aria-hidden="true">•</span>
+      {:else}<button class="meta-add" type="button" onclick={() => { dateDraft = ''; dateError = ''; dateEditing = true; }}>Add a date</button>{/if}
+    {:else}<span class="meta-empty">Not specified</span>{/if}
+  </dd></div>
+  <div class="meta-row"><dt>Location</dt><dd>
     {#if document.location}
-      <span class="viewer-document-location">{document.location}</span>
+      {document.location}
     {:else if canEdit}
       {#if locationEditing}
-        <form class="viewer-date-form" onsubmit={(event) => { event.preventDefault(); void saveLocation(); }}>
+        <form class="meta-form" onsubmit={(event) => { event.preventDefault(); void saveLocation(); }}>
           <input aria-label="Document location" bind:value={locationDraft} maxlength="255" disabled={locationSaving} required placeholder="Location" />
-          <button class="text-button" type="submit" disabled={locationSaving || !locationDraft.trim()}>{locationSaving ? 'Saving…' : 'Save'}</button>
-          <button class="text-button" type="button" disabled={locationSaving} onclick={() => { locationEditing = false; locationError = ''; }}>Cancel</button>
+          <div class="meta-form-actions"><button class="text-button" type="submit" disabled={locationSaving || !locationDraft.trim()}>{locationSaving ? 'Saving…' : 'Save'}</button><button class="text-button" type="button" disabled={locationSaving} onclick={() => { locationEditing = false; locationError = ''; }}>Cancel</button></div>
         </form>
-      {:else}
-        <button class="viewer-add-date" type="button" onclick={() => { locationDraft = ''; locationError = ''; locationEditing = true; }}>Add Location</button>
-      {/if}
-    {:else}
-      <button class="viewer-add-date" type="button" disabled title="Not available yet">Suggest Location</button>
-    {/if}
-    {#if document.permission}<span class="viewer-access">{permissionLabel(document.permission)}</span>{/if}
-</div>
+      {:else}<button class="meta-add" type="button" onclick={() => { locationDraft = ''; locationError = ''; locationEditing = true; }}>Add Location</button>{/if}
+    {:else}<span class="meta-empty">Not specified</span>{/if}
+  </dd></div>
+  {#if document.permission}<div class="meta-row"><dt>Your access</dt><dd>{permissionLabel(document.permission)}</dd></div>{/if}
+</dl>
 {#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
 {#if locationError}<p class="form-message error" role="alert">{locationError}</p>{/if}
 
 <style>
-  .viewer-document-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; color: var(--muted); font-size: .76rem; }
-  .viewer-document-type { border: 0; border-radius: 0; padding: 0; background: transparent; color: var(--ink); font-size: .68rem; font-weight: 800; text-transform: capitalize; }
-  .viewer-document-date { color: var(--ink); font-weight: 750; }
-  .viewer-document-location { color: var(--ink); font-weight: 600; }
-  .viewer-meta-separator { color: var(--forest-light); font-size: .9rem; font-weight: 900; }
-  .viewer-access { margin-left: .3rem; border-radius: 99px; padding: .18rem .45rem; background: var(--cream); color: var(--muted); font-size: .62rem; font-weight: 750; }
-  .viewer-add-date { border: 0; padding: 0; background: transparent; color: var(--forest-light); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
-  .viewer-add-date:disabled { color: var(--muted); cursor: not-allowed; text-decoration: none; }
-  .viewer-date-form { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin: 0; }
-  .viewer-date-form input { min-width: 9rem; max-width: 13rem; padding: .3rem .45rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font: inherit; font-size: .75rem; }
-  .viewer-date-form .text-button { padding: .2rem; font-size: .75rem; }
+  .viewer-document-meta { display: grid; margin: 0; border: 1px solid var(--line); border-radius: .7rem; padding: .2rem .9rem; background: var(--paper); }
+  .meta-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); align-items: start; gap: .7rem; padding: .85rem 0; }
+  .meta-row + .meta-row { border-top: 1px solid var(--line); }
+  dt { color: var(--muted); font-size: .7rem; font-weight: 700; }
+  dd { min-width: 0; margin: 0; color: var(--ink); font-size: .78rem; font-weight: 600; overflow-wrap: anywhere; }
+  .document-type { text-transform: capitalize; }
+  .meta-empty { color: var(--muted); font-weight: 400; }
+  .meta-add { border: 0; padding: 0; background: transparent; color: var(--forest-light); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+  .meta-add:hover { text-decoration: underline; }
+  .meta-form { display: grid; gap: .5rem; margin: 0; }
+  .meta-form input { min-width: 0; width: 100%; padding: .4rem .5rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font: inherit; }
+  .meta-form-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .meta-form-actions .text-button { font-size: .72rem; }
 </style>

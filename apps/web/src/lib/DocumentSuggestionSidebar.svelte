@@ -41,7 +41,7 @@
   {/if}
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
 
-  <details class="suggestion-group">
+  <details class="suggestion-group" open>
     <summary>Suggested Edits <span>{pending.length}</span></summary>
     <div class="suggestion-content">
       {#if pending.length}
@@ -61,15 +61,15 @@
 <style>
   .viewer-suggestions { display: grid; gap: .4rem; margin: .8rem 0; }
   .suggestion-note { margin: .2rem 0 .5rem; color: var(--muted); font-size: .76rem; line-height: 1.5; }
-  .suggestion-group { position: relative; border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); }
-  .suggestion-group summary { display: flex; align-items: center; gap: .4rem; padding: .6rem .7rem; color: var(--ink); font-size: .76rem; font-weight: 750; cursor: pointer; list-style: none; }
+  .suggestion-group { border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); }
+  .suggestion-group summary { display: flex; align-items: center; gap: .5rem; padding: .8rem .85rem; color: var(--ink); font-size: .85rem; font-weight: 750; cursor: pointer; list-style: none; }
   .suggestion-group summary::-webkit-details-marker { display: none; }
   .suggestion-group summary::before { content: '›'; color: var(--forest-light); font-size: 1rem; }
   .suggestion-group[open] summary::before { content: '⌄'; }
   .suggestion-group summary span { margin-left: auto; color: var(--muted); font-size: .68rem; }
-  .suggestion-content { position: absolute; z-index: 12; top: calc(100% + .25rem); right: 0; left: 0; max-height: 18rem; overflow-y: auto; padding: .5rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--paper); box-shadow: 0 14px 30px rgba(23, 38, 28, .18); }
-  .suggestion-items { display: grid; gap: .3rem; max-height: 15rem; overflow-y: auto; }
-  .suggestion-items button { display: grid; gap: .2rem; width: 100%; padding: .55rem .6rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+  .suggestion-content { max-height: 10rem; overflow-y: auto; padding: .65rem; border-top: 1px solid var(--line); background: var(--paper); }
+  .suggestion-items { display: grid; gap: .45rem; }
+  .suggestion-items button { display: grid; gap: .25rem; width: 100%; padding: .7rem .75rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
   .suggestion-items button:hover, .suggestion-items button.active { border-color: var(--line); background: var(--cream); }
   .suggestion-items button:disabled { cursor: default; opacity: .75; }
   .suggestion-items button span { font-size: .76rem; overflow-wrap: anywhere; }

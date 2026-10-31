@@ -25,6 +25,18 @@ export function pageFromHash(hash: string): number | null {
   return Number.isSafeInteger(page) ? page : null;
 }
 
+// Track the page near the middle of the reading area, rather than waiting until
+// the previous page has completely scrolled out of view.
+export function pageAtViewportAnchor(
+  pages: ReadonlyArray<{ pageNumber: number; top: number }>,
+  viewportTop: number,
+  viewportHeight: number
+): number | null {
+  if (!pages.length) return null;
+  const anchor = viewportTop + Math.max(0, viewportHeight) * 0.45;
+  return pages.findLast((item) => item.top <= anchor)?.pageNumber ?? pages[0].pageNumber;
+}
+
 export function pageHash(pageNumber: number): string {
   return `#page=${pageNumber}`;
 }
