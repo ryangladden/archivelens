@@ -215,7 +215,7 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
         ):
             raise InvalidSource("job dispatch details do not match the request")
         source_paths, extracted_text_path = await download_transcription_sources(
-            details, backend, temporary_directory, settings.maximum_source_bytes
+            details, backend, temporary_directory, settings.maximum_transcription_source_bytes
         )
         if details.state in ("queued", "dispatching"):
             await backend.update_state(job.job_id, job.attempt_id, "accepted")

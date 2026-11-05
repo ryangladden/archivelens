@@ -37,7 +37,8 @@ class ArtifactGenerationTests(unittest.TestCase):
                 self.assertLessEqual(preview.height, PREVIEW_SIZE[1])
                 self.assertEqual(preview.format, "WEBP")
             with Image.open(by_kind["transcription_source"].path) as transcription:
-                self.assertEqual(transcription.size, (2400, 1800))
+                self.assertEqual(transcription.size, (1600, 1200))
+                self.assertEqual(transcription.mode, "L")
                 self.assertEqual(transcription.format, "PNG")
 
     def test_rejects_mismatched_extension_and_content_type(self) -> None:
@@ -77,6 +78,11 @@ class ArtifactGenerationTests(unittest.TestCase):
             validate_image(source,"documents/id/original/0001.pdf","application/pdf")
             artifacts=generate_document_artifacts([source],["documents/id/original/0001.pdf"],root/"outputs")
             self.assertEqual(sum(item.kind=="preview" for item in artifacts),2)
+            transcription = next(item for item in artifacts if item.kind == "transcription_source")
+            with Image.open(transcription.path) as source_page:
+                self.assertEqual(source_page.mode, "L")
+                self.assertLessEqual(source_page.width, PREVIEW_SIZE[0])
+                self.assertLessEqual(source_page.height, PREVIEW_SIZE[1])
 
 
 if __name__ == "__main__":

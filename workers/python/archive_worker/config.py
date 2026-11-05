@@ -35,6 +35,7 @@ class Settings:
     worker_service_token: str
     worker_id: str
     maximum_source_bytes: int
+    maximum_transcription_source_bytes: int
     heartbeat_seconds: float
     ocr_language: str
     ocr_device: str
@@ -83,6 +84,10 @@ class Settings:
             raise ValueError("text segmentation target must be positive and overlap must be smaller than target")
         if ollama_classification_num_ctx < 1:
             raise ValueError("OLLAMA_CLASSIFICATION_NUM_CTX must be positive")
+        maximum_source_bytes = int(os.environ.get("MAXIMUM_SOURCE_BYTES", str(250 << 20)))
+        maximum_transcription_source_bytes = int(os.environ.get("MAXIMUM_TRANSCRIPTION_SOURCE_BYTES", str(1 << 30)))
+        if maximum_source_bytes < 1 or maximum_transcription_source_bytes < maximum_source_bytes:
+            raise ValueError("transcription source limit must be at least the positive source limit")
         legacy_jev_endpoint = os.environ.get("JEV_API_URL")
         openai_endpoint = require_https_endpoint("OPENAI_ENDPOINT", os.environ.get("OPENAI_ENDPOINT", "https://api.openai.com/v1"))
         jev_endpoint = require_https_endpoint("JEV_ENDPOINT", os.environ.get("JEV_ENDPOINT", legacy_jev_endpoint or "https://api.typesafe.ai/v1/systemone"))
@@ -91,7 +96,8 @@ class Settings:
             internal_service_token=internal_token,
             worker_service_token=worker_token,
             worker_id=os.environ.get("WORKER_ID", "artifact-worker-1"),
-            maximum_source_bytes=int(os.environ.get("MAXIMUM_SOURCE_BYTES", str(250 << 20))),
+            maximum_source_bytes=maximum_source_bytes,
+            maximum_transcription_source_bytes=maximum_transcription_source_bytes,
             heartbeat_seconds=float(os.environ.get("HEARTBEAT_SECONDS", "30")),
             ocr_language=os.environ.get("OCR_LANGUAGE", "en"),
             ocr_device=os.environ.get("OCR_DEVICE", "cpu"),

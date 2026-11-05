@@ -15,7 +15,7 @@ def environment(monkeypatch, **values):
         "DEFAULT_EMBEDDING_PROVIDER", "JEV_API_KEY", "JEV_ENDPOINT", "JEV_API_URL",
         "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "TEXT_SEGMENTATION_TARGET_TOKENS",
         "TEXT_SEGMENTATION_OVERLAP", "OLLAMA_CLASSIFICATION_YES_THRESHOLD", "OLLAMA_CLASSIFICATION_NUM_CTX", "JEV_CLASSIFICATION_YES_THRESHOLD",
-        "LLM_TRANSCRIPTION_SUGGESTIONS",
+        "LLM_TRANSCRIPTION_SUGGESTIONS", "MAXIMUM_SOURCE_BYTES", "MAXIMUM_TRANSCRIPTION_SOURCE_BYTES",
     ):
         monkeypatch.delenv(key, raising=False)
     for key, value in {**defaults, **values}.items():
@@ -37,6 +37,8 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert settings.jev_classification_yes_threshold == 0.5
     assert settings.text_segmentation_target_tokens == 375
     assert settings.text_segmentation_overlap == 100
+    assert settings.maximum_source_bytes == 250 << 20
+    assert settings.maximum_transcription_source_bytes == 1 << 30
 
 
 def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
@@ -66,6 +68,12 @@ def test_openai_and_jev_custom_endpoints_require_https(monkeypatch):
         Settings.from_environment()
     environment(monkeypatch, JEV_ENDPOINT="http://jev.example/v1/systemone")
     with pytest.raises(ValueError, match="HTTPS"):
+        Settings.from_environment()
+
+
+def test_transcription_source_limit_must_cover_the_positive_source_limit(monkeypatch):
+    environment(monkeypatch, MAXIMUM_SOURCE_BYTES="100", MAXIMUM_TRANSCRIPTION_SOURCE_BYTES="99")
+    with pytest.raises(ValueError, match="source limit"):
         Settings.from_environment()
 
 

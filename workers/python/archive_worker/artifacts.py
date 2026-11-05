@@ -118,6 +118,15 @@ def render_pages(sources: list[Path], object_keys: list[str]) -> list[Image.Imag
     return pages
 
 
+def _save_transcription_source(image: Image.Image, destination: Path) -> None:
+    # Full-resolution RGB PNGs can be many times larger than the uploaded JPEGs.
+    # OCR needs a readable page, not the original color depth; matching preview
+    # dimensions also bounds a 100-page grayscale source set below 250 MiB.
+    source = image.copy()
+    source.thumbnail(PREVIEW_SIZE, Image.Resampling.LANCZOS)
+    ImageOps.grayscale(source).save(destination, "PNG", optimize=True)
+
+
 def generate_document_artifacts(sources: list[Path], object_keys: list[str], destination: Path) -> list[ArtifactFile]:
     destination.mkdir(parents=True, exist_ok=True)
     pages = render_pages(sources, object_keys)
@@ -132,7 +141,7 @@ def generate_document_artifacts(sources: list[Path], object_keys: list[str], des
         transcription_path = destination / f"transcription-{page_number:04d}.png"
         preview = normalized.copy(); preview.thumbnail(PREVIEW_SIZE, Image.Resampling.LANCZOS)
         preview.save(preview_path, "WEBP", quality=88, method=6)
-        normalized.save(transcription_path, "PNG", optimize=True)
+        _save_transcription_source(normalized, transcription_path)
         artifacts.extend([ArtifactFile("preview", preview_path, "image/webp", page_number), ArtifactFile("transcription_source", transcription_path, "image/png", page_number)])
     return artifacts
 
@@ -185,7 +194,7 @@ def generate_pdf_artifacts(
         preview = page.copy()
         preview.thumbnail(PREVIEW_SIZE, Image.Resampling.LANCZOS)
         preview.save(preview_path, "WEBP", quality=88, method=6)
-        page.save(transcription_path, "PNG", optimize=True)
+        _save_transcription_source(page, transcription_path)
         artifacts.extend([
             ArtifactFile("preview", preview_path, "image/webp", page_number),
             ArtifactFile("transcription_source", transcription_path, "image/png", page_number),
