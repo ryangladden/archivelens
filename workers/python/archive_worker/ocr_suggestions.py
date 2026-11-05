@@ -121,6 +121,17 @@ def _valid_range(content: str, text: str, start: int) -> bool:
     return bool(text.strip()) and start >= 0 and content[start:start + len(text)] == text
 
 
+def _unique_exact_position(content: str, chunk: str, base: int, text: str) -> int | None:
+    """Recover only a unique exact source occurrence inside the model's target chunk."""
+    if not text.strip():
+        return None
+    position = content.find(text)
+    if (position < base or position + len(text) > base + len(chunk)
+            or position < 0 or content.find(text, position + 1) >= 0):
+        return None
+    return position
+
+
 def _split_long_spans(spans: list[TextSpan], budget: int) -> tuple[list[TextSpan], dict[str, tuple[str, int]]]:
     """Keep model input bounded without changing persistent span IDs or text.
 
@@ -183,18 +194,30 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
         rejected_corrections = 0
         rejected_mentions = 0
         recovered_person_offsets = 0
+        recovered_correction_offsets = 0
         for item in correction.corrections:
             source = lookup.get(item.span_id)
-            if source is None or not _valid_range(source.content, item.original, item.start):
+            if source is None:
                 rejected_corrections += 1
                 continue
+            original_id, base = origins[item.span_id]
+            recovered = False
+            if _valid_range(source.content, item.original, item.start):
+                position = base + item.start
+            else:
+                unique = _unique_exact_position(output[original_id].normalized_content,
+                                                source.content, base, item.original)
+                if unique is None:
+                    rejected_corrections += 1
+                    continue
+                position = unique
+                recovered = True
             change = minimal_word_change(item.original, item.replacement)
             if change is None:
                 rejected_corrections += 1
                 continue
             shift, original, replacement = change
-            original_id, base = origins[item.span_id]
-            position = base + item.start + shift
+            position += shift
             if not original.strip() or not replacement.strip() or len(replacement) > 2000:
                 rejected_corrections += 1
                 continue
@@ -208,6 +231,8 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
                 continue
             seen.add(key)
             ranges.append((position, end))
+            if recovered:
+                recovered_correction_offsets += 1
             output[original_id].suggestions.append(Suggestion(
                 type="transcription_correction", source_offset=position, source_length=len(original),
                 content_offset=position, content_length=len(original), original_text=original,
@@ -233,13 +258,12 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
                     if kind != "person" or not item.text.strip():
                         rejected_mentions += 1
                         continue
-                    original_content = output[original_id].normalized_content
-                    found = original_content.find(item.text)
-                    if (found < base or found + len(item.text) > base + len(source.content)
-                            or found < 0 or original_content.find(item.text, found + 1) >= 0):
+                    unique = _unique_exact_position(output[original_id].normalized_content,
+                                                    source.content, base, item.text)
+                    if unique is None:
                         rejected_mentions += 1
                         continue
-                    position = found
+                    position = unique
                     recovered = True
                 proposed = item.relationship.strip() if kind == "relationship" else item.text
                 if not proposed or len(proposed) > 200:
@@ -258,9 +282,9 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
         if rejected_corrections or rejected_mentions:
             logger.warning("OCR review job %s attempt %s discarded %d corrections and %d mentions with invalid or conflicting anchors",
                            job_id, attempt_id, rejected_corrections, rejected_mentions)
-        if recovered_person_offsets:
-            logger.info("OCR review job %s attempt %s recovered %d uniquely anchored Person mention offsets",
-                        job_id, attempt_id, recovered_person_offsets)
+        if recovered_correction_offsets or recovered_person_offsets:
+            logger.info("OCR review job %s attempt %s recovered %d uniquely anchored correction offsets and %d Person mention offsets",
+                        job_id, attempt_id, recovered_correction_offsets, recovered_person_offsets)
     return [output[span.id] for span in spans]
 
 

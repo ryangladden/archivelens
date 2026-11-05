@@ -118,8 +118,10 @@ existing page-span links. The model must supply exact Unicode code-point offsets
 Invalid targets, absent or ambiguous substrings, and overlapping edits are omitted, never
 applied. When a model supplies the wrong offset for a Person mention, the worker recovers
 an anchor only if the exact name occurs once in the whole original target span and within
-the model's target chunk; repeated names are not guessed. Corrections and other mention
-types still require their explicit offsets to match. Identity matching stays in the existing user-scoped Person picker and requires an editor's
+the model's target chunk. The same unique exact-source rule can recover an incorrect
+correction offset without applying that correction. Repeated or absent substrings are
+never guessed; relationship and location mentions still require exact explicit offsets.
+Identity matching stays in the existing user-scoped Person picker and requires an editor's
 explicit decision; no candidate is automatically resolved. The mention pass also retains
 reviewable explicit relationship and location suggestions through the existing API.
 OCR spans use LLM-generated, context-aware correction suggestions when enabled.

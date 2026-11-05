@@ -184,6 +184,47 @@ class OCRReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(normalizer.client.post.await_count, 3)
         self.assertEqual(result[0].normalized_content, "Dear Ada")
 
+    async def test_unique_correction_recovers_wrong_offset_without_applying_it(self):
+        text = "Dear Émile, I recieved the note"
+        normalizer = self.normalizer(json.dumps({"corrections": [
+            {"span_id": "s", "original": "recieved", "replacement": "received", "start": 0},
+        ]}), '{"person_mentions":[]}')
+        with self.assertLogs("archive-worker", level="INFO") as logs:
+            result = await review_ocr(normalizer, [TextSpan(id="s", ordinal=0, content=text)], job_id="test-job", attempt_id="test-attempt")
+        self.assertEqual(result[0].normalized_content, text)
+        suggestion = result[0].suggestions[0]
+        self.assertEqual((suggestion.source_offset, suggestion.content_offset, suggestion.original_text,
+                          suggestion.suggested_text), (14, 14, "recieved", "received"))
+        self.assertIn("recovered 1 uniquely anchored correction offsets", " ".join(logs.output))
+        self.assertNotIn(text, " ".join(logs.output))
+
+    async def test_multiple_unique_corrections_recover_independent_offsets(self):
+        text = "J0hn sent a l etter"
+        normalizer = self.normalizer(json.dumps({"corrections": [
+            {"span_id": "s", "original": "J0hn", "replacement": "John", "start": 99},
+            {"span_id": "s", "original": "l etter", "replacement": "letter", "start": 99},
+        ]}), '{"person_mentions":[]}')
+        result = await review_ocr(normalizer, [TextSpan(id="s", ordinal=0, content=text)])
+        self.assertEqual(result[0].normalized_content, text)
+        self.assertEqual([(s.source_offset, s.suggested_text) for s in result[0].suggestions],
+                         [(0, "John"), (12, "letter")])
+
+    async def test_repeated_or_absent_correction_text_with_bad_offset_is_rejected(self):
+        normalizer = self.normalizer(json.dumps({"corrections": [
+            {"span_id": "s", "original": "J0hn", "replacement": "John", "start": 3},
+            {"span_id": "s", "original": "Sm1th", "replacement": "Smith", "start": 0},
+        ]}), '{"person_mentions":[]}')
+        result = await review_ocr(normalizer, [TextSpan(id="s", ordinal=0, content="J0hn and J0hn")])
+        self.assertEqual(result[0].suggestions, [])
+
+    async def test_unique_correction_conflicts_still_keep_only_one_reviewable_edit(self):
+        normalizer = self.normalizer(json.dumps({"corrections": [
+            {"span_id": "s", "original": "J0hn", "replacement": "John", "start": 99},
+            {"span_id": "s", "original": "J0hn", "replacement": "Joan", "start": 0},
+        ]}), '{"person_mentions":[]}')
+        result = await review_ocr(normalizer, [TextSpan(id="s", ordinal=0, content="Dear J0hn")])
+        self.assertEqual([(s.source_offset, s.suggested_text) for s in result[0].suggestions], [(5, "John")])
+
     async def test_unique_person_name_recovers_wrong_offset_without_changing_source(self):
         text = "Dear Émile, your letter arrived"
         normalizer = self.normalizer('{"corrections":[]}', json.dumps({"person_mentions": [
@@ -195,7 +236,7 @@ class OCRReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].normalized_content, text)
         self.assertEqual([(s.type, s.source_offset, s.content_offset, s.original_text) for s in result[0].suggestions],
                          [("person", 5, 5, "Émile")])
-        self.assertIn("recovered 1 uniquely anchored", " ".join(logs.output))
+        self.assertIn("1 Person mention offsets", " ".join(logs.output))
         self.assertNotIn(text, " ".join(logs.output))
 
     async def test_repeated_person_name_with_bad_offset_is_not_guessed(self):

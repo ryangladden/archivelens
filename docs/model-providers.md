@@ -94,9 +94,11 @@ Defaults: `OCR_OLLAMA_NUM_CTX=8192`, `OCR_OLLAMA_NUM_PREDICT=2048`,
 thinking disabled. Very long spans are split into temporary, source-mapped chunks; only
 original span IDs and code-point offsets are persisted. If the model returns an incorrect
 Person start position, the worker recovers it only when the exact text has one occurrence
-in the whole source span and lies inside that target chunk; absent, repeated, or context-only
-names are never guessed. Correction and relationship/location offsets still require exact
-validation. All suggestions require human review; no Person ID is automatically assigned.
+in the whole source span and lies inside that target chunk. The same rule recovers a
+correction's source offset when its quoted original text is unique and exact; absent,
+repeated, or context-only text is never guessed. Relationship/location mentions still
+require explicit matching offsets. All corrections require human review; no Person ID is
+automatically assigned.
 A chunk boundary can still lose cross-boundary phrase context if no safe whitespace
 boundary is available.
 One worker holds the shared Ollama admission lease; when configured with two different
