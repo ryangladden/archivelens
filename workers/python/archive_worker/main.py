@@ -24,6 +24,7 @@ from .job_reporting import report_processing_failure, safe_log_summary as _safe_
 from .normalization import OllamaNormalizer, PROMPT_VERSION, TYPED_PROMPT_VERSION, retryable_provider_error
 from .pdf_text import PDFIUM_ARTIFACT_FORMAT, decode_pdfium_spans
 from .ocr import ImageTranscriber
+from .ocr_suggestions import review_ocr
 from .ollama_admission import OllamaAdmission
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
@@ -34,6 +35,19 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 # Keep HTTP errors in our own sanitized job diagnostics instead of request logs.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+class HealthCheckAccessLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if record.name == "uvicorn.access" and isinstance(args, tuple) and len(args) >= 3:
+            method, path = args[1], str(args[2]).split("?", 1)[0]
+            if method == "GET" and path in ("/health/live", "/health/ready"):
+                return False
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(HealthCheckAccessLogFilter())
 logger = logging.getLogger("archive-worker")
 settings = Settings.from_environment()
 backend = BackendClient(settings)
@@ -549,7 +563,8 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
         source = await backend.processing_input(details.job_id, details.attempt_id)
         use_llm = source.source_method in ("tika", "pdfium") or settings.llm_transcription_suggestions
         provider = settings.default_normalization_provider
-        model = settings.openai_normalization_model if provider == "openai" else settings.ollama_model
+        ocr_split = use_llm and provider == "ollama" and source.source_method == "paddleocr"
+        model = settings.openai_normalization_model if provider == "openai" else (settings.ocr_correction_model if ocr_split else settings.ollama_model)
         endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
         api_key = settings.openai_api_key if provider == "openai" else settings.ollama_api_key
         if use_llm and (not endpoint or (provider == "openai" and not api_key)):
@@ -564,16 +579,28 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
             model_version = await normalizer.model_version()
         else:
             model_version = "identity-v1"
-        for start in range(0, len(source.spans), 20):
-            batch = source.spans[start:start + 20]
-            if normalizer is not None:
-                normalized = await normalizer.normalize_resilient(batch, source_method=source.source_method,
-                    transcription_suggestions=settings.llm_transcription_suggestions)
-            else:
-                normalized = [NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in batch]
-            prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else (PROMPT_VERSION if use_llm else "archive-identity-v1")
-            config_version = f"structured-span-batches-v4-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}"
-            await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, normalized, len(source.spans), model_version, prompt_version,
+        if ocr_split:
+            normalizer.ocr_num_ctx = settings.ocr_num_ctx
+            normalizer.ocr_num_predict = settings.ocr_num_predict
+            all_normalized = await review_ocr(normalizer, source.spans,
+                targets=settings.ocr_window_targets, context=settings.ocr_window_context,
+                budget=settings.ocr_input_token_budget, retries=settings.ocr_output_retries,
+                correction_model=settings.ocr_correction_model, person_model=settings.ocr_person_model,
+                job_id=details.job_id, attempt_id=details.attempt_id)
+        else:
+            all_normalized = []
+            for start in range(0, len(source.spans), 20):
+                batch = source.spans[start:start + 20]
+                if normalizer is not None:
+                    all_normalized.extend(await normalizer.normalize_resilient(batch, source_method=source.source_method,
+                        transcription_suggestions=settings.llm_transcription_suggestions))
+                else:
+                    all_normalized.extend(NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in batch)
+        prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else ("archive-ocr-two-pass-v1" if ocr_split else PROMPT_VERSION if use_llm else "archive-identity-v1")
+        config_version = (f"ocr-two-pass-v1-{settings.ocr_correction_model}-{settings.ocr_person_model}-ctx{settings.ocr_num_ctx}-out{settings.ocr_num_predict}-targets{settings.ocr_window_targets}-context{settings.ocr_window_context}-budget{settings.ocr_input_token_budget}"
+            if ocr_split else f"structured-span-batches-v4-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}")
+        for start in range(0, len(all_normalized), 100):
+            await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, all_normalized[start:start + 100], len(source.spans), model_version, prompt_version,
                 provider_type=provider if use_llm else "identity",
                 model=model if use_llm else "identity",
                 configuration_version=config_version)

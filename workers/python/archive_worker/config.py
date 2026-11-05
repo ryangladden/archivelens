@@ -61,6 +61,14 @@ class Settings:
     ollama_classification_yes_threshold: float = 0.6
     ollama_classification_num_ctx: int = 32768
     jev_classification_yes_threshold: float = 0.5
+    ocr_correction_model: str = "qwen3.5:9b"
+    ocr_person_model: str = "qwen3.5:9b"
+    ocr_num_ctx: int = 8192
+    ocr_num_predict: int = 2048
+    ocr_window_targets: int = 20
+    ocr_window_context: int = 5
+    ocr_input_token_budget: int = 3200
+    ocr_output_retries: int = 1
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -91,6 +99,16 @@ class Settings:
         legacy_jev_endpoint = os.environ.get("JEV_API_URL")
         openai_endpoint = require_https_endpoint("OPENAI_ENDPOINT", os.environ.get("OPENAI_ENDPOINT", "https://api.openai.com/v1"))
         jev_endpoint = require_https_endpoint("JEV_ENDPOINT", os.environ.get("JEV_ENDPOINT", legacy_jev_endpoint or "https://api.typesafe.ai/v1/systemone"))
+        ocr_num_ctx = int(os.environ.get("OCR_OLLAMA_NUM_CTX", "8192"))
+        ocr_num_predict = int(os.environ.get("OCR_OLLAMA_NUM_PREDICT", "2048"))
+        ocr_window_targets = int(os.environ.get("OCR_WINDOW_TARGETS", "20"))
+        ocr_window_context = int(os.environ.get("OCR_WINDOW_CONTEXT", "5"))
+        ocr_input_token_budget = int(os.environ.get("OCR_INPUT_TOKEN_BUDGET", "3200"))
+        ocr_output_retries = int(os.environ.get("OCR_OUTPUT_RETRIES", "1"))
+        if (min(ocr_num_ctx, ocr_num_predict, ocr_window_targets, ocr_input_token_budget) < 1
+                or ocr_window_context < 0 or not 0 <= ocr_output_retries <= 3
+                or ocr_input_token_budget + ocr_num_predict + 512 > ocr_num_ctx):
+            raise ValueError("invalid OCR normalization settings or context budget")
         return cls(
             backend_url=os.environ.get("BACKEND_URL", "http://localhost:8080").rstrip("/"),
             internal_service_token=internal_token,
@@ -123,4 +141,12 @@ class Settings:
             ollama_classification_yes_threshold=environment_threshold("OLLAMA_CLASSIFICATION_YES_THRESHOLD", 0.6),
             ollama_classification_num_ctx=ollama_classification_num_ctx,
             jev_classification_yes_threshold=environment_threshold("JEV_CLASSIFICATION_YES_THRESHOLD", 0.5),
+            ocr_correction_model=os.environ.get("OCR_CORRECTION_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b",
+            ocr_person_model=os.environ.get("OCR_PERSON_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b",
+            ocr_num_ctx=ocr_num_ctx,
+            ocr_num_predict=ocr_num_predict,
+            ocr_window_targets=ocr_window_targets,
+            ocr_window_context=ocr_window_context,
+            ocr_input_token_budget=ocr_input_token_budget,
+            ocr_output_retries=ocr_output_retries,
         )

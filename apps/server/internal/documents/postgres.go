@@ -400,6 +400,20 @@ func (s *PostgresStore) SetDate(ctx context.Context, userID, documentID uuid.UUI
 	return nil
 }
 
+func (s *PostgresStore) SetType(ctx context.Context, userID, documentID uuid.UUID, documentType string) error {
+	result, err := s.db.Exec(ctx, `
+		UPDATE documents d SET document_type=$3::document_type, updated_at=now()
+		FROM document_permissions p
+		WHERE d.id=$1 AND p.document_id=d.id AND p.user_id=$2 AND p.permission IN ('edit','own')`, documentID, userID, documentType)
+	if err != nil {
+		return diagnostics.At(err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *PostgresStore) SetLocation(ctx context.Context, userID, documentID uuid.UUID, location string) error {
 	result, err := s.db.Exec(ctx, `
 		UPDATE documents document SET location=$3, updated_at=now()

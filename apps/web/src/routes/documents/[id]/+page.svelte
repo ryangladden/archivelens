@@ -869,7 +869,7 @@
                 </div>
               {/if}
             {/if}
-            <button class="button quiet detail-toggle" type="button" aria-expanded={metadataOpen} aria-controls="document-details" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}><span aria-hidden="true">☷</span>{metadataOpen ? 'Hide details' : 'Details'}</button>
+            <button class="button quiet detail-toggle" type="button" style="margin-left:auto" aria-expanded={metadataOpen} aria-controls="document-details" onclick={() => { if (metadataOpen && recoveringLine) cancelLineRecovery(); metadataOpen = !metadataOpen; }}><span aria-hidden="true">☷</span>{metadataOpen ? 'Hide details' : 'Show details'}</button>
           </div>
         </div>
         {#if document.normalization_processing_state === 'failed'}<p class="form-message error" role="alert">Text normalization failed. {failureReference('normalization')}</p>{/if}
@@ -897,7 +897,7 @@
               </div>
             {/if}
             {#if continuousHtmlUrl}
-              <ContinuousDocumentViewer url={continuousHtmlUrl} referenceId={continuousReferenceId} {referenceRequest} {suggestions} spans={transcription?.spans ?? []} normalizationVersionId={transcription?.normalization_version_id ?? ''} canTag={document.permission === 'edit' || document.permission === 'own'} onTagSelection={(draft, anchor) => { manualPersonDraft = draft; selectedPersonSuggestion = null; personMenuAnchor = anchor; }} onSuggestionOpen={(suggestion, anchor) => { selectedPersonSuggestion = suggestion; manualPersonDraft = null; personMenuAnchor = anchor; }} onPersonOpen={(id) => void goto(`/persons/${id}`)} />
+              <ContinuousDocumentViewer url={continuousHtmlUrl} referenceId={continuousReferenceId} {referenceRequest} {suggestions} spans={transcription?.spans ?? []} normalizationVersionId={transcription?.normalization_version_id ?? ''} canTag={document.permission === 'edit' || document.permission === 'own'} onTagSelection={(draft, anchor) => { manualPersonDraft = draft; selectedPersonSuggestion = null; personMenuAnchor = anchor; }} onSuggestionOpen={(suggestion, anchor) => { selectedPersonSuggestion = suggestion; manualPersonDraft = null; personMenuAnchor = anchor; }} />
             {:else if pdfUrl && !ocrPageView}
               <PdfDocumentViewer url={pdfUrl} spans={transcription?.method === 'pdfium' ? transcription.spans : []} normalizationVersionId={transcription?.normalization_version_id ?? ''} mentions={transcription?.method === 'pdfium' ? pdfPersonMentions(transcription.spans, suggestions) : []} documentId={document.id} canTag={document.permission === 'edit' || document.permission === 'own'} referenceId={pdfReferenceId} {referenceRequest} onRefresh={async () => {
                 if (!document) return;
@@ -948,12 +948,12 @@
                           {#each inlineDocumentParts(span.normalized_content ?? span.content, suggestionLookup.get(span.id) ?? [], showSuggestions, activeSuggestionId, showInlinePersonTags) as part}
                             {#if part.correction}
                               <span class="inline-suggestion" class:active={activeSuggestionId === part.correction.id} role="button" tabindex="0" data-suggestion-id={part.correction.id} aria-label={`Open transcription suggestion for ${part.text}`} onclick={(event) => { if (event.target instanceof Element && event.target.closest('.person-tag')) return; if (!window.getSelection() || window.getSelection()?.isCollapsed) void openSuggestion(part.correction!, true); }} onkeydown={(event) => { if (event.target instanceof Element && event.target.closest('.person-tag')) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void openSuggestion(part.correction!, true); } }}>
-                                {#if part.personTags.length}{@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}{@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}{#if acceptedPerson?.person_id}<a class="person-tag person-tag-accepted" class:person-tag-active={activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson.id} href={`/persons/${acceptedPerson.person_id}`} aria-label={`View ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'tagged Person'}`}>{part.text}</a>{:else}{#if suggestedPersons.length}<button type="button" class="person-tag person-tag-suggested" data-person-suggestion-id={suggestedPersons[0].id} onclick={(event) => openPersonSuggestion(suggestedPersons[0], event.currentTarget)}>{part.text}</button>{:else}<span>{part.text}</span>{/if}{/if}{:else}{part.text}{/if}
+                                {#if part.personTags.length}{@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}{@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}{#if acceptedPerson?.person_id}<button type="button" class="person-tag person-tag-accepted" class:person-tag-active={activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson.id} onclick={(event) => openPersonSuggestion(acceptedPerson, event.currentTarget)} aria-label={`Change or view ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'tagged Person'}`}>{part.text}</button>{:else}{#if suggestedPersons.length}<button type="button" class="person-tag person-tag-suggested" data-person-suggestion-id={suggestedPersons[0].id} onclick={(event) => openPersonSuggestion(suggestedPersons[0], event.currentTarget)}>{part.text}</button>{:else}<span>{part.text}</span>{/if}{/if}{:else}{part.text}{/if}
                               </span>
                             {:else if part.personTags.length}
                               {@const acceptedPerson = part.personTags.find((item) => item.state === 'accepted' && item.person_id)}
                               {@const suggestedPersons = part.personTags.filter((item) => item.state === 'proposed')}
-                              {#if acceptedPerson?.person_id}<a class="person-tag person-tag-accepted" class:person-tag-active={activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson.id} href={`/persons/${acceptedPerson.person_id}`} aria-label={`View ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'tagged Person'}`}>{part.text}</a>{:else if suggestedPersons.length}<button type="button" class="person-tag person-tag-suggested" data-person-suggestion-id={suggestedPersons[0].id} onclick={(event) => openPersonSuggestion(suggestedPersons[0], event.currentTarget)}>{part.text}</button>{/if}
+                              {#if acceptedPerson?.person_id}<button type="button" class="person-tag person-tag-accepted" class:person-tag-active={activePersonReferenceId === acceptedPerson.id} data-person-reference-id={acceptedPerson.id} onclick={(event) => openPersonSuggestion(acceptedPerson, event.currentTarget)} aria-label={`Change or view ${document?.persons?.find((person) => person.id === acceptedPerson.person_id)?.first_name ?? 'tagged Person'}`}>{part.text}</button>{:else if suggestedPersons.length}<button type="button" class="person-tag person-tag-suggested" data-person-suggestion-id={suggestedPersons[0].id} onclick={(event) => openPersonSuggestion(suggestedPersons[0], event.currentTarget)}>{part.text}</button>{/if}
                             {:else}{part.text}{/if}
                           {/each}
                         </span>
@@ -970,14 +970,13 @@
           </div>
 
           {#if metadataOpen}
-            <DetailsMenu id="document-details" className="metadata-panel" eyebrow="Document details" title={document.title} bind:element={metadataPanel} onclose={() => { cancelLineRecovery(); metadataOpen = false; }}>
+            <DetailsMenu id="document-details" className="metadata-panel" title={document.title} bind:element={metadataPanel} onclose={() => { cancelLineRecovery(); metadataOpen = false; }}>
               <nav class="details-navigation" aria-label="Details sections">
-                {#each ([['overview', 'Overview'], ['people', 'People'], ['text', 'Text'], ['activity', 'Activity']] as const) as [view, label]}
+                {#each ([['overview', 'Overview'], ['people', 'Persons'], ['text', 'Text'], ['activity', 'Activity']] as const) as [view, label]}
                   <button type="button" class:active={detailsView === view} aria-pressed={detailsView === view} onclick={() => { if (detailsView === 'text' && view !== 'text' && recoveringLine) cancelLineRecovery(); detailsView = view; metadataPanel?.scrollTo(0, 0); }}>{label}</button>
                 {/each}
               </nav>
               {#if detailsView === 'overview'}
-              <div class="details-intro"><p class="eyebrow">At a glance</p><p>Document information and access</p></div>
               <DocumentMetadataEditor
                 {document}
                 canEdit={canEditDocument}

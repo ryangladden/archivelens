@@ -19,6 +19,7 @@
   let busy = $state(false);
   let error = $state('');
   let create = $state(false);
+  let changing = $state(false);
   let taggedPerson = $derived(people.find((person) => person.id === suggestion?.person_id));
   onMount(() => {
     let cancelled = false;
@@ -47,7 +48,7 @@
     busy = true; error = '';
     let saved = false;
     try {
-      if (suggestion) await reviewDocumentSuggestion(documentId, suggestion.id, 'accept_person', undefined, undefined, person.id);
+      if (suggestion) await reviewDocumentSuggestion(documentId, suggestion.id, suggestion.state === 'accepted' ? 'change_person' : 'accept_person', undefined, undefined, person.id);
       else if (draft) await tagDocumentPerson(documentId, draft, person.id);
       saved = true;
       await onRefresh();
@@ -62,12 +63,14 @@
 <div bind:this={menuElement} class="pdf-person-menu" data-viewer-popup class:anchored={!!anchor} style:left={anchor && position ? `${position.left}px` : undefined} style:top={anchor && position ? `${position.top}px` : undefined} style:width={anchor && position ? `${position.width}px` : undefined} style:max-height={anchor && position ? `${position.maxHeight}px` : undefined} role="group" aria-label={`Tag ${name}`}>
   <div class="pdf-person-menu-heading"><strong>{suggestion?.state === 'accepted' ? 'Tagged Person' : `Tag “${name}”`}</strong><button type="button" aria-label="Close Person tag menu" onclick={onClose}>×</button></div>
   {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
-  {#if suggestion?.state === 'accepted' && suggestion.person_id}
+  {#if suggestion?.state === 'accepted' && suggestion.person_id && !changing}
     <a class="tagged-person-link" href={`/persons/${suggestion.person_id}`}>{taggedPerson ? `${taggedPerson.first_name} ${taggedPerson.last_name}`.trim() : 'Open tagged Person profile'} →</a>
+    <button class="button quiet" type="button" onclick={() => changing = true}>Change tagged Person</button>
   {:else}
-  <PersonMultiSelect label="Choose an existing Person" suggested={rankPersonNameMatches(name, people)} allOptions={people} multiple={false} createName={name} onselect={(person) => void accept(person)} onquickcreate={() => create = true} />
+  <PersonMultiSelect label={changing ? 'Choose a different Person' : 'Choose an existing Person'} suggested={rankPersonNameMatches(name, people)} allOptions={people} multiple={false} createName={name} onselect={(person) => void accept(person)} onquickcreate={() => create = true} />
+  {#if suggestion?.state === 'accepted'}<button class="button quiet" type="button" disabled={busy} onclick={() => changing = false}>Cancel changing Person</button>{/if}
   <button class="button quiet" type="button" disabled={busy} onclick={() => create = true}>Create new Person</button>
-  {#if suggestion}<button class="button quiet" type="button" disabled={busy} onclick={() => void reject()}>Reject suggestion</button>{/if}
+  {#if suggestion?.state === 'proposed'}<button class="button quiet" type="button" disabled={busy} onclick={() => void reject()}>Reject suggestion</button>{/if}
   {/if}
 </div>
 {#if create}<PersonModal onclose={() => create = false} initialFirstName={parts.firstName} initialLastName={parts.lastName} onsuccess={(_message, person) => { create = false; void accept(person); }} />{/if}

@@ -22,6 +22,8 @@ type dateUpdateStore struct {
 	err           error
 	location      string
 	locationCalls int
+	documentType  string
+	typeCalls     int
 }
 
 func (s *dateUpdateStore) SetDate(_ context.Context, userID, _ uuid.UUID, date time.Time) error {
@@ -30,6 +32,15 @@ func (s *dateUpdateStore) SetDate(_ context.Context, userID, _ uuid.UUID, date t
 		return s.err
 	}
 	s.userID, s.date = userID, date
+	return nil
+}
+
+func (s *dateUpdateStore) SetType(_ context.Context, userID, _ uuid.UUID, documentType string) error {
+	s.typeCalls++
+	if s.err != nil {
+		return s.err
+	}
+	s.userID, s.documentType = userID, documentType
 	return nil
 }
 
@@ -97,6 +108,31 @@ func TestSetDocumentDateRejectsInvalidBodiesBeforeMutation(t *testing.T) {
 				t.Fatalf("invalid date body returned %d: %s", response.Code, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestSetDocumentTypeValidatesAndChecksEditScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	owner, documentID := uuid.New(), uuid.New()
+	store := &dateUpdateStore{}
+	router := gin.New()
+	router.Use(RequestID(), func(c *gin.Context) { c.Set(userKey, auth.User{ID: owner}); c.Next() })
+	router.PATCH("/documents/:document_id", NewDocumentHandler(documents.NewService(store, nil, nil, 0), nil, nil).UpdateMetadata)
+	request := func(body string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		incoming := httptest.NewRequest(http.MethodPatch, "/documents/"+documentID.String(), strings.NewReader(body))
+		incoming.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, incoming)
+		return recorder
+	}
+	if got := request(`{"document_type":"journal"}`); got.Code != http.StatusNoContent || store.userID != owner || store.documentType != "journal" {
+		t.Fatalf("type update response=%d type=%q", got.Code, store.documentType)
+	}
+	if got := request(`{"document_type":"letter"}`); got.Code != http.StatusNoContent || store.documentType != "letter" {
+		t.Fatalf("second type response=%d type=%q", got.Code, store.documentType)
+	}
+	if got := request(`{"document_type":"unknown"}`); got.Code != http.StatusUnprocessableEntity || store.typeCalls != 2 {
+		t.Fatalf("invalid type response=%d calls=%d body=%s", got.Code, store.typeCalls, got.Body.String())
 	}
 }
 

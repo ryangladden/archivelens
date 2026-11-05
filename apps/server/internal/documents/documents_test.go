@@ -72,6 +72,10 @@ type paginationStore struct {
 	locationValue        string
 	locationCalls        int
 	locationErr          error
+	typeUser             uuid.UUID
+	typeValue            string
+	typeCalls            int
+	typeErr              error
 	canEditErr           error
 	canEdit              bool
 	originalArtifactsErr error
@@ -108,6 +112,14 @@ func (s *paginationStore) SetDate(_ context.Context, userID, _ uuid.UUID, date t
 		return s.dateErr
 	}
 	s.dateUser, s.dateValue = userID, date
+	return nil
+}
+func (s *paginationStore) SetType(_ context.Context, userID, _ uuid.UUID, documentType string) error {
+	s.typeCalls++
+	if s.typeErr != nil {
+		return s.typeErr
+	}
+	s.typeUser, s.typeValue = userID, documentType
 	return nil
 }
 func (s *paginationStore) SetLocation(_ context.Context, userID, _ uuid.UUID, location string) error {
@@ -197,6 +209,18 @@ func TestSemanticSearchRejectsUnsupportedProfilesAndProviderFailures(t *testing.
 	service.SetQueryEmbedder(&testQueryEmbedder{err: errors.New("provider unavailable")})
 	if _, err := service.SemanticSearch(context.Background(), uuid.New(), "hello world", 20); !errors.Is(err, ErrSemanticSearchUnavailable) {
 		t.Fatalf("query provider failure error = %v", err)
+	}
+}
+
+func TestSetTypeAllowsOnlySupportedTypes(t *testing.T) {
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 0)
+	userID, documentID := uuid.New(), uuid.New()
+	if err := service.SetType(context.Background(), userID, documentID, "journal"); err != nil || store.typeValue != "journal" || store.typeUser != userID {
+		t.Fatalf("set type = %q, %v", store.typeValue, err)
+	}
+	if err := service.SetType(context.Background(), userID, documentID, "other"); !errors.Is(err, ErrInvalidType) || store.typeCalls != 1 {
+		t.Fatalf("invalid type = %v; calls %d", err, store.typeCalls)
 	}
 }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { formatDocumentDate, saveDocumentDate, saveDocumentLocation } from '../src/lib/document-metadata-presenter.ts';
+import { formatDocumentDate, saveDocumentDate, saveDocumentLocation, saveDocumentType } from '../src/lib/document-metadata-presenter.ts';
 
 const document = { id: 'document-1', date: undefined, location: undefined };
 
@@ -16,6 +16,14 @@ test('metadata presenter saves date and returns an updated document without muta
   assert.deepEqual(calls, [['document-1', '1960-01-02']]);
   assert.deepEqual(result, { status: 'saved', document: { ...document, date: '1960-01-02' } });
   assert.equal(document.date, undefined);
+});
+
+test('metadata presenter saves supported document types without mutating the input', async () => {
+  const calls = [];
+  const result = await saveDocumentType({ ...document, document_type: 'letter' }, 'journal', true, async (...args) => calls.push(args));
+  assert.deepEqual(calls, [['document-1', 'journal']]);
+  assert.equal(result.status, 'saved');
+  assert.equal(result.document.document_type, 'journal');
 });
 
 test('metadata presenter trims locations before saving', async () => {

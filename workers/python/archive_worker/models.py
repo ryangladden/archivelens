@@ -53,6 +53,7 @@ class TextSpan(BaseModel):
     id: str
     ordinal: int
     content: str
+    page_number: int | None = None
 
 
 class ProcessingInput(BaseModel):

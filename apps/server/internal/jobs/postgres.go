@@ -624,9 +624,9 @@ func (s *PostgresStore) ProcessingInput(ctx context.Context, jobID, attemptID uu
 	var query string
 	switch jobType {
 	case "normalization":
-		query = `SELECT v.id,v.method,s.id,s.ordinal,s.content FROM transcription_versions v JOIN document_spans s ON s.transcription_version_id=v.id WHERE v.document_id=$1 AND v.status='succeeded' AND v.id=(SELECT id FROM transcription_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.reading_order,s.ordinal`
+		query = `SELECT v.id,v.method,s.id,s.ordinal,s.content,page.page_number FROM transcription_versions v JOIN document_spans s ON s.transcription_version_id=v.id LEFT JOIN LATERAL (SELECT min(p.page_number) AS page_number FROM page_spans ps JOIN pages p ON p.id=ps.page_id WHERE ps.span_id=s.id) page ON true WHERE v.document_id=$1 AND v.status='succeeded' AND v.id=(SELECT id FROM transcription_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) ORDER BY s.reading_order,s.ordinal`
 	case "segmentation":
-		query = `SELECT n.id,v.method,s.id,s.ordinal,COALESCE(sn.reviewed_content,sn.normalized_content,s.content) FROM normalization_versions n JOIN transcription_versions v ON v.id=n.transcription_version_id JOIN document_spans s ON s.transcription_version_id=v.id LEFT JOIN span_normalizations sn ON sn.normalization_version_id=n.id AND sn.span_id=s.id WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) AND (sn.span_id IS NOT NULL OR s.recovered_line_id IS NOT NULL) ORDER BY s.reading_order,s.ordinal`
+		query = `SELECT n.id,v.method,s.id,s.ordinal,COALESCE(sn.reviewed_content,sn.normalized_content,s.content),page.page_number FROM normalization_versions n JOIN transcription_versions v ON v.id=n.transcription_version_id JOIN document_spans s ON s.transcription_version_id=v.id LEFT JOIN span_normalizations sn ON sn.normalization_version_id=n.id AND sn.span_id=s.id LEFT JOIN LATERAL (SELECT min(p.page_number) AS page_number FROM page_spans ps JOIN pages p ON p.id=ps.page_id WHERE ps.span_id=s.id) page ON true WHERE n.document_id=$1 AND n.status='succeeded' AND n.id=(SELECT id FROM normalization_versions WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) AND (sn.span_id IS NOT NULL OR s.recovered_line_id IS NOT NULL) ORDER BY s.reading_order,s.ordinal`
 	default:
 		return ProcessingInput{}, ErrInvalidState
 	}
@@ -639,7 +639,7 @@ func (s *PostgresStore) ProcessingInput(ctx context.Context, jobID, attemptID uu
 		var versionID uuid.UUID
 		var sourceMethod string
 		var span TextSpan
-		if err := rows.Scan(&versionID, &sourceMethod, &span.ID, &span.Ordinal, &span.Content); err != nil {
+		if err := rows.Scan(&versionID, &sourceMethod, &span.ID, &span.Ordinal, &span.Content, &span.PageNumber); err != nil {
 			return ProcessingInput{}, diagnostics.At(err)
 		}
 		if input.VersionID == uuid.Nil {
@@ -810,6 +810,38 @@ func (s *PostgresStore) ReviewSuggestion(ctx context.Context, userID, documentID
 	}
 	if err != nil {
 		return SuggestionReviewResult{}, diagnostics.At(err)
+	}
+	if input.Action == "change_person" {
+		if state != "accepted" || suggestionType != "person" || input.PersonID == nil {
+			return SuggestionReviewResult{}, ErrInvalidState
+		}
+		if err = tx.QueryRow(ctx, `SELECT COALESCE(reviewed_content,normalized_content) FROM span_normalizations WHERE normalization_version_id=$1 AND span_id=$2`, normalizationVersionID, spanID).Scan(&result.Content); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		var canSeePerson bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM person_permissions WHERE person_id=$1 AND user_id=$2)`, *input.PersonID, userID).Scan(&canSeePerson); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		if !canSeePerson {
+			return SuggestionReviewResult{}, ErrNotFound
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO persons_documents (person_id,document_id,role) VALUES ($1,$2,'mention') ON CONFLICT (person_id,document_id) DO NOTHING`, *input.PersonID, documentID); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		if _, err = tx.Exec(ctx, `UPDATE document_suggestions SET person_id=$2,reviewed_by=$3,reviewed_at=now() WHERE id=$1 AND state='accepted'`, suggestionID, *input.PersonID, userID); err != nil {
+			return SuggestionReviewResult{}, diagnostics.At(err)
+		}
+		alias := strings.TrimSpace(originalText)
+		if len([]rune(alias)) <= 200 && alias != "" && !strings.ContainsAny(alias, "\n\r") {
+			if _, err = tx.Exec(ctx, `INSERT INTO person_aliases (id,user_id,person_id,alias)
+				SELECT $1,$2,p.id,$4 FROM persons p WHERE p.id=$3
+				AND lower($4) NOT IN (lower(trim(p.first_name || ' ' || p.last_name)),lower(p.first_name),lower(p.last_name))
+				ON CONFLICT DO NOTHING`, uuid.New(), userID, *input.PersonID, alias); err != nil {
+				return SuggestionReviewResult{}, diagnostics.At(err)
+			}
+		}
+		result.State = "accepted"
+		return result, diagnostics.At(tx.Commit(ctx))
 	}
 	if state != "proposed" {
 		return SuggestionReviewResult{}, ErrInvalidState

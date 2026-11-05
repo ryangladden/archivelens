@@ -1,15 +1,15 @@
 # Current status and roadmap
 
-Reviewed 2026-10-24 against the current source tree. Code, migrations, tests, and deployment files are the executable source of truth; detailed contracts are linked below. This page summarizes available capabilities and remaining product/verification work.
+Reviewed 2026-11-05 against the current source tree. Code, migrations, tests, and deployment files are the executable source of truth; detailed contracts are linked below. This page summarizes available capabilities and remaining product/verification work.
 
 ## Implemented
 
 | Area | Current behavior |
 | --- | --- |
 | Accounts and permissions | Password accounts and cookie sessions; first-user administrator bootstrap; resource-scoped Document and Person permissions; protected admin account/job tools. |
-| Documents and Persons | Paginated/searchable libraries, ordered image/PDF/typed-document uploads, metadata, author/mention links, portraits, Person profiles, gender-aware reciprocal relationships, and optional private relationship-to-you values set on Person creation. Confirmed document-name aliases are user-scoped and searchable in the Persons library. |
+| Documents and Persons | Paginated/searchable libraries, ordered image/PDF/typed-document uploads, editor-authorized document type/date/location changes, author/mention links, portraits, Person profiles, gender-aware reciprocal relationships, and optional private relationship-to-you values set on Person creation. Confirmed document-name aliases are user-scoped and searchable in the Persons library. |
 | Processing | Attempt-scoped artifacts, PDFium page-aware PDF text extraction with OCR fallback, continuous TXT/Markdown/RTF views, PaddleOCR, review-preserving normalization, 375-token/100-overlap segmentation defaults, layered segment classification, and independently retryable segment embeddings. Historical runs are retained. |
-| Review | Reviewable OCR correction options, direct authorized text edits, Person/relationship suggestions and editor-confirmed inline Person tags on PDF text or OCR transcription (confirmed name variants become reviewer's nickname candidates), saved missing-line OCR drafts with confirmation, and re-transcription with optional carry-forward of confirmed recovered lines. Model output never silently overwrites source text. |
+| Review | Two-pass Ollama OCR correction and mention proposals (with relationship/location mentions retained), reviewable OCR correction options, direct authorized text edits, and editor-confirmed inline Person tags on PDF text or OCR transcription. An editor may change an accepted tag's Person; confirmed name variants become the reviewer's private alias candidates. Saved missing-line OCR drafts and re-transcription with optional carry-forward of confirmed recovered lines are available. Model output never silently overwrites source text or assigns a Person. |
 | Search | Separate exact, optional trigram-fuzzy, and semantic modes. Permission checks are inside retrieval SQL. Semantic search uses version/profile-matched vectors and HNSW; it does not silently fall back to lexical search. |
 | Viewer | Document title and metadata in a reusable Details menu; collapsible Persons, Transcription, Classification, and Processing details sections; contained lists and overlay action menus. The same menu component is used by Person details. |
 | Deployment | Development Compose includes the Go API, Svelte web app, Python worker, PostgreSQL/pgvector HNSW, Valkey and RustFS; Tika is opt-in for PDF comparison. Ollama is externally managed. A separate NVIDIA worker image/Compose override is available. |
@@ -26,10 +26,10 @@ Reviewed 2026-10-24 against the current source tree. Code, migrations, tests, an
 
 ## Operational verification still required
 
-- The regular CPU worker and full Python test suite are supported; all 157 Python tests pass on the host. The Docker daemon was unavailable during the latest review, so typed-document conversion inside the built worker image was not re-smoke-tested; Compose configuration and host LibreOffice conversion tests pass.
+- The regular CPU worker is supported. The host lacks Python test dependencies; targeted OCR and normalization unit tests pass using the worker image. Full Python tests and a new-image typed-document conversion smoke test remain to be rerun. The development Docker daemon is available, but a successful image build alone does not establish OCR accuracy or GPU residency.
 - Responsive CSS guards now reserve space for the Person back link and place the collapsed account menu inside the viewport; the photo label wraps its Optional marker. The current test suite has no real-browser viewport harness, so these visual fixes were not screenshot-verified.
 - NVIDIA execution requires a compatible NVIDIA driver and NVIDIA Container Toolkit and remains host-dependent.
-- Full-document classification should be monitored against representative large documents and current Ollama timeouts; synthetic and segment-level tests do not establish that every large live job will complete.
+- Full-document classification should be monitored against representative large documents and current Ollama timeouts; synthetic and segment-level tests do not establish that every large live job will complete. The OCR two-pass model's exact Person mentions can have invalid offsets; the worker recovers an offset only for a unique exact name within its target span and chunk. Previously completed normalization attempts are not automatically regenerated. Check `ollama ps` during real 8192-context inference on an 8 GB GPU; a model-list check while idle cannot establish whether it offloads.
 - Use direct Jev only after rotating any previously exposed API key.
 
 ## References

@@ -212,14 +212,15 @@ func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Date     json.RawMessage `json:"date"`
-		Location json.RawMessage `json:"location"`
+		Date         json.RawMessage `json:"date"`
+		Location     json.RawMessage `json:"location"`
+		DocumentType json.RawMessage `json:"document_type"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		writeValidationError(c, map[string]string{"body": "Provide a date or location update."})
+		writeValidationError(c, map[string]string{"body": "Provide a date, location, or document type update."})
 		return
 	}
 	var extra any
@@ -227,8 +228,14 @@ func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 		writeValidationError(c, map[string]string{"body": "Provide one metadata update."})
 		return
 	}
-	if (len(input.Date) == 0) == (len(input.Location) == 0) {
-		writeValidationError(c, map[string]string{"body": "Provide exactly one date or location update."})
+	provided := 0
+	for _, field := range []json.RawMessage{input.Date, input.Location, input.DocumentType} {
+		if len(field) > 0 {
+			provided++
+		}
+	}
+	if provided != 1 {
+		writeValidationError(c, map[string]string{"body": "Provide exactly one date, location, or document type update."})
 		return
 	}
 	var err error
@@ -245,7 +252,7 @@ func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 			return
 		}
 		err = h.service.SetDate(c.Request.Context(), authenticatedUser(c).ID, documentID, date)
-	} else {
+	} else if len(input.Location) > 0 {
 		var location string
 		if err := json.Unmarshal(input.Location, &location); err != nil || string(input.Location) == "null" {
 			writeValidationError(c, map[string]string{"location": "Provide a location of at most 255 characters."})
@@ -257,6 +264,13 @@ func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 			return
 		}
 		err = h.service.SetLocation(c.Request.Context(), authenticatedUser(c).ID, documentID, location)
+	} else {
+		var documentType string
+		if err := json.Unmarshal(input.DocumentType, &documentType); err != nil || string(input.DocumentType) == "null" {
+			writeValidationError(c, map[string]string{"document_type": "Choose a supported document type."})
+			return
+		}
+		err = h.service.SetType(c.Request.Context(), authenticatedUser(c).ID, documentID, documentType)
 	}
 	if err != nil {
 		h.writeDocumentError(c, err)
@@ -530,6 +544,8 @@ func (h *DocumentHandler) writeDocumentError(c *gin.Context, err error) {
 		writeError(c, http.StatusForbidden, "forbidden", "You cannot modify this document.")
 	case errors.Is(err, documents.ErrInvalidDate):
 		writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+	case errors.Is(err, documents.ErrInvalidType):
+		writeError(c, http.StatusUnprocessableEntity, "invalid_document_type", "Choose a supported document type.")
 	case errors.Is(err, documents.ErrInvalidLocation):
 		writeValidationError(c, map[string]string{"location": "Provide a location of at most 255 characters."})
 	case errors.Is(err, jobs.ErrForbidden):

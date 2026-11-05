@@ -71,9 +71,10 @@ type TranscriptionSpanInput struct {
 }
 
 type TextSpan struct {
-	ID      uuid.UUID `json:"id"`
-	Ordinal int       `json:"ordinal"`
-	Content string    `json:"content"`
+	ID         uuid.UUID `json:"id"`
+	Ordinal    int       `json:"ordinal"`
+	Content    string    `json:"content"`
+	PageNumber *int      `json:"page_number,omitempty"`
 }
 
 type ProcessingInput struct {
@@ -656,7 +657,7 @@ func (s *Service) ReviewSuggestion(ctx context.Context, userID, documentID, sugg
 		if input.OptionText != "" || input.PersonID != nil || strings.TrimSpace(input.ReplacementText) == "" || len([]rune(input.ReplacementText)) > 2000 {
 			return SuggestionReviewResult{}, ErrInvalidSuggestion
 		}
-	case "accept_person":
+	case "accept_person", "change_person":
 		if input.PersonID == nil || *input.PersonID == uuid.Nil || input.ReplacementText != "" || input.OptionText != "" {
 			return SuggestionReviewResult{}, ErrInvalidSuggestion
 		}

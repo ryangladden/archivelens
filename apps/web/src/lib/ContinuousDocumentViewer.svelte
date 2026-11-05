@@ -13,7 +13,7 @@
   export let canTag = false;
   export let onTagSelection: (draft: PersonTagDraft, anchor: PersonMenuAnchor) => void = () => {};
   export let onSuggestionOpen: (suggestion: DocumentSuggestion, anchor: PersonMenuAnchor) => void = () => {};
-  export let onPersonOpen: (personId: string) => void = () => {};
+
 
   let content = '';
   let error = '';
@@ -78,7 +78,7 @@
         button.setAttribute('aria-label', suggestion.state === 'accepted' ? `View tagged Person: ${suggestion.original_text}` : `Tag suggested Person: ${suggestion.original_text}`);
         button.style.cssText = `position:absolute;z-index:2;left:${rect.left + (frame.contentWindow?.scrollX ?? 0)}px;top:${rect.top + (frame.contentWindow?.scrollY ?? 0)}px;width:${rect.width}px;height:${rect.height}px;border:0;padding:0;cursor:pointer;background:${suggestion.state === 'accepted' ? 'rgba(63,133,224,.25)' : 'rgba(242,150,55,.35)'};box-shadow:inset 0 -2px ${suggestion.state === 'accepted' ? '#2870c7' : '#df7d18'};`;
         const anchor = (): PersonMenuAnchor => { const bounds = button.getBoundingClientRect(); const frameBounds = frame.getBoundingClientRect(); return { left: frameBounds.left + bounds.left, top: frameBounds.top + bounds.top, right: frameBounds.left + bounds.right, bottom: frameBounds.top + bounds.bottom }; };
-        const open = () => suggestion.state === 'accepted' && suggestion.person_id ? onPersonOpen(suggestion.person_id) : onSuggestionOpen(suggestion, anchor());
+        const open = () => onSuggestionOpen(suggestion, anchor());
         button.onclick = open;
         button.oncontextmenu = (event) => { event.preventDefault(); event.stopPropagation(); open(); };
         doc.body.appendChild(button);

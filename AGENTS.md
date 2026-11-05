@@ -87,6 +87,10 @@ When Docker is available, rebuild the worker after changing its dependencies, Do
 docker compose -f deploy/compose.dev.yaml up -d --build python-worker
 ```
 
+## User authorization
+
+Treat questions and problem reports as conversation, not permission to act. A question about whether or how to change something (including phrasing such as “Can you change this?” or “Should we do this?”) authorizes discussion and recommendations only. Do not edit files, run state-changing commands, commit, deploy, restart services, or otherwise make changes unless the user gives a clear imperative or explicit approval to proceed. When intent is ambiguous, answer the question and ask before acting. If the user asks to compare options or think through a decision, stay in discussion mode until they choose or authorize an action.
+
 ## Change conventions
 
 - Preserve user edits and prior transcription versions. A new model or configuration creates a new version; it must not overwrite earlier machine output or user-owned span content.

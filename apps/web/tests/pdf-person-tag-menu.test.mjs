@@ -15,5 +15,6 @@ test('inline Person menu offers review for proposed tags and profile for accepte
   assert.match(proposed, /Reject suggestion/);
   const accepted = render(Menu, { props: { ...props, suggestion: { id: 'tag', state: 'accepted', original_text: 'Billy', suggested_text: 'Billy', person_id: personId } } }).body;
   assert.match(accepted, new RegExp(`/persons/${personId}`));
-  assert.doesNotMatch(accepted, /Reject suggestion|Create new Person/);
+  assert.match(accepted, /Change tagged Person/);
+  assert.doesNotMatch(accepted, /Reject suggestion/);
 });

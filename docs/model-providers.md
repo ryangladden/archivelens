@@ -80,7 +80,35 @@ The configuration should support generation limits and provider-specific setting
 
 ## Emotion and theme classification
 
-Segment-level classification uses the emotion options, descriptions, themes, theme descriptions, and layered algorithm from `emotion-options-experiment`. The first request scores six base emotions and ten overarching theme groups; a second request evaluates specific themes only within groups above the provider's yes threshold; a final Choice request selects one nuanced emotion. Specific-theme questions are chunked to the provider limit: 64 per Nimble request and 255 per Jev request; chunks are reduced adaptively if SystemOne reports a context-size error. `DEFAULT_CLASSIFICATION_PROVIDER` defaults to `ollama` (Nimble's Jev-compatible SystemOne interface) or can be set to `jev`. Ollama uses `${OLLAMA_ENDPOINT}/v1/systemone`, model `nimble`, and optional `OLLAMA_API_KEY`. Direct Jev uses `JEV_ENDPOINT` (default `https://api.typesafe.ai/v1/systemone`), required `JEV_API_KEY`, and `JEV_CLASSIFICATION_MODEL` (default `jev-latest`). `OLLAMA_CLASSIFICATION_YES_THRESHOLD` defaults to `0.6`; `JEV_CLASSIFICATION_YES_THRESHOLD` defaults to `0.5`. Each is applied to both base emotion and theme Noul scores. Ollama requests include `options.num_ctx`, configured by `OLLAMA_CLASSIFICATION_NUM_CTX` (default `32768`); set this to a value supported by the model/server, keeping in mind that larger contexts consume more memory. Nimble classification uses `OLLAMA_TIMEOUT_SECONDS` (default `300`) to allow longer CPU inference. The selected provider, model, taxonomy versions, and effective threshold are recorded on classification runs.
+Segment-level classification uses the emotion options, descriptions, themes, theme descriptions, and layered algorithm from `emotion-options-experiment`. The first request scores six base emotions and ten overarching theme groups; a second request evaluates specific themes only within groups above the provider's yes threshold; a final Choice request selects one nuanced emotion. Specific-theme questions are chunked to the provider limit: 64 per Nimble request and 255 per Jev request; chunks are reduced adaptively if SystemOne reports a context-size error. `DEFAULT_CLASSIFICATION_PROVIDER` defaults to `ollama` (Nimble's Jev-compatible SystemOne interface) or can be set to `jev`. Ollama uses `${OLLAMA_ENDPOINT}/v1/systemone`, model `nimble`, and optional `OLLAMA_API_KEY`. Direct Jev uses `JEV_ENDPOINT` (default `https://api.typesafe.ai/v1/systemone`), required `JEV_API_KEY`, and `JEV_CLASSIFICATION_MODEL` (default `jev-latest`). `OLLAMA_CLASSIFICATION_YES_THRESHOLD` defaults to `0.6`; `JEV_CLASSIFICATION_YES_THRESHOLD` defaults to `0.5`. Each is applied to both base emotion and theme Noul scores. Ollama requests include `options.num_ctx`, configured by `OLLAMA_CLASSIFICATION_NUM_CTX` (default `32768`); set this to a value supported by the model/server, keeping in mind that larger contexts consume more memory.
+
+## Ollama OCR suggestion passes
+
+For OCR normalization, the Ollama worker uses separate structured-output calls for
+corrections and Person mentions. `OCR_CORRECTION_MODEL` and `OCR_PERSON_MODEL` default to
+`qwen3.5:9b` independently of the typed-text `OLLAMA_NORMALIZATION_MODEL` setting.
+Both configured models should be installed on the Ollama host with `ollama pull MODEL`.
+Defaults: `OCR_OLLAMA_NUM_CTX=8192`, `OCR_OLLAMA_NUM_PREDICT=2048`,
+`OCR_WINDOW_TARGETS=20`, `OCR_WINDOW_CONTEXT=5`, `OCR_INPUT_TOKEN_BUDGET=3200`
+(conservative character estimate), `OCR_OUTPUT_RETRIES=1`. Temperature is zero and
+thinking disabled. Very long spans are split into temporary, source-mapped chunks; only
+original span IDs and code-point offsets are persisted. If the model returns an incorrect
+Person start position, the worker recovers it only when the exact text has one occurrence
+in the whole source span and lies inside that target chunk; absent, repeated, or context-only
+names are never guessed. Correction and relationship/location offsets still require exact
+validation. All suggestions require human review; no Person ID is automatically assigned.
+A chunk boundary can still lose cross-boundary phrase context if no safe whitespace
+boundary is available.
+One worker holds the shared Ollama admission lease; when configured with two different
+models, it completes correction windows before running mention windows to avoid per-window
+model swapping. Check `ollama ps` for actual offloading. Keep the input budget, output budget,
+and reserved schema overhead within `num_ctx`; configuration validation enforces this.
+The baseline remains configurable; no model is assumed superior without evaluation.
+Back up previous configuration and revert by redeploying the previous worker image;
+old normalization attempts remain versioned. Non-Ollama and typed-document paths retain
+existing behavior.
+
+Nimble classification uses `OLLAMA_TIMEOUT_SECONDS` (default `300`) to allow longer CPU inference. The selected provider, model, taxonomy versions, and effective threshold are recorded on classification runs.
 
 The provider input/output contract is:
 

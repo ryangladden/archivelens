@@ -432,10 +432,10 @@ export function updateDocumentText(documentId: string, input: Omit<SuggestionPro
   });
 }
 
-export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change' | 'accept_person', replacementText?: string, optionText?: string, personId?: string) {
+export function reviewDocumentSuggestion(documentId: string, suggestionId: string, action: 'accept' | 'reject' | 'change' | 'accept_person' | 'change_person', replacementText?: string, optionText?: string, personId?: string) {
   return request<{ suggestion_id: string; state: 'accepted' | 'rejected'; content: string; content_changed: boolean }>(
     `/api/v1/documents/${documentId}/suggestions/${suggestionId}`,
-    { method: 'PATCH', body: JSON.stringify({ action, ...(action === 'change' ? { replacement_text: replacementText } : {}), ...(action === 'accept' && optionText ? { option_text: optionText } : {}), ...(action === 'accept_person' && personId ? { person_id: personId } : {}) }) }
+    { method: 'PATCH', body: JSON.stringify({ action, ...(action === 'change' ? { replacement_text: replacementText } : {}), ...(action === 'accept' && optionText ? { option_text: optionText } : {}), ...((action === 'accept_person' || action === 'change_person') && personId ? { person_id: personId } : {}) }) }
   );
 }
 
@@ -452,6 +452,10 @@ export function searchDocuments(query: string, page = 1, limit = 20, fuzzy = tru
 
 export function getDocument(documentId: string) {
   return request<Document>(`/api/v1/documents/${documentId}`);
+}
+
+export function setDocumentType(documentId: string, documentType: 'letter' | 'journal') {
+  return request<void>(`/api/v1/documents/${documentId}`, { method: 'PATCH', body: JSON.stringify({ document_type: documentType }) });
 }
 
 export function setDocumentDate(documentId: string, date: string) {

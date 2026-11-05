@@ -110,6 +110,18 @@ source PDF's page navigation. Historical Tika PDF text is still associated with 
 ## Normalization and suggestions
 
 Typed `text_block` spans (PDFium and historical Tika) are normalized through the configured model provider.
+OCR spans use two independent, schema-constrained Ollama passes for conservative correction
+and exact-source Person-mention proposals when LLM suggestions are enabled. Target spans are
+processed once in ordered windows (up to 20 targets, up to five read-only neighbors on each side,
+with a conservative token estimate); context is limited to the same known page using the
+existing page-span links. The model must supply exact Unicode code-point offsets.
+Invalid targets, absent or ambiguous substrings, and overlapping edits are omitted, never
+applied. When a model supplies the wrong offset for a Person mention, the worker recovers
+an anchor only if the exact name occurs once in the whole original target span and within
+the model's target chunk; repeated names are not guessed. Corrections and other mention
+types still require their explicit offsets to match. Identity matching stays in the existing user-scoped Person picker and requires an editor's
+explicit decision; no candidate is automatically resolved. The mention pass also retains
+reviewable explicit relationship and location suggestions through the existing API.
 OCR spans use LLM-generated, context-aware correction suggestions when enabled.
 The model is instructed to avoid speculative dictionary substitutions, preserve names and historical spelling,
 and propose only plausible OCR recognition corrections. When LLM correction suggestions are disabled,

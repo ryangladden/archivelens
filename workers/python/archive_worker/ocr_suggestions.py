@@ -1,0 +1,290 @@
+"""Independent, conservative text-only OCR review passes.
+
+Only target spans can produce suggestions. Context is read-only and never persisted.
+Offsets are Python Unicode code-point indices in the unchanged source span.
+"""
+
+import json
+import logging
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
+from .normalization import IncompleteSpanSetError, minimal_word_change
+
+logger = logging.getLogger("archive-worker")
+
+
+class Correction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    span_id: str
+    original: str
+    replacement: str
+    start: int
+
+
+class Corrections(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    corrections: list[Correction]
+
+
+class Mention(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    span_id: str
+    text: str
+    start: int
+
+
+class Relationship(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    span_id: str
+    text: str
+    start: int
+    relationship: str
+
+
+class Mentions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    person_mentions: list[Mention]
+    relationship_mentions: list[Relationship] = Field(default_factory=list)
+    location_mentions: list[Mention] = Field(default_factory=list)
+
+
+CORRECTION_PROMPT = (
+    "You analyze OCR of written documents, not speech. Identify probable recognition errors supported by context. "
+    "Examine EVERY target span, including ordinary words, names, organizations and document terminology. "
+    "Look for supported OCR confusions such as 1/i/l, 0/o, rn/m, cl/d, and broken or merged words, "
+    "but do not assume a plausible confusion is an actual error. Return minimal independently reviewable "
+    "substring replacements, never an unchanged proposal or a whole sentence when a smaller edit suffices. "
+    "Preserve grammar, historical spellings (connexion, honour, to-day), names, punctuation, capitalization, "
+    "spacing and line-break conventions. Never copyedit, modernize, or invent missing text. "
+    "Use CONTEXT for evidence only: return proposals exclusively for TARGET spans. "
+    "Quote the exact original and its zero-based Unicode code-point start offset within that target's text. "
+    "Prefer omission to speculative corrections. Output only schema-conforming JSON."
+)
+MENTION_PROMPT = (
+    "Extract explicit personal names from OCR of written documents, not speech. "
+    "Do not infer identity, author, addressee, or signatory. Do not mistake locations, organizations, or titles for names. "
+    "Only report exact substrings in TARGET spans; CONTEXT spans are read-only. "
+    "Keep OCR-distorted names exactly as written and leave ambiguous references out. "
+    "Include complete names when present; exclude honorifics such as Mr., Mrs. or Dr. from the name range "
+    "when the name is independently identifiable. Never infer a missing surname. "
+    "Also identify explicit kinship phrases (such as 'my sister') in relationship_mentions; "
+    "relationship is only the concise kinship term, not an inferred person's identity. "
+    "Identify explicit named places in location_mentions, without inferring a location from context. "
+    "For every mention quote the exact original substring and its zero-based Unicode code-point start offset. "
+    "If uncertain return empty arrays. Output only schema-conforming JSON."
+)
+
+
+def windows(spans: list[TextSpan], targets: int = 20, context: int = 5, budget: int = 3200):
+    """Bound per-request input with a conservative character-to-token estimate.
+
+    Keep contexts on the same known page. The caller provides one document;
+    when page membership is missing, use ordinal order only among unknown-page spans.
+    """
+    if targets < 1 or context < 0 or budget < 1:
+        raise ValueError("invalid OCR window settings")
+    index = 0
+    while index < len(spans):
+        end = index
+        used = 0
+        while end < len(spans) and end - index < targets and spans[end].page_number == spans[index].page_number:
+            estimate = max(1, (len(spans[end].content) + 2) // 3)
+            if end > index and used + estimate > budget:
+                break
+            used += estimate
+            end += 1
+        remaining = max(0, budget - used)
+        before, after = [], []
+        for candidate in reversed(spans[max(0, index - context):index]):
+            if candidate.page_number != spans[index].page_number:
+                break
+            estimate = max(1, (len(candidate.content) + 2) // 3)
+            if estimate > remaining:
+                break
+            before.insert(0, candidate)
+            remaining -= estimate
+        for candidate in spans[end:end + context]:
+            if candidate.page_number != spans[index].page_number:
+                break
+            estimate = max(1, (len(candidate.content) + 2) // 3)
+            if estimate > remaining:
+                break
+            after.append(candidate)
+            remaining -= estimate
+        yield spans[index:end], before + after
+        index = end
+
+
+def _valid_range(content: str, text: str, start: int) -> bool:
+    return bool(text.strip()) and start >= 0 and content[start:start + len(text)] == text
+
+
+def _split_long_spans(spans: list[TextSpan], budget: int) -> tuple[list[TextSpan], dict[str, tuple[str, int]]]:
+    """Keep model input bounded without changing persistent span IDs or text.
+
+    Prefer whitespace boundaries. A chunk's temporary ID and local offset are mapped
+    back to the original span before it can be persisted.
+    """
+    maximum = max(1, budget * 2)
+    chunks: list[TextSpan] = []
+    origins: dict[str, tuple[str, int]] = {}
+    for span in spans:
+        if len(span.content) <= maximum:
+            chunks.append(span)
+            origins[span.id] = (span.id, 0)
+            continue
+        position = 0
+        while position < len(span.content):
+            end = min(len(span.content), position + maximum)
+            if end < len(span.content):
+                boundaries = [point for point in (span.content.find(" ", position + maximum // 2, end),
+                                                   span.content.find("\n", position + maximum // 2, end)) if point >= 0]
+                if boundaries:
+                    end = min(boundaries) + 1
+            chunk_id = f"{span.id}:ocr-part-{position}"
+            chunks.append(TextSpan(id=chunk_id, ordinal=span.ordinal,
+                                   content=span.content[position:end], page_number=span.page_number))
+            origins[chunk_id] = (span.id, position)
+            position = end
+    return chunks, origins
+
+
+async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, context: int = 5,
+                     budget: int = 3200, retries: int = 1, correction_model: str = "",
+                     person_model: str = "", job_id: str = "", attempt_id: str = "") -> list[NormalizedSpan]:
+    output = {span.id: NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in spans}
+    if len(output) != len(spans):
+        raise ValueError("duplicate OCR span IDs")
+    chunks, origins = _split_long_spans(spans, budget)
+    prepared = []
+    seen_ids: set[str] = set()
+    for target, nearby in windows(chunks, targets, context, budget):
+        lookup = {span.id: span for span in target}
+        if len(lookup) != len(target) or seen_ids.intersection(lookup):
+            raise ValueError("duplicate OCR span IDs")
+        seen_ids.update(lookup)
+        payload = json.dumps({"target": [s.model_dump() for s in target],
+                              "context": [s.model_dump() for s in nearby]}, ensure_ascii=False)
+        prepared.append((target, lookup, payload))
+    # Two distinct large models must not alternate on every window: finish one
+    # model's requests before loading the next on a memory-constrained GPU.
+    distinct_models = (correction_model or normalizer.model) != (person_model or normalizer.model)
+    corrections = []
+    seen: set[tuple[str, int, int, str]] = set()
+    correction_ranges: dict[str, list[tuple[int, int]]] = {}
+    if distinct_models:
+        for _, _, payload in prepared:
+            corrections.append(await _request(normalizer, CORRECTION_PROMPT, payload, Corrections, retries, correction_model))
+    for index, (target, lookup, payload) in enumerate(prepared):
+        correction = corrections[index] if distinct_models else await _request(normalizer, CORRECTION_PROMPT, payload, Corrections, retries, correction_model)
+        mentions = await _request(normalizer, MENTION_PROMPT, payload, Mentions, retries, person_model)
+        rejected_corrections = 0
+        rejected_mentions = 0
+        recovered_person_offsets = 0
+        for item in correction.corrections:
+            source = lookup.get(item.span_id)
+            if source is None or not _valid_range(source.content, item.original, item.start):
+                rejected_corrections += 1
+                continue
+            change = minimal_word_change(item.original, item.replacement)
+            if change is None:
+                rejected_corrections += 1
+                continue
+            shift, original, replacement = change
+            original_id, base = origins[item.span_id]
+            position = base + item.start + shift
+            if not original.strip() or not replacement.strip() or len(replacement) > 2000:
+                rejected_corrections += 1
+                continue
+            end = position + len(original)
+            ranges = correction_ranges.setdefault(original_id, [])
+            if any(position < right and left < end for left, right in ranges):
+                rejected_corrections += 1
+                continue
+            key = (original_id, position, len(original), "transcription_correction")
+            if key in seen:
+                continue
+            seen.add(key)
+            ranges.append((position, end))
+            output[original_id].suggestions.append(Suggestion(
+                type="transcription_correction", source_offset=position, source_length=len(original),
+                content_offset=position, content_length=len(original), original_text=original,
+                suggested_text=replacement, confidence=0.5,
+                options=[SuggestionOption(text=replacement, source="llm")]))
+        for kind, items in (("person", mentions.person_mentions),
+                            ("relationship", mentions.relationship_mentions),
+                            ("location", mentions.location_mentions)):
+            for item in items:
+                source = lookup.get(item.span_id)
+                if source is None:
+                    rejected_mentions += 1
+                    continue
+                original_id, base = origins[item.span_id]
+                position = base + item.start
+                recovered = False
+                if not _valid_range(source.content, item.text, item.start):
+                    # The model often quotes the exact name in the correct target
+                    # span but supplies an unrelated offset. Recover only a single
+                    # exact occurrence in the *whole original span*, contained in
+                    # this target chunk. Never guess among repeated names or use
+                    # a context-only span as an anchor.
+                    if kind != "person" or not item.text.strip():
+                        rejected_mentions += 1
+                        continue
+                    original_content = output[original_id].normalized_content
+                    found = original_content.find(item.text)
+                    if (found < base or found + len(item.text) > base + len(source.content)
+                            or found < 0 or original_content.find(item.text, found + 1) >= 0):
+                        rejected_mentions += 1
+                        continue
+                    position = found
+                    recovered = True
+                proposed = item.relationship.strip() if kind == "relationship" else item.text
+                if not proposed or len(proposed) > 200:
+                    rejected_mentions += 1
+                    continue
+                key = (original_id, position, len(item.text), kind)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if recovered:
+                    recovered_person_offsets += 1
+                output[original_id].suggestions.append(Suggestion(
+                    type=kind, source_offset=position, source_length=len(item.text),
+                    content_offset=position, content_length=len(item.text), original_text=item.text,
+                    suggested_text=proposed, confidence=0.5))
+        if rejected_corrections or rejected_mentions:
+            logger.warning("OCR review job %s attempt %s discarded %d corrections and %d mentions with invalid or conflicting anchors",
+                           job_id, attempt_id, rejected_corrections, rejected_mentions)
+        if recovered_person_offsets:
+            logger.info("OCR review job %s attempt %s recovered %d uniquely anchored Person mention offsets",
+                        job_id, attempt_id, recovered_person_offsets)
+    return [output[span.id] for span in spans]
+
+
+async def _request(normalizer, prompt: str, payload: str, schema: type[BaseModel], retries: int, model: str):
+    for attempt in range(retries + 1):
+        response = await normalizer.client.post(f"{normalizer.endpoint}/api/chat", json={
+            "model": model or normalizer.model, "stream": False, "think": False,
+            "format": schema.model_json_schema(), "options": {
+                "temperature": 0, "num_ctx": normalizer.ocr_num_ctx, "num_predict": normalizer.ocr_num_predict,
+            }, "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": payload}],
+        })
+        response.raise_for_status()
+        body = None
+        try:
+            body = response.json()
+            result = schema.model_validate_json(body["message"]["content"])
+            return result
+        except (ValueError, KeyError, TypeError):
+            if attempt == retries:
+                failure = IncompleteSpanSetError("OCR review returned invalid structured output")
+                # Metadata only: never emit a provider response or OCR text.
+                reason = body.get("done_reason", "unknown") if isinstance(body, dict) else "unknown"
+                if reason not in ("stop", "length"):
+                    reason = "other"
+                failure.diagnostic_summary = f"ocr_pass={schema.__name__} done_reason={reason} retries={retries}"
+                raise failure from None
+    raise AssertionError("unreachable")

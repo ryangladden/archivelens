@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, searchDocuments, tagDocumentPerson, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, setDocumentType, searchDocuments, tagDocumentPerson, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -65,6 +65,16 @@ test('document date update sends only the date and reports permission denial', a
   assert.equal(await setDocumentDate(documentId, '1942-03-17'), undefined);
   allowed = false;
   await assert.rejects(setDocumentDate(documentId, '1942-03-17'), (error) => error instanceof ApiError && error.status === 404);
+});
+
+test('document type update sends only the selected type', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}`);
+    assert.equal(init.method, 'PATCH');
+    assert.deepEqual(JSON.parse(init.body), { document_type: 'journal' });
+    return new Response(null, { status: 204 });
+  });
+  await setDocumentType(documentId, 'journal');
 });
 
 test('document location update sends only the location and reports permission denial', async (t) => {
@@ -154,6 +164,17 @@ test('a selected handwritten or PDF name creates an accepted anchored Person tag
     return Response.json({ id: jobId, state: 'accepted' }, { status: 201 });
   });
   assert.equal((await tagDocumentPerson(documentId, { normalization_version_id: attemptId, span_id: jobId, content_offset: 5, original_text: 'Billy' }, personId)).state, 'accepted');
+});
+
+test('changing an accepted Person tag sends the replacement Person decision', async (t) => {
+  const personId = '00000000-0000-4000-8000-000000000005';
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${documentId}/suggestions/${jobId}`);
+    assert.equal(init.method, 'PATCH');
+    assert.deepEqual(JSON.parse(init.body), { action: 'change_person', person_id: personId });
+    return Response.json({ suggestion_id: jobId, state: 'accepted', content: 'Billy Brown', content_changed: false });
+  });
+  await reviewDocumentSuggestion(documentId, jobId, 'change_person', undefined, undefined, personId);
 });
 
 test('accepting an alternative sends exactly the selected stored option', async (t) => {

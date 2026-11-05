@@ -25,6 +25,7 @@ var (
 	ErrForbidden                 = errors.New("document access forbidden")
 	ErrInvalidDate               = errors.New("invalid document date")
 	ErrInvalidLocation           = errors.New("invalid document location")
+	ErrInvalidType               = errors.New("invalid document type")
 	ErrInvalidSearch             = errors.New("invalid document search")
 	ErrSemanticSearchUnavailable = errors.New("semantic search unavailable")
 	ErrInvalidUpload             = errors.New("invalid upload")
@@ -242,6 +243,7 @@ type Store interface {
 	Get(context.Context, uuid.UUID, uuid.UUID) (Document, error)
 	SetDate(context.Context, uuid.UUID, uuid.UUID, time.Time) error
 	SetLocation(context.Context, uuid.UUID, uuid.UUID, string) error
+	SetType(context.Context, uuid.UUID, uuid.UUID, string) error
 	CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	PrepareOriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error)
 	OriginalArtifacts(context.Context, uuid.UUID) ([]Artifact, error)
@@ -411,6 +413,13 @@ func (s *Service) SetDate(ctx context.Context, userID, documentID uuid.UUID, dat
 		return ErrInvalidDate
 	}
 	return s.store.SetDate(ctx, userID, documentID, date)
+}
+
+func (s *Service) SetType(ctx context.Context, userID, documentID uuid.UUID, documentType string) error {
+	if !allowedDocumentType(documentType) {
+		return ErrInvalidType
+	}
+	return s.store.SetType(ctx, userID, documentID, documentType)
 }
 
 func (s *Service) SetLocation(ctx context.Context, userID, documentID uuid.UUID, location string) error {

@@ -16,6 +16,8 @@ def environment(monkeypatch, **values):
         "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "TEXT_SEGMENTATION_TARGET_TOKENS",
         "TEXT_SEGMENTATION_OVERLAP", "OLLAMA_CLASSIFICATION_YES_THRESHOLD", "OLLAMA_CLASSIFICATION_NUM_CTX", "JEV_CLASSIFICATION_YES_THRESHOLD",
         "LLM_TRANSCRIPTION_SUGGESTIONS", "MAXIMUM_SOURCE_BYTES", "MAXIMUM_TRANSCRIPTION_SOURCE_BYTES",
+        "OCR_OLLAMA_NUM_CTX", "OCR_OLLAMA_NUM_PREDICT", "OCR_INPUT_TOKEN_BUDGET",
+        "OCR_CORRECTION_MODEL", "OCR_PERSON_MODEL", "OCR_WINDOW_TARGETS", "OCR_WINDOW_CONTEXT", "OCR_OUTPUT_RETRIES",
     ):
         monkeypatch.delenv(key, raising=False)
     for key, value in {**defaults, **values}.items():
@@ -39,6 +41,8 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert settings.text_segmentation_overlap == 100
     assert settings.maximum_source_bytes == 250 << 20
     assert settings.maximum_transcription_source_bytes == 1 << 30
+    assert settings.ocr_correction_model == settings.ocr_person_model == "qwen3.5:9b"
+    assert (settings.ocr_num_ctx, settings.ocr_num_predict, settings.ocr_window_targets, settings.ocr_window_context, settings.ocr_input_token_budget) == (8192, 2048, 20, 5, 3200)
 
 
 def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
@@ -74,6 +78,20 @@ def test_openai_and_jev_custom_endpoints_require_https(monkeypatch):
 def test_transcription_source_limit_must_cover_the_positive_source_limit(monkeypatch):
     environment(monkeypatch, MAXIMUM_SOURCE_BYTES="100", MAXIMUM_TRANSCRIPTION_SOURCE_BYTES="99")
     with pytest.raises(ValueError, match="source limit"):
+        Settings.from_environment()
+
+
+def test_ocr_models_can_be_configured_independently(monkeypatch):
+    environment(monkeypatch, OCR_CORRECTION_MODEL="correction:latest", OCR_PERSON_MODEL="mentions:latest")
+    settings = Settings.from_environment()
+    assert settings.ocr_correction_model == "correction:latest"
+    assert settings.ocr_person_model == "mentions:latest"
+    assert settings.ollama_model == "qwen3:4b"
+
+
+def test_ocr_context_reserves_room_for_structured_output(monkeypatch):
+    environment(monkeypatch, OCR_OLLAMA_NUM_CTX="2048", OCR_OLLAMA_NUM_PREDICT="1024", OCR_INPUT_TOKEN_BUDGET="1200")
+    with pytest.raises(ValueError, match="context budget"):
         Settings.from_environment()
 
 

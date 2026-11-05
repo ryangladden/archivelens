@@ -1,7 +1,7 @@
 <script lang="ts">
   import CalendarDateInput from '#lib/CalendarDateInput.svelte';
   import type { Document } from '#lib/api.ts';
-  import { formatDocumentDate, saveDocumentDate, saveDocumentLocation } from '#lib/document-metadata-presenter.ts';
+  import { formatDocumentDate, saveDocumentDate, saveDocumentLocation, saveDocumentType } from '#lib/document-metadata-presenter.ts';
 
   let { document, canEdit, onDocumentChange }: {
     document: Document;
@@ -9,86 +9,87 @@
     onDocumentChange: (document: Document) => void;
   } = $props();
 
-  let dateEditing = $state(false);
+  let editing = $state(false);
+  let saving = $state(false);
+  let error = $state('');
+  let typeDraft = $state<'letter' | 'journal'>('letter');
   let dateDraft = $state('');
-  let dateSaving = $state(false);
-  let dateError = $state('');
-  let locationEditing = $state(false);
   let locationDraft = $state('');
-  let locationSaving = $state(false);
-  let locationError = $state('');
 
-  function permissionLabel(permission?: string) {
-    return ({ own: 'Owner', edit: 'Can edit', share: 'Can share', read: 'Read only' } as Record<string, string>)[permission ?? ''] ?? 'Access unavailable';
+  function typeLabel(type: string) {
+    if (type === 'letter') return 'Letter or correspondence';
+    if (type === 'journal') return 'Journal page';
+    return type.replaceAll('_', ' ');
   }
 
-  async function saveDate() {
-    if (dateSaving) return;
-    dateSaving = true;
-    dateError = '';
-    try {
-      const result = await saveDocumentDate(document, dateDraft, canEdit);
-      if (result.status === 'saved') {
-        onDocumentChange(result.document);
-        dateEditing = false;
-      } else if (result.status === 'failed') {
-        dateError = result.message;
-      }
-    } finally {
-      dateSaving = false;
-    }
+  function beginEdit() {
+    typeDraft = document.document_type === 'journal' ? 'journal' : 'letter';
+    dateDraft = document.date?.slice(0, 10) ?? '';
+    locationDraft = document.location ?? '';
+    error = '';
+    editing = true;
   }
 
-  async function saveLocation() {
-    if (locationSaving) return;
-    locationSaving = true;
-    locationError = '';
+  function cancel() {
+    editing = false;
+    error = '';
+  }
+
+  async function save() {
+    if (saving) return;
+    saving = true;
+    error = '';
+    let current = document;
     try {
-      const result = await saveDocumentLocation(document, locationDraft, canEdit);
-      if (result.status === 'saved') {
-        onDocumentChange(result.document);
-        locationEditing = false;
-      } else if (result.status === 'failed') {
-        locationError = result.message;
+      if (typeDraft !== current.document_type) {
+        const result = await saveDocumentType(current, typeDraft, canEdit);
+        if (result.status === 'failed') { error = result.message; return; }
+        if (result.status === 'saved') { current = result.document; onDocumentChange(current); }
       }
+      if (dateDraft && dateDraft !== current.date?.slice(0, 10)) {
+        const result = await saveDocumentDate(current, dateDraft, canEdit);
+        if (result.status === 'failed') { error = result.message; return; }
+        if (result.status === 'saved') { current = result.document; onDocumentChange(current); }
+      }
+      const location = locationDraft.trim();
+      if (location && location !== (current.location ?? '')) {
+        const result = await saveDocumentLocation(current, location, canEdit);
+        if (result.status === 'failed') { error = result.message; return; }
+        if (result.status === 'saved') { current = result.document; onDocumentChange(current); }
+      }
+      editing = false;
     } finally {
-      locationSaving = false;
+      saving = false;
     }
   }
 </script>
 
-<dl class="viewer-document-meta">
-  <div class="meta-row"><dt>Type</dt><dd class="document-type">{document.document_type.replaceAll('_', ' ')}</dd></div>
-  <div class="meta-row"><dt>Date</dt><dd>
-    {#if document.date}
-      {formatDocumentDate(document.date)}
-    {:else if canEdit}
-      {#if dateEditing}
-        <form class="meta-form" onsubmit={(event) => { event.preventDefault(); void saveDate(); }}>
-          <CalendarDateInput id="viewer-document-date" label="Document date" bind:value={dateDraft} disabled={dateSaving} compact />
-          <div class="meta-form-actions"><button class="text-button" type="submit" disabled={dateSaving || !dateDraft}>{dateSaving ? 'Saving…' : 'Save'}</button><button class="text-button" type="button" disabled={dateSaving} onclick={() => { dateEditing = false; dateError = ''; }}>Cancel</button></div>
-        </form>
-      {:else}<button class="meta-add" type="button" onclick={() => { dateDraft = ''; dateError = ''; dateEditing = true; }}>Add a date</button>{/if}
-    {:else}<span class="meta-empty">Not specified</span>{/if}
-  </dd></div>
-  <div class="meta-row"><dt>Location</dt><dd>
-    {#if document.location}
-      {document.location}
-    {:else if canEdit}
-      {#if locationEditing}
-        <form class="meta-form" onsubmit={(event) => { event.preventDefault(); void saveLocation(); }}>
-          <input aria-label="Document location" bind:value={locationDraft} maxlength="255" disabled={locationSaving} required placeholder="Location" />
-          <div class="meta-form-actions"><button class="text-button" type="submit" disabled={locationSaving || !locationDraft.trim()}>{locationSaving ? 'Saving…' : 'Save'}</button><button class="text-button" type="button" disabled={locationSaving} onclick={() => { locationEditing = false; locationError = ''; }}>Cancel</button></div>
-        </form>
-      {:else}<button class="meta-add" type="button" onclick={() => { locationDraft = ''; locationError = ''; locationEditing = true; }}>Add Location</button>{/if}
-    {:else}<span class="meta-empty">Not specified</span>{/if}
-  </dd></div>
-  {#if document.permission}<div class="meta-row"><dt>Your access</dt><dd>{permissionLabel(document.permission)}</dd></div>{/if}
-</dl>
-{#if dateError}<p class="form-message error" role="alert">{dateError}</p>{/if}
-{#if locationError}<p class="form-message error" role="alert">{locationError}</p>{/if}
+<div class="metadata-editor">
+  <div class="metadata-editor-heading">{#if canEdit}{#if editing}<button class="button quiet" type="button" disabled={saving} onclick={cancel}>Cancel</button>{:else}<button class="button quiet" type="button" onclick={beginEdit}>Edit</button>{/if}{/if}</div>
+  {#if editing}
+    <form class="metadata-edit-form" onsubmit={(event) => { event.preventDefault(); void save(); }}>
+      <label><span>Type</span><select bind:value={typeDraft} disabled={saving}><option value="letter">Letter or correspondence</option><option value="journal">Journal page</option></select></label>
+      <label><span>Date</span><CalendarDateInput id="viewer-document-date" label="Document date" bind:value={dateDraft} disabled={saving} compact /></label>
+      <label><span>Location</span><input aria-label="Document location" bind:value={locationDraft} maxlength="255" disabled={saving} placeholder="Location" /></label>
+      {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
+      <div class="metadata-edit-actions"><button class="button primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button></div>
+    </form>
+  {:else}
+    <dl class="viewer-document-meta">
+      <div class="meta-row"><dt>Type</dt><dd class="document-type">{typeLabel(document.document_type)}</dd></div>
+      <div class="meta-row"><dt>Date</dt><dd>{#if document.date}{formatDocumentDate(document.date)}{:else}<span class="meta-empty">Not specified</span>{/if}</dd></div>
+      <div class="meta-row"><dt>Location</dt><dd>{#if document.location}{document.location}{:else}<span class="meta-empty">Not specified</span>{/if}</dd></div>
+    </dl>
+  {/if}
+</div>
 
 <style>
+  .metadata-editor { display: grid; gap: .55rem; }
+  .metadata-editor-heading { display: flex; justify-content: flex-end; min-height: 2rem; }
+  .metadata-edit-form { display: grid; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--paper); }
+  .metadata-edit-form label { display: grid; gap: .35rem; color: var(--muted); font-size: .7rem; font-weight: 700; }
+  .metadata-edit-form select, .metadata-edit-form input { box-sizing: border-box; min-width: 0; width: 100%; padding: .5rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--paper); color: var(--ink); font: inherit; font-size: .78rem; }
+  .metadata-edit-actions { display: flex; justify-content: flex-end; }
   .viewer-document-meta { display: grid; margin: 0; border: 1px solid var(--line); border-radius: .7rem; padding: .2rem .9rem; background: var(--paper); }
   .meta-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); align-items: start; gap: .7rem; padding: .85rem 0; }
   .meta-row + .meta-row { border-top: 1px solid var(--line); }
@@ -96,10 +97,4 @@
   dd { min-width: 0; margin: 0; color: var(--ink); font-size: .78rem; font-weight: 600; overflow-wrap: anywhere; }
   .document-type { text-transform: capitalize; }
   .meta-empty { color: var(--muted); font-weight: 400; }
-  .meta-add { border: 0; padding: 0; background: transparent; color: var(--forest-light); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
-  .meta-add:hover { text-decoration: underline; }
-  .meta-form { display: grid; gap: .5rem; margin: 0; }
-  .meta-form input { min-width: 0; width: 100%; padding: .4rem .5rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--paper); color: var(--ink); font: inherit; }
-  .meta-form-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-  .meta-form-actions .text-button { font-size: .72rem; }
 </style>
