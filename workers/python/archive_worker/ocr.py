@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +49,20 @@ def parse_paddle_result(result: Any) -> list[TranscriptionSpan]:
     return spans
 
 
+class _ModelCacheNoticeFilter(logging.Filter):
+    """Hide routine PaddleX cache/model-load INFO, not failures or other logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO:
+            return True
+        return not (record.msg == "Creating model: %s" or
+                    isinstance(record.msg, str) and record.msg.startswith(
+                        "Model files already exist. Using cached files. To redownload,"))
+
+
+_MODEL_CACHE_NOTICE_FILTER = _ModelCacheNoticeFilter()
+
+
 class ImageTranscriber:
     def __init__(self, language: str = "en", device: str = "cpu") -> None:
         # PaddleX reads these at import time. Keep its model and temporary
@@ -57,36 +73,44 @@ class ImageTranscriber:
         os.environ.setdefault("PADDLE_HUB_HOME", "/var/lib/archivelens/paddle-cache/official_models")
         os.environ.setdefault("HUB_HOME", "/var/lib/archivelens/paddle-cache/official_models")
         os.environ.setdefault("TMPDIR", "/tmp")
-        from paddleocr import PaddleOCR
+        paddle_logger = logging.getLogger("paddlex")
+        if _MODEL_CACHE_NOTICE_FILTER not in paddle_logger.filters:
+            paddle_logger.addFilter(_MODEL_CACHE_NOTICE_FILTER)
+        # Paddle's optional JIT extension cache warning is irrelevant to our
+        # prebuilt CPU inference wheels. Suppress only this warning during model
+        # setup; other dependency warnings and model failures remain visible.
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=r"^No ccache found\.",
+                                    category=UserWarning,
+                                    module=r"^paddle\.utils\.cpp_extension\.extension_utils$")
+            from paddleocr import PaddleOCR
 
-        self.engine = PaddleOCR(
-            lang=language,
-            device=device,
-            enable_mkldnn=False,
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-            use_textline_orientation=False,
-        )
+            self.engine = PaddleOCR(
+                lang=language,
+                device=device,
+                enable_mkldnn=False,
+                use_doc_orientation_classify=False,
+                use_doc_unwarping=False,
+                use_textline_orientation=False,
+            )
 
     def transcribe(self, source: Path) -> list[TranscriptionSpan]:
         with Image.open(source) as image:
             source_width, source_height = image.size
             geometry_scale = min(1.0, 1600 / source_width, 1600 / source_height)
-            if geometry_scale < 1.0:
-                # PaddleX was previously given the full-resolution source even
-                # though geometry was scaled as if OCR saw a 1600px image.
-                # Large camera scans could exhaust worker RAM before inference.
-                resized = image.convert("RGB")
-                resized.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-                # The displayed preview is resized to the same 1600px bounds,
-                # so OCR coordinates are already in preview-page coordinates.
-                geometry_scale_x = geometry_scale_y = 1.0
+            geometry_scale_x = geometry_scale_y = 1.0
+            if geometry_scale < 1.0 or image.info.get("icc_profile"):
+                # Bound large inputs; also sanitize legacy grayscale PNGs that
+                # inherited an RGB ICC profile before libpng sees them in OCR.
+                # Neither case changes coordinates relative to the preview.
+                ocr_image = image.convert("RGB") if geometry_scale < 1.0 else image.copy()
+                if geometry_scale < 1.0:
+                    ocr_image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
                 with tempfile.TemporaryDirectory(prefix="archivelens-ocr-") as temporary_directory:
                     reduced_source = Path(temporary_directory) / "page.png"
-                    resized.save(reduced_source, format="PNG")
+                    ocr_image.save(reduced_source, format="PNG", icc_profile=None)
                     results = self.engine.predict(input=str(reduced_source))
             else:
-                geometry_scale_x = geometry_scale_y = 1.0
                 results = self.engine.predict(input=str(source))
         spans: list[TranscriptionSpan] = []
         for result in results:

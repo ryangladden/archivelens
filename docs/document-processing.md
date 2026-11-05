@@ -67,8 +67,10 @@ with headless LibreOffice under a dedicated temporary profile and resource limit
 is retained unchanged. PDF pages are rendered with PDFium for thumbnails and OCR fallbacks.
 Workers create a centered `600×370` WEBP thumbnail from page one, WEBP viewer previews bounded
 to `1600×1600`, and grayscale PNG transcription sources resized to those preview bounds. PNG
-encoding is lossless at the OCR-source resolution; bounding each page prevents decoded JPEG color
-images from expanding the aggregate source set beyond the worker's normal source budget. The
+encoding is lossless at the OCR-source resolution; RGB ICC profiles are stripped from
+new grayscale PNGs, and the worker sanitizes older mismatched-profile sources before OCR.
+Bounding each page prevents decoded JPEG color images from expanding the aggregate source
+set beyond the worker's normal source budget. The
 aggregate transcription download limit defaults to 1 GiB (`MAXIMUM_TRANSCRIPTION_SOURCE_BYTES`)
 to also support previously generated high-resolution sources; each individual download remains
 bounded by `MAXIMUM_SOURCE_BYTES`. Derived keys include the attempt ID and page number so partial

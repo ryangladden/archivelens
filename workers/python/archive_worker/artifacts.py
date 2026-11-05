@@ -124,7 +124,9 @@ def _save_transcription_source(image: Image.Image, destination: Path) -> None:
     # dimensions also bounds a 100-page grayscale source set below 250 MiB.
     source = image.copy()
     source.thumbnail(PREVIEW_SIZE, Image.Resampling.LANCZOS)
-    ImageOps.grayscale(source).save(destination, "PNG", optimize=True)
+    # Pillow can carry an RGB ICC profile through grayscale conversion. Writing
+    # that profile into an L-mode PNG makes libpng warn on the OCR input.
+    ImageOps.grayscale(source).save(destination, "PNG", optimize=True, icc_profile=None)
 
 
 def generate_document_artifacts(sources: list[Path], object_keys: list[str], destination: Path) -> list[ArtifactFile]:

@@ -10,6 +10,7 @@ from archive_worker.artifacts import (
     THUMBNAIL_SIZE,
     generate_image_artifacts,
     generate_document_artifacts,
+    _save_transcription_source,
     validate_image,
 )
 
@@ -40,6 +41,17 @@ class ArtifactGenerationTests(unittest.TestCase):
                 self.assertEqual(transcription.size, (1600, 1200))
                 self.assertEqual(transcription.mode, "L")
                 self.assertEqual(transcription.format, "PNG")
+
+    def test_grayscale_ocr_source_does_not_inherit_rgb_icc_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "ocr.png"
+            image = Image.new("RGB", (40, 30), "white")
+            image.info["icc_profile"] = b"embedded RGB profile from original"
+            _save_transcription_source(image, destination)
+            with Image.open(destination) as result:
+                self.assertEqual(result.mode, "L")
+                self.assertNotIn("icc_profile", result.info)
+            self.assertNotIn(b"iCCP", destination.read_bytes())
 
     def test_rejects_mismatched_extension_and_content_type(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
