@@ -596,8 +596,8 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
                         transcription_suggestions=settings.llm_transcription_suggestions))
                 else:
                     all_normalized.extend(NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in batch)
-        prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else ("archive-ocr-two-pass-v1" if ocr_split else PROMPT_VERSION if use_llm else "archive-identity-v1")
-        config_version = (f"ocr-two-pass-v1-{settings.ocr_correction_model}-{settings.ocr_person_model}-ctx{settings.ocr_num_ctx}-out{settings.ocr_num_predict}-targets{settings.ocr_window_targets}-context{settings.ocr_window_context}-budget{settings.ocr_input_token_budget}"
+        prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else ("archive-ocr-two-pass-v3-separate-review-ranges" if ocr_split else PROMPT_VERSION if use_llm else "archive-identity-v1")
+        config_version = (f"ocr-two-pass-v3-{settings.ocr_correction_model}-{settings.ocr_person_model}-ctx{settings.ocr_num_ctx}-out{settings.ocr_num_predict}-targets{settings.ocr_window_targets}-context{settings.ocr_window_context}-budget{settings.ocr_input_token_budget}"
             if ocr_split else f"structured-span-batches-v4-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}")
         for start in range(0, len(all_normalized), 100):
             await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, all_normalized[start:start + 100], len(source.spans), model_version, prompt_version,

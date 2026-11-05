@@ -1,11 +1,13 @@
 """Independent, conservative text-only OCR review passes.
 
 Only target spans can produce suggestions. Context is read-only and never persisted.
-Offsets are Python Unicode code-point indices in the unchanged source span.
+The worker computes Unicode code-point offsets from unique exact source quotes.
 """
 
 import json
 import logging
+import re
+from difflib import SequenceMatcher
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,7 +22,6 @@ class Correction(BaseModel):
     span_id: str
     original: str
     replacement: str
-    start: int
 
 
 class Corrections(BaseModel):
@@ -32,14 +33,12 @@ class Mention(BaseModel):
     model_config = ConfigDict(extra="forbid")
     span_id: str
     text: str
-    start: int
 
 
 class Relationship(BaseModel):
     model_config = ConfigDict(extra="forbid")
     span_id: str
     text: str
-    start: int
     relationship: str
 
 
@@ -55,25 +54,30 @@ CORRECTION_PROMPT = (
     "Examine EVERY target span, including ordinary words, names, organizations and document terminology. "
     "Look for supported OCR confusions such as 1/i/l, 0/o, rn/m, cl/d, and broken or merged words, "
     "but do not assume a plausible confusion is an actual error. Return minimal independently reviewable "
-    "substring replacements, never an unchanged proposal or a whole sentence when a smaller edit suffices. "
+    "substring replacements, one per independent error even when two errors share a line. "
+    "Never return an unchanged proposal or a whole sentence when smaller edits suffice. "
     "Preserve grammar, historical spellings (connexion, honour, to-day), names, punctuation, capitalization, "
     "spacing and line-break conventions. Never copyedit, modernize, or invent missing text. "
     "Use CONTEXT for evidence only: return proposals exclusively for TARGET spans. "
-    "Quote the exact original and its zero-based Unicode code-point start offset within that target's text. "
+    "Quote the exact original substring and its target span_id; do not supply an offset. "
     "Prefer omission to speculative corrections. Output only schema-conforming JSON."
 )
 MENTION_PROMPT = (
-    "Extract explicit personal names from OCR of written documents, not speech. "
-    "Do not infer identity, author, addressee, or signatory. Do not mistake locations, organizations, or titles for names. "
+    "Extract references to people from OCR of written documents, not speech. "
+    "Examine EVERY TARGET span: report every explicit personal-name occurrence, including single names, "
+    "OCR-distorted spellings, lists, greetings, signoffs, and signatures. Do not stop after the first name. "
+    "Return one separate mention per person, never a joined phrase such as 'Alice Doe and Bob Roe'. "
+    "Quote each name exactly as written with its target span_id; do not supply an offset. "
+    "Uncertain identity is not a reason to omit a recognizable textual name, but omit ambiguous OCR text "
+    "that is not recognizably a name. Do not infer identity, author, addressee, signatory, or missing name parts. "
+    "Include complete names when present; exclude honorifics such as Mr., Mrs. or Dr. when the remaining name "
+    "is independently identifiable. Do not mistake locations, organizations, or common nouns for names. "
     "Only report exact substrings in TARGET spans; CONTEXT spans are read-only. "
-    "Keep OCR-distorted names exactly as written and leave ambiguous references out. "
-    "Include complete names when present; exclude honorifics such as Mr., Mrs. or Dr. from the name range "
-    "when the name is independently identifiable. Never infer a missing surname. "
-    "Also identify explicit kinship phrases (such as 'my sister') in relationship_mentions; "
-    "relationship is only the concise kinship term, not an inferred person's identity. "
-    "Identify explicit named places in location_mentions, without inferring a location from context. "
-    "For every mention quote the exact original substring and its zero-based Unicode code-point start offset. "
-    "If uncertain return empty arrays. Output only schema-conforming JSON."
+    "Also report explicit kinship phrases (such as 'my sister') in relationship_mentions; relationship is "
+    "only the concise kinship term, not an inferred person's identity. Report explicit named places in "
+    "location_mentions without inferring a location from context. "
+    "For every mention quote the exact original substring and its target span_id, with no offset. "
+    "If none are present return empty arrays. Output only schema-conforming JSON."
 )
 
 
@@ -117,10 +121,6 @@ def windows(spans: list[TextSpan], targets: int = 20, context: int = 5, budget: 
         index = end
 
 
-def _valid_range(content: str, text: str, start: int) -> bool:
-    return bool(text.strip()) and start >= 0 and content[start:start + len(text)] == text
-
-
 def _unique_exact_position(content: str, chunk: str, base: int, text: str) -> int | None:
     """Recover only a unique exact source occurrence inside the model's target chunk."""
     if not text.strip():
@@ -130,6 +130,47 @@ def _unique_exact_position(content: str, chunk: str, base: int, text: str) -> in
             or position < 0 or content.find(text, position + 1) >= 0):
         return None
     return position
+
+
+def _independent_edits(original: str, replacement: str) -> list[tuple[int, str, str]]:
+    """Split only at identical, nonempty *word* context between changed ranges.
+
+    A whitespace/punctuation-only gap is not evidence of separate edits. If a
+    change would require a zero-length source or replacement, keep it together
+    for review rather than inventing an anchor.
+    """
+    source_tokens = re.findall(r"\w+|\W+", original, flags=re.UNICODE)
+    target_tokens = re.findall(r"\w+|\W+", replacement, flags=re.UNICODE)
+    offsets = [0]
+    for token in source_tokens:
+        offsets.append(offsets[-1] + len(token))
+    changes: list[tuple[int, str, str]] = []
+    for tag, a, b, c, d in SequenceMatcher(None, source_tokens, target_tokens, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        before, after = "".join(source_tokens[a:b]), "".join(target_tokens[c:d])
+        if not before.strip() or not after.strip():
+            return [minimal_word_change(original, replacement)] if minimal_word_change(original, replacement) else []
+        changes.append((offsets[a], before, after))
+    # A split is safe only with unchanged whole words between each edit.
+    if len(changes) > 1 and all(re.search(r"\w", original[left[0] + len(left[1]):right[0]])
+                                    for left, right in zip(changes, changes[1:])):
+        return changes
+    single = minimal_word_change(original, replacement)
+    return [single] if single else []
+
+
+def _person_ranges(text: str) -> list[tuple[int, str]]:
+    """Split two clearly delimited full names; reject other coordinated quotes."""
+    match = re.fullmatch(r"(.+?)\s+and\s+(.+)", text, flags=re.IGNORECASE)
+    if not match:
+        return [(0, text)] if not re.search(r"\band\b", text, flags=re.IGNORECASE) else []
+    parts = [match.group(1), match.group(2)]
+    for part in parts:
+        words = part.split()
+        if not (2 <= len(words) <= 4 and all(word[0].isupper() and word.isalpha() for word in words)):
+            return []
+    return [(match.start(i), match.group(i)) for i in (1, 2)]
 
 
 def _split_long_spans(spans: list[TextSpan], budget: int) -> tuple[list[TextSpan], dict[str, tuple[str, int]]]:
@@ -193,51 +234,41 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
         mentions = await _request(normalizer, MENTION_PROMPT, payload, Mentions, retries, person_model)
         rejected_corrections = 0
         rejected_mentions = 0
-        recovered_person_offsets = 0
-        recovered_correction_offsets = 0
         for item in correction.corrections:
             source = lookup.get(item.span_id)
             if source is None:
                 rejected_corrections += 1
                 continue
             original_id, base = origins[item.span_id]
-            recovered = False
-            if _valid_range(source.content, item.original, item.start):
-                position = base + item.start
-            else:
-                unique = _unique_exact_position(output[original_id].normalized_content,
-                                                source.content, base, item.original)
-                if unique is None:
+            position = _unique_exact_position(output[original_id].normalized_content,
+                                              source.content, base, item.original)
+            if position is None:
+                rejected_corrections += 1
+                continue
+            changes = _independent_edits(item.original, item.replacement)
+            if not changes:
+                rejected_corrections += 1
+                continue
+            ranges = correction_ranges.setdefault(original_id, [])
+            for shift, original, replacement in changes:
+                offset = position + shift
+                if not original.strip() or not replacement.strip() or len(replacement) > 2000:
                     rejected_corrections += 1
                     continue
-                position = unique
-                recovered = True
-            change = minimal_word_change(item.original, item.replacement)
-            if change is None:
-                rejected_corrections += 1
-                continue
-            shift, original, replacement = change
-            position += shift
-            if not original.strip() or not replacement.strip() or len(replacement) > 2000:
-                rejected_corrections += 1
-                continue
-            end = position + len(original)
-            ranges = correction_ranges.setdefault(original_id, [])
-            if any(position < right and left < end for left, right in ranges):
-                rejected_corrections += 1
-                continue
-            key = (original_id, position, len(original), "transcription_correction")
-            if key in seen:
-                continue
-            seen.add(key)
-            ranges.append((position, end))
-            if recovered:
-                recovered_correction_offsets += 1
-            output[original_id].suggestions.append(Suggestion(
-                type="transcription_correction", source_offset=position, source_length=len(original),
-                content_offset=position, content_length=len(original), original_text=original,
-                suggested_text=replacement, confidence=0.5,
-                options=[SuggestionOption(text=replacement, source="llm")]))
+                end = offset + len(original)
+                if any(offset < right and left < end for left, right in ranges):
+                    rejected_corrections += 1
+                    continue
+                key = (original_id, offset, len(original), "transcription_correction")
+                if key in seen:
+                    continue
+                seen.add(key)
+                ranges.append((offset, end))
+                output[original_id].suggestions.append(Suggestion(
+                    type="transcription_correction", source_offset=offset, source_length=len(original),
+                    content_offset=offset, content_length=len(original), original_text=original,
+                    suggested_text=replacement, confidence=0.5,
+                    options=[SuggestionOption(text=replacement, source="llm")]))
         for kind, items in (("person", mentions.person_mentions),
                             ("relationship", mentions.relationship_mentions),
                             ("location", mentions.location_mentions)):
@@ -247,44 +278,34 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
                     rejected_mentions += 1
                     continue
                 original_id, base = origins[item.span_id]
-                position = base + item.start
-                recovered = False
-                if not _valid_range(source.content, item.text, item.start):
-                    # The model often quotes the exact name in the correct target
-                    # span but supplies an unrelated offset. Recover only a single
-                    # exact occurrence in the *whole original span*, contained in
-                    # this target chunk. Never guess among repeated names or use
-                    # a context-only span as an anchor.
-                    if kind != "person" or not item.text.strip():
-                        rejected_mentions += 1
-                        continue
-                    unique = _unique_exact_position(output[original_id].normalized_content,
-                                                    source.content, base, item.text)
-                    if unique is None:
-                        rejected_mentions += 1
-                        continue
-                    position = unique
-                    recovered = True
-                proposed = item.relationship.strip() if kind == "relationship" else item.text
-                if not proposed or len(proposed) > 200:
+                # Never guess among repeated quotes, including occurrences outside
+                # this chunk of the same original span. Context cannot be targeted.
+                position = _unique_exact_position(output[original_id].normalized_content,
+                                                  source.content, base, item.text)
+                if position is None:
                     rejected_mentions += 1
                     continue
-                key = (original_id, position, len(item.text), kind)
-                if key in seen:
+                parts = _person_ranges(item.text) if kind == "person" else [(0, item.text)]
+                if not parts:
+                    rejected_mentions += 1
                     continue
-                seen.add(key)
-                if recovered:
-                    recovered_person_offsets += 1
-                output[original_id].suggestions.append(Suggestion(
-                    type=kind, source_offset=position, source_length=len(item.text),
-                    content_offset=position, content_length=len(item.text), original_text=item.text,
-                    suggested_text=proposed, confidence=0.5))
+                for shift, text in parts:
+                    proposed = item.relationship.strip() if kind == "relationship" else text
+                    if not proposed or len(proposed) > 200:
+                        rejected_mentions += 1
+                        continue
+                    offset = position + shift
+                    key = (original_id, offset, len(text), kind)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    output[original_id].suggestions.append(Suggestion(
+                        type=kind, source_offset=offset, source_length=len(text),
+                        content_offset=offset, content_length=len(text), original_text=text,
+                        suggested_text=proposed, confidence=0.5))
         if rejected_corrections or rejected_mentions:
             logger.warning("OCR review job %s attempt %s discarded %d corrections and %d mentions with invalid or conflicting anchors",
                            job_id, attempt_id, rejected_corrections, rejected_mentions)
-        if recovered_correction_offsets or recovered_person_offsets:
-            logger.info("OCR review job %s attempt %s recovered %d uniquely anchored correction offsets and %d Person mention offsets",
-                        job_id, attempt_id, recovered_correction_offsets, recovered_person_offsets)
     return [output[span.id] for span in spans]
 
 

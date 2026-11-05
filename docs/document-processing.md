@@ -114,13 +114,13 @@ OCR spans use two independent, schema-constrained Ollama passes for conservative
 and exact-source Person-mention proposals when LLM suggestions are enabled. Target spans are
 processed once in ordered windows (up to 20 targets, up to five read-only neighbors on each side,
 with a conservative token estimate); context is limited to the same known page using the
-existing page-span links. The model must supply exact Unicode code-point offsets.
-Invalid targets, absent or ambiguous substrings, and overlapping edits are omitted, never
-applied. When a model supplies the wrong offset for a Person mention, the worker recovers
-an anchor only if the exact name occurs once in the whole original target span and within
-the model's target chunk. The same unique exact-source rule can recover an incorrect
-correction offset without applying that correction. Repeated or absent substrings are
-never guessed; relationship and location mentions still require exact explicit offsets.
+existing page-span links. The model supplies exact quoted source substrings and target span IDs, never offsets.
+The worker calculates Unicode code-point offsets only when the quote occurs exactly once
+in the original target span and within the model's target chunk. Invalid targets, absent
+or repeated substrings (even across chunks of one original span), and overlapping edits
+are omitted, never guessed or applied. This rule also applies to relationship and location
+mentions. Explicit personal names are inventoried across every target span, including
+lists and signatures; recognizing a name does not resolve the person's identity.
 Identity matching stays in the existing user-scoped Person picker and requires an editor's
 explicit decision; no candidate is automatically resolved. The mention pass also retains
 reviewable explicit relationship and location suggestions through the existing API.
@@ -146,10 +146,12 @@ each document author's accessible relationships. If no author relationship match
 can add the mentioned Person and choose whether, and for which author, to create the relationship.
 A new Person can be created from a name suggestion with its name prefilled. Location suggestions
 remain informational.
-The OCR prompt permits a correction to replace a contiguous multi-word phrase within one span.
-The worker trims identical whole-word prefixes and suffixes from transcription corrections
-before storing the source and normalized-content offsets, so review highlights only the changed
-phrase even if the model repeats surrounding words.
+The OCR prompt asks for one correction per independent error. When a model still proposes
+two changes in one phrase, the worker separates them only at unchanged whole-word context;
+each receives its own review range. Otherwise it trims identical whole-word prefixes and
+suffixes, keeping a compound proposal for review rather than guessing a split. Clearly
+joined full names such as “Alice Doe and Bob Roe” are split into separately reviewable
+exact-source Person mentions; ambiguous coordinated quotes are omitted.
 OCR corrections remain unchanged in normalized text until an editor accepts one of the
 proposed options or changes the proposal. The OCR prompt is versioned separately from the typed-text prompt.
 
