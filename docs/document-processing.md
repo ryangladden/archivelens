@@ -148,8 +148,11 @@ A new Person can be created from a name suggestion with its name prefilled. Loca
 remain informational.
 The OCR prompt asks for one correction per independent error. When a model still proposes
 two changes in one phrase, the worker separates them only at unchanged whole-word context;
-each receives its own review range. Otherwise it trims identical whole-word prefixes and
-suffixes, keeping a compound proposal for review rather than guessing a split. Clearly
+each receives its own review range. Punctuation-only changes use adjacent unchanged words
+for nonempty, local review ranges (for example “social media” → “social-media”), never
+an entire line just because a changed space has no letters. Unsupported anchors are omitted.
+Obvious grammatical pronoun-case substitutions (for example “I” → “me”) are omitted;
+other phrasing still requires human review and the prompt forbids grammatical copyediting. Clearly
 joined full names such as “Alice Doe and Bob Roe” are split into separately reviewable
 exact-source Person mentions; ambiguous coordinated quotes are omitted.
 OCR corrections remain unchanged in normalized text until an editor accepts one of the

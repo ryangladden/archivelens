@@ -99,6 +99,44 @@ class OCRReviewTests(unittest.IsolatedAsyncioTestCase):
                           for s in result[0].suggestions],
                          [(0, "Weive", "We've"), (26, "page", "pages")])
 
+    async def test_punctuation_change_anchors_to_word_pair_not_entire_line(self):
+        text = "our efforts with our social media"
+        normalizer = self.normalizer(json.dumps({"corrections": [
+            {"span_id": "s", "original": text, "replacement": "our efforts with our social-media"},
+        ]}))
+        result = await review_ocr(normalizer, [self.span(text)])
+        self.assertEqual([(s.source_offset, s.original_text, s.suggested_text)
+                          for s in result[0].suggestions],
+                         [(21, "social media", "social-media")])
+        self.assertEqual(result[0].normalized_content, text)
+
+    async def test_comma_dash_and_apostrophe_remain_reviewable_without_line_ranges(self):
+        for text, replacement, expected in (
+            ("We came home", "We, came home", (0, "We came", "We, came")),
+            ("We came home", "We—came home", (0, "We came", "We—came")),
+            ("Ive been there", "I've been there", (0, "Ive", "I've")),
+        ):
+            with self.subTest(text=text, replacement=replacement):
+                normalizer = self.normalizer(json.dumps({"corrections": [
+                    {"span_id": "s", "original": text, "replacement": replacement},
+                ]}))
+                result = await review_ocr(normalizer, [self.span(text)])
+                self.assertEqual([(s.source_offset, s.original_text, s.suggested_text)
+                                  for s in result[0].suggestions], [expected])
+
+    async def test_grammatical_pronoun_swaps_are_rejected_but_supported_phrase_edits_survive(self):
+        text = "I told her the social medi a story"
+        normalizer = self.normalizer(json.dumps({"corrections": [
+            {"span_id": "s", "original": "I", "replacement": "me"},
+            {"span_id": "s", "original": "her", "replacement": "she"},
+            {"span_id": "s", "original": "I told", "replacement": "me told"},
+            {"span_id": "s", "original": "social medi a", "replacement": "social media"},
+        ]}))
+        result = await review_ocr(normalizer, [self.span(text)])
+        self.assertEqual([(s.original_text, s.suggested_text) for s in result[0].suggestions],
+                         [("medi a", "media")])
+        self.assertEqual(result[0].normalized_content, text)
+
     async def test_joined_person_names_split_without_inventing_identity(self):
         text = "Elder Titrlay and Elden Mercado"
         normalizer = self.normalizer(mentions=json.dumps({"person_mentions": [

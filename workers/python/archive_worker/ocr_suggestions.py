@@ -56,8 +56,12 @@ CORRECTION_PROMPT = (
     "but do not assume a plausible confusion is an actual error. Return minimal independently reviewable "
     "substring replacements, one per independent error even when two errors share a line. "
     "Never return an unchanged proposal or a whole sentence when smaller edits suffice. "
-    "Preserve grammar, historical spellings (connexion, honour, to-day), names, punctuation, capitalization, "
-    "spacing and line-break conventions. Never copyedit, modernize, or invent missing text. "
+    "Preserve the writer's wording and grammar, including nonstandard grammar and pronoun choice: "
+    "never change 'I' to 'me', 'we' to 'us', or other grammatical forms for fluency. "
+    "Preserve historical spellings (connexion, honour, to-day), names, capitalization, spacing, "
+    "and line-break conventions unless clearly misrecognized. "
+    "Suggest missing or misrecognized commas, apostrophes, em dashes, and other punctuation only when "
+    "the source clearly supports them; do not repunctuate for style. Never copyedit, modernize, or invent text. "
     "Use CONTEXT for evidence only: return proposals exclusively for TARGET spans. "
     "Quote the exact original substring and its target span_id; do not supply an offset. "
     "Prefer omission to speculative corrections. Output only schema-conforming JSON."
@@ -135,9 +139,9 @@ def _unique_exact_position(content: str, chunk: str, base: int, text: str) -> in
 def _independent_edits(original: str, replacement: str) -> list[tuple[int, str, str]]:
     """Split only at identical, nonempty *word* context between changed ranges.
 
-    A whitespace/punctuation-only gap is not evidence of separate edits. If a
-    change would require a zero-length source or replacement, keep it together
-    for review rather than inventing an anchor.
+    A whitespace/punctuation-only gap is not evidence of separate edits.
+    Punctuation-only changes borrow unchanged adjacent words for a nonempty,
+    reviewable range; an unanchorable change is omitted, never expanded to a line.
     """
     source_tokens = re.findall(r"\w+|\W+", original, flags=re.UNICODE)
     target_tokens = re.findall(r"\w+|\W+", replacement, flags=re.UNICODE)
@@ -150,14 +154,47 @@ def _independent_edits(original: str, replacement: str) -> list[tuple[int, str, 
             continue
         before, after = "".join(source_tokens[a:b]), "".join(target_tokens[c:d])
         if not before.strip() or not after.strip():
-            return [minimal_word_change(original, replacement)] if minimal_word_change(original, replacement) else []
+            # The review API requires nonempty source AND replacement. A
+            # delimiter change between words needs both words (social media),
+            # while a comma inserted after one word needs only that word.
+            left = (a > 0 and c > 0 and source_tokens[a - 1] == target_tokens[c - 1]
+                    and bool(re.fullmatch(r"\w+", source_tokens[a - 1])))
+            right = (b < len(source_tokens) and d < len(target_tokens)
+                     and source_tokens[b] == target_tokens[d]
+                     and bool(re.fullmatch(r"\w+", source_tokens[b])))
+            if before and not before.strip() and left and right:
+                a -= 1; b += 1; c -= 1; d += 1
+            elif left:
+                a -= 1; c -= 1
+            elif right:
+                b += 1; d += 1
+            else:
+                return []
+            before, after = "".join(source_tokens[a:b]), "".join(target_tokens[c:d])
+        if not before.strip() or not after.strip() or before == after:
+            return []
         changes.append((offsets[a], before, after))
+    if any(left[0] + len(left[1]) > right[0] for left, right in zip(changes, changes[1:])):
+        return []
     # A split is safe only with unchanged whole words between each edit.
-    if len(changes) > 1 and all(re.search(r"\w", original[left[0] + len(left[1]):right[0]])
+    if len(changes) == 1 or all(re.search(r"\w", original[left[0] + len(left[1]):right[0]])
                                     for left, right in zip(changes, changes[1:])):
         return changes
     single = minimal_word_change(original, replacement)
-    return [single] if single else []
+    # Do not resurrect a line-wide quote solely because punctuation had no
+    # substantive source characters to anchor it.
+    return [single] if single and single[1].strip() and single[2].strip() else []
+
+
+def _grammatical_pronoun_swap(original: str, replacement: str) -> bool:
+    # These are case changes, not plausible OCR-glyph repairs. Do not classify
+    # punctuation or contractions as pronoun swaps.
+    pairs = ({"i", "me"}, {"we", "us"}, {"he", "him"}, {"she", "her"},
+             {"they", "them"}, {"who", "whom"})
+    source_words = re.findall(r"\w+", original.casefold())
+    target_words = re.findall(r"\w+", replacement.casefold())
+    return (len(source_words) == len(target_words) and
+            any(a != b and {a, b} in pairs for a, b in zip(source_words, target_words)))
 
 
 def _person_ranges(text: str) -> list[tuple[int, str]]:
@@ -252,7 +289,8 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
             ranges = correction_ranges.setdefault(original_id, [])
             for shift, original, replacement in changes:
                 offset = position + shift
-                if not original.strip() or not replacement.strip() or len(replacement) > 2000:
+                if (not original.strip() or not replacement.strip() or len(replacement) > 2000
+                        or _grammatical_pronoun_swap(original, replacement)):
                     rejected_corrections += 1
                     continue
                 end = offset + len(original)
