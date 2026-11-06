@@ -48,6 +48,50 @@ test('model proposals never become selected criteria without an explicit reviewe
   assert.throws(() => buildAssembly(editor), /Unsupported media/);
 });
 
+test('self proposal stays unselected until the reviewer chooses their Person', () => {
+  const proposal = preview();
+  proposal.interpretation.author = { name: 'me', relationship_to_user: ['self'] };
+  proposal.interpretation.self_authorship_phrase = 'I wrote';
+  proposal.author_match = { name: 'Ryan Gladden', status: 'resolved', person_id: personId };
+  const editor = fromPreview('letters I wrote', proposal);
+  assert.equal(editor.decisions.author, 'needs_review');
+  assert.deepEqual(editor.author, newReviewedPerson());
+  assert.equal(buildAssembly(editor).author, null);
+  editor.decisions.author = 'selected';
+  editor.author.name = 'Ryan Gladden';
+  editor.author.person_id = personId; // an explicit click on “Use my Person”
+  assert.equal(buildAssembly(editor).author.name, 'Ryan Gladden');
+  editor.author.relationship_to_user = ['self'];
+  assert.throws(() => buildAssembly(editor), /not a relationship/);
+});
+
+test('a relationship-derived candidate stays unselected until a reviewer chooses it', () => {
+  const proposal = preview();
+  proposal.interpretation.author = { name: null, relationship_to_user: ['my wife'] };
+  proposal.author_match = { name: 'Ada Smith', status: 'resolved', person_id: personId };
+  const editor = fromPreview('letters from my wife', proposal);
+  assert.equal(editor.author.person_id, '');
+  assert.equal(buildAssembly(editor).author, null);
+  editor.decisions.author = 'selected';
+  assert.equal(buildAssembly(editor).author.person_id, ''); // relationship-only intent is valid
+  editor.author.name = 'Ada Smith';
+  editor.author.person_id = personId; // deliberate user choice, still not document evidence
+  assert.equal(buildAssembly(editor).author.person_id, personId);
+  assert.deepEqual(buildAssembly(editor).author.relationship_to_user, ['my wife']);
+});
+
+test('an absent medium note is not submitted; an empty correction gets a useful error', () => {
+  const proposal = preview();
+  proposal.interpretation.unsupported_medium_phrases = [];
+  const editor = fromPreview('letters by Ada', proposal);
+  editor.decisions.medium = 'not_requested';
+  assert.equal(buildAssembly(editor).medium, null);
+  editor.medium = { phrase: '', decision: 'topic_only' };
+  assert.throws(() => buildAssembly(editor), /exact words/);
+  editor.medium.phrase = 'letters';
+  assert.equal(buildAssembly(editor).medium.decision, 'topic_only');
+});
+
 test('reviewed relationship-only intent keeps name and ID absent', () => {
   const editor = fromPreview('letters from a family member', preview());
   editor.decisions.author = 'selected';

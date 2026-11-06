@@ -70,10 +70,14 @@ export function newReviewedPerson(): ReviewedPerson {
 }
 export function fromPreview(query: string, preview: DiscoveryPreview): ReviewEditor {
   const q = preview.interpretation;
+  // A self-authorship proposal is never a stored relationship or an ID chosen
+  // by the reviewer; only the explicit "Use my Person" action may select it.
+  const selfAuthor = !!q.self_authorship_phrase || /^(i|me|myself|self)$/i.test(q.author?.name ?? '') ||
+    !!q.author?.relationship_to_user?.some((value) => /^(self|myself|my self)$/i.test(value));
   const decisions = Object.fromEntries(discoveryCategories.map((criterion) => [criterion, 'needs_review'])) as Record<DiscoveryCategory, ReviewStatus>;
   return {
     query, reference_date: preview.reference_date, decisions,
-    author: q.author ? {
+    author: selfAuthor ? newReviewedPerson() : q.author ? {
       name: q.author.name ?? '', person_id: '', // a model-resolved candidate is never an explicit user selection
       relationship_to_user: [...(q.author.relationship_to_user ?? [])], relationship_to_author: []
     } : null,
@@ -99,6 +103,14 @@ export function fromSaved(input: AssemblyInput): ReviewEditor {
   };
 }
 
+function selectedMedium(editor: ReviewEditor, status: ReviewStatus): ReviewedMedium | null {
+  const medium = editor.medium;
+  if (!medium || status === 'selected' || status === 'not_requested' && medium.decision !== 'topic_only' ||
+      status === 'needs_review' && medium.decision !== 'unsupported_medium') return null;
+  if (!medium.phrase.trim()) throw new Error('Enter the exact words from your request, or remove the medium note.');
+  return medium;
+}
+
 // A model proposal never becomes selected by default. Only the eight explicit
 // user choices contribute values. Unsupported media can never be selected.
 export function buildAssembly(editor: ReviewEditor): AssemblyInput {
@@ -109,6 +121,9 @@ export function buildAssembly(editor: ReviewEditor): AssemblyInput {
   if (status('medium') === 'selected') throw new Error('Unsupported media cannot be selected.');
   const date = status('date_or_time') === 'selected' ? editor.date : null;
   const validPerson = (person: ReviewedPerson) => {
+    if ([...person.relationship_to_user, ...person.relationship_to_author].some((value) => /^(self|myself|my self)$/i.test(value))) {
+      throw new Error('“Self” is not a relationship. Choose your own Person as the author instead.');
+    }
     if (!!person.name !== !!person.person_id || (!person.person_id &&
       !person.relationship_to_user.length && !person.relationship_to_author.length)) {
       throw new Error('Choose an accessible Person, or leave both name and ID blank and enter a relationship.');
@@ -138,8 +153,7 @@ export function buildAssembly(editor: ReviewEditor): AssemblyInput {
     date: date ? editor.dateMode === 'relative'
       ? { before: '', after: '', hard: null, phrase: date.phrase }
       : { before: date.before, after: date.after, hard: date.hard, phrase: '' } : null,
-    medium: status('medium') === 'needs_review' ? editor.medium?.decision === 'unsupported_medium' ? editor.medium : null
-      : editor.medium?.decision === 'topic_only' ? editor.medium : null,
+    medium: selectedMedium(editor, status('medium')),
     emotions: status('emotion') === 'selected' ? editor.emotions : [],
     themes: status('theme') === 'selected' ? editor.themes : [],
     semantic_query: status('semantic_context') === 'selected' ? editor.semantic_query : '',
