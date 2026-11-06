@@ -75,9 +75,17 @@ UTC `reference_date` per interpretation and passes it to the worker prompt;
 for an exact quoted `last year` or `last month` it separately offers bounded,
 Go-derived `resolved_time_suggestions` with the human-readable calendar period
 and strict date bounds. For example, at `2026-11-06` UTC these are `2025`
-and `2026-10`. They are **proposals**, not applied date filters. The preview
-does not infer the user's local timezone; unrecognized seasons or conflicting
-relative phrases continue to require review. Go no longer
+and `2026-10`. They are **proposals**, not applied date filters. The same
+operator preview gate also protects `POST /api/v1/discovery/review-date`, an
+authenticated, password-reset-protected, **stateless** accept/reject action
+for the exact quoted `last year` or `last month` phrase. It re-derives bounds
+in Go, rejects client-supplied dates/Person IDs, and returns a selected date
+only as a review artifact (`search_ready: false`). The original UTC date must
+still equal the current UTC date; a midnight rollover returns a safe 409 and
+requires a fresh interpretation rather than silently changing the period.
+There is no durable confirmation, edit route for other criteria, or search
+grant. The preview does not infer the user's local timezone; unrecognized
+seasons or conflicting relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,
 relative-date, or self-authorship intent. Go resolves a name only if its exact phrase occurs at a
 Unicode word boundary **and an explicit matching author/mention cue** in the

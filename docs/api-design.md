@@ -267,7 +267,15 @@ with `proposal_present` or `no_proposal` after Go validation; these states
 report proposals, not completeness or confirmed user intent. Go captures a
 UTC `reference_date` once and sends it to the worker; quoted `last year` and
 `last month` can produce review-only `resolved_time_suggestions` with
-calendar period and exclusive bounds. They never become automatic date filters. The
+calendar period and exclusive bounds. They never become automatic date filters.
+The same opt-in gate also protects `POST /api/v1/discovery/review-date`:
+`{"query":"...","reference_date":"YYYY-MM-DD","phrase":"last month","decision":"accept"}`
+(or `reject`). Go requires an exact quoted supported phrase and the current
+UTC reference date, rejects duplicate/unknown fields and client-supplied
+bounds, and re-derives the review-only proposal without another model call.
+An expired UTC day returns 409 `discovery_date_review_expired`; the user must
+refresh the preview. The result is neither persisted nor search-ready. This
+is not an interpretation edit API or an authorization to retrieve documents. The
 endpoint does **not** return search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 

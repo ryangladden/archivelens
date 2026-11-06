@@ -55,6 +55,7 @@ func NewRouter(
 	protected.POST("/search", documentHandler.Search)
 	if discoveryPreview != nil {
 		protected.POST("/discovery/interpret", discoveryPreview.Interpret)
+		protected.POST("/discovery/review-date", discoveryPreview.ReviewDate)
 	}
 	protected.GET("/documents", documentHandler.List)
 	protected.POST("/documents", documentHandler.Create)

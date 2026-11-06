@@ -421,6 +421,19 @@ approval. The prompt and calendar contract must not be tuned on this set and
 then retested as if it were still blind. Neither the Phase 1 gate nor
 retrieval is enabled.
 
+## Stateless date suggestion review
+
+A separate, disabled-by-default `POST /api/v1/discovery/review-date` path now
+accepts or rejects a Go-recomputed `last year` or `last month` suggestion.
+It requires the original exact quoted phrase and current UTC reference date;
+Go rejects client dates/IDs, stale references at day rollover, malformed or
+duplicate JSON fields, unauthenticated requests, and password-reset sessions.
+The endpoint does not call a provider or Person resolver, persist a decision,
+or apply a search filter. Tests cover both decisions, stale 409, unsafe inputs
+and safe errors. This is **not** the general correction UI or a future search
+confirmation contract; an accepted `selected_date` is review-only and
+`search_ready` remains false.
+
 ## Permission and alias revocation integration check
 
 The existing *running development* PostgreSQL instance was used to supply

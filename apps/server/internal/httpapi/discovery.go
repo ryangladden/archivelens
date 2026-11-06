@@ -15,6 +15,7 @@ import (
 
 type discoveryInterpreter interface {
 	Interpret(context.Context, uuid.UUID, string) (discovery.Result, error)
+	ReviewDate(context.Context, uuid.UUID, discovery.DateReviewRequest) (discovery.DateReviewResult, error)
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
@@ -25,6 +26,37 @@ func NewDiscoveryHandler(service discoveryInterpreter) *DiscoveryHandler {
 
 // Interpret is an opt-in, interpretation-only preview: it never retrieves
 // documents or relationships. The route is not registered by default.
+// ReviewDate is a gated, review-only action. A selected date is never a
+// validated search filter; expired UTC references require a fresh preview.
+func (h *DiscoveryHandler) ReviewDate(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery date review is invalid."})
+		return
+	}
+	input, err := discovery.ParseDateReviewRequest(data)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery date review is invalid."})
+		return
+	}
+	result, err := h.service.ReviewDate(c.Request.Context(), authenticatedUser(c).ID, input)
+	if errors.Is(err, discovery.ErrStaleDateReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_date_review_expired",
+			"Refresh the Discovery interpretation before reviewing this date.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrInvalidDateReview) {
+		writeValidationError(c, map[string]string{"body": "Discovery date review is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery date review could not be completed.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *DiscoveryHandler) Interpret(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	data, err := io.ReadAll(c.Request.Body)
