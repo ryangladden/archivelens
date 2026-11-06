@@ -23,6 +23,7 @@ DATE_EVAL = Path(__file__).parent / "tests/fixtures/discovery_phase1_date_eval.j
 ANNOTATABLE_FIELDS = ("author", "mentioned", "document_types", "date", "semantic_query",
                       "unsupported_medium_phrases", "unresolved_time_phrases", "self_authorship_phrase",
                       "emotion_labels", "theme_labels")
+MAPPING_FIELDS = ("emotion_matches", "theme_matches")  # independent cases only
 STABILITY_FIELDS = ("author", "mentioned", "document_types", "date", "semantic_query",
                     "unsupported_medium_phrases", "unresolved_time_phrases", "self_authorship_phrase",
                     "emotion_labels", "theme_labels", "emotion_matches", "theme_matches")
@@ -32,7 +33,8 @@ GO_ANNOTATABLE_FIELDS = frozenset(("required_clarifications", "forbidden_clarifi
                                    "mention_to_author_all", "author_name", "mentioned_names",
                                    "document_types", "emotion_labels", "theme_labels", "resolved_periods",
                                    "date", "semantic_query", "unsupported_medium_phrases",
-                                   "unresolved_time_phrases", "self_authorship_phrase"))
+                                   "unresolved_time_phrases", "self_authorship_phrase",
+                                   "emotion_matches", "theme_matches"))
 # Independent cases must annotate the actual Go-visible dimensions, including
 # explicit absence. The older fixtures may retain partial legacy Go checks.
 INDEPENDENT_GO_FIELDS = frozenset(("author_name", "mentioned_names", "document_types", "date",
@@ -40,10 +42,12 @@ INDEPENDENT_GO_FIELDS = frozenset(("author_name", "mentioned_names", "document_t
                                    "self_authorship_phrase", "emotion_labels", "theme_labels",
                                    "author_status", "mention_statuses", "author_to_user",
                                    "mention_to_user_all", "mention_to_author_all", "resolved_periods",
-                                   "required_clarifications", "forbidden_clarifications", "clarifications"))
+                                   "required_clarifications", "forbidden_clarifications", "clarifications",
+                                   "emotion_matches", "theme_matches"))
 GO_LIST_FIELDS = INDEPENDENT_GO_FIELDS - {"author_name", "date", "semantic_query",
                                           "self_authorship_phrase", "author_status"}
-GO_STRING_LIST_FIELDS = GO_LIST_FIELDS - {"mentioned_names", "mention_to_user_all", "mention_to_author_all"}
+GO_STRING_LIST_FIELDS = GO_LIST_FIELDS - {"mentioned_names", "mention_to_user_all", "mention_to_author_all",
+                                          "emotion_matches", "theme_matches"}
 PERSON_STATUSES = {"absent", "unresolved", "ambiguous", "resolved"}
 LIST_ANNOTATABLE_FIELDS = frozenset(("mentioned", "document_types", "unsupported_medium_phrases",
                                       "unresolved_time_phrases", "emotion_labels", "theme_labels"))
@@ -53,9 +57,9 @@ def projected(result: dict) -> dict:
     return dict(result,
                 emotion_labels=[item["label"] for item in result["emotions"]],
                 theme_labels=[item["label"] for item in result["themes"]],
-                emotion_matches=[(item["requested_term"], item["label"], item["match"])
+                emotion_matches=[[item["requested_term"], item["label"], item["match"]]
                                  for item in result["emotions"]],
-                theme_matches=[(item["requested_term"], item["label"], item["match"])
+                theme_matches=[[item["requested_term"], item["label"], item["match"]]
                                for item in result["themes"]])
 
 
@@ -98,11 +102,11 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
         or not case["go_expected"] or not isinstance(case.get("query"), str) for case in cases
     ):
         raise SystemExit("incomplete synthetic evaluation fixture")
-    allowed = set(ANNOTATABLE_FIELDS)
+    allowed = set(ANNOTATABLE_FIELDS) | (set(MAPPING_FIELDS) if independent_fixture is not None else set())
     if any(set(case["expected"]) - allowed for case in cases):
         raise SystemExit("unknown evaluation annotation field")
     annotated = sum(len(case["expected"]) for case in cases)
-    possible = len(cases) * len(ANNOTATABLE_FIELDS)
+    possible = len(cases) * len(allowed)
     if require_full_annotations and (annotated != possible or any(
         set(case["expected"]) != allowed for case in cases
     )):
@@ -127,6 +131,13 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                any(not isinstance(value, list) or any(not isinstance(item, str) for item in value)
                    for field in ("mention_to_user_all", "mention_to_author_all")
                    for value in case["go_expected"][field]) or
+               any(not isinstance(case["expected"][field], list) for field in
+                   LIST_ANNOTATABLE_FIELDS | frozenset(MAPPING_FIELDS)) or
+               any(not isinstance(value, list) or len(value) != 3 or
+                   any(not isinstance(item, str) for item in value) or
+                   value[2] not in ("exact", "adjacent")
+                   for source in (case["expected"], case["go_expected"])
+                   for field in MAPPING_FIELDS for value in source[field]) or
                any(not (value is None or isinstance(value, str))
                    for value in case["go_expected"]["mentioned_names"]) or
                any(value not in PERSON_STATUSES for value in case["go_expected"]["mention_statuses"]) or
@@ -134,7 +145,6 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                     ("mentioned_names", "mention_statuses", "mention_to_user_all", "mention_to_author_all")}) != 1 or
                (case["go_expected"]["date"] is not None and
                 not isinstance(case["go_expected"]["date"], dict)) or
-               any(not isinstance(case["expected"][field], list) for field in LIST_ANNOTATABLE_FIELDS) or
                not isinstance(case["expected"]["semantic_query"], str) or
                not (case["expected"]["self_authorship_phrase"] is None or
                     isinstance(case["expected"]["self_authorship_phrase"], str)) or
@@ -142,7 +152,7 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                    not isinstance(case["expected"][field], dict) for field in ("author", "date"))
                for case in cases):
             raise SystemExit("independent fixture has invalid annotation types or unknown Go checks")
-    coverage = {field: sum(field in case["expected"] for case in cases) for field in ANNOTATABLE_FIELDS}
+    coverage = {field: sum(field in case["expected"] for case in cases) for field in sorted(allowed)}
     checks = failures = unstable = 0
     mismatch_counts = {"unexpected_proposal": 0, "omitted_proposal": 0, "wrong_value": 0}
     failure_types: dict[str, int] = {}

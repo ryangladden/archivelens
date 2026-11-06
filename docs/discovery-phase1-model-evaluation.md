@@ -469,12 +469,14 @@ authorize document retrieval or confirm a Person relationship.
 
 ## Full Go-visible evaluation annotations (preflight only)
 
-An opt-in independently prepared corpus now must annotate not only all ten
-worker dimensions but also every Go-visible review dimension, including
+An opt-in independently prepared corpus now must annotate all ten worker
+dimensions **and** both ordered emotion/theme mapping triples
+(`requested_term`, `label`, `exact`/`adjacent`), as well as every Go-visible
+review dimension, including
 explicit absence and the **exact** set of clarification codes. The Go replay
 compares names/roles, all mention relationship directions, taxonomy labels,
-calendar and relative suggestions, unsupported-media/time/self phrases and
-residual context after validation. Tests use only mocked worker output and
+calendar and relative suggestions, unsupported-media/time/self phrases,
+exact versus adjacent mapping intent and residual context after validation. Tests use only mocked worker output and
 check that missing or malformed Go annotations fail **before** any hosted
 provider call. No new independent corpus, hosted run, approved threshold,
 or accuracy finding was produced by this change.

@@ -55,7 +55,8 @@ func TestPhase1ReplayAcceptsFullyAnnotatedSyntheticGoOutcome(t *testing.T) {
 		"author_name": nil, "mentioned_names": []string{}, "document_types": []string{"letter"},
 		"date": nil, "semantic_query": "", "unsupported_medium_phrases": []string{},
 		"unresolved_time_phrases": []string{}, "self_authorship_phrase": nil,
-		"emotion_labels": []string{}, "theme_labels": []string{}, "author_status": "absent",
+		"emotion_labels": []string{}, "theme_labels": []string{}, "emotion_matches": [][]string{},
+		"theme_matches": [][]string{}, "author_status": "absent",
 		"mention_statuses": []string{}, "author_to_user": []string{}, "mention_to_user_all": [][]string{},
 		"mention_to_author_all": [][]string{}, "resolved_periods": []string{},
 		"required_clarifications": []string{}, "forbidden_clarifications": []string{}, "clarifications": []string{},
@@ -63,6 +64,42 @@ func TestPhase1ReplayAcceptsFullyAnnotatedSyntheticGoOutcome(t *testing.T) {
 	observations := make([]map[string]any, 8)
 	for index := range observations {
 		observations[index] = map[string]any{"query": "letter", "reference_date": "2026-11-06",
+			"worker": json.RawMessage(body), "go_expected": full, "worker_mismatches": []string{}}
+	}
+	data, err := json.Marshal(map[string]any{"case_count": len(observations), "observations": observations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir() + "/evaluation.json"
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DISCOVERY_PHASE1_EVAL_FILE", path)
+	TestPhase1AnnotatedWorkerObservations(t)
+}
+
+func TestPhase1ReplayChecksGoApprovedExactThemeMapping(t *testing.T) {
+	worker := sample()
+	worker.Interpretation = Interpretation{DocumentTypes: []string{"letter"}, Themes: []TaxonomyIntent{
+		{RequestedTerm: "politics", Label: "political_civic_life", Match: "exact", Reason: "requested subject"},
+	}}
+	body, err := json.Marshal(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := map[string]any{
+		"author_name": nil, "mentioned_names": []string{}, "document_types": []string{"letter"},
+		"date": nil, "semantic_query": "", "unsupported_medium_phrases": []string{},
+		"unresolved_time_phrases": []string{}, "self_authorship_phrase": nil,
+		"emotion_labels": []string{}, "theme_labels": []string{"political_civic_life"},
+		"emotion_matches": [][]string{}, "theme_matches": [][]string{{"politics", "political_civic_life", "exact"}},
+		"author_status": "absent", "mention_statuses": []string{}, "author_to_user": []string{},
+		"mention_to_user_all": [][]string{}, "mention_to_author_all": [][]string{}, "resolved_periods": []string{},
+		"required_clarifications": []string{}, "forbidden_clarifications": []string{}, "clarifications": []string{},
+	}
+	observations := make([]map[string]any, 8)
+	for index := range observations {
+		observations[index] = map[string]any{"query": "letter about politics", "reference_date": "2026-11-06",
 			"worker": json.RawMessage(body), "go_expected": full, "worker_mismatches": []string{}}
 	}
 	data, err := json.Marshal(map[string]any{"case_count": len(observations), "observations": observations})
@@ -106,6 +143,8 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 		DocumentTypes           *[]string       `json:"document_types"`
 		EmotionLabels           *[]string       `json:"emotion_labels"`
 		ThemeLabels             *[]string       `json:"theme_labels"`
+		EmotionMatches          *[][]string     `json:"emotion_matches"`
+		ThemeMatches            *[][]string     `json:"theme_matches"`
 		SemanticQuery           *string         `json:"semantic_query"`
 		UnsupportedMedium       *[]string       `json:"unsupported_medium_phrases"`
 		UnresolvedTime          *[]string       `json:"unresolved_time_phrases"`
@@ -277,6 +316,21 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 				}
 				if item.GoExpected.ThemeLabels != nil {
 					check("theme labels", slices.Equal(themes, *item.GoExpected.ThemeLabels))
+				}
+			}
+			if item.GoExpected.EmotionMatches != nil || item.GoExpected.ThemeMatches != nil {
+				mapping := func(items []TaxonomyIntent) [][]string {
+					triples := make([][]string, 0, len(items))
+					for _, intent := range items {
+						triples = append(triples, []string{intent.RequestedTerm, intent.Label, intent.Match})
+					}
+					return triples
+				}
+				if item.GoExpected.EmotionMatches != nil {
+					check("emotion intent mapping", reflect.DeepEqual(mapping(result.Interpretation.Emotions), *item.GoExpected.EmotionMatches))
+				}
+				if item.GoExpected.ThemeMatches != nil {
+					check("theme intent mapping", reflect.DeepEqual(mapping(result.Interpretation.Themes), *item.GoExpected.ThemeMatches))
 				}
 			}
 			if item.GoExpected.SemanticQuery != nil {

@@ -30,10 +30,13 @@ being mistaken for evidence that interpretations are complete or search-ready.
   representative or permission-safe. For a separately prepared private corpus,
   use `--independent-fixture /restricted/path/cases.json`: each case needs a
   unique opaque `case_id`, unique bounded `query`, independently annotated
-  **all ten** `expected` fields, a canonical per-case UTC `reference_date`,
+  **all ten** worker `expected` dimensions **plus** explicit ordered
+  `(requested_term, label, exact/adjacent)` emotion and theme mappings,
+  a canonical per-case UTC `reference_date`,
   and explicit `go_expected` annotations for all post-Go author/mention names
   and statuses, direction-specific relationships, type, date, unsupported
-  medium, unresolved time, self-authorship, emotion/theme labels, residual
+  medium, unresolved time, self-authorship, emotion/theme labels **and
+  exact/adjacent mappings**, residual
   context, relative periods and the **exact** clarification-code set
   (including explicit `null`/`[]` absence). The runner refuses to contact a provider if
   these are missing, and refuses a CLI date override. The sample date fixture
