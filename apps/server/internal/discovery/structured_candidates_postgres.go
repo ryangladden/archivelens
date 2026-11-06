@@ -1,0 +1,91 @@
+package discovery
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
+)
+
+type PostgresStructuredCandidates struct{ DB *pgxpool.Pool }
+
+// FindStructuredCandidates builds two independently bounded pools from
+// authorized, uploaded visual documents. General alternatives exclude *all*
+// preferred IDs in SQL, not just the preferred top-k, before their own limit.
+// This is intentionally not a public search endpoint or a score.
+func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Context, user uuid.UUID, query StructuredCandidateQuery) (CandidateSelection[uuid.UUID], error) {
+	if user == uuid.Nil || query.validate() != nil {
+		return CandidateSelection[uuid.UUID]{}, ErrInvalidCandidate
+	}
+	if s.DB == nil {
+		return CandidateSelection[uuid.UUID]{}, ErrStructuredEvidenceUnavailable
+	}
+	hasAuthor := query.AuthorID != uuid.Nil || query.AuthorRelationship != ""
+	hasID := query.AuthorID != uuid.Nil
+	hasRelation := query.AuthorRelationship != ""
+	relation := query.AuthorRelationship
+	if !hasRelation {
+		relation = "spouse"
+	} // valid enum value even when branch inactive
+	rows, err := s.DB.Query(ctx, `WITH eligible AS (
+        SELECT d.id,d.updated_at,
+          ($2::boolean AND EXISTS (
+            SELECT 1 FROM persons_documents author_assoc
+            JOIN person_permissions author_access ON author_access.person_id=author_assoc.person_id AND author_access.user_id=$1
+            WHERE author_assoc.document_id=d.id AND author_assoc.role='author'
+              AND (NOT $4::boolean OR author_assoc.person_id=$3::uuid)
+              AND (NOT $5::boolean OR EXISTS (
+                SELECT 1 FROM user_self_persons self
+                JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
+                JOIN person_person_relationships edge ON edge.from_person_id=self.person_id
+                  AND edge.to_person_id=author_assoc.person_id AND edge.relationship=$6::person_relationship_type
+                WHERE self.user_id=$1
+              ))
+          )) AS preferred,
+          (($7::text<>'' AND d.document_type::text=$7::text) OR
+            ($8::boolean AND EXISTS (
+              SELECT 1 FROM persons_documents mention_assoc
+              JOIN person_permissions mention_access ON mention_access.person_id=mention_assoc.person_id AND mention_access.user_id=$1
+              WHERE mention_assoc.document_id=d.id AND mention_assoc.role='mention'
+                AND mention_assoc.person_id=$9::uuid
+            ))) AS general
+        FROM documents d JOIN document_permissions doc_access ON doc_access.document_id=d.id AND doc_access.user_id=$1
+        WHERE d.upload_state='uploaded' AND d.medium='visual'
+    ), preferred_pool AS (
+        SELECT id,updated_at FROM eligible WHERE preferred ORDER BY updated_at DESC,id DESC LIMIT $10
+    ), general_pool AS (
+        SELECT id,updated_at FROM eligible WHERE general AND NOT preferred ORDER BY updated_at DESC,id DESC LIMIT $10
+    )
+    SELECT id,source FROM (
+        SELECT id,updated_at,'preferred'::text AS source FROM preferred_pool
+        UNION ALL SELECT id,updated_at,'general'::text FROM general_pool
+    ) pools ORDER BY source DESC,updated_at DESC,id DESC`, user, hasAuthor, query.AuthorID, hasID, hasRelation, relation, query.DocumentType, query.MentionID != uuid.Nil, query.MentionID, MaxStructuredDocuments+1)
+	if err != nil {
+		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
+	}
+	preferred, general := []uuid.UUID{}, []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		var source string
+		if err := rows.Scan(&id, &source); err != nil {
+			rows.Close()
+			return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
+		}
+		switch source {
+		case "preferred":
+			preferred = append(preferred, id)
+		case "general":
+			general = append(general, id)
+		default:
+			rows.Close()
+			return CandidateSelection[uuid.UUID]{}, ErrInvalidCandidate
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
+	}
+	return SelectStructuredCandidates(preferred, general, len(preferred) > MaxStructuredDocuments, len(general) > MaxStructuredDocuments)
+}

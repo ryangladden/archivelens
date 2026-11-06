@@ -1,0 +1,35 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.T) {
+	for _, query := range []StructuredCandidateQuery{
+		{}, {DocumentType: "audio"}, {DocumentType: "book"},
+		{AuthorRelationship: "self"}, {AuthorRelationship: "family"},
+		{AuthorRelationship: "My Wife"},
+	} {
+		if query.validate() != ErrInvalidCandidate {
+			t.Fatalf("invalid candidate input accepted: %+v", query)
+		}
+	}
+	for _, query := range []StructuredCandidateQuery{
+		{DocumentType: "letter"}, {AuthorID: uuid.New()}, {AuthorRelationship: "wife"}, {MentionID: uuid.New()},
+	} {
+		if err := query.validate(); err != nil {
+			t.Fatalf("valid input rejected: %v", err)
+		}
+	}
+	store := PostgresStructuredCandidates{}
+	if _, err := store.FindStructuredCandidates(context.Background(), uuid.Nil, StructuredCandidateQuery{DocumentType: "letter"}); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("missing user was accepted")
+	}
+	if _, err := store.FindStructuredCandidates(context.Background(), uuid.New(), StructuredCandidateQuery{DocumentType: "letter"}); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+		t.Fatal("missing store was misclassified")
+	}
+}

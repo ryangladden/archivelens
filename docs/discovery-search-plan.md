@@ -526,11 +526,18 @@ first-person author cue and current Person permission; no relationship called
   SQL applies per-document caps only **after** permission filtering. Temporary-
   table tests cover hidden documents/Persons, direction and multi-author
   joins, revocation, hidden rows ahead of caps, and explicit truncation.
-  This is **not** a candidate-selection lane, score, classification run, public
-  route, or search grant. Still add permission-scoped candidate selection and
-  current-revision segment classification evidence, then test role direction,
-  private aliases, relationship classes, unknown vs absent, partial dates,
-  soft/hard ranges, and final pre-response reauthorization.
+  An additional unused metadata candidate SQL reader now produces independently
+  bounded preferred-author and general-alternative pools for an explicitly
+  selected author, exact to-user author relationship, mention ID, or document
+  type. It rechecks document/Person/self-edge permissions **inside the SQL
+  candidate relation before each source limit**, excludes preferred documents
+  from general alternatives before the general limit, and applies the existing
+  100/100 quota helper. PostgreSQL tests cover revoked identities/documents,
+  role direction, ineligible media/upload state, permission filtering before
+  caps, and quota reservation. This is **not** classification-aware retrieval,
+  a score, public route, or search grant. Still add current-revision segment
+  classification evidence, private aliases, relationship classes, unknown vs
+  absent, partial dates, soft/hard ranges, and final pre-response reauthorization.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author
