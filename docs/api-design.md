@@ -86,6 +86,9 @@ GET    /persons
 POST   /persons
 GET    /persons/{person_id}
 PATCH  /persons/{person_id}
+PUT    /persons/{person_id}/relationship-to-you
+PUT    /persons/{person_id}/self
+DELETE /persons/{person_id}/self
 DELETE /persons/{person_id}
 POST   /persons/{person_id}/portrait-upload
 DELETE /persons/{person_id}/portrait-upload
@@ -104,7 +107,18 @@ DELETE /persons/{person_id}/relationships/{relationship_id}
 `POST /persons` optionally accepts `relationship_to_you` from the controlled Person
 relationship vocabulary. The relationship belongs to the authenticated user and is
 created atomically with the Person. `GET /persons` and `GET /persons/{person_id}`
-include that user's `relationship_to_you` and confirmed `aliases` where present;
+include that user's direct `relationship_to_you`, read-only one-hop
+`derived_relationship_to_you`, `is_self`, and confirmed `aliases` where present.
+`PUT /persons/{id}/relationship-to-you` takes `{"relationship_to_you":"wife"}`
+(or `""` to clear); it edits only the signed-in user's private association, not
+the shared Person. `PUT /persons/{id}/self` explicitly designates one accessible
+Person as the user, replacing their previous selection; `DELETE` clears only
+that same designation. A direct relationship must be cleared before designating
+that Person as self; `self` is not a relationship option. Derivation follows only
+one confirmed directed Person-to-Person edge from the currently accessible
+self Person to an accessible target, rechecking both permissions at read time.
+Direct and derived values remain separate so conflicts are not silently resolved.
+Neither designation nor derivation grants document search access;
 `q` searches the user's aliases as well as Person names. Linking a Person suggestion
 to an existing Person learns a user-scoped alias when the tagged name differs from
 that Person's canonical name. An alias suggests candidates, never auto-accepts a

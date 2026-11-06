@@ -347,8 +347,17 @@ that prompt is used.
 `user_person_relationships` stores one optional relationship per `(user_id, person_id)`,
 from the signed-in user's perspective (for example, `brother` means this Person is my
 brother). The optional value can be set when creating a Person. It is private to that
-user and does not create a reciprocal Person-to-Person relationship. Search parsing of
-phrases like “my brother” remains future work.
+user and does not create a reciprocal Person-to-Person relationship. The user
+may also edit or clear it in the Person viewer. `user_self_persons` (migration
+000032) stores at most one explicit, private `(user_id, person_id)` designation
+of "me"; the chosen Person must be accessible at selection time and on every
+read. It is not a `self` relationship term or a document identity grant. One
+confirmed directed edge from that accessible self Person to an accessible
+related Person appears as a separate, read-only derived relationship to the
+user. Neither the direct value nor the graph edge is overwritten on inference;
+conflicts are displayed rather than auto-resolved. Revoking either Person's
+permission or removing the edge suppresses the derived value. Search parsing
+of phrases like “my brother” remains future work.
 
 `person_aliases` stores user-scoped names learned when a reviewer explicitly links a
 Person suggestion to an accessible Person. The suggested name is saved if it differs

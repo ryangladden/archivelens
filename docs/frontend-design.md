@@ -33,7 +33,7 @@ Classification shows per-segment base/secondary emotions and themes, bounded in 
 
 ## Person viewer
 
-Person pages use the same reusable Details menu for the name, portrait, profile facts, Related Persons, and navigation. Authored Documents and Mentions remain in the main area. Relationship lists and mention excerpts are contained in scroll areas; Add relationship opens overlaid controls. Reciprocal relationship terms use the selected related Person's gender where applicable.
+Person pages use the same reusable Details menu for the name, portrait, profile facts, Related Persons, and navigation. Authored Documents and Mentions remain in the main area. Relationship lists and mention excerpts are contained in scroll areas; Add relationship opens overlaid controls. Reciprocal relationship terms use the selected related Person's gender where applicable. The viewer also allows the signed-in user to edit their private direct “relationship to you” or designate one accessible Person as “me.” A one-hop relationship from that Person is displayed separately as derived, never silently written into or substituted for a conflicting direct choice. None of these labels runs Discovery search.
 
 ## Administration
 

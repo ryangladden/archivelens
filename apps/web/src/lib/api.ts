@@ -147,6 +147,8 @@ export type Person = {
   portrait_mime_type?: string;
   gender: 'unspecified' | 'female' | 'male' | 'other';
   relationship_to_you?: string;
+  derived_relationship_to_you?: string;
+  is_self: boolean;
   aliases?: string[];
   portrait_state: 'created' | 'pending' | 'available' | 'rejected';
   created_at: string;
@@ -574,6 +576,11 @@ export function createPersonRelationship(personId: string, relatedPersonId: stri
 }
 export function deletePersonRelationship(personId: string, relationshipId: string) {
   return request<void>(`/api/v1/persons/${personId}/relationships/${relationshipId}`, { method: 'DELETE' });
+}
+export function setPersonSelf(personId: string) { return request<Person>(`/api/v1/persons/${personId}/self`, { method: 'PUT' }); }
+export function clearPersonSelf(personId: string) { return request<Person>(`/api/v1/persons/${personId}/self`, { method: 'DELETE' }); }
+export function setPersonRelationshipToYou(personId: string, relationship: string) {
+  return request<Person>(`/api/v1/persons/${personId}/relationship-to-you`, { method: 'PUT', body: JSON.stringify({ relationship_to_you: relationship }) });
 }
 export function updatePerson(personId: string, input: PersonInput) {
   return request<Person>(`/api/v1/persons/${personId}`, { method: 'PATCH', body: JSON.stringify(input) });

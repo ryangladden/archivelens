@@ -9,11 +9,11 @@
   import PersonRelationshipsPanel from '#lib/PersonRelationshipsPanel.svelte';
   import PersonAvatar from '#lib/PersonAvatar.svelte';
   import ArchiveDocumentLink from '#lib/ArchiveDocumentLink.svelte';
-  import { currentUser, formatApiError, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, setPersonSelf, clearPersonSelf, setPersonRelationshipToYou, type Person, type PersonDocument, type PersonRelationship, type User } from '#lib/api.ts';
   import { loadPersonDetail } from '#lib/person-detail-presenter.ts';
   import { addPersonRelationship, removePersonRelationship } from '#lib/person-relationship-presenter.ts';
   import { relationshipOptionsForGender } from '#lib/person-relationship-options.ts';
-  let user = $state<User | null>(null); let person = $state<Person | null>(null); let documents = $state<PersonDocument[]>([]); let relationships = $state<PersonRelationship[]>([]); let relationshipPortraits = $state<Record<string,string>>({}); let persons = $state<Person[]>([]); let portrait = $state(''); let loading = $state(true); let error = $state(''); let relationshipError = $state(''); let selectedPersonID = $state(''); let selectedRelationship = $state(''); let relationBusy = $state(false); let requestedPersonID = $state(''); let sessionLoading = $state(true); let sessionError = $state(''); let loadVersion = 0;
+  let user = $state<User | null>(null); let person = $state<Person | null>(null); let documents = $state<PersonDocument[]>([]); let relationships = $state<PersonRelationship[]>([]); let relationshipPortraits = $state<Record<string,string>>({}); let persons = $state<Person[]>([]); let portrait = $state(''); let loading = $state(true); let error = $state(''); let relationshipError = $state(''); let selectedPersonID = $state(''); let selectedRelationship = $state(''); let relationBusy = $state(false); let contextBusy = $state(false); let contextError = $state(''); let relationshipChoice = $state(''); let requestedPersonID = $state(''); let sessionLoading = $state(true); let sessionError = $state(''); let loadVersion = 0;
   const selectedPerson = $derived(persons.find((option) => option.id === selectedPersonID));
   const availableRelationshipOptions = $derived(relationshipOptionsForGender(selectedPerson?.gender ?? 'unspecified'));
   const authored = $derived(documents.filter((item) => item.role === 'author'));
@@ -38,6 +38,8 @@
       const detail = await loadPersonDetail(personID);
       if (version !== loadVersion) return;
       person = detail.person;
+      relationshipChoice = detail.person.relationship_to_you ?? '';
+      contextError = '';
       documents = detail.documents;
       relationships = detail.relationships;
       relationshipPortraits = detail.relationshipPortraits;
@@ -46,6 +48,20 @@
     }
     catch (reason) { if (version === loadVersion) error = formatApiError(reason, 'This Person could not be loaded.'); }
     finally { if (version === loadVersion) loading = false; }
+  }
+  async function saveContext(action: 'relationship' | 'self' | 'clear') {
+    if (!person) return;
+    if (action === 'self' && !confirm('Identify this Person as you? This replaces any other Person you designated as yourself.')) return;
+    contextBusy = true;
+    contextError = '';
+    try {
+      const updated = action === 'self' ? await setPersonSelf(person.id) : action === 'clear'
+        ? await clearPersonSelf(person.id) : await setPersonRelationshipToYou(person.id, relationshipChoice);
+      person = updated;
+      relationshipChoice = updated.relationship_to_you ?? '';
+    } catch (reason) {
+      contextError = formatApiError(reason, 'Your private Person context could not be saved.');
+    } finally { contextBusy = false; }
   }
   function formatDate(value?: string) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(value)) : 'Unknown'; }
   async function addRelationship() {
@@ -84,8 +100,28 @@
       <DetailsMenu id="person-details" className="person-details-menu" eyebrow="Person details" title={`${person.first_name} ${person.last_name}`.trim()} closeable={false}>
         <div class="person-profile-photo"><PersonAvatar firstName={person.first_name} lastName={person.last_name} src={portrait} alt="Portrait of {person.first_name} {person.last_name}" size="large" /></div>
         <CollapsibleSection id="person-profile-facts" title="Profile">
-          <dl class="person-facts"><div><dt>Born</dt><dd>{formatDate(person.date_of_birth)}</dd></div><div><dt>Died</dt><dd>{formatDate(person.date_of_death)}</dd></div><div><dt>Gender</dt><dd>{person.gender === 'unspecified' ? 'Not specified' : person.gender}</dd></div>{#if person.relationship_to_you}<div><dt>Relationship to you</dt><dd>{person.relationship_to_you.replaceAll('_', ' ')}</dd></div>{/if}{#if person.aliases?.length}<div><dt>Names used in documents</dt><dd>{person.aliases.join(', ')}</dd></div>{/if}</dl>
+          <dl class="person-facts"><div><dt>Born</dt><dd>{formatDate(person.date_of_birth)}</dd></div><div><dt>Died</dt><dd>{formatDate(person.date_of_death)}</dd></div><div><dt>Gender</dt><dd>{person.gender === 'unspecified' ? 'Not specified' : person.gender}</dd></div>{#if person.is_self}<div><dt>Identity</dt><dd>This Person is me (private to your account)</dd></div>{/if}{#if person.relationship_to_you}<div><dt>Relationship to you</dt><dd>{person.relationship_to_you.replaceAll('_', ' ')} (your choice)</dd></div>{/if}{#if person.derived_relationship_to_you}<div><dt>Derived relationship to you</dt><dd>{person.derived_relationship_to_you.replaceAll('_', ' ')} (one confirmed Person-to-Person link from your selected self)</dd></div>{/if}{#if person.relationship_to_you && person.derived_relationship_to_you && person.relationship_to_you !== person.derived_relationship_to_you}<div><dt>Conflicting context</dt><dd>Your choice and derived link disagree; neither is silently overwritten.</dd></div>{/if}{#if person.aliases?.length}<div><dt>Names used in documents</dt><dd>{person.aliases.join(', ')}</dd></div>{/if}</dl>
         </CollapsibleSection>
+        <section class="person-context-editor" aria-label="Private relationship to you">
+          <h3>Relationship to you</h3>
+          <p>Private to your account. Derived relationships are shown separately and never written over your choice.</p>
+          {#if person.is_self}
+            <button type="button" class="button" disabled={contextBusy} onclick={() => saveContext('clear')}>Remove “this is me”</button>
+          {:else}
+            <label>My choice
+              <select bind:value={relationshipChoice} disabled={contextBusy}>
+                <option value="">Not specified</option>
+                {#each relationshipOptionsForGender(person.gender) as [group, options]}
+                  <optgroup label={group}>{#each options as [value, label]}<option value={value}>{label}</option>{/each}</optgroup>
+                {/each}
+              </select>
+            </label>
+            <button type="button" class="button" disabled={contextBusy || relationshipChoice === (person.relationship_to_you ?? '')} onclick={() => saveContext('relationship')}>Save relationship to you</button>
+            <button type="button" class="button" disabled={contextBusy || !!person.relationship_to_you} onclick={() => saveContext('self')}>This Person is me</button>
+            {#if person.relationship_to_you}<p>Clear your direct relationship before designating this Person as yourself.</p>{/if}
+          {/if}
+          {#if contextError}<p class="form-message error" role="alert">{contextError}</p>{/if}
+        </section>
         <PersonRelationshipsPanel
           {persons}
           {relationships}
@@ -128,6 +164,12 @@
   .person-facts div { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; padding-bottom: .4rem; border-bottom: 1px solid var(--line); }
   .person-facts dt { color: var(--muted); font-size: .68rem; font-weight: 750; }
   .person-facts dd { margin: 0; color: var(--ink); font-size: .76rem; text-align: right; }
+  .person-context-editor { display: grid; gap: .55rem; padding: .75rem 0; border-top: 1px solid var(--line); }
+  .person-context-editor h3, .person-context-editor p { margin: 0; }
+  .person-context-editor h3 { font-size: .8rem; }
+  .person-context-editor p, .person-context-editor label { font-size: .72rem; color: var(--muted); }
+  .person-context-editor label { display: grid; gap: .3rem; }
+  .person-context-editor select { max-width: 100%; padding: .45rem; }
   .person-section-nav { display: grid; gap: .25rem; padding-top: .65rem; border-top: 1px solid var(--line); }
   .person-section-nav a { display: flex; justify-content: space-between; gap: .5rem; padding: .45rem .5rem; border-radius: .4rem; color: var(--ink); font-size: .75rem; font-weight: 700; text-decoration: none; }
   .person-section-nav a:hover { background: var(--cream); color: var(--forest-light); }
