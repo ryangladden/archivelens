@@ -483,8 +483,10 @@ stored query or identities. It reuses the frozen UTC date on reopen; new saves
 must use the current UTC date. Revoked identities and incompatible drafts
 return a safe 409, while another user receives 404. Focused service, HTTP,
 and temporary-table PostgreSQL tests passed for revocation, private alias,
-user isolation and deletion. The persistent migration was **not applied**
-to the development database and the preview was not enabled. An answered
+user isolation, bounded metadata-only listing with same-time cursor ties,
+and deletion. Migration 000031 was applied and its table, index, and columns
+verified on the existing development database after an explicit request;
+the preview was **not** enabled, deployed, or restarted. An answered
 checklist is a user-supplied attestation, not proof of complete model
 coverage: `criterion_coverage: "unverified"` and `search_ready: false` remain.
 

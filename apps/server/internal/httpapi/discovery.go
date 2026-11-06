@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -24,6 +25,7 @@ type discoveryInterpreter interface {
 	SaveAssembly(context.Context, uuid.UUID, discovery.AssemblyRequest) (discovery.SavedAssembly, error)
 	OpenAssembly(context.Context, uuid.UUID, uuid.UUID) (discovery.OpenedAssembly, error)
 	DeleteAssembly(context.Context, uuid.UUID, uuid.UUID) error
+	ListAssemblies(context.Context, uuid.UUID, string, int) (discovery.AssemblyDraftPage, error)
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
@@ -307,6 +309,31 @@ func (h *DiscoveryHandler) SaveAssembly(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, result)
+}
+
+// ListAssemblies returns only opaque IDs and creation times, never stored
+// queries, Person names, IDs or model output. Opens revalidate independently.
+func (h *DiscoveryHandler) ListAssemblies(c *gin.Context) {
+	values, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		writeValidationError(c, map[string]string{"query": "Discovery review page is invalid."})
+		return
+	}
+	cursor, limit, err := discovery.ParseAssemblyDraftPageQuery(values)
+	if err != nil {
+		writeValidationError(c, map[string]string{"query": "Discovery review page is invalid."})
+		return
+	}
+	page, err := h.service.ListAssemblies(c.Request.Context(), authenticatedUser(c).ID, cursor, limit)
+	if errors.Is(err, discovery.ErrInvalidAssemblyDraftPage) {
+		writeValidationError(c, map[string]string{"query": "Discovery review page is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery review drafts could not be listed.")
+		return
+	}
+	c.JSON(http.StatusOK, page)
 }
 
 func discoveryDraftID(c *gin.Context) (uuid.UUID, bool) {

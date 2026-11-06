@@ -324,6 +324,9 @@ selected Person. Its response remains `criterion_coverage: "unverified"` and
 `search_ready: false`. `POST /api/v1/discovery/reviews` persists that same
 validated input as a user-owned **draft** (`201` with opaque ID and review
 status); `GET` and `DELETE /api/v1/discovery/reviews/:id` require the owner.
+`GET /api/v1/discovery/reviews` uses a bounded `limit` (1–50, default 20)
+and optional canonical keyset `cursor` to list only the owner's opaque IDs
+and creation times. No query or Person input is selected on list. An individual
 GET revalidates current Person/alias permissions and the draft vocabulary
 before returning any saved names, IDs or query. Revoked or incompatible
 drafts return safe 409; missing or other-user IDs return 404. Drafts retain

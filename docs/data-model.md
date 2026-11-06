@@ -361,7 +361,8 @@ silently resolve to one Person.
 
 `discovery_review_drafts` stores one user-owned `discovery-review-assembly-v3`
 JSON review input per opaque UUID with `user_id` (cascades when the user is
-deleted), `assembly_version` and creation time. The payload can contain the
+deleted), `assembly_version` and creation time. A bounded, owner-scoped keyset list
+selects only draft IDs and timestamps, never this private payload. The payload can contain the
 user's query, selected Person names and IDs, explicit eight-category decisions,
 and user-edited criteria. It is **untrusted private data**, not a saved search,
 not a document match, and never a grant. The Go API requires the owner on

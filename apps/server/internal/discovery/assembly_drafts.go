@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -16,6 +17,17 @@ type AssemblyDraftStore interface {
 	Create(context.Context, uuid.UUID, uuid.UUID, []byte) error
 	Get(context.Context, uuid.UUID, uuid.UUID) ([]byte, error)
 	Delete(context.Context, uuid.UUID, uuid.UUID) (bool, error)
+	List(context.Context, uuid.UUID, *time.Time, uuid.UUID, int) ([]AssemblyDraftSummary, error)
+}
+
+type AssemblyDraftSummary struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type AssemblyDraftPage struct {
+	Drafts     []AssemblyDraftSummary `json:"drafts"`
+	NextCursor string                 `json:"next_cursor,omitempty"`
 }
 
 type SavedAssembly struct {

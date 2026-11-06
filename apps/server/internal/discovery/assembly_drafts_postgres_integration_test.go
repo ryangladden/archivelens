@@ -32,7 +32,7 @@ func TestPostgresAssemblyDraftScopesUserAndRechecksPrivateAliasOnOpen(t *testing
 		`CREATE TEMP TABLE persons (id uuid PRIMARY KEY, first_name text, last_name text)`,
 		`CREATE TEMP TABLE person_permissions (person_id uuid, user_id uuid)`,
 		`CREATE TEMP TABLE person_aliases (person_id uuid, user_id uuid, alias text)`,
-		`CREATE TEMP TABLE discovery_review_drafts (id uuid PRIMARY KEY, user_id uuid NOT NULL, assembly_version text NOT NULL, payload jsonb NOT NULL)`,
+		`CREATE TEMP TABLE discovery_review_drafts (id uuid PRIMARY KEY, user_id uuid NOT NULL, assembly_version text NOT NULL, payload jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
 	} {
 		if _, err := db.Exec(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -58,6 +58,28 @@ func TestPostgresAssemblyDraftScopesUserAndRechecksPrivateAliasOnOpen(t *testing
 	saved, err := service.SaveAssembly(ctx, user, input)
 	if err != nil || saved.ID == uuid.Nil {
 		t.Fatal("could not save alias-scoped review", err)
+	}
+	second, err := service.SaveAssembly(ctx, user, input)
+	if err != nil || second.ID == saved.ID {
+		t.Fatal("second private draft could not be saved", err)
+	}
+	if err := (PostgresAssemblyDrafts{DB: db}).Create(ctx, other, uuid.New(), []byte(`{"query":"other user's private text"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_review_drafts SET created_at='2026-11-06 12:00:00+00' WHERE user_id=$1`, user); err != nil {
+		t.Fatal(err)
+	}
+	firstPage, err := service.ListAssemblies(ctx, user, "", 1)
+	if err != nil || len(firstPage.Drafts) != 1 || firstPage.NextCursor == "" {
+		t.Fatal("owner's bounded draft list failed", err)
+	}
+	secondPage, err := service.ListAssemblies(ctx, user, firstPage.NextCursor, 1)
+	if err != nil || len(secondPage.Drafts) != 1 || secondPage.NextCursor != "" || secondPage.Drafts[0].ID == firstPage.Drafts[0].ID {
+		t.Fatal("draft cursor skipped a same-time row or leaked another user's draft", err)
+	}
+	if firstPage.Drafts[0].ID != saved.ID && secondPage.Drafts[0].ID != saved.ID ||
+		firstPage.Drafts[0].ID != second.ID && secondPage.Drafts[0].ID != second.ID {
+		t.Fatal("owner's drafts missing from user-scoped listing")
 	}
 	if _, err := service.OpenAssembly(ctx, other, saved.ID); !errors.Is(err, ErrAssemblyDraftNotFound) {
 		t.Fatal("other user opened saved review")

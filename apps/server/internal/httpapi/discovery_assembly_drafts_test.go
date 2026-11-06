@@ -32,6 +32,13 @@ func (s *httpDraftStore) Get(_ context.Context, u, id uuid.UUID) ([]byte, error)
 	}
 	return s.data, nil
 }
+func (s *httpDraftStore) List(_ context.Context, user uuid.UUID, before *time.Time, beforeID uuid.UUID, limit int) ([]discovery.AssemblyDraftSummary, error) {
+	if user != s.owner || s.data == nil {
+		return []discovery.AssemblyDraftSummary{}, nil
+	}
+	return []discovery.AssemblyDraftSummary{{ID: s.id, CreatedAt: time.Date(2026, time.November, 6, 0, 0, 0, 0, time.UTC)}}, nil
+}
+
 func (s *httpDraftStore) Delete(_ context.Context, u, id uuid.UUID) (bool, error) {
 	if u != s.owner || id != s.id || s.data == nil {
 		return false, nil
@@ -89,6 +96,21 @@ func TestDiscoverySavedReviewRequiresCurrentPermissionBeforeReturningPrivateInpu
 	if created.Code != http.StatusCreated || json.Unmarshal(created.Body.Bytes(), &saved) != nil || saved.ID == uuid.Nil || saved.Review.SearchReady {
 		t.Fatal("draft save failed")
 	}
+	listing := call(router, http.MethodGet, path+"?limit=1", "", true)
+	var page discovery.AssemblyDraftPage
+	if listing.Code != http.StatusOK || json.Unmarshal(listing.Body.Bytes(), &page) != nil ||
+		len(page.Drafts) != 1 || page.Drafts[0].ID != saved.ID ||
+		strings.Contains(listing.Body.String(), "Ada") || strings.Contains(listing.Body.String(), "letters") {
+		t.Fatal("private draft listing exposed saved query or identity")
+	}
+	for _, bad := range []string{"?cursor=bad", "?limit=0", "?limit=51", "?limit=1&limit=2", "?private=foo"} {
+		if got := call(router, http.MethodGet, path+bad, "", true); got.Code != http.StatusBadRequest {
+			t.Fatal("invalid listing reached storage")
+		}
+	}
+	if got := call(router, http.MethodGet, path, "", false); got.Code != http.StatusUnauthorized {
+		t.Fatal("unauthenticated draft listing succeeded")
+	}
 	day = day.AddDate(0, 0, 1)
 	uri := path + "/" + saved.ID.String()
 	if got := call(router, http.MethodGet, uri, "", false); got.Code != http.StatusUnauthorized || store.calls != 0 {
@@ -104,6 +126,9 @@ func TestDiscoverySavedReviewRequiresCurrentPermissionBeforeReturningPrivateInpu
 		t.Fatal("frozen, private review failed to reopen")
 	}
 	otherSession := auth.NewService(discoveryAuthStore{user: auth.User{ID: other}}, time.Hour)
+	if got := call(build(otherSession, NewDiscoveryHandler(s)), http.MethodGet, path, "", true); got.Code != http.StatusOK || strings.Contains(got.Body.String(), saved.ID.String()) {
+		t.Fatal("another user listed draft metadata")
+	}
 	if got := call(build(otherSession, NewDiscoveryHandler(s)), http.MethodGet, uri, "", true); got.Code != http.StatusNotFound || strings.Contains(got.Body.String(), id.String()) {
 		t.Fatal("another user opened private draft")
 	}

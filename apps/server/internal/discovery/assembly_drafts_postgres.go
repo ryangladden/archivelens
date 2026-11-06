@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,30 @@ func (s PostgresAssemblyDrafts) Get(ctx context.Context, user, id uuid.UUID) ([]
 		return nil, ErrAssemblyDraftRequiresReview
 	}
 	return payload, nil
+}
+
+// List never fetches the payload. A saved Person or alias is never exposed
+// by a listing; only a later Open can return private reviewed content.
+func (s PostgresAssemblyDrafts) List(ctx context.Context, user uuid.UUID, before *time.Time, beforeID uuid.UUID, limit int) ([]AssemblyDraftSummary, error) {
+	rows, err := s.DB.Query(ctx, `SELECT id,created_at FROM discovery_review_drafts
+		WHERE user_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2::timestamptz,$3::uuid))
+		ORDER BY created_at DESC,id DESC LIMIT $4`, user, before, beforeID, limit)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	defer rows.Close()
+	result := []AssemblyDraftSummary{}
+	for rows.Next() {
+		var item AssemblyDraftSummary
+		if err := rows.Scan(&item.ID, &item.CreatedAt); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	return result, nil
 }
 
 func (s PostgresAssemblyDrafts) Delete(ctx context.Context, user, id uuid.UUID) (bool, error) {

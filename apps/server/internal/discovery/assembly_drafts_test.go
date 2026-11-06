@@ -33,6 +33,19 @@ func (s *assemblyMemoryStore) Get(_ context.Context, u, id uuid.UUID) ([]byte, e
 	}
 	return value, nil
 }
+func (s *assemblyMemoryStore) List(_ context.Context, u uuid.UUID, before *time.Time, beforeID uuid.UUID, limit int) ([]AssemblyDraftSummary, error) {
+	if s.fail != nil {
+		return nil, s.fail
+	}
+	result := []AssemblyDraftSummary{}
+	for key := range s.values {
+		if key[0] == u {
+			result = append(result, AssemblyDraftSummary{ID: key[1], CreatedAt: time.Date(2026, time.November, 6, 0, 0, 0, 0, time.UTC)})
+		}
+	}
+	return result, nil
+}
+
 func (s *assemblyMemoryStore) Delete(_ context.Context, u, id uuid.UUID) (bool, error) {
 	if s.fail != nil {
 		return false, s.fail

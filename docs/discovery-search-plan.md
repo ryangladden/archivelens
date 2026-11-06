@@ -151,7 +151,10 @@ Ambiguous phrases remain unselected and this display is never a filter.
 `criterion_coverage` stays `unverified` and `search_ready` stays false.
 The assembly itself is stateless, but private drafts can now be persisted via
 `POST /api/v1/discovery/reviews` and reopened or deleted with
-`GET`/`DELETE /api/v1/discovery/reviews/:id`. Draft creation validates the
+`GET`/`DELETE /api/v1/discovery/reviews/:id`. A bounded, owner-scoped
+`GET /api/v1/discovery/reviews` lists only opaque draft IDs and timestamps,
+with a canonical keyset cursor; it never selects or returns the stored query,
+Person names, or IDs. Draft creation validates the
 whole assembly and checks every Person name/ID against current permission;
 opening scopes the ID to the current user and **revalidates the untrusted
 stored JSON, current taxonomy, and current Person/alias permission before
@@ -162,8 +165,9 @@ current day. Delete works even after revocation. No document, relationship
 edge, result, embedding or model output is stored in a draft. Drafts are
 user-owned, not saved searches, confirmation that someone clicked each
 checkbox, or permission to retrieve; all remain non-search-ready. The
-migration `000031_discovery_review_drafts` must be applied explicitly to an
-existing database before an opt-in operator enables this preview.
+migration `000031_discovery_review_drafts` was applied and schema-verified on
+the existing development database; this did **not** enable the preview, apply
+it to any other environment, or authorize deployment.
 The preview does not infer the user's local timezone; unrecognized seasons or
 conflicting relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,
