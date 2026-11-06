@@ -534,10 +534,18 @@ first-person author cue and current Person permission; no relationship called
   from general alternatives before the general limit, and applies the existing
   100/100 quota helper. PostgreSQL tests cover revoked identities/documents,
   role direction, ineligible media/upload state, permission filtering before
-  caps, and quota reservation. This is **not** classification-aware retrieval,
-  a score, public route, or search grant. Still add current-revision segment
-  classification evidence, private aliases, relationship classes, unknown vs
-  absent, partial dates, soft/hard ranges, and final pre-response reauthorization.
+  caps, and quota reservation. A third unused SQL reader now loads bounded
+  selected segment emotion/theme evidence only from the latest successful
+  transcription → normalization → segmentation → classification chain, with
+  deployed taxonomy versions and an exact stored segment-content SHA-256 check.
+  It rechecks document permission before the per-document passage cap; tests
+  cover revision changes, stale hashes, incompatible taxonomies, revocation,
+  and cap reporting. An empty evidence list cannot distinguish an unclassified
+  document from a verified criterion mismatch yet. None of this is a public
+  result/score, a release of Discovery search, or a document-search grant.
+  Still add classification-backed candidate selection, private aliases,
+  relationship classes, unknown vs absent status, partial dates, soft/hard
+  ranges, and final pre-response reauthorization.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

@@ -4,8 +4,12 @@
 response for the future Discovery *search*, not the feature-gated interpretation
 preview. An unused, permission-scoped metadata/confirmed-Person evidence
 loader and an independently bounded preferred/general metadata candidate SQL
-reader have begun Phase 2 groundwork; neither is a current-segment-
-classification reader, final scorer, result card, or public route. This
+reader have begun Phase 2 groundwork. A separate, unused classification
+reader additionally rechecks the latest successful transcription/normalization/
+segmentation/classification chain, deployed taxonomies, document permission,
+and segment hash before returning bounded matching evidence. These readers
+are not a final scorer, result card, or public route; an absent matching
+classification is not yet a verified negative. This
 contract does not authorize exposing a route. The existing exact/semantic
 `POST /api/v1/search` response is unchanged. The principles and delivery gates
 in [Discovery search](discovery-search-plan.md) still require authorization
