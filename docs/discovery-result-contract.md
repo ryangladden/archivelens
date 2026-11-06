@@ -2,7 +2,10 @@
 
 **Reviewed initial design, not an implemented API.** This contract describes the document-level
 response for the future Discovery *search*, not the feature-gated interpretation
-preview. It does not authorize exposing a route. The existing exact/semantic
+preview. An unused, permission-scoped metadata/confirmed-Person evidence
+loader has begun Phase 2 groundwork; it is not a candidate-selection lane,
+current-segment-classification reader, result card, or public route. This
+contract does not authorize exposing a route. The existing exact/semantic
 `POST /api/v1/search` response is unchanged. The principles and delivery gates
 in [Discovery search](discovery-search-plan.md) still require authorization
 and model-quality verification before any public search release.

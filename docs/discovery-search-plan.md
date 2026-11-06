@@ -438,7 +438,11 @@ and the future response shape. It passes as an **initial versioned contract**,
 not model-quality or authorization evidence. The preliminary Phase 1 preview
 remains disabled by default. No Discovery *search* endpoint may use these
 contracts until later permission-filtered retrieval, profile calibration,
-end-to-end authorization tests, and release gates pass.
+end-to-end authorization tests, and release gates pass. The user has accepted
+Phase 1 preview usability and requested Phase 2 implementation; this is not an
+independently adjudicated model-quality finding. The representative v7 corpus
+and preapproved accuracy thresholds are still missing, so no document-search
+release is authorized by that acceptance alone.
 
 - [x] **0. Contracts and examples (reviewed initial design).** Interpretation preview,
   relationship classes/direction, strict date-bound meaning, and safe failure
@@ -514,11 +518,19 @@ first-person author cue and current Person permission; no relationship called
   exposing Discovery search; never return guessed IDs. Continue testing malformed output,
   conflicting relationships, stale taxonomy labels, prompt injection,
   unresolved names, provider failures, and Go-side authorization.
-- [ ] **2. Structured retrieval.** Add ordered migrations/indexes as needed;
-  retrieve only authorized, current-revision author/mention/relationship,
-  metadata, and segment classification evidence. Test role direction, private
-  aliases, relationship classes, unknown vs absent, revoked Person/document
-  permissions, multi-author documents, partial dates, and soft/hard ranges.
+- [ ] **2. Structured retrieval (internal evidence slice started).** An unused,
+  bounded PostgreSQL evidence loader now rechecks document permission and
+  uploaded visual state before returning metadata; confirmed author/mention
+  associations require separate current Person permission, and directed
+  self-to-Person and associated-author-to-mention edges recheck both endpoints.
+  SQL applies per-document caps only **after** permission filtering. Temporary-
+  table tests cover hidden documents/Persons, direction and multi-author
+  joins, revocation, hidden rows ahead of caps, and explicit truncation.
+  This is **not** a candidate-selection lane, score, classification run, public
+  route, or search grant. Still add permission-scoped candidate selection and
+  current-revision segment classification evidence, then test role direction,
+  private aliases, relationship classes, unknown vs absent, partial dates,
+  soft/hard ranges, and final pre-response reauthorization.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author
