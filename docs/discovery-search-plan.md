@@ -26,8 +26,11 @@ contract includes initial weights, TTLs, quotas, response shape, and a
 storage/privacy design. Empirical permission-filtered ANN/author-quota
 verification, window/snapshot migrations, and revocation tests belong to later
 gates. The [Phase 0 examples](discovery-phase0-examples.md) reconcile the historical
-query prompt with deployed labels and safe role/date semantics. No Discovery
-tab, structured retrieval, result fusion, or saved searches are implemented.
+query prompt with deployed labels and safe role/date semantics. An experimental
+standalone `/discovery` interpretation-and-review page is available only when
+the opt-in API preview is enabled; it cannot search or show results. The planned
+Collections → Discovery search tab, structured retrieval, result fusion, and
+saved searches are not implemented.
 The existing exact, optional fuzzy, and semantic modes at `POST /api/v1/search`
 remain independent and unchanged. This document is the canonical product and delivery plan for Discovery;
 [search design](search-design.md) documents existing retrieval. The example prompt
@@ -220,8 +223,9 @@ session, 403 for required password reset, 502
 unexpected database failure. Never echo the query, model response, credential,
 or dependency error in a failure or operational log. Unknown identities and
 relationships remain visible for user correction, never guessed into filters.
-The preview is disabled by default until the remaining contract and release
-gates are accepted.
+The preview is disabled by default. An operator may explicitly deploy the
+**experimental, review-only** UI and guarded API for evaluation; doing so
+is not Phase 1 accuracy approval or permission to enable Discovery search.
 
 ## Experience and query interpretation
 

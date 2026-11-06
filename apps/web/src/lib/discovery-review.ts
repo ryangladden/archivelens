@@ -1,0 +1,148 @@
+// Phase 1 is an interpretation-and-review preview, never a search request.
+export const discoveryCategories = [
+  'author', 'mentioned_people', 'document_type', 'date_or_time', 'medium',
+  'emotion', 'theme', 'semantic_context'
+] as const;
+export type DiscoveryCategory = typeof discoveryCategories[number];
+export type ReviewStatus = 'selected' | 'not_requested' | 'needs_review';
+export type ReviewDecision = { criterion: DiscoveryCategory; status: ReviewStatus };
+export type ReviewedPerson = { name: string; person_id: string; relationship_to_user: string[]; relationship_to_author: string[] };
+export type ReviewedDate = { before: string; after: string; hard: boolean | null; phrase: string };
+export type ReviewedMedium = { phrase: string; decision: 'unsupported_medium' | 'topic_only' };
+export type ReviewedLabel = { requested_term: string; label: string; match: 'exact' | 'adjacent' };
+export type DiscoveryInterpretation = {
+  author: { name?: string | null; relationship_to_user?: string[]; relationship_to_author?: string[] } | null;
+  mentioned: { name?: string | null; relationship_to_user?: string[]; relationship_to_author?: string[] }[];
+  document_types: string[];
+  date: { before?: string | null; after?: string | null; hard: boolean } | null;
+  unsupported_medium_phrases: string[];
+  unresolved_time_phrases: string[];
+  self_authorship_phrase: string | null;
+  emotions: { requested_term: string; label: string; match: 'exact' | 'adjacent'; reason: string }[];
+  themes: { requested_term: string; label: string; match: 'exact' | 'adjacent'; reason: string }[];
+  semantic_query: string;
+};
+export type DiscoveryPreview = {
+  interpretation_version: string;
+  reference_date: string;
+  interpretation: DiscoveryInterpretation;
+  author_match?: { status: string; person_id?: string; name: string };
+  mention_matches: { status: string; person_id?: string; name: string }[];
+  resolved_time_suggestions: { phrase: string; calendar_period: string }[];
+  clarifications: { code: string }[];
+  review_checklist: { criterion: DiscoveryCategory; status: 'proposal_present' | 'no_proposal' }[];
+  criterion_coverage: 'unverified';
+  search_ready: false;
+};
+export type AssemblyInput = {
+  query: string;
+  reference_date: string;
+  decisions: ReviewDecision[];
+  author: ReviewedPerson | null;
+  mentioned: ReviewedPerson[];
+  document_types: string[];
+  date: ReviewedDate | null;
+  medium: ReviewedMedium | null;
+  emotions: ReviewedLabel[];
+  themes: ReviewedLabel[];
+  semantic_query: string;
+  confirm_user_review: true;
+};
+export type AssemblyStatus = {
+  review_version: string;
+  reference_date: string;
+  needs_review: boolean;
+  criterion_coverage: 'unverified';
+  search_ready: false;
+  reviewed_relative_date?: { calendar_period: string; reference_date: string };
+};
+export type SavedAssembly = { id: string; review: AssemblyStatus };
+export type OpenedAssembly = { id: string; input: AssemblyInput; review: AssemblyStatus };
+export type DraftPage = { drafts: { id: string; created_at: string }[]; next_cursor?: string };
+export type TaxonomyOptions = { emotion_version: string; theme_version: string; emotions: string[]; themes: string[] };
+
+export type ReviewEditor = Omit<AssemblyInput, 'decisions' | 'confirm_user_review'> & {
+  decisions: Record<DiscoveryCategory, ReviewStatus>;
+  dateMode: 'absolute' | 'relative';
+};
+export function newReviewedPerson(): ReviewedPerson {
+  return { name: '', person_id: '', relationship_to_user: [], relationship_to_author: [] };
+}
+export function fromPreview(query: string, preview: DiscoveryPreview): ReviewEditor {
+  const q = preview.interpretation;
+  const decisions = Object.fromEntries(discoveryCategories.map((criterion) => [criterion, 'needs_review'])) as Record<DiscoveryCategory, ReviewStatus>;
+  return {
+    query, reference_date: preview.reference_date, decisions,
+    author: q.author ? {
+      name: q.author.name ?? '', person_id: '', // a model-resolved candidate is never an explicit user selection
+      relationship_to_user: [...(q.author.relationship_to_user ?? [])], relationship_to_author: []
+    } : null,
+    mentioned: (q.mentioned ?? []).map((person) => ({
+      name: person.name ?? '', person_id: '', // require a deliberate accessible-Person choice
+      relationship_to_user: [...(person.relationship_to_user ?? [])], relationship_to_author: [...(person.relationship_to_author ?? [])]
+    })),
+    document_types: [...(q.document_types ?? [])],
+    date: q.date ? { before: q.date.before ?? '', after: q.date.after ?? '', hard: q.date.hard, phrase: '' } : null,
+    dateMode: 'absolute',
+    medium: q.unsupported_medium_phrases?.length ? { phrase: q.unsupported_medium_phrases[0], decision: 'unsupported_medium' } : null,
+    emotions: (q.emotions ?? []).map(({ requested_term, label, match }) => ({ requested_term, label, match })),
+    themes: (q.themes ?? []).map(({ requested_term, label, match }) => ({ requested_term, label, match })),
+    semantic_query: q.semantic_query ?? ''
+  };
+}
+
+export function fromSaved(input: AssemblyInput): ReviewEditor {
+  return {
+    ...input,
+    decisions: Object.fromEntries(input.decisions.map(({ criterion, status }) => [criterion, status])) as Record<DiscoveryCategory, ReviewStatus>,
+    dateMode: input.date?.phrase ? 'relative' : 'absolute'
+  };
+}
+
+// A model proposal never becomes selected by default. Only the eight explicit
+// user choices contribute values. Unsupported media can never be selected.
+export function buildAssembly(editor: ReviewEditor): AssemblyInput {
+  const status = (kind: DiscoveryCategory) => editor.decisions[kind];
+  if (discoveryCategories.some((kind) => !['selected', 'not_requested', 'needs_review'].includes(status(kind)))) {
+    throw new Error('Review every category before saving.');
+  }
+  if (status('medium') === 'selected') throw new Error('Unsupported media cannot be selected.');
+  const date = status('date_or_time') === 'selected' ? editor.date : null;
+  const validPerson = (person: ReviewedPerson) => {
+    if (!!person.name !== !!person.person_id || (!person.person_id &&
+      !person.relationship_to_user.length && !person.relationship_to_author.length)) {
+      throw new Error('Choose an accessible Person, or leave both name and ID blank and enter a relationship.');
+    }
+  };
+  if (status('author') === 'selected') {
+    if (!editor.author) throw new Error('Choose an author or a supported relationship.');
+    validPerson(editor.author);
+  }
+  if (status('mentioned_people') === 'selected') {
+    if (!editor.mentioned.length) throw new Error('Add a mentioned Person or relationship.');
+    editor.mentioned.forEach(validPerson);
+  }
+  if (status('document_type') === 'selected' && !editor.document_types.length ||
+      status('date_or_time') === 'selected' && !date ||
+      status('emotion') === 'selected' && !editor.emotions.length ||
+      status('theme') === 'selected' && !editor.themes.length ||
+      status('semantic_context') === 'selected' && !editor.semantic_query.trim()) {
+    throw new Error('A requested category needs your chosen value.');
+  }
+  return {
+    query: editor.query, reference_date: editor.reference_date,
+    decisions: discoveryCategories.map((criterion) => ({ criterion, status: status(criterion) })),
+    author: status('author') === 'selected' ? editor.author : null,
+    mentioned: status('mentioned_people') === 'selected' ? editor.mentioned : [],
+    document_types: status('document_type') === 'selected' ? editor.document_types : [],
+    date: date ? editor.dateMode === 'relative'
+      ? { before: '', after: '', hard: null, phrase: date.phrase }
+      : { before: date.before, after: date.after, hard: date.hard, phrase: '' } : null,
+    medium: status('medium') === 'needs_review' ? editor.medium?.decision === 'unsupported_medium' ? editor.medium : null
+      : editor.medium?.decision === 'topic_only' ? editor.medium : null,
+    emotions: status('emotion') === 'selected' ? editor.emotions : [],
+    themes: status('theme') === 'selected' ? editor.themes : [],
+    semantic_query: status('semantic_context') === 'selected' ? editor.semantic_query : '',
+    confirm_user_review: true
+  };
+}

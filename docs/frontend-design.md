@@ -9,7 +9,7 @@ The frontend is a TypeScript, Svelte 5, and SvelteKit application using Tailwind
 - **Document viewer** — source media, transcription, suggestions, classification, and processing details.
 - **Account/Admin** — password changes, account administration, and processing-job inspection/retry.
 
-Collections, collaborator management, audio workflows, natural-language search, and user suggestions for document dates/locations are not implemented. The proposed **Collections → Discovery** tab, editable interpretation, match-evidence cards, and private saved search snapshots are specified in the [Discovery search plan](discovery-search-plan.md); Discovery does not imply collection-derived permissions are already available.
+Collections, collaborator management, audio workflows, natural-language search, and user suggestions for document dates/locations are not implemented. An experimental, operator-gated `/discovery` interpretation-and-review page can display model proposals, require explicit choices for all eight review categories, and save private drafts; it cannot search, return matches, or grant permission. Its navigation appears only while the API preview is enabled. The proposed **Collections → Discovery** search tab, match-evidence cards, and private saved search snapshots are specified in the [Discovery search plan](discovery-search-plan.md); this preview does not imply collection-derived permissions are available.
 
 ## Lists and creation
 

@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildAssembly, discoveryCategories, fromPreview, fromSaved, newReviewedPerson } from '../src/lib/discovery-review.ts';
+import { ApiError, discoveryPreviewAvailable, interpretDiscovery, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview } from '../src/lib/api.ts';
+
+const personId = '00000000-0000-4000-8000-000000000001';
+const draftId = '00000000-0000-4000-8000-000000000002';
+function preview() {
+  return {
+    interpretation_version: 'discovery-interpretation-v7', reference_date: '2026-11-06',
+    criterion_coverage: 'unverified', search_ready: false,
+    review_checklist: discoveryCategories.map((criterion) => ({ criterion, status: 'proposal_present' })),
+    clarifications: [], resolved_time_suggestions: [{ phrase: 'last month', calendar_period: '2026-10' }],
+    author_match: { name: 'Ada', status: 'resolved', person_id: personId }, mention_matches: [],
+    interpretation: {
+      author: { name: 'Ada', relationship_to_user: ['my sister'] }, mentioned: [],
+      document_types: ['letter'], date: null, emotions: [{ requested_term: 'politics', label: 'angry', match: 'exact', reason: 'unsafe' }],
+      themes: [], unsupported_medium_phrases: ['audio'], unresolved_time_phrases: [],
+      self_authorship_phrase: null, semantic_query: 'moving'
+    }
+  };
+}
+
+test('model proposals never become selected criteria without an explicit reviewer choice', () => {
+  const editor = fromPreview('letters from Ada about audio', preview());
+  assert.deepEqual(Object.values(editor.decisions), Array(8).fill('needs_review'));
+  assert.deepEqual(buildAssembly(editor).document_types, []);
+  assert.equal(buildAssembly(editor).author, null);
+  assert.deepEqual(buildAssembly(editor).emotions, []);
+  assert.equal(buildAssembly(editor).semantic_query, '');
+  assert.equal(buildAssembly(editor).medium?.decision, 'unsupported_medium');
+  editor.decisions.author = 'selected';
+  assert.equal(editor.author.person_id, '');
+  assert.throws(() => buildAssembly(editor), /Choose an accessible Person/);
+  editor.author.person_id = personId; // user explicitly chose this candidate
+  editor.decisions.document_type = 'selected';
+  editor.decisions.date_or_time = 'selected';
+  editor.date = { before: '', after: '', hard: null, phrase: 'last month' };
+  editor.dateMode = 'relative';
+  const reviewed = buildAssembly(editor);
+  assert.equal(reviewed.author.person_id, personId);
+  assert.deepEqual(reviewed.document_types, ['letter']);
+  assert.deepEqual(reviewed.date, { before: '', after: '', hard: null, phrase: 'last month' });
+  assert.equal(reviewed.emotions.length, 0);
+  assert.equal(reviewed.confirm_user_review, true);
+  assert.deepEqual(reviewed.decisions.map((choice) => choice.criterion), discoveryCategories);
+  editor.decisions.medium = 'selected';
+  assert.throws(() => buildAssembly(editor), /Unsupported media/);
+});
+
+test('reviewed relationship-only intent keeps name and ID absent', () => {
+  const editor = fromPreview('letters from a family member', preview());
+  editor.decisions.author = 'selected';
+  editor.author = { ...newReviewedPerson(), relationship_to_user: ['family member'] };
+  assert.equal(buildAssembly(editor).author.person_id, '');
+  assert.equal(buildAssembly(editor).author.name, '');
+  editor.decisions.author = 'needs_review';
+  assert.equal(buildAssembly(editor).author, null);
+  const saved = buildAssembly(editor);
+  assert.equal(fromSaved(saved).decisions.author, 'needs_review');
+});
+
+test('Discovery API remains review-only and a disabled preview is not a search fallback', async (t) => {
+  let enabled = false;
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    paths.push(path);
+    assert.equal(init.credentials, 'include');
+    if (path === '/api/v1/discovery/status') return enabled
+      ? Response.json({ preview_enabled: true, search_ready: false })
+      : Response.json({ error: { code: 'not_found', message: 'Not found.' } }, { status: 404 });
+    if (path === '/api/v1/discovery/interpret') {
+      assert.deepEqual(JSON.parse(init.body), { query: 'letters from Ada' });
+      return Response.json(preview());
+    }
+    if (path === '/api/v1/discovery/reviews' && init.method === 'POST') {
+      assert.equal(JSON.parse(init.body).confirm_user_review, true);
+      return Response.json({ id: draftId, review: { needs_review: true, criterion_coverage: 'unverified', search_ready: false } }, { status: 201 });
+    }
+    if (path === '/api/v1/discovery/reviews?limit=20') return Response.json({ drafts: [{ id: draftId, created_at: '2026-11-06T12:00:00Z' }] });
+    if (path === `/api/v1/discovery/reviews/${draftId}`) return Response.json({ id: draftId, input: buildAssembly(fromPreview('letters from Ada', preview())), review: { search_ready: false } });
+    throw new Error('Unexpected route');
+  });
+  assert.equal(await discoveryPreviewAvailable(), false);
+  enabled = true;
+  assert.equal(await discoveryPreviewAvailable(), true);
+  const interpretation = await interpretDiscovery('letters from Ada');
+  const input = buildAssembly(fromPreview('letters from Ada', interpretation));
+  assert.equal((await saveDiscoveryReview(input)).review.search_ready, false);
+  assert.equal((await listDiscoveryReviews()).drafts[0].id, draftId);
+  assert.equal((await openDiscoveryReview(draftId)).id, draftId);
+  assert.equal(paths.includes('/api/v1/search'), false);
+});
+
+test('opening a revoked private draft reports the server conflict without disclosing its input', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: {
+    code: 'discovery_review_requires_refresh', message: 'Discovery review draft needs fresh review.'
+  } }, { status: 409 }));
+  await assert.rejects(openDiscoveryReview(draftId), (error) => error instanceof ApiError && error.status === 409 && error.code === 'discovery_review_requires_refresh');
+});

@@ -1,3 +1,5 @@
+import type { AssemblyInput, AssemblyStatus, DiscoveryPreview, DraftPage, OpenedAssembly, SavedAssembly, TaxonomyOptions } from './discovery-review.ts';
+
 export type User = {
   id: string;
   email: string;
@@ -616,4 +618,37 @@ export function associatePersonDocument(personId: string, documentId: string, ro
 }
 export function removePersonDocument(personId: string, documentId: string) {
   return request<void>(`/api/v1/persons/${personId}/documents/${documentId}`, { method: 'DELETE' });
+}
+
+export async function discoveryPreviewAvailable(): Promise<boolean> {
+  try {
+    const result = await request<{ preview_enabled: boolean; search_ready: boolean }>('/api/v1/discovery/status');
+    return result.preview_enabled === true && result.search_ready === false;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return false;
+    throw error;
+  }
+}
+export function discoveryTaxonomies(): Promise<TaxonomyOptions> {
+  return request<TaxonomyOptions>('/api/v1/discovery/taxonomies');
+}
+export function interpretDiscovery(query: string): Promise<DiscoveryPreview> {
+  return request<DiscoveryPreview>('/api/v1/discovery/interpret', { method: 'POST', body: JSON.stringify({ query }) });
+}
+export function assembleDiscoveryReview(input: AssemblyInput): Promise<AssemblyStatus> {
+  return request<AssemblyStatus>('/api/v1/discovery/assemble-review', { method: 'POST', body: JSON.stringify(input) });
+}
+export function saveDiscoveryReview(input: AssemblyInput): Promise<SavedAssembly> {
+  return request<SavedAssembly>('/api/v1/discovery/reviews', { method: 'POST', body: JSON.stringify(input) });
+}
+export function listDiscoveryReviews(cursor = ''): Promise<DraftPage> {
+  const parameters = new URLSearchParams({ limit: '20' });
+  if (cursor) parameters.set('cursor', cursor);
+  return request<DraftPage>(`/api/v1/discovery/reviews?${parameters}`);
+}
+export function openDiscoveryReview(id: string): Promise<OpenedAssembly> {
+  return request<OpenedAssembly>(`/api/v1/discovery/reviews/${encodeURIComponent(id)}`);
+}
+export function deleteDiscoveryReview(id: string): Promise<void> {
+  return request<void>(`/api/v1/discovery/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
