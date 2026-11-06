@@ -451,6 +451,22 @@ the model supplies no type and no clarification, the preview checklist shows
 worker call or a Person lookup. The edit still reports unverified coverage
 and is not search-ready. The existing annotation and accuracy gate remains open.
 
+## Explicit, permission-rechecked Person selection
+
+The guarded `POST /api/v1/discovery/review-person` now accepts a user-supplied
+canonical Person ID and name for an author or mentioned role; it does not
+trust a worker-generated ID. Go verifies that specific pair against the
+current user's Person permissions and private aliases with an uncapped,
+ID-specific SQL lookup. An ambiguous name with more than two permitted
+matches can therefore still be resolved by an explicit user choice. Neither
+the selection nor a relationship is persisted, and `search_ready` remains
+false. Tests cover malformed IDs/roles, unauthenticated/password-reset paths,
+hidden IDs, revocation, safe dependency errors and stale UTC references.
+The focused integration test on the existing development PostgreSQL instance
+uses only temporary tables and passed after adding a third permitted Ada and
+subsequent permission/private-alias revocation checks. It does **not**
+authorize document retrieval or confirm a Person relationship.
+
 ## Permission and alias revocation integration check
 
 The existing *running development* PostgreSQL instance was used to supply

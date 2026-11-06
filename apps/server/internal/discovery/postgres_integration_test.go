@@ -37,18 +37,19 @@ func TestCandidatesRequirePersonPermissionAndPrivateAlias(t *testing.T) {
 		}
 	}
 	user, other := uuid.New(), uuid.New()
-	visible, hidden, another := uuid.New(), uuid.New(), uuid.New()
+	visible, hidden, another, thirdAda := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, row := range []struct {
 		id          uuid.UUID
 		first, last string
 	}{
 		{visible, "Ada", "Smith"}, {hidden, "Hidden", "Smith"}, {another, "Ada", "Jones"},
+		{thirdAda, "Ada", "Miller"},
 	} {
 		if _, err := pool.Exec(ctx, `INSERT INTO persons VALUES ($1,$2,$3)`, row.id, row.first, row.last); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, person := range []uuid.UUID{visible, another} {
+	for _, person := range []uuid.UUID{visible, another, thirdAda} {
 		if _, err := pool.Exec(ctx, `INSERT INTO person_permissions VALUES ($1,$2)`, person, user); err != nil {
 			t.Fatal(err)
 		}
@@ -77,5 +78,38 @@ func TestCandidatesRequirePersonPermissionAndPrivateAlias(t *testing.T) {
 	candidates, err = store.Candidates(ctx, user, "Sm")
 	if err != nil || len(candidates) != 0 {
 		t.Fatal("substring was matched as identity")
+	}
+	for _, tc := range []struct {
+		user uuid.UUID
+		name string
+		id   uuid.UUID
+		want bool
+	}{
+		{user, "Ada", thirdAda, true}, // ID selection is not capped by the two-candidate preview list
+		{user, "private alias", visible, true},
+		{user, "private alias", hidden, false},
+		{user, "Hidden Smith", hidden, false},
+		{other, "private alias", hidden, true},
+		{user, "Sm", visible, false},
+	} {
+		permitted, err := store.CanSelect(ctx, tc.user, tc.name, tc.id)
+		if err != nil || permitted != tc.want {
+			t.Fatal("Person selection ignored current permissions, name, or private alias", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM person_permissions WHERE person_id=$1 AND user_id=$2`, visible, user); err != nil {
+		t.Fatal(err)
+	}
+	if permitted, err := store.CanSelect(ctx, user, "private alias", visible); err != nil || permitted {
+		t.Fatal("permission revocation did not invalidate a reviewed Person", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO person_permissions VALUES ($1,$2)`, visible, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM person_aliases WHERE person_id=$1 AND user_id=$2`, visible, user); err != nil {
+		t.Fatal(err)
+	}
+	if permitted, err := store.CanSelect(ctx, user, "private alias", visible); err != nil || permitted {
+		t.Fatal("private alias revocation did not invalidate reviewed name", err)
 	}
 }

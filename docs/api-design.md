@@ -283,8 +283,16 @@ subject context. It returns only `origin: "user_edit"`, the bounded edit,
 `criterion_coverage: "unverified"`, and `search_ready: false`; duplicate or
 unknown fields, client Person IDs/model provenance, unsupported types and
 stale reference dates fail closed. No provider/Person call, storage or search
-occurs. Author/mention, relationship, taxonomy, arbitrary media and date
-corrections require separately reviewed contracts. The
+occurs. An additional guarded, stateless `POST /api/v1/discovery/review-person`
+accepts `{"query":"...","reference_date":"YYYY-MM-DD","role":"author","name":"Ada","person_id":"<canonical-UUID>","confirm_user_edit":true}`
+(or role `mentioned`). Go rechecks the selected name/ID against this user's
+**current** Person permissions and private aliases without returning other
+candidates; an inaccessible ID and an invalid edit have the same safe 400
+response. The selected ID is marked `origin: "user_edit"`, not model evidence;
+no relationship edge, document retrieval or search authorization is created.
+The UTC reference must still be current, and a later review must recheck
+permission after revocation. Relationship, taxonomy, arbitrary media and
+general date corrections still require separately reviewed contracts. The
 endpoint does **not** return search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 

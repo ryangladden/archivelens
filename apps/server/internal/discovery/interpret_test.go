@@ -22,15 +22,27 @@ func (p *parserStub) Parse(_ context.Context, _, reference string) (WorkerResult
 }
 
 type personStub struct {
-	user   uuid.UUID
-	names  []string
-	people map[string][]uuid.UUID
+	user     uuid.UUID
+	names    []string
+	selected []string
+	people   map[string][]uuid.UUID
 }
 
 func (p *personStub) Candidates(_ context.Context, user uuid.UUID, name string) ([]uuid.UUID, error) {
 	p.user = user
 	p.names = append(p.names, name)
 	return p.people[name], nil
+}
+
+func (p *personStub) CanSelect(_ context.Context, user uuid.UUID, name string, id uuid.UUID) (bool, error) {
+	p.user = user
+	p.selected = append(p.selected, name)
+	for _, candidate := range p.people[name] {
+		if candidate == id {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func sample() WorkerResult {

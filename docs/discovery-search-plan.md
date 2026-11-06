@@ -91,15 +91,25 @@ It requires `confirm_user_edit: true` and at least one remaining criterion;
 there are no Person IDs, date bounds, model provenance or taxonomy labels in
 this input. Its `origin: "user_edit"` response is stateless, remains
 `criterion_coverage: "unverified"` and `search_ready: false`, and never calls
-a provider or Person resolver. Neither review action supplies a durable
-confirmation, general identity/taxonomy edit, or search grant. The preview
-does not infer the user's local timezone; unrecognized seasons or conflicting
+a provider or Person resolver. A third gated, stateless
+`POST /api/v1/discovery/review-person` accepts an **explicit user selection**
+of one canonical UUID and name for only an author or mentioned role. Go checks
+that this *specific name and ID* are currently permitted together for this
+user, including their private aliases; the two-row ambiguity limit on model
+preview candidates cannot prevent choosing a third permitted Person. Hidden,
+revoked and other users' aliases produce the same safe invalid-review error;
+infrastructure failures are not disguised as missing identities. No
+relationship edge, document evidence, search permission or model provenance
+is inferred. The user edit is not required to appear as a role/name cue in
+the original query, unlike an untrusted worker proposal. All review actions
+require the current UTC reference date, supply no durable confirmation or
+taxonomy edit, and return `search_ready: false`. The preview does not infer the user's local timezone; unrecognized seasons or conflicting
 relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,
-relative-date, or self-authorship intent. Go resolves a name only if its exact phrase occurs at a
-Unicode word boundary **and an explicit matching author/mention cue** in the
-user's query; a model-invented or role-swapped name never triggers a Person
-lookup. The deliberately narrow cue list can leave legitimate names unresolved
+relative-date, or self-authorship intent. For the **model-proposed preview**, Go resolves a name only if its exact
+phrase occurs at a Unicode word boundary **and an explicit matching
+author/mention cue** in the user's query; a model-invented or role-swapped
+name never triggers a Person lookup. The deliberately narrow cue list can leave legitimate names unresolved
 for reviewer correction. Relationship terms require both a quoted phrase and
 an explicit matching direction (“my …” versus “author's …”) before Go
 normalizes them; the broad author-as-family-member/relative cue is also
