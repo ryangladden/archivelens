@@ -99,6 +99,15 @@ func TestPostgresAssemblyDraftScopesUserAndRechecksPrivateAliasOnOpen(t *testing
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'private Ada')`, id, user); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_review_drafts SET assembly_version='future-incompatible-version' WHERE id=$1`, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := service.OpenAssembly(ctx, user, saved.ID); !errors.Is(err, ErrAssemblyDraftRequiresReview) || value.Input.Author != nil {
+		t.Fatal("incompatible saved review version exposed private input")
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_review_drafts SET assembly_version=$2 WHERE id=$1`, saved.ID, AssemblyVersion); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE person_id=$1 AND user_id=$2`, id, user); err != nil {
 		t.Fatal(err)
 	}

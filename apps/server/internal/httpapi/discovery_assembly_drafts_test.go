@@ -111,6 +111,9 @@ func TestDiscoverySavedReviewRequiresCurrentPermissionBeforeReturningPrivateInpu
 	if got := call(router, http.MethodGet, path, "", false); got.Code != http.StatusUnauthorized {
 		t.Fatal("unauthenticated draft listing succeeded")
 	}
+	if got := call(build(reset, NewDiscoveryHandler(s)), http.MethodGet, path, "", true); got.Code != http.StatusForbidden {
+		t.Fatal("password-reset user listed draft metadata")
+	}
 	day = day.AddDate(0, 0, 1)
 	uri := path + "/" + saved.ID.String()
 	if got := call(router, http.MethodGet, uri, "", false); got.Code != http.StatusUnauthorized || store.calls != 0 {
