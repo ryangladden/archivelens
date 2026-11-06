@@ -63,6 +63,26 @@ func (q ClassificationEvidenceQuery) validate() error {
 	return nil
 }
 
+// ClassificationStatus is about complete current stored classification, not
+// model accuracy or document relevance. Unknown is never a negative match.
+type ClassificationStatus struct {
+	DocumentID uuid.UUID
+	Status     string // matched, not_matched, unknown
+}
+
+type ClassifiedStatusStore interface {
+	// Every status is computed from one permission-scoped SQL statement. A
+	// future public response must recheck permissions and revisions again.
+	LoadClassificationStatus(context.Context, uuid.UUID, ClassificationEvidenceQuery) ([]ClassificationStatus, error)
+}
+
+type ClassifiedCandidateFilter interface {
+	// Returns only complete current classification matches among the supplied
+	// bounded IDs. This is NOT a standalone taxonomy search: other authorized
+	// documents outside this input window are not considered.
+	FilterCurrentClassifiedCandidates(context.Context, uuid.UUID, ClassificationEvidenceQuery) ([]uuid.UUID, error)
+}
+
 type ClassifiedEvidenceStore interface {
 	// A current, permission-scoped matching passage, never an embedding score
 	// or proof of the user's intent. This is not exposed in any public route.

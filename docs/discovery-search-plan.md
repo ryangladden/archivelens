@@ -540,12 +540,16 @@ first-person author cue and current Person permission; no relationship called
   deployed taxonomy versions and an exact stored segment-content SHA-256 check.
   It rechecks document permission before the per-document passage cap; tests
   cover revision changes, stale hashes, incompatible taxonomies, revocation,
-  and cap reporting. An empty evidence list cannot distinguish an unclassified
-  document from a verified criterion mismatch yet. None of this is a public
-  result/score, a release of Discovery search, or a document-search grant.
-  Still add classification-backed candidate selection, private aliases,
-  relationship classes, unknown vs absent status, partial dates, soft/hard
-  ranges, and final pre-response reauthorization.
+  and cap reporting. A separate, unused, single-statement status query now
+  distinguishes a complete current `matched`/`not_matched` classification
+  from `unknown` (missing run, incomplete segments, stale hash/taxonomy or
+  newer transcription). A bounded-ID filter retains only verified current
+  matches from an input candidate set; it **cannot find taxonomy-only documents
+  outside that input set**, and is not an independent taxonomy candidate lane.
+  None of this is a public result/score, a Discovery search release, or a
+  search grant. Still add independent classification-backed candidate selection,
+  private aliases, relationship classes, partial dates, soft/hard ranges,
+  final pre-response reauthorization, and evidence/performance testing.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

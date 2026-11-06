@@ -8,8 +8,12 @@ reader have begun Phase 2 groundwork. A separate, unused classification
 reader additionally rechecks the latest successful transcription/normalization/
 segmentation/classification chain, deployed taxonomies, document permission,
 and segment hash before returning bounded matching evidence. These readers
-are not a final scorer, result card, or public route; an absent matching
-classification is not yet a verified negative. This
+are not a final scorer, result card, or public route. A separate permission-
+scoped status reader can now distinguish complete current nonmatches from
+missing/stale classification in one SQL statement; a bounded-input filter
+retains matched candidates only within its supplied document set. It cannot
+find taxonomy-only documents beyond that set, and public delivery must
+reauthorize and recheck revisions at response time. This
 contract does not authorize exposing a route. The existing exact/semantic
 `POST /api/v1/search` response is unchanged. The principles and delivery gates
 in [Discovery search](discovery-search-plan.md) still require authorization
