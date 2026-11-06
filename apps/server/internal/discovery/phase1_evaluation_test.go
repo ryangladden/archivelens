@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"sort"
 	"testing"
 	"time"
 
@@ -43,6 +44,39 @@ func TestPhase1EvaluationUsesPerCaseFrozenUTCDate(t *testing.T) {
 	}
 }
 
+func TestPhase1ReplayAcceptsFullyAnnotatedSyntheticGoOutcome(t *testing.T) {
+	worker := sample()
+	worker.Interpretation = Interpretation{DocumentTypes: []string{"letter"}}
+	body, err := json.Marshal(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := map[string]any{
+		"author_name": nil, "mentioned_names": []string{}, "document_types": []string{"letter"},
+		"date": nil, "semantic_query": "", "unsupported_medium_phrases": []string{},
+		"unresolved_time_phrases": []string{}, "self_authorship_phrase": nil,
+		"emotion_labels": []string{}, "theme_labels": []string{}, "author_status": "absent",
+		"mention_statuses": []string{}, "author_to_user": []string{}, "mention_to_user_all": [][]string{},
+		"mention_to_author_all": [][]string{}, "resolved_periods": []string{},
+		"required_clarifications": []string{}, "forbidden_clarifications": []string{}, "clarifications": []string{},
+	}
+	observations := make([]map[string]any, 8)
+	for index := range observations {
+		observations[index] = map[string]any{"query": "letter", "reference_date": "2026-11-06",
+			"worker": json.RawMessage(body), "go_expected": full, "worker_mismatches": []string{}}
+	}
+	data, err := json.Marshal(map[string]any{"case_count": len(observations), "observations": observations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir() + "/evaluation.json"
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DISCOVERY_PHASE1_EVAL_FILE", path)
+	TestPhase1AnnotatedWorkerObservations(t)
+}
+
 // This opt-in test validates real worker observations through the same Go
 // Service as the disabled preview, without a database or public route. Never
 // print the synthetic query, model response, or provider errors in failures.
@@ -57,14 +91,25 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 	}
 	type expectations struct {
 		RequiredClarifications  []string        `json:"required_clarifications"`
+		ExactClarifications     *[]string       `json:"clarifications"`
 		ForbiddenClarifications []string        `json:"forbidden_clarifications"`
 		AuthorStatus            *string         `json:"author_status"`
 		MentionStatus           *string         `json:"mention_status"`
+		MentionStatuses         *[]string       `json:"mention_statuses"`
+		AuthorName              json.RawMessage `json:"author_name"`
+		MentionedNames          *[]*string      `json:"mentioned_names"`
 		AuthorToUser            *[]string       `json:"author_to_user"`
 		MentionToUser           *[]string       `json:"mention_to_user"`
 		MentionToAuthor         *[]string       `json:"mention_to_author"`
+		MentionToUserAll        *[][]string     `json:"mention_to_user_all"`
+		MentionToAuthorAll      *[][]string     `json:"mention_to_author_all"`
 		DocumentTypes           *[]string       `json:"document_types"`
 		EmotionLabels           *[]string       `json:"emotion_labels"`
+		ThemeLabels             *[]string       `json:"theme_labels"`
+		SemanticQuery           *string         `json:"semantic_query"`
+		UnsupportedMedium       *[]string       `json:"unsupported_medium_phrases"`
+		UnresolvedTime          *[]string       `json:"unresolved_time_phrases"`
+		SelfAuthorshipPhrase    json.RawMessage `json:"self_authorship_phrase"`
 		ResolvedPeriods         *[]string       `json:"resolved_periods"`
 		Date                    json.RawMessage `json:"date"`
 	}
@@ -93,8 +138,10 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 				t.Fatal(err)
 			}
 			caseDate := frozen.Format("2006-01-02")
-			for _, field := range item.WorkerMismatches {
-				t.Errorf("worker %s mismatched annotation", field)
+			for range item.WorkerMismatches {
+				// The export is untrusted local input: never print an arbitrary
+				// mismatch field that could contain query text or provider output.
+				t.Error("worker field mismatched annotation")
 			}
 			if len(item.Worker) == 0 {
 				t.Fatal("provider did not return an interpretation")
@@ -128,10 +175,20 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 				codes[warning.Code] = true
 			}
 			for _, code := range item.GoExpected.RequiredClarifications {
-				check("required clarification "+code, codes[code])
+				check("required clarification", codes[code])
 			}
 			for _, code := range item.GoExpected.ForbiddenClarifications {
-				check("forbidden clarification "+code, !codes[code])
+				check("forbidden clarification", !codes[code])
+			}
+			if item.GoExpected.ExactClarifications != nil {
+				actual := make([]string, 0, len(codes))
+				for code := range codes {
+					actual = append(actual, code)
+				}
+				sort.Strings(actual)
+				expected := append([]string{}, *item.GoExpected.ExactClarifications...)
+				sort.Strings(expected)
+				check("exact clarifications", slices.Equal(actual, expected))
 			}
 			authorStatus := "absent"
 			if result.AuthorMatch != nil {
@@ -144,16 +201,44 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 				check("mention status", len(result.MentionMatches) == 1 &&
 					result.MentionMatches[0].Status == *item.GoExpected.MentionStatus)
 			}
+			if item.GoExpected.MentionStatuses != nil {
+				statuses := make([]string, 0, len(result.MentionMatches))
+				for _, match := range result.MentionMatches {
+					statuses = append(statuses, match.Status)
+				}
+				check("mention statuses", slices.Equal(statuses, *item.GoExpected.MentionStatuses))
+			}
+			if item.GoExpected.AuthorName != nil {
+				var expected *string
+				if err := json.Unmarshal(item.GoExpected.AuthorName, &expected); err != nil {
+					t.Fatal("invalid Go author-name annotation")
+				}
+				var actual *string
+				if result.Interpretation.Author != nil {
+					actual = result.Interpretation.Author.Name
+				}
+				check("author name", reflect.DeepEqual(expected, actual))
+			}
+			if item.GoExpected.MentionedNames != nil {
+				names := make([]*string, 0, len(result.Interpretation.Mentioned))
+				for _, mention := range result.Interpretation.Mentioned {
+					names = append(names, mention.Name)
+				}
+				check("mentioned names", reflect.DeepEqual(names, *item.GoExpected.MentionedNames))
+			}
 			values := func(terms []RelationshipTerm) []string {
-				var out []string
+				out := make([]string, 0, len(terms))
 				for _, term := range terms {
 					out = append(out, term.Value)
 				}
 				return out
 			}
 			if item.GoExpected.AuthorToUser != nil {
-				check("author relationship to user", result.AuthorRelationships != nil &&
-					slices.Equal(values(result.AuthorRelationships.ToUser), *item.GoExpected.AuthorToUser))
+				terms := []RelationshipTerm{}
+				if result.AuthorRelationships != nil {
+					terms = result.AuthorRelationships.ToUser
+				}
+				check("author relationship to user", slices.Equal(values(terms), *item.GoExpected.AuthorToUser))
 			}
 			if item.GoExpected.MentionToUser != nil {
 				check("mention relationship to user", len(result.MentionRelationships) == 1 &&
@@ -163,15 +248,52 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 				check("mention relationship to author", len(result.MentionRelationships) == 1 &&
 					slices.Equal(values(result.MentionRelationships[0].ToAuthor), *item.GoExpected.MentionToAuthor))
 			}
+			if item.GoExpected.MentionToUserAll != nil || item.GoExpected.MentionToAuthorAll != nil {
+				toUser, toAuthor := make([][]string, 0, len(result.MentionRelationships)), make([][]string, 0, len(result.MentionRelationships))
+				for _, group := range result.MentionRelationships {
+					toUser = append(toUser, values(group.ToUser))
+					toAuthor = append(toAuthor, values(group.ToAuthor))
+				}
+				if item.GoExpected.MentionToUserAll != nil {
+					check("all mention relationships to user", reflect.DeepEqual(toUser, *item.GoExpected.MentionToUserAll))
+				}
+				if item.GoExpected.MentionToAuthorAll != nil {
+					check("all mention relationships to author", reflect.DeepEqual(toAuthor, *item.GoExpected.MentionToAuthorAll))
+				}
+			}
 			if item.GoExpected.DocumentTypes != nil {
 				check("document types", slices.Equal(result.Interpretation.DocumentTypes, *item.GoExpected.DocumentTypes))
 			}
-			if item.GoExpected.EmotionLabels != nil {
-				var labels []string
+			if item.GoExpected.EmotionLabels != nil || item.GoExpected.ThemeLabels != nil {
+				emotions, themes := []string{}, []string{}
 				for _, item := range result.Interpretation.Emotions {
-					labels = append(labels, item.Label)
+					emotions = append(emotions, item.Label)
 				}
-				check("emotion labels", slices.Equal(labels, *item.GoExpected.EmotionLabels))
+				for _, item := range result.Interpretation.Themes {
+					themes = append(themes, item.Label)
+				}
+				if item.GoExpected.EmotionLabels != nil {
+					check("emotion labels", slices.Equal(emotions, *item.GoExpected.EmotionLabels))
+				}
+				if item.GoExpected.ThemeLabels != nil {
+					check("theme labels", slices.Equal(themes, *item.GoExpected.ThemeLabels))
+				}
+			}
+			if item.GoExpected.SemanticQuery != nil {
+				check("semantic context", result.Interpretation.SemanticQuery == *item.GoExpected.SemanticQuery)
+			}
+			if item.GoExpected.UnsupportedMedium != nil {
+				check("unsupported medium phrases", slices.Equal(result.Interpretation.UnsupportedMediumPhrases, *item.GoExpected.UnsupportedMedium))
+			}
+			if item.GoExpected.UnresolvedTime != nil {
+				check("unresolved time phrases", slices.Equal(result.Interpretation.UnresolvedTimePhrases, *item.GoExpected.UnresolvedTime))
+			}
+			if item.GoExpected.SelfAuthorshipPhrase != nil {
+				var expected *string
+				if err := json.Unmarshal(item.GoExpected.SelfAuthorshipPhrase, &expected); err != nil {
+					t.Fatal("invalid Go self-authorship annotation")
+				}
+				check("self-authorship phrase", reflect.DeepEqual(expected, result.Interpretation.SelfAuthorshipPhrase))
 			}
 			if item.GoExpected.ResolvedPeriods != nil {
 				periods := make([]string, 0, len(result.ResolvedTimeSuggestions))

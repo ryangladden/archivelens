@@ -26,10 +26,25 @@ ANNOTATABLE_FIELDS = ("author", "mentioned", "document_types", "date", "semantic
 STABILITY_FIELDS = ("author", "mentioned", "document_types", "date", "semantic_query",
                     "unsupported_medium_phrases", "unresolved_time_phrases", "self_authorship_phrase",
                     "emotion_labels", "theme_labels", "emotion_matches", "theme_matches")
-GO_ANNOTATABLE_FIELDS = frozenset(("required_clarifications", "forbidden_clarifications",
-                                   "author_status", "mention_status", "author_to_user",
-                                   "mention_to_user", "mention_to_author", "document_types",
-                                   "emotion_labels", "resolved_periods", "date"))
+GO_ANNOTATABLE_FIELDS = frozenset(("required_clarifications", "forbidden_clarifications", "clarifications",
+                                   "author_status", "mention_status", "mention_statuses", "author_to_user",
+                                   "mention_to_user", "mention_to_author", "mention_to_user_all",
+                                   "mention_to_author_all", "author_name", "mentioned_names",
+                                   "document_types", "emotion_labels", "theme_labels", "resolved_periods",
+                                   "date", "semantic_query", "unsupported_medium_phrases",
+                                   "unresolved_time_phrases", "self_authorship_phrase"))
+# Independent cases must annotate the actual Go-visible dimensions, including
+# explicit absence. The older fixtures may retain partial legacy Go checks.
+INDEPENDENT_GO_FIELDS = frozenset(("author_name", "mentioned_names", "document_types", "date",
+                                   "semantic_query", "unsupported_medium_phrases", "unresolved_time_phrases",
+                                   "self_authorship_phrase", "emotion_labels", "theme_labels",
+                                   "author_status", "mention_statuses", "author_to_user",
+                                   "mention_to_user_all", "mention_to_author_all", "resolved_periods",
+                                   "required_clarifications", "forbidden_clarifications", "clarifications"))
+GO_LIST_FIELDS = INDEPENDENT_GO_FIELDS - {"author_name", "date", "semantic_query",
+                                          "self_authorship_phrase", "author_status"}
+GO_STRING_LIST_FIELDS = GO_LIST_FIELDS - {"mentioned_names", "mention_to_user_all", "mention_to_author_all"}
+PERSON_STATUSES = {"absent", "unresolved", "ambiguous", "resolved"}
 LIST_ANNOTATABLE_FIELDS = frozenset(("mentioned", "document_types", "unsupported_medium_phrases",
                                       "unresolved_time_phrases", "emotion_labels", "theme_labels"))
 
@@ -100,7 +115,25 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                 or any(not 0 < len(case["query"]) <= 200 or not canonical_reference_date(case.get("reference_date"))
                        for case in cases)):
             raise SystemExit("independent fixture requires unique opaque case IDs, queries and frozen UTC dates")
-        if any(set(case["go_expected"]) - GO_ANNOTATABLE_FIELDS or
+        if any(set(case["go_expected"]) != INDEPENDENT_GO_FIELDS or
+               any(not isinstance(case["go_expected"][field], list) for field in GO_LIST_FIELDS) or
+               not isinstance(case["go_expected"]["semantic_query"], str) or
+               case["go_expected"]["author_status"] not in PERSON_STATUSES or
+               any(not isinstance(value, str) for field in GO_STRING_LIST_FIELDS
+                   for value in case["go_expected"][field]) or
+               any(case["go_expected"][field] is not None and
+                   not isinstance(case["go_expected"][field], str)
+                   for field in ("author_name", "self_authorship_phrase")) or
+               any(not isinstance(value, list) or any(not isinstance(item, str) for item in value)
+                   for field in ("mention_to_user_all", "mention_to_author_all")
+                   for value in case["go_expected"][field]) or
+               any(not (value is None or isinstance(value, str))
+                   for value in case["go_expected"]["mentioned_names"]) or
+               any(value not in PERSON_STATUSES for value in case["go_expected"]["mention_statuses"]) or
+               len({len(case["go_expected"][field]) for field in
+                    ("mentioned_names", "mention_statuses", "mention_to_user_all", "mention_to_author_all")}) != 1 or
+               (case["go_expected"]["date"] is not None and
+                not isinstance(case["go_expected"]["date"], dict)) or
                any(not isinstance(case["expected"][field], list) for field in LIST_ANNOTATABLE_FIELDS) or
                not isinstance(case["expected"]["semantic_query"], str) or
                not (case["expected"]["self_authorship_phrase"] is None or

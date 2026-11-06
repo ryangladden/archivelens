@@ -30,8 +30,12 @@ being mistaken for evidence that interpretations are complete or search-ready.
   representative or permission-safe. For a separately prepared private corpus,
   use `--independent-fixture /restricted/path/cases.json`: each case needs a
   unique opaque `case_id`, unique bounded `query`, independently annotated
-  **all ten** `expected` fields, nonempty `go_expected`, and a canonical
-  per-case UTC `reference_date`. The runner refuses to contact a provider if
+  **all ten** `expected` fields, a canonical per-case UTC `reference_date`,
+  and explicit `go_expected` annotations for all post-Go author/mention names
+  and statuses, direction-specific relationships, type, date, unsupported
+  medium, unresolved time, self-authorship, emotion/theme labels, residual
+  context, relative periods and the **exact** clarification-code set
+  (including explicit `null`/`[]` absence). The runner refuses to contact a provider if
   these are missing, and refuses a CLI date override. The sample date fixture
   shows the annotation format, **not** an independent holdout. This is an
   opt-in hosted query-text disclosure: obtain appropriate consent and do not
@@ -45,7 +49,9 @@ being mistaken for evidence that interpretations are complete or search-ready.
   The export uses mode 0600 and no-overwrite creation; keep both it and the
   independently annotated fixture in restricted storage. The Go replay now
   uses each case's frozen UTC date rather than the evaluator's current date;
-  its synthetic Person stub is **not** a database permission audit. Report for each
+  the independent replay now checks those full Go-visible expectations, not
+  just a few selected fields. Its synthetic `Ada` Person stub is **not** a
+  database permission or private-alias accuracy audit. Report for each
   dimension: annotated denominator, unexpected/omitted/wrong proposals, hard
   versus soft date errors, role/direction swaps, false supported-media hints,
   missed unsupported requests, and taxonomy exact versus adjacent mistakes.

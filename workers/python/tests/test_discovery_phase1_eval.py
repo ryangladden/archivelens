@@ -58,6 +58,19 @@ class DiscoveryPhase1EvaluationTests(unittest.TestCase):
         for index, case in enumerate(cases):
             case["case_id"] = f"opaque-{index:03d}"
             case["reference_date"] = "2026-11-06" if index % 2 == 0 else "2026-12-01"
+            # Mocked responses below do not use these Go expectations. The
+            # independent preflight requires explicit positive *and* absent
+            # annotations for every Go-observable category.
+            case["go_expected"] = {
+                "author_name": None, "mentioned_names": [], "document_types": [],
+                "date": None, "semantic_query": "", "unsupported_medium_phrases": [],
+                "unresolved_time_phrases": [], "self_authorship_phrase": None,
+                "emotion_labels": [], "theme_labels": [], "author_status": "absent",
+                "mention_statuses": [], "author_to_user": [], "mention_to_user_all": [],
+                "mention_to_author_all": [], "resolved_periods": [],
+                "required_clarifications": [], "forbidden_clarifications": [],
+                "clarifications": [],
+            }
         with tempfile.TemporaryDirectory() as directory:
             fixture = os.path.join(directory, "independent.json")
             output = os.path.join(directory, "export.json")
@@ -80,7 +93,7 @@ class DiscoveryPhase1EvaluationTests(unittest.TestCase):
             self.assertEqual([item["case_id"] for item in observations],
                              [case["case_id"] for case in cases])
             self.assertTrue(all(case["query"] not in logs.getvalue() for case in cases))
-            for invalid in ("case_id", "reference_date", "expected", "query", "go_expected", "annotation_type"):
+            for invalid in ("case_id", "reference_date", "expected", "query", "go_expected", "annotation_type", "missing_go_field", "mention_shape", "invalid_go_status", "invalid_go_list"):
                 broken = json.loads(json.dumps(cases))
                 if invalid == "expected":
                     del broken[0]["expected"]["date"]
@@ -88,6 +101,14 @@ class DiscoveryPhase1EvaluationTests(unittest.TestCase):
                     broken[0]["query"] = broken[1]["query"]
                 elif invalid == "go_expected":
                     broken[0]["go_expected"]["unrecognized_check"] = True
+                elif invalid == "missing_go_field":
+                    del broken[0]["go_expected"]["theme_labels"]
+                elif invalid == "mention_shape":
+                    broken[0]["go_expected"]["mention_statuses"] = ["resolved"]
+                elif invalid == "invalid_go_status":
+                    broken[0]["go_expected"]["author_status"] = "made-up"
+                elif invalid == "invalid_go_list":
+                    broken[0]["go_expected"]["theme_labels"] = [0.9]
                 elif invalid == "annotation_type":
                     broken[0]["expected"]["mentioned"] = "not an annotated list"
                 else:
