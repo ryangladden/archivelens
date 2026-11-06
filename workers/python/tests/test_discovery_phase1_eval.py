@@ -129,6 +129,8 @@ class DiscoveryPhase1EvaluationTests(unittest.TestCase):
             for case in cases:
                 self.assertNotIn(case["query"], logs.getvalue())
             self.assertIn('"failed_checks": 0', logs.getvalue())
+            self.assertIn('"attempts": 12, "successful_attempts": 12', logs.getvalue())
+            self.assertIn('"p95_attempt_s":', logs.getvalue())
             self.assertIn('"annotated_fields": 42', logs.getvalue())
             self.assertIn('"possible_fields": 120', logs.getvalue())
             with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
@@ -182,6 +184,9 @@ class DiscoveryPhase1EvaluationTests(unittest.TestCase):
             self.assertEqual(exported["case_count"], 12)
             self.assertTrue(all("worker" not in case for case in exported["observations"]))
             self.assertEqual(logs.getvalue().count('"failure_type": "RuntimeError"'), 12)
+            self.assertIn('"attempts": 12, "successful_attempts": 0', logs.getvalue())
+            self.assertIn('"failure_types": {"RuntimeError": 12}', logs.getvalue())
+            self.assertIn('"p95_attempt_s":', logs.getvalue())
             self.assertNotIn("private query text", logs.getvalue())
             self.assertNotIn('"failed_checks": 0', logs.getvalue())
 

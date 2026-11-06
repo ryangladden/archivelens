@@ -8,6 +8,7 @@ import argparse
 import asyncio
 from datetime import date, datetime, timezone
 import json
+import math
 import os
 import re
 import time
@@ -111,6 +112,9 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
     coverage = {field: sum(field in case["expected"] for case in cases) for field in ANNOTATABLE_FIELDS}
     checks = failures = unstable = 0
     mismatch_counts = {"unexpected_proposal": 0, "omitted_proposal": 0, "wrong_value": 0}
+    failure_types: dict[str, int] = {}
+    latencies: list[float] = []
+    successful_attempts = 0
     baselines = {}
     observations = []
     for repeat in range(1, repeats + 1):
@@ -136,6 +140,9 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                                      "reference_date": case_date, "worker": output,
                                      "worker_mismatches": mismatches,
                                      "go_expected": case["go_expected"]})
+                successful_attempts += 1
+                elapsed = time.monotonic() - started
+                latencies.append(elapsed)
                 baseline = baselines.setdefault(index, observed)
                 changes = ([field for field in STABILITY_FIELDS if observed.get(field) != baseline.get(field)]
                            if repeat > 1 else [])
@@ -143,21 +150,33 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                 checks += len(case["expected"])
                 failures += len(mismatches)
                 print(json.dumps({"case": index, "repeat": repeat,
-                                  "latency_s": round(time.monotonic()-started, 2),
+                                  "latency_s": round(elapsed, 2),
                                   "mismatched_fields": mismatches, "mismatch_kinds": kinds,
                                   "unstable_fields": changes}), flush=True)
             except Exception as exc:
+                failure_type = type(exc).__name__
+                failure_types[failure_type] = failure_types.get(failure_type, 0) + 1
+                elapsed = time.monotonic() - started
+                latencies.append(elapsed)
                 observations.append({"case_id": case.get("case_id"), "query": case["query"],
                                      "reference_date": case.get("reference_date", reference_date),
                                      "go_expected": case["go_expected"]})
                 failures += len(case["expected"])
                 checks += len(case["expected"])
                 print(json.dumps({"case": index, "repeat": repeat,
-                                  "failure_type": type(exc).__name__}), flush=True)
+                                  "latency_s": round(elapsed, 2),
+                                  "failure_type": failure_type}), flush=True)
+    ordered = sorted(latencies)
+    def nearest_rank(quantile: float) -> float:
+        return round(ordered[math.ceil(len(ordered) * quantile) - 1], 2)
+
     print(json.dumps({"cases": len(cases), "repeats": repeats, "field_checks": checks,
                       "failed_checks": failures, "unstable_fields": unstable,
                       "annotated_fields": annotated, "possible_fields": possible,
                       "coverage_by_field": coverage, "mismatch_kinds": mismatch_counts,
+                      "attempts": len(latencies), "successful_attempts": successful_attempts,
+                      "failure_types": failure_types,
+                      "p50_attempt_s": nearest_rank(0.5), "p95_attempt_s": nearest_rank(0.95),
                       "scope": "synthetic worker output; Go validation requires separate test"}))
     if output_path:
         # Synthetic queries can still resemble private data. Do not overwrite

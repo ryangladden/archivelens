@@ -49,8 +49,12 @@ being mistaken for evidence that interpretations are complete or search-ready.
   dimension: annotated denominator, unexpected/omitted/wrong proposals, hard
   versus soft date errors, role/direction swaps, false supported-media hints,
   missed unsupported requests, and taxonomy exact versus adjacent mistakes.
-  Count worker rejection/outages separately; a schema-valid or clarification-
-  free result is not a success by itself. Audit unannotated fields explicitly.
+  Count failed attempts by exception type and record p50/p95 elapsed time for
+  **all** attempts, including failures; the runner does not identify whether
+  an exception arose in the provider, worker validation or probe. Investigate
+  those causes separately without logging dependency exception messages.
+  A schema-valid or clarification-free result is not a success by itself.
+  Audit unannotated fields explicitly.
 - Re-run the frozen corpus for repeatability and tail latency. Separate
   requested-phrase drift from harmless free-form explanation changes; retain
   model/provider provenance. Hosted aliases do not provide immutable digests.
