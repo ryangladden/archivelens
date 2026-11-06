@@ -17,6 +17,7 @@ from archive_worker.discovery_query import interpret
 FIXTURE = Path(__file__).parent / "tests/fixtures/discovery_phase1_role_eval.json"
 HOLDOUT = Path(__file__).parent / "tests/fixtures/discovery_phase1_holdout.json"
 ADVERSARIAL = Path(__file__).parent / "tests/fixtures/discovery_phase1_adversarial.json"
+DATE_EVAL = Path(__file__).parent / "tests/fixtures/discovery_phase1_date_eval.json"
 ANNOTATABLE_FIELDS = ("author", "mentioned", "document_types", "date", "semantic_query",
                       "unsupported_medium_phrases", "unresolved_time_phrases", "self_authorship_phrase",
                       "emotion_labels", "theme_labels")
@@ -131,13 +132,14 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", help="new mode-0600 JSON file for opt-in Go evaluation")
-    parser.add_argument("--set", choices=("development", "holdout", "adversarial"), default="development")
+    parser.add_argument("--set", choices=("development", "holdout", "adversarial", "date"), default="development")
     parser.add_argument("--repeats", type=int, default=1, help="1-5 runs per query")
     parser.add_argument("--reference-date", help="frozen UTC YYYY-MM-DD (default: capture today once)")
     parser.add_argument("--require-full-annotations", action="store_true",
                         help="reject incomplete fixtures before any provider call")
     args = parser.parse_args()
-    fixture = {"development": FIXTURE, "holdout": HOLDOUT, "adversarial": ADVERSARIAL}[args.set]
+    fixture = {"development": FIXTURE, "holdout": HOLDOUT, "adversarial": ADVERSARIAL,
+               "date": DATE_EVAL}[args.set]
     asyncio.run(main(args.output, fixture=fixture, repeats=args.repeats,
                      require_full_annotations=args.require_full_annotations,
                      reference_date=args.reference_date))

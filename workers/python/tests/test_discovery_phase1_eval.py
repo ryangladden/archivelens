@@ -16,8 +16,11 @@ class DiscoveryPhase1EvaluationTests(unittest.TestCase):
         cases = json.loads(evaluator.FIXTURE.read_text(encoding="utf-8"))
         holdout = json.loads(evaluator.HOLDOUT.read_text(encoding="utf-8"))
         adversarial = json.loads(evaluator.ADVERSARIAL.read_text(encoding="utf-8"))
-        self.assertEqual((len(cases), len(holdout), len(adversarial)), (12, 9, 8))
-        all_cases = cases + holdout + adversarial
+        dates = json.loads(evaluator.DATE_EVAL.read_text(encoding="utf-8"))
+        self.assertEqual((len(cases), len(holdout), len(adversarial), len(dates)), (12, 9, 8, 8))
+        all_cases = cases + holdout + adversarial + dates
+        self.assertTrue(all(set(item["expected"]) == set(evaluator.ANNOTATABLE_FIELDS)
+                            for item in dates))
         self.assertEqual(len({case["query"] for case in all_cases}), len(all_cases))
         for case in all_cases:
             self.assertLessEqual(len(case["query"]), 200)

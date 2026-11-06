@@ -37,6 +37,7 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 		MentionToAuthor         *[]string       `json:"mention_to_author"`
 		DocumentTypes           *[]string       `json:"document_types"`
 		EmotionLabels           *[]string       `json:"emotion_labels"`
+		ResolvedPeriods         *[]string       `json:"resolved_periods"`
 		Date                    json.RawMessage `json:"date"`
 	}
 	var export struct {
@@ -139,6 +140,16 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 					labels = append(labels, item.Label)
 				}
 				check("emotion labels", slices.Equal(labels, *item.GoExpected.EmotionLabels))
+			}
+			if item.GoExpected.ResolvedPeriods != nil {
+				periods := make([]string, 0, len(result.ResolvedTimeSuggestions))
+				for _, suggestion := range result.ResolvedTimeSuggestions {
+					periods = append(periods, suggestion.CalendarPeriod)
+					check("resolved date provenance", suggestion.ReferenceDate == export.ReferenceDate &&
+						suggestion.CalendarVersion == RelativeCalendarVersion)
+				}
+				check("review-only resolved periods", slices.Equal(periods, *item.GoExpected.ResolvedPeriods) &&
+					(len(periods) == 0 || result.Interpretation.Date == nil))
 			}
 			if item.GoExpected.Date != nil {
 				var expected, actual any

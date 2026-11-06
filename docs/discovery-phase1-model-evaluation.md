@@ -407,3 +407,16 @@ calendar-policy approval. The preview remains off and `search_ready: false`;
 a suggestion cannot become a search filter without review. A future saved
 search must persist/reuse the same reference date rather than reinterpret
 relative phrases on open; a user's local timezone needs a separate contract.
+
+The separate `discovery_phase1_date_eval.json` fixture freezes `2026-11-06`
+UTC and annotates **all ten worker dimensions** for eight new synthetic queries,
+including `last year`, `last month`, `last winter`, a hard literal date,
+named author/mention roles, an unresolved decade, and unsupported audio.
+A single opt-in v7 run with `--set date --reference-date 2026-11-06
+--require-full-annotations` matched **80/80** worker fields and all eight
+Go-replay cases, including expected review-only `2025`/`2026-10` periods.
+Individual calls took roughly 1.8–2.5 seconds. The set is now spent: eight
+hand-chosen queries are not representative accuracy evidence or timezone
+approval. The prompt and calendar contract must not be tuned on this set and
+then retested as if it were still blind. Neither the Phase 1 gate nor
+retrieval is enabled.
