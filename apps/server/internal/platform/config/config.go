@@ -28,6 +28,7 @@ type Config struct {
 	InternalServiceToken string
 	WorkerURL            string
 	WorkerServiceToken   string
+	DiscoveryPreview     bool
 	JobReconcileInterval time.Duration
 }
 
@@ -50,6 +51,7 @@ func Load() (Config, error) {
 		InternalServiceToken: os.Getenv("INTERNAL_SERVICE_TOKEN"),
 		WorkerURL:            env("WORKER_URL", "http://localhost:8000"),
 		WorkerServiceToken:   os.Getenv("WORKER_SERVICE_TOKEN"),
+		DiscoveryPreview:     envBool("DISCOVERY_INTERPRET_PREVIEW", false),
 		JobReconcileInterval: envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
 	}
 

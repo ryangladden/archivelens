@@ -335,6 +335,21 @@ func validGender(value string) bool {
 }
 func validRelationship(value string) bool { _, ok := relationshipLabels[value]; return ok }
 
+// CanonicalRelationshipTerm accepts an exact supported relationship label in
+// display spelling or snake_case. It does not infer classes or Person identity.
+func CanonicalRelationshipTerm(value string) (string, bool) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	value = strings.ReplaceAll(value, "-", "_")
+	value = strings.Join(strings.Fields(value), "_")
+	switch value {
+	case "fiancé":
+		value = "fiance"
+	case "fiancée":
+		value = "fiancee"
+	}
+	return value, validRelationship(value)
+}
+
 var maleRelationshipTerms = map[string]bool{
 	"husband": true, "fiance": true, "boyfriend": true, "ex_husband": true,
 	"father": true, "stepfather": true, "foster_father": true, "adoptive_father": true,

@@ -26,6 +26,7 @@ POST /v1/jobs/segmentation
 POST /v1/jobs/classification
 POST /v1/jobs/embedding
 POST /v1/embeddings/query
+POST /v1/discovery/interpret  # preliminary service-only interpretation; no public Discovery search yet
 POST /v1/validate/person-portrait
 POST /v1/transcribe/line
 ```

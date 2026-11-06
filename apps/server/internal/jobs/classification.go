@@ -97,6 +97,19 @@ func classificationLabels() (map[string][]string, map[string]bool, map[string]bo
 	return variants, requiresAllBase, baseLabels, tags, nil
 }
 
+// DiscoveryTaxonomyLabels exposes the same deployed classification vocabulary
+// to query validation; a model may not invent search labels.
+func DiscoveryTaxonomyLabels() (map[string]bool, map[string]bool, error) {
+	variants, _, bases, themes, err := classificationLabels()
+	if err != nil {
+		return nil, nil, err
+	}
+	for label := range variants {
+		bases[label] = true
+	}
+	return bases, themes, nil
+}
+
 func validScores(scores map[string]float64) bool {
 	for _, value := range scores {
 		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1 {

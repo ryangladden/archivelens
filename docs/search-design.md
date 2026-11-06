@@ -52,13 +52,20 @@ The backend requests query vectors from the authenticated Python worker at `POST
 is the canonical plan for natural-language parsing, author/mention and relationship
 resolution, structured plus segment-ANN retrieval, explainable document-level
 ranking, page coverage, soft dates, private saved results, and the planned
-**Collections → Discovery** screen. Neither a parser route nor a Discovery public
-search mode is implemented today. The example in [query-prompt.md](query-prompt.md)
+**Collections → Discovery** screen. A service-token-only worker interpretation
+endpoint and a Go validation/Person-resolution service behind a disabled-by-default
+interpretation-only preview exist; no Discovery public search mode, structured
+retrieval, or UI is implemented today. The [draft search-result contract](discovery-result-contract.md)
+proposes the document-level response and evidence rules without changing the
+existing search API. The example in [query-prompt.md](query-prompt.md)
 is a historical draft, not a live prompt or valid current taxonomy. There are
 no summary embeddings; Discovery's initial retrieval uses existing segment
 embeddings and classifications only.
 
 Taxonomy, relationship, interpretation, and scoring versions must be retained
 alongside search provenance so later changes do not silently reinterpret saved
-results. No fixed ranking weights, numeric relevance floor, or API response
-shape is finalized until the plan's contracts and acceptance tests are defined.
+results. The draft specifies a proposed response shape and an unused, synthetic-tested
+initial Go `discovery-score-v1` baseline (weights, topical floor, candidate
+budgets). It is **not** a deployed search: profile-specific semantic
+calibration and permission-filtered candidate coverage require representative
+verification before release.

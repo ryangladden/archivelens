@@ -82,6 +82,22 @@ The configuration should support generation limits and provider-specific setting
 
 Segment-level classification uses the emotion options, descriptions, themes, theme descriptions, and layered algorithm from `emotion-options-experiment`. The first request scores six base emotions and ten overarching theme groups; a second request evaluates specific themes only within groups above the provider's yes threshold; a final Choice request selects one nuanced emotion. Specific-theme questions are chunked to the provider limit: 64 per Nimble request and 255 per Jev request; chunks are reduced adaptively if SystemOne reports a context-size error. `DEFAULT_CLASSIFICATION_PROVIDER` defaults to `ollama` (Nimble's Jev-compatible SystemOne interface) or can be set to `jev`. Ollama uses `${OLLAMA_ENDPOINT}/v1/systemone`, model `nimble`, and optional `OLLAMA_API_KEY`. Direct Jev uses `JEV_ENDPOINT` (default `https://api.typesafe.ai/v1/systemone`), required `JEV_API_KEY`, and `JEV_CLASSIFICATION_MODEL` (default `jev-latest`). `OLLAMA_CLASSIFICATION_YES_THRESHOLD` defaults to `0.6`; `JEV_CLASSIFICATION_YES_THRESHOLD` defaults to `0.5`. Each is applied to both base emotion and theme Noul scores. Ollama requests include `options.num_ctx`, configured by `OLLAMA_CLASSIFICATION_NUM_CTX` (default `32768`); set this to a value supported by the model/server, keeping in mind that larger contexts consume more memory.
 
+## Discovery interpretation (in progress)
+
+`DISCOVERY_QUERY_MODEL` defaults to `qwen3.5:9b` in the development worker. The
+service-token-only `/v1/discovery/interpret` endpoint uses structured Ollama
+output with thinking disabled, temperature zero, and the live v2 emotion/theme
+taxonomies. It returns *unresolved* person names and raw relationship phrases,
+never database identities or permissions. This does not implement a public
+Discovery search. A feature-gated Go service validates taxonomy and resolves
+exact names/private aliases within the user's Person permissions without
+choosing among ambiguous names. A versioned Go-side family class treats
+“relative” and “family member” identically; the model cannot expand it on its
+own. The Go interpretation-only preview is wired but feature-gated off by default.
+Search retrieval and end-to-end *document evidence* authorization tests are
+still required before user release. The preliminary interpreter requires a matching Ollama model digest
+for provenance; if it cannot obtain one, it fails closed.
+
 ## Ollama OCR suggestion passes
 
 For OCR normalization, the Ollama worker uses separate structured-output calls for

@@ -9,12 +9,13 @@ import tempfile
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from .artifacts import InvalidSource
 from .artifact_generation import generate_artifact_files
 from .backend import BackendClient, BackendError
 from .config import Settings
+from .discovery_query import interpret as interpret_discovery
 from .classification import ClassificationConfig, JevClassifier
 from .embeddings import SegmentEmbedder
 from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, NormalizedSpan, PortraitValidationRequest, TranscriptionSpan
@@ -75,6 +76,11 @@ class LineTranscriptionRequest(BaseModel):
 
 class QueryEmbeddingRequest(BaseModel):
     query: str
+
+
+class DiscoveryInterpretRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=200)
 
 
 async def authenticate(authorization: str | None = Header(default=None)) -> None:
@@ -294,6 +300,25 @@ async def accept_embedding_job(job: ArtifactJobRequest, tasks: BackgroundTasks) 
         details, temporary_directory = accepted
         tasks.add_task(process_embeddings, details, temporary_directory)
     return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+@app.post("/v1/discovery/interpret", dependencies=[Depends(authenticate)])
+async def interpret_discovery_query(request: DiscoveryInterpretRequest) -> dict:
+    query = request.query.strip()
+    if not query or any(ord(character) < 32 or ord(character) == 127 for character in query):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
+    if not settings.ollama_endpoint:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Discovery interpretation unavailable")
+    try:
+        async with _model_slot("ollama"):
+            return await interpret_discovery(query, settings.ollama_endpoint,
+                                             settings.discovery_query_model,
+                                             settings.ollama_timeout_seconds,
+                                             settings.ollama_api_key)
+    except Exception as error:
+        logger.error("Discovery interpretation failed: %s", _safe_log_summary(error))
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Discovery interpretation unavailable") from error
 
 
 @app.post("/v1/embeddings/query", dependencies=[Depends(authenticate)])

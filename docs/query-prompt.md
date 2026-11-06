@@ -1,13 +1,23 @@
-**Historical draft; superseded by [Discovery search plan](discovery-search-plan.md).**
-Natural-language search does not currently invoke this prompt. Do not use its
-example outputs, enum lists, or relationship inferences as an implementation
-contract. The planned validated schema and acceptance gates live in the linked
-Discovery plan. This page remains for comparison only. The relationship and document-type lists below
-are proposed query vocabulary and do not exactly match today's controlled lists: the app currently
-supports the relationship values in its Person relationship form and only `letter` and `journal`
-as PostgreSQL document types. Reconcile these lists with the supported schema and UI before
-implementing the parser or search endpoint. The database stores relationship identifiers in
-snake_case rather than the display spelling shown here.
+**Historical draft; superseded by the [Discovery plan](discovery-search-plan.md),
+[result contract](discovery-result-contract.md), and [current acceptance
+examples](discovery-phase0-examples.md).** The preliminary service-only parser
+does **not** use this prompt. This page preserves an obsolete example for
+comparison; do not copy its JSON or lists into code or tests.
+
+The Phase 0 reconciliation found concrete unsafe differences: the old emotion
+list contains unsupported labels (`confused`, `worried`); its theme list
+contains obsolete labels and a misspelled `politics_and_goverment` (deployed
+vocabulary has `political_civic_life`); `self` and `cousin` are not supported
+stored relationships; `audio`, `interview`, `email`, and `note` are not current
+document types. Its sample “grandpa” guesses `great-grandfather` and a wife's
+relationship **to the user** without evidence, silently infers emotions and
+several themes, and conflates speaker and author. Its output shape and inclusive
+date examples are incompatible with current role/direction and exclusive-bound
+contracts. Current labels must come from deployed `emotions-v2` / `themes-v2`
+catalogs, relationships from the Go Person vocabulary, and document types
+from `letter` / `journal`. Read the linked acceptance examples before adding
+a public route. Everything below remains **historical and intentionally
+unreconciled** so mistakes are visible rather than silently normalized.
 
 Interpret a user's query about narrative or biographical documents to extract information to pass to an API to query for documents that fit the specified criteria. The user may not specify all information for the query, so only fill in information that the user provides.
 

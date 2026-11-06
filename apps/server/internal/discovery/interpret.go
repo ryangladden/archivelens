@@ -1,0 +1,287 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+)
+
+const InterpretationVersion = "discovery-interpretation-v1"
+
+var ErrInvalidInterpretation = errors.New("invalid Discovery interpretation")
+var ErrInvalidQuery = errors.New("invalid Discovery query")
+
+type PersonIntent struct {
+	Name                 *string  `json:"name"`
+	RelationshipToUser   []string `json:"relationship_to_user"`
+	RelationshipToAuthor []string `json:"relationship_to_author"`
+}
+
+type TaxonomyIntent struct {
+	RequestedTerm string `json:"requested_term"`
+	Label         string `json:"label"`
+	Match         string `json:"match"`
+	Reason        string `json:"reason"`
+}
+
+type DateIntent struct {
+	Before *string `json:"before"`
+	After  *string `json:"after"`
+	Hard   bool    `json:"hard"`
+}
+
+type Interpretation struct {
+	Author        *PersonIntent    `json:"author"`
+	Mentioned     []PersonIntent   `json:"mentioned"`
+	Emotions      []TaxonomyIntent `json:"emotions"`
+	Themes        []TaxonomyIntent `json:"themes"`
+	DocumentTypes []string         `json:"document_types"`
+	Date          *DateIntent      `json:"date"`
+	SemanticQuery string           `json:"semantic_query"`
+}
+
+type WorkerResult struct {
+	InterpretationVersion  string         `json:"interpretation_version"`
+	EmotionTaxonomyVersion string         `json:"emotion_taxonomy_version"`
+	ThemeTaxonomyVersion   string         `json:"theme_taxonomy_version"`
+	Model                  string         `json:"model"`
+	ModelVersion           string         `json:"model_version"`
+	Interpretation         Interpretation `json:"interpretation"`
+}
+
+type PersonMatch struct {
+	Name     string     `json:"name"`
+	Status   string     `json:"status"` // absent, unresolved, ambiguous, resolved
+	PersonID *uuid.UUID `json:"person_id,omitempty"`
+}
+
+type Result struct {
+	WorkerResult
+	RelationshipNormalizationVersion string                `json:"relationship_normalization_version"`
+	RelationshipClassVersion         string                `json:"relationship_class_version"`
+	AuthorMatch                      *PersonMatch          `json:"author_match,omitempty"`
+	AuthorRelationships              *PersonRelationships  `json:"author_relationships,omitempty"`
+	MentionMatches                   []PersonMatch         `json:"mention_matches"`
+	MentionRelationships             []PersonRelationships `json:"mention_relationships"`
+}
+
+type Parser interface {
+	Parse(context.Context, string) (WorkerResult, error)
+}
+type PersonResolver interface {
+	Candidates(context.Context, uuid.UUID, string) ([]uuid.UUID, error)
+}
+
+type Service struct {
+	Parser  Parser
+	Persons PersonResolver
+}
+
+func validText(value string, maximum int) bool {
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > maximum || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, character := range value {
+		if unicode.IsControl(character) {
+			return false
+		}
+	}
+	return true
+}
+
+func validPerson(p PersonIntent, isAuthor bool) bool {
+	if p.Name != nil && (!validText(*p.Name, 160) || *p.Name == "") {
+		return false
+	}
+	if len(p.RelationshipToUser) > 8 || len(p.RelationshipToAuthor) > 8 || isAuthor && len(p.RelationshipToAuthor) > 0 {
+		return false
+	}
+	if p.Name == nil && len(p.RelationshipToUser) == 0 && len(p.RelationshipToAuthor) == 0 {
+		return false
+	}
+	for _, relation := range append(append([]string{}, p.RelationshipToUser...), p.RelationshipToAuthor...) {
+		if !validText(relation, 100) || relation == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func validDigest(version string) bool {
+	if len(version) != 64 {
+		return false
+	}
+	for _, c := range version {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return false
+		}
+	}
+	return true
+}
+
+func validBound(bound *string) bool {
+	if bound == nil {
+		return true
+	}
+	if !validText(*bound, 10) {
+		return false
+	}
+	layout := "2006"
+	if len(*bound) == 10 {
+		layout = "2006-01-02"
+	}
+	if len(*bound) != 4 && len(*bound) != 10 {
+		return false
+	}
+	parsed, err := time.Parse(layout, *bound)
+	return err == nil && parsed.Year() > 0
+}
+
+// dateBoundary converts a year-only bound into the outer limit of that year.
+// Before YYYY means before January 1 of YYYY; after YYYY means after December
+// 31 of YYYY. Day bounds are exclusive on the specified day.
+func dateBoundary(bound string, after bool) time.Time {
+	if len(bound) == 4 {
+		year, _ := time.Parse("2006", bound) // already validated by validBound
+		if after {
+			return year.AddDate(1, 0, -1)
+		}
+		return year
+	}
+	day, _ := time.Parse("2006-01-02", bound)
+	return day
+}
+
+func validDateIntent(d DateIntent) bool {
+	if (d.Before == nil && d.After == nil) || !validBound(d.Before) || !validBound(d.After) {
+		return false
+	}
+	if d.Before != nil && d.After != nil {
+		// There must be at least one whole calendar day strictly between bounds.
+		return dateBoundary(*d.After, true).AddDate(0, 0, 1).Before(dateBoundary(*d.Before, false))
+	}
+	return true
+}
+
+// Validate rechecks all untrusted worker fields against the Go deployment's
+// classification catalog. It never treats names or raw relationship phrases as IDs.
+func Validate(result WorkerResult) error {
+	if result.InterpretationVersion != InterpretationVersion ||
+		result.EmotionTaxonomyVersion != "emotions-v2" || result.ThemeTaxonomyVersion != "themes-v2" ||
+		!validText(result.Model, 120) || result.Model == "" || !validDigest(result.ModelVersion) {
+		return ErrInvalidInterpretation
+	}
+	return ValidateEditedInterpretation(result.Interpretation)
+}
+
+// ValidateEditedInterpretation applies the same deployed vocabulary and
+// direction/date checks to a user edit, without accepting model provenance or
+// a client-supplied Person ID. Identity resolution still requires the user.
+func ValidateEditedInterpretation(q Interpretation) error {
+	allowedEmotions, allowedThemes, err := jobs.DiscoveryTaxonomyLabels()
+	if err != nil {
+		return err
+	}
+	if q.Author != nil && !validPerson(*q.Author, true) {
+		return ErrInvalidInterpretation
+	}
+	if len(q.Mentioned) > 12 || len(q.Emotions) > 12 || len(q.Themes) > 16 || len(q.DocumentTypes) > 2 ||
+		!validText(q.SemanticQuery, 200) ||
+		(q.Author == nil && len(q.Mentioned) == 0 && len(q.Emotions) == 0 &&
+			len(q.Themes) == 0 && len(q.DocumentTypes) == 0 && q.Date == nil && q.SemanticQuery == "") {
+		return ErrInvalidInterpretation
+	}
+	for _, person := range q.Mentioned {
+		if !validPerson(person, false) {
+			return ErrInvalidInterpretation
+		}
+	}
+	for _, group := range []struct {
+		items   []TaxonomyIntent
+		allowed map[string]bool
+	}{
+		{q.Emotions, allowedEmotions}, {q.Themes, allowedThemes},
+	} {
+		for _, item := range group.items {
+			if !group.allowed[item.Label] || item.Match != "exact" && item.Match != "adjacent" ||
+				!validText(item.RequestedTerm, 80) || item.RequestedTerm == "" ||
+				!validText(item.Reason, 200) || item.Reason == "" {
+				return ErrInvalidInterpretation
+			}
+		}
+	}
+	seenTypes := map[string]bool{}
+	for _, kind := range q.DocumentTypes {
+		if kind != "letter" && kind != "journal" || seenTypes[kind] {
+			return ErrInvalidInterpretation
+		}
+		seenTypes[kind] = true
+	}
+	if q.Date != nil && !validDateIntent(*q.Date) {
+		return ErrInvalidInterpretation
+	}
+	return nil
+}
+
+func (s Service) Interpret(ctx context.Context, userID uuid.UUID, query string) (Result, error) {
+	query = strings.TrimSpace(query)
+	if !validText(query, 200) || query == "" {
+		return Result{}, ErrInvalidQuery
+	}
+	if userID == uuid.Nil || s.Parser == nil || s.Persons == nil {
+		return Result{}, ErrInvalidInterpretation
+	}
+	parsed, err := s.Parser.Parse(ctx, query)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := Validate(parsed); err != nil {
+		return Result{}, err
+	}
+	result := Result{WorkerResult: parsed, RelationshipNormalizationVersion: RelationshipNormalizationVersion,
+		RelationshipClassVersion: RelationshipClassVersion,
+		MentionMatches:           []PersonMatch{}, MentionRelationships: []PersonRelationships{}}
+	if parsed.Interpretation.Author != nil {
+		relationships := resolveRelationships(*parsed.Interpretation.Author)
+		result.AuthorRelationships = &relationships
+		match, err := s.resolve(ctx, userID, parsed.Interpretation.Author.Name)
+		if err != nil {
+			return Result{}, err
+		}
+		result.AuthorMatch = &match
+	}
+	for _, mention := range parsed.Interpretation.Mentioned {
+		result.MentionRelationships = append(result.MentionRelationships, resolveRelationships(mention))
+		match, err := s.resolve(ctx, userID, mention.Name)
+		if err != nil {
+			return Result{}, err
+		}
+		result.MentionMatches = append(result.MentionMatches, match)
+	}
+	return result, nil
+}
+
+func (s Service) resolve(ctx context.Context, userID uuid.UUID, name *string) (PersonMatch, error) {
+	if name == nil {
+		return PersonMatch{Status: "absent"}, nil
+	}
+	match := PersonMatch{Name: *name, Status: "unresolved"}
+	candidates, err := s.Persons.Candidates(ctx, userID, *name)
+	if err != nil {
+		return PersonMatch{}, err
+	}
+	if len(candidates) > 1 {
+		match.Status = "ambiguous"
+	}
+	if len(candidates) == 1 {
+		match.Status = "resolved"
+		match.PersonID = &candidates[0]
+	}
+	return match, nil
+}

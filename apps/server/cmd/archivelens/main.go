@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
+	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
 	"github.com/ryangladden/archivelens/apps/server/internal/documents"
 	"github.com/ryangladden/archivelens/apps/server/internal/httpapi"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
@@ -71,6 +72,13 @@ func main() {
 	}
 	defer dispatcher.Shutdown()
 
+	var discoveryPreview *httpapi.DiscoveryHandler
+	if cfg.DiscoveryPreview {
+		discoveryPreview = httpapi.NewDiscoveryHandler(discovery.Service{
+			Parser:  discovery.NewWorkerParser(cfg.WorkerURL, cfg.WorkerServiceToken),
+			Persons: discovery.PostgresPersons{DB: db},
+		})
+	}
 	internalJobHandler := httpapi.NewInternalJobHandler(jobService)
 	internalJobHandler.SetOllamaAdmission(ollamaAdmission)
 	router := httpapi.NewRouter(
@@ -82,6 +90,7 @@ func main() {
 		httpapi.NewAdminJobHandler(jobService),
 		internalJobHandler,
 		cfg.InternalServiceToken,
+		discoveryPreview,
 	)
 	server := &http.Server{
 		Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 10 * time.Second,

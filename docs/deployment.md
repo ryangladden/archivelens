@@ -116,6 +116,13 @@ Deployment configuration should provide:
 - upload size and processing limits;
 - public origin and cookie/session settings.
 
+`DISCOVERY_INTERPRET_PREVIEW` is **false by default** in Compose and Go. Turning
+it on adds only the authenticated, password-reset-protected interpretation
+preview; it does not enable Discovery search or document retrieval. Leave it
+off until the remaining [Discovery contract and authorization gates](discovery-search-plan.md)
+are reviewed. `DISCOVERY_QUERY_MODEL` selects the worker's separate Ollama
+interpretation model; interpretation remains service-token-only on the worker.
+
 Secrets must be injected through the deployment environment or a secret manager. They should not be baked into images or committed to the repository. In the development Compose stack, Jev credentials may be stored in the ignored `deploy/.env.jev`; OpenAI and optional Ollama API keys are injected from the Compose environment. Ollama may use a trusted local HTTP endpoint; OpenAI-compatible and Jev endpoints should use HTTPS. User-specific credentials/endpoints are not implemented yet.
 
 ## Startup and health

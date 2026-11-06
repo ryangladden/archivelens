@@ -69,6 +69,7 @@ class Settings:
     ocr_window_context: int = 5
     ocr_input_token_budget: int = 3200
     ocr_output_retries: int = 1
+    discovery_query_model: str = "qwen3.5:9b"
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -149,4 +150,5 @@ class Settings:
             ocr_window_context=ocr_window_context,
             ocr_input_token_budget=ocr_input_token_budget,
             ocr_output_retries=ocr_output_retries,
+            discovery_query_model=os.environ.get("DISCOVERY_QUERY_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b",
         )

@@ -1,7 +1,9 @@
 # Data model
 
 This document separates the current relational schema from planned tables. UUIDs identify
-user-facing resources. The ordered SQL migrations in `apps/server/migrations` remain the
+user-facing resources. Discovery's planned authorized segment/document evidence and
+saved-reference shape are described in the [draft search-result contract](discovery-result-contract.md);
+no saved Discovery snapshot table exists yet. The ordered SQL migrations in `apps/server/migrations` remain the
 executable schema source of truth.
 
 ## Users

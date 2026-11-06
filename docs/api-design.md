@@ -244,8 +244,16 @@ The following resource groups and operations remain planned: session refresh, pa
 profile editing, collaborators, collections, segment retrieval, enrichment retrieval, Person
 metadata suggestions, and date/location suggestions. Planned routes must be added to this
 document only when their server authorization and behavior are implemented.
+The [draft Discovery search-result contract](discovery-result-contract.md)
+proposes a future document-level response, not a public route.
 
 ## Implemented search
+
+The opt-in `POST /api/v1/discovery/interpret` preview is disabled by default
+(`DISCOVERY_INTERPRET_PREVIEW=false`). When enabled, it requires a session and
+completed password reset, returns only a Go-validated interpretation and
+permission-scoped Person resolution statuses, and does **not** return search
+results. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination
 (exact mode also accepts optional `fuzzy: true`). Exact matching runs in the backend against the

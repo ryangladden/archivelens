@@ -18,6 +18,7 @@ def environment(monkeypatch, **values):
         "LLM_TRANSCRIPTION_SUGGESTIONS", "MAXIMUM_SOURCE_BYTES", "MAXIMUM_TRANSCRIPTION_SOURCE_BYTES",
         "OCR_OLLAMA_NUM_CTX", "OCR_OLLAMA_NUM_PREDICT", "OCR_INPUT_TOKEN_BUDGET",
         "OCR_CORRECTION_MODEL", "OCR_PERSON_MODEL", "OCR_WINDOW_TARGETS", "OCR_WINDOW_CONTEXT", "OCR_OUTPUT_RETRIES",
+        "DISCOVERY_QUERY_MODEL",
     ):
         monkeypatch.delenv(key, raising=False)
     for key, value in {**defaults, **values}.items():
@@ -42,6 +43,7 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert settings.maximum_source_bytes == 250 << 20
     assert settings.maximum_transcription_source_bytes == 1 << 30
     assert settings.ocr_correction_model == settings.ocr_person_model == "qwen3.5:9b"
+    assert settings.discovery_query_model == "qwen3.5:9b"
     assert (settings.ocr_num_ctx, settings.ocr_num_predict, settings.ocr_window_targets, settings.ocr_window_context, settings.ocr_input_token_budget) == (8192, 2048, 20, 5, 3200)
 
 
@@ -87,6 +89,13 @@ def test_ocr_models_can_be_configured_independently(monkeypatch):
     assert settings.ocr_correction_model == "correction:latest"
     assert settings.ocr_person_model == "mentions:latest"
     assert settings.ollama_model == "qwen3:4b"
+
+
+def test_discovery_parser_model_can_be_configured_independently(monkeypatch):
+    environment(monkeypatch, DISCOVERY_QUERY_MODEL="query:latest")
+    settings = Settings.from_environment()
+    assert settings.discovery_query_model == "query:latest"
+    assert settings.ocr_person_model == "qwen3.5:9b"
 
 
 def test_ocr_context_reserves_room_for_structured_output(monkeypatch):

@@ -18,6 +18,7 @@ func NewRouter(
 	adminJobHandler *AdminJobHandler,
 	internalJobHandler *InternalJobHandler,
 	internalToken string,
+	discoveryPreview *DiscoveryHandler,
 ) *gin.Engine {
 	router := gin.New()
 	router.Use(RequestID())
@@ -52,6 +53,9 @@ func NewRouter(
 	admin.POST("/jobs/retry", adminJobHandler.RetryAll)
 	admin.POST("/jobs/:job_id/retry", adminJobHandler.Retry)
 	protected.POST("/search", documentHandler.Search)
+	if discoveryPreview != nil {
+		protected.POST("/discovery/interpret", discoveryPreview.Interpret)
+	}
 	protected.GET("/documents", documentHandler.List)
 	protected.POST("/documents", documentHandler.Create)
 	protected.GET("/documents/:document_id", documentHandler.Get)
