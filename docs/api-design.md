@@ -297,9 +297,14 @@ permission after revocation. The guarded, stateless
 (or `kind: "emotion"`, `match: "adjacent"`). Go checks that the selected
 label belongs to the **current deployed** catalog for that kind. The response
 records `origin: "user_edit"` and its taxonomy version, but no model score,
-confirmed document match, search permission or persistence. Relationship,
-unsupported media and general date corrections still require separately
-reviewed contracts. None of the review endpoints returns search results; clients cannot use these fields
+confirmed document match, search permission or persistence. The guarded
+`POST /api/v1/discovery/review-relationship` accepts
+`{"query":"...","reference_date":"YYYY-MM-DD","role":"mentioned","direction":"to_author","term":"author's wife","confirm_user_edit":true}`.
+Go normalizes only supported, direction-consistent exact or family-class
+*intent*; `author` cannot use `to_author`. It does not inspect or create a
+Person edge, and rejects client-supplied Person IDs, normalized values and
+class options. Unsupported media and general date corrections still require
+separately reviewed contracts. None of the review endpoints returns search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination

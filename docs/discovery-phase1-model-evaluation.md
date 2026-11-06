@@ -478,6 +478,17 @@ unknown/duplicate JSON fields, forbidden provider scores, authentication,
 password-reset protection, safe errors and stale UTC references. This is a
 stateless preview correction, not a deployed label-calibration or search gate.
 
+## User-owned relationship intent correction
+
+The guarded `POST /api/v1/discovery/review-relationship` accepts a
+user-selected role, direction, and term and normalizes only supported exact
+relationships or the versioned broad family class. Conflicting or
+unrecognized phrases remain invalid instead of being guessed into a
+relationship. Tests cover self-direction, role swaps, ambiguous wording,
+client-supplied IDs or class options, authentication/password-reset checks
+and stale UTC references. It neither fetches nor confirms a persisted edge;
+permission-filtered relationship retrieval remains a later, unapproved gate.
+
 ## Permission and alias revocation integration check
 
 The existing *running development* PostgreSQL instance was used to supply

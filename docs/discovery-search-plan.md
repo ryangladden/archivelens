@@ -109,8 +109,17 @@ label's **correct** deployed catalog; it accepts no provider score, reason,
 Person ID or document evidence. A user-selected `exact` *intent* is not an
 exact classification in any document. All review actions require the current
 UTC reference date, supply no durable confirmation, and return
-`search_ready: false`. The preview does not infer the user's local timezone; unrecognized seasons or conflicting
-relative phrases continue to require review. Go no longer
+`search_ready: false`. The guarded `POST /api/v1/discovery/review-relationship`
+accepts one explicit author/mentioned role, `to_user`/`to_author` direction,
+and supported relationship term. Go derives the versioned exact value or
+broad family class itself, rejects unsupported terms and direction conflicts,
+and cannot express the author's relationship to themselves. It accepts no
+Person IDs, stored edges, client-normalized values or evidence. This is
+**requested relationship intent**, not a claim that either selected Person is
+related to the user or author; any future search must join only current,
+authorized persisted edges after the whole interpretation is reviewed. The
+preview does not infer the user's local timezone; unrecognized seasons or
+conflicting relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,
 relative-date, or self-authorship intent. For the **model-proposed preview**, Go resolves a name only if its exact
 phrase occurs at a Unicode word boundary **and an explicit matching
