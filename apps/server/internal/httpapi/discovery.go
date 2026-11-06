@@ -26,12 +26,30 @@ type discoveryInterpreter interface {
 	OpenAssembly(context.Context, uuid.UUID, uuid.UUID) (discovery.OpenedAssembly, error)
 	DeleteAssembly(context.Context, uuid.UUID, uuid.UUID) error
 	ListAssemblies(context.Context, uuid.UUID, string, int) (discovery.AssemblyDraftPage, error)
+	TaxonomyOptions(context.Context) (discovery.TaxonomyOptions, error)
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
 
+// Status is registered only when the operator enabled the guarded Phase 1
+// preview. It exposes no archive contents or search authorization.
+func (h *DiscoveryHandler) Status(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"preview_enabled": true, "search_ready": false})
+}
+
 func NewDiscoveryHandler(service discoveryInterpreter) *DiscoveryHandler {
 	return &DiscoveryHandler{service: service}
+}
+
+// TaxonomyOptions exposes only deployed label names, not model decisions or
+// document classifications; it is protected by the preview gate and session.
+func (h *DiscoveryHandler) TaxonomyOptions(c *gin.Context) {
+	options, err := h.service.TaxonomyOptions(c.Request.Context())
+	if err != nil {
+		writeInternalError(c, err, "Discovery taxonomy options could not be loaded.")
+		return
+	}
+	c.JSON(http.StatusOK, options)
 }
 
 // ReviewDate is a gated, review-only action. A selected date is never a

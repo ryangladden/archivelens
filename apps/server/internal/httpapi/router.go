@@ -54,6 +54,8 @@ func NewRouter(
 	admin.POST("/jobs/:job_id/retry", adminJobHandler.Retry)
 	protected.POST("/search", documentHandler.Search)
 	if discoveryPreview != nil {
+		protected.GET("/discovery/status", discoveryPreview.Status)
+		protected.GET("/discovery/taxonomies", discoveryPreview.TaxonomyOptions)
 		protected.POST("/discovery/interpret", discoveryPreview.Interpret)
 		protected.POST("/discovery/review-date", discoveryPreview.ReviewDate)
 		protected.POST("/discovery/review-date-bounds", discoveryPreview.ReviewDateBounds)

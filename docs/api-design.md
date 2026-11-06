@@ -299,8 +299,11 @@ candidates; an inaccessible ID and an invalid edit have the same safe 400
 response. The selected ID is marked `origin: "user_edit"`, not model evidence;
 no relationship edge, document retrieval or search authorization is created.
 The UTC reference must still be current, and a later review must recheck
-permission after revocation. The guarded, stateless
-`POST /api/v1/discovery/review-taxonomy` accepts
+permission after revocation. Guarded `GET /api/v1/discovery/status` reports
+only that the experimental preview is enabled and `search_ready: false`;
+`GET /api/v1/discovery/taxonomies` exposes deployed emotion/theme label names
+for user edits, never archive contents, Person candidates, or model scores.
+The guarded, stateless `POST /api/v1/discovery/review-taxonomy` accepts
 `{"query":"...","reference_date":"YYYY-MM-DD","kind":"theme","requested_term":"politics","label":"political_civic_life","match":"exact","confirm_user_edit":true}`
 (or `kind: "emotion"`, `match: "adjacent"`). Go checks that the selected
 label belongs to the **current deployed** catalog for that kind. The response
