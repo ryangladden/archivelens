@@ -420,3 +420,17 @@ hand-chosen queries are not representative accuracy evidence or timezone
 approval. The prompt and calendar contract must not be tuned on this set and
 then retested as if it were still blind. Neither the Phase 1 gate nor
 retrieval is enabled.
+
+## Permission and alias revocation integration check
+
+The existing *running development* PostgreSQL instance was used to supply
+`ARCHIVELENS_TEST_DATABASE_URL` for two focused integration tests. They create
+only session-local temporary tables, do not migrate or modify the live
+application's persistent tables, and passed: `TestCandidatesRequirePersonPermissionAndPrivateAlias`
+and `TestDiscoveryPreviewPrivateAliasRequiresCurrentUsersPersonPermission`.
+The latter checks separate users' private aliases and current Person
+permissions through the authenticated Go preview route, then rechecks after
+permission and alias revocation on later requests. This closes the previously
+skipped **preview Person** integration check in this environment, not document
+retrieval authorization or a release gate. No services were restarted or
+deployed. Do not put the test database credentials in logs, fixtures, or commits.

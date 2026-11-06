@@ -54,8 +54,11 @@ being mistaken for evidence that interpretations are complete or search-ready.
 
 No representative, fully annotated independent corpus or approved acceptance
 thresholds exist. The three-repeat development probe showed medium-quote and
-semantic-context drift. `ARCHIVELENS_TEST_DATABASE_URL` was not configured for
-permission/revocation replay in the audit environment. The preview therefore
+semantic-context drift. The initial audit lacked `ARCHIVELENS_TEST_DATABASE_URL`;
+the focused preview Person/alias revocation integration tests were later run
+against the existing development PostgreSQL instance using only temporary
+tables and passed. This does not establish document search authorization.
+The preview therefore
 continues to report `criterion_coverage: "unverified"`,
 `search_ready: false`, and a proposal-only review checklist; it remains off by
 default. This protocol does not enable Discovery retrieval or release.
