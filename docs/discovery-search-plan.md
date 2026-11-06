@@ -136,7 +136,8 @@ client declare that audio, interviews or another medium is supported. The
 user-authored inventory of **all eight** criterion categories, each explicitly
 `selected`, `not_requested`, or `needs_review`, together with the actual
 user-edited values. An edit cannot coexist with `not_requested` or
-`needs_review`, nor can `selected` omit its value. Unsupported medium requests
+`needs_review`, nor can `selected` omit its value. All-eight `not_requested`
+without a selected or unresolved criterion is invalid. Unsupported medium requests
 must stay `needs_review`; medium `topic_only` does not add semantic context.
 Go rechecks current Person name/ID permission, deployed taxonomy labels,
 relationship directions, calendar bounds and the frozen current UTC day.

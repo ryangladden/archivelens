@@ -129,11 +129,21 @@ func ValidateAssembly(input AssemblyRequest) error {
 		return ErrInvalidAssembly
 	}
 	statuses := map[string]string{}
+	hasCriterion, hasUnresolved := false, false
 	for _, d := range input.Decisions {
 		if d.Status != "selected" && d.Status != "not_requested" && d.Status != "needs_review" || statuses[d.Criterion] != "" {
 			return ErrInvalidAssembly
 		}
 		statuses[d.Criterion] = d.Status
+		if d.Status == "selected" {
+			hasCriterion = true
+		}
+		if d.Status == "needs_review" {
+			hasUnresolved = true
+		}
+	}
+	if !hasCriterion && !hasUnresolved {
+		return ErrInvalidAssembly // all-absent is not a meaningful review
 	}
 	for _, c := range reviewChecklist(Interpretation{}) {
 		if statuses[c.Criterion] == "" {

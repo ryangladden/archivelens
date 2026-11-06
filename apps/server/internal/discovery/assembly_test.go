@@ -83,6 +83,27 @@ func TestAssemblyRejectsIncompleteInventedCriteriaAndRechecksIdentity(t *testing
 		t.Fatal("old assembly crossed midnight")
 	}
 }
+func TestAssemblyRejectsEmptyAttestationButKeepsUnsupportedOnlyDraftUnresolved(t *testing.T) {
+	input := assembledFixture(uuid.New())
+	input.Author = nil
+	input.DocumentTypes = []string{}
+	for index := range input.Decisions {
+		input.Decisions[index].Status = "not_requested"
+	}
+	if !errors.Is(ValidateAssembly(input), ErrInvalidAssembly) {
+		t.Fatal("all-absent review was incorrectly considered meaningful")
+	}
+	input.Query = "an audio interview"
+	input.Decisions[4].Status = "needs_review"
+	input.Medium = &ReviewedMedium{Phrase: "audio interview", Decision: "unsupported_medium"}
+	result, err := (Service{Parser: &parserStub{}, Persons: &personStub{},
+		Now: func() time.Time { return time.Date(2026, time.November, 6, 0, 0, 0, 0, time.UTC) }}).
+		AssembleReview(context.Background(), uuid.New(), input)
+	if err != nil || !result.NeedsReview || result.SearchReady {
+		t.Fatal("unsupported-only review was unblocked or discarded", err)
+	}
+}
+
 func TestAssemblyAllowsRelationshipOnlyIntentWithoutInventingPerson(t *testing.T) {
 	input := assembledFixture(uuid.New())
 	input.Author = &ReviewedPerson{RelationshipToUser: []string{"family member"}}
