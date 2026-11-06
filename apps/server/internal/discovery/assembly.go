@@ -13,7 +13,7 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
-const AssemblyVersion = "discovery-review-assembly-v1"
+const AssemblyVersion = "discovery-review-assembly-v2"
 
 var ErrInvalidAssembly = errors.New("invalid Discovery review assembly")
 
@@ -167,10 +167,21 @@ func ValidateAssembly(input AssemblyRequest) error {
 		return ErrInvalidAssembly
 	}
 	person := func(p ReviewedPerson, author bool) bool {
-		id, err := uuid.Parse(p.PersonID)
-		if err != nil || id == uuid.Nil || id.String() != p.PersonID || !validText(p.Name, 160) || p.Name == "" ||
-			len(p.RelationshipToUser) > 8 || len(p.RelationshipToAuthor) > 8 || author && len(p.RelationshipToAuthor) > 0 {
+		if !validText(p.Name, 160) || len(p.RelationshipToUser) > 8 ||
+			len(p.RelationshipToAuthor) > 8 || author && len(p.RelationshipToAuthor) > 0 {
 			return false
+		}
+		if p.Name == "" || p.PersonID == "" {
+			// A relationship-only request has no Person identity to authorize;
+			// do not accept a partial or invented name/ID as a selection.
+			if p.Name != "" || p.PersonID != "" || len(p.RelationshipToUser)+len(p.RelationshipToAuthor) == 0 {
+				return false
+			}
+		} else {
+			id, err := uuid.Parse(p.PersonID)
+			if err != nil || id == uuid.Nil || id.String() != p.PersonID {
+				return false
+			}
 		}
 		for _, group := range []struct {
 			terms     []string
@@ -192,14 +203,16 @@ func ValidateAssembly(input AssemblyRequest) error {
 		return ErrInvalidAssembly
 	}
 	seen := map[string]bool{}
-	if input.Author != nil {
+	if input.Author != nil && input.Author.PersonID != "" {
 		seen[input.Author.PersonID] = true
 	}
 	for _, p := range input.Mentioned {
-		if !person(p, false) || seen[p.PersonID] {
+		if !person(p, false) || p.PersonID != "" && seen[p.PersonID] {
 			return ErrInvalidAssembly
 		}
-		seen[p.PersonID] = true
+		if p.PersonID != "" {
+			seen[p.PersonID] = true
+		}
 	}
 	if len(input.DocumentTypes) > 2 {
 		return ErrInvalidAssembly
@@ -260,14 +273,17 @@ func (s Service) validateAssemblyForUser(ctx context.Context, user uuid.UUID, in
 		}
 	}
 	selector, ok := s.Persons.(PersonSelector)
-	if !ok && (input.Author != nil || len(input.Mentioned) > 0) {
-		return AssemblyResult{}, ErrInvalidAssembly
-	}
 	people := append([]ReviewedPerson{}, input.Mentioned...)
 	if input.Author != nil {
 		people = append(people, *input.Author)
 	}
 	for _, person := range people {
+		if person.PersonID == "" {
+			continue // relationship intent is not a selected Person or edge
+		}
+		if !ok {
+			return AssemblyResult{}, ErrInvalidAssembly
+		}
 		id, _ := uuid.Parse(person.PersonID) // validated above
 		permitted, err := selector.CanSelect(ctx, user, person.Name, id)
 		if err != nil {

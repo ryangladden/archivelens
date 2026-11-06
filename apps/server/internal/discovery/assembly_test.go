@@ -83,6 +83,33 @@ func TestAssemblyRejectsIncompleteInventedCriteriaAndRechecksIdentity(t *testing
 		t.Fatal("old assembly crossed midnight")
 	}
 }
+func TestAssemblyAllowsRelationshipOnlyIntentWithoutInventingPerson(t *testing.T) {
+	input := assembledFixture(uuid.New())
+	input.Author = &ReviewedPerson{RelationshipToUser: []string{"family member"}}
+	input.Mentioned = []ReviewedPerson{{RelationshipToAuthor: []string{"author's wife"}}}
+	input.Decisions[1].Status = "selected"
+	people := &personStub{}
+	service := Service{Parser: &parserStub{}, Persons: people,
+		Now: func() time.Time { return time.Date(2026, time.November, 6, 0, 0, 0, 0, time.UTC) }}
+	result, err := service.AssembleReview(context.Background(), uuid.New(), input)
+	if err != nil || result.SearchReady || len(people.selected) != 0 || len(people.names) != 0 {
+		t.Fatal("relationship-only request invented a Person or edge", err)
+	}
+	input.Author.Name = "Ada"
+	if !errors.Is(ValidateAssembly(input), ErrInvalidAssembly) {
+		t.Fatal("name without permission-rechecked ID was accepted")
+	}
+	input.Author.Name, input.Author.PersonID = "", uuid.New().String()
+	if !errors.Is(ValidateAssembly(input), ErrInvalidAssembly) {
+		t.Fatal("ID without name was accepted")
+	}
+	input.Author.PersonID = ""
+	input.Author.RelationshipToUser = nil
+	if !errors.Is(ValidateAssembly(input), ErrInvalidAssembly) {
+		t.Fatal("empty Person selection was accepted")
+	}
+}
+
 func boolPointer(b bool) *bool { return &b }
 
 func TestAssemblyStrictNestedJSONAndExplicitAllCategories(t *testing.T) {

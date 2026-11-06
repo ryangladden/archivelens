@@ -86,6 +86,24 @@ func TestSavedAssemblyIsPrivateFrozenAndRechecksEveryOpen(t *testing.T) {
 	}
 }
 
+func TestRelationshipOnlyDraftReopensWithoutPersonLookup(t *testing.T) {
+	user := uuid.New()
+	people := &personStub{}
+	service := Service{Parser: &parserStub{}, Persons: people, Drafts: &assemblyMemoryStore{},
+		Now: func() time.Time { return time.Date(2026, time.November, 6, 0, 0, 0, 0, time.UTC) }}
+	input := assembledFixture(uuid.New())
+	input.Author = &ReviewedPerson{RelationshipToUser: []string{"family member"}}
+	saved, err := service.SaveAssembly(context.Background(), user, input)
+	if err != nil || saved.Review.SearchReady {
+		t.Fatal("relationship-only intent could not be saved safely", err)
+	}
+	opened, err := service.OpenAssembly(context.Background(), user, saved.ID)
+	if err != nil || opened.Input.Author.PersonID != "" || opened.Input.Author.Name != "" ||
+		len(people.selected) != 0 || opened.Review.SearchReady {
+		t.Fatal("opening relationship-only intent invented an identity", err)
+	}
+}
+
 func TestDraftInfrastructureErrorNeverBecomesMissingReview(t *testing.T) {
 	user, id := uuid.New(), uuid.New()
 	outage := errors.New("private database failure")
