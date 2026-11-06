@@ -33,6 +33,44 @@ func (s PostgresPersons) SelfPerson(ctx context.Context, userID uuid.UUID) (*Per
 	return &match, nil
 }
 
+// RelationshipPerson offers a unique, currently accessible Person only when
+// the user explicitly designated an accessible self Person and a confirmed,
+// directed one-hop edge has exactly the supported relationship value. Two
+// candidates are enough to detect ambiguity; never pick a first match.
+func (s PostgresPersons) RelationshipPerson(ctx context.Context, userID uuid.UUID, relationship, phrase string) (*PersonMatch, error) {
+	rows, err := s.DB.Query(ctx, `SELECT target.id, concat_ws(' ',target.first_name,target.last_name)
+		FROM user_self_persons self
+		JOIN person_permissions source_access ON source_access.user_id=$1 AND source_access.person_id=self.person_id
+		JOIN person_person_relationships edge ON edge.from_person_id=self.person_id AND edge.relationship=$2::person_relationship_type
+		JOIN persons target ON target.id=edge.to_person_id
+		JOIN person_permissions target_access ON target_access.user_id=$1 AND target_access.person_id=target.id
+		WHERE self.user_id=$1 ORDER BY target.id LIMIT 2`, userID, relationship)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	defer rows.Close()
+	match := &PersonMatch{Name: phrase, Status: "unresolved"}
+	var count int
+	for rows.Next() {
+		var id uuid.UUID
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		count++
+		if count == 1 {
+			match.Name, match.Status, match.PersonID = name, "resolved", &id
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	if count > 1 {
+		return &PersonMatch{Name: phrase, Status: "ambiguous"}, nil
+	}
+	return match, nil
+}
+
 // Candidates requires a Person permission and matches only an exact canonical
 // name/first name/last name or this user's private alias. Never resolve a
 // substring or pick the first of multiple people as an identity decision.

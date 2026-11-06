@@ -190,7 +190,14 @@ selected, currently accessible self Person **only** when the query also has a
 conservative Go-owned first-person author cue and no conflicting author or
 unsupported-medium proposal. Otherwise it retains `self_identity_unavailable`.
 The reviewer must explicitly choose that Person; opening a saved draft
-rechecks permissions. It suppresses a model-proposed absolute date without the same
+rechecks permissions. One exact, role-cued “from/by my wife” or “mentioning my wife”
+relationship can likewise offer a *unique* accessible Person from a confirmed,
+directed edge from the user's currently accessible self Person. Multiple matches
+stay ambiguous; conflicting names, classes, unquoted roles and unconfirmed edges
+never become identities. The reviewer must choose the offered Person. A draft
+remains user-owned intent, not evidence of a lasting relationship or document
+match; future search must independently recheck live edges and document access.
+It suppresses a model-proposed absolute date without the same
 explicit before/after direction and literal value in the query, or if the
 worker omits an explicit directed bound (`date_requires_clarification`). A
 relative or decade expression receives `unresolved_time_requires_review`

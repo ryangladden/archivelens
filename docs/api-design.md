@@ -276,8 +276,13 @@ does not infer missing type/media/time intent from raw keywords. If the worker
 proposes self-authorship and the query independently contains a narrow
 first-person author cue (for example “I wrote” or “by me”), Go can offer the
 user's explicit, currently permitted self Person as a review-only author
-candidate. It does not silently select the Person, resolve conflicting author
-cues, or treat `self` as a stored relationship. Missing model
+candidate. One exactly normalized and role-cued “my wife” relationship can
+also offer a unique, currently permitted Person from a confirmed one-hop edge
+from that self Person; ambiguous edges and unsupported role cues remain unresolved.
+Neither candidate is silently selected or treated as a document match. Saved
+review drafts recheck selected Person access, but **do not confirm a durable
+relationship edge**; a future search must recheck live relationships separately.
+Missing model
 hints remain possible and never authorize a future search. Unreviewed exact mappings become `adjacent` suggestions, not verified
 matches. Every preview response explicitly reports `criterion_coverage: "unverified"`
 and `search_ready: false`, even when its clarification list is empty. A

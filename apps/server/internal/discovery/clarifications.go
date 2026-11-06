@@ -92,6 +92,21 @@ func relationshipDirectionQuoted(query, raw, direction string) bool {
 	return quotedNameInQuery(query, "author's "+term) || quotedNameInQuery(query, "the author's "+term)
 }
 
+// A quoted relationship cannot assign a Person role on its own. Keep these
+// cues deliberately narrower than the general relationship direction check:
+// “mentioning my wife” is not evidence that she authored a document.
+func roleRelationshipQuoted(query, raw, role string) bool {
+	term := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(raw), "my ")))
+	if term == "" || !quotedNameInQuery(query, "my "+term) {
+		return false
+	}
+	cue := "mentioning|mentions|mention|named"
+	if role == "author" {
+		cue = "by|from"
+	}
+	return regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:` + cue + `)\s+my\s+` + regexp.QuoteMeta(term) + `(?:$|[^\p{L}\p{N}])`).MatchString(query)
+}
+
 // Only explicit role cues may authorize a Person lookup.
 func roleNameQuoted(query, name, role string) bool {
 	cue := "mentioning|mentions|mention|named"

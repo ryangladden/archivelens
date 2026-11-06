@@ -353,6 +353,13 @@ func (s Service) Interpret(ctx context.Context, userID uuid.UUID, query string) 
 			}
 			result.AuthorMatch = &match
 		}
+		if !blockAuthorResolution {
+			if candidate, err := s.resolveUserRelationship(ctx, userID, query, *parsed.Interpretation.Author, relationships, "author"); err != nil {
+				return Result{}, err
+			} else if candidate != nil {
+				result.AuthorMatch = candidate
+			}
+		}
 	}
 	// Self is an explicit user-owned Person selection, not a stored relationship
 	// label. Offer it only when the worker reported self-authorship, the query
@@ -397,6 +404,11 @@ func (s Service) Interpret(ctx context.Context, userID uuid.UUID, query string) 
 		if err != nil {
 			return Result{}, err
 		}
+		if candidate, err := s.resolveUserRelationship(ctx, userID, query, mention, relationships, "mentioned"); err != nil {
+			return Result{}, err
+		} else if candidate != nil {
+			match = *candidate
+		}
 		result.MentionMatches = append(result.MentionMatches, match)
 	}
 	droppedType, droppedTaxonomy, downgradedMapping := anchorRequestedCriteria(&result.Interpretation, query)
@@ -439,6 +451,22 @@ func (s Service) Interpret(ctx context.Context, userID uuid.UUID, query string) 
 	result.ClarificationRequired = len(result.Clarifications) > 0
 	result.ReviewChecklist = reviewChecklist(result.Interpretation)
 	return result, nil
+}
+
+// One exact, role-anchored relationship may offer an accessible Person from
+// the user's confirmed self edge. It is a suggestion, never a selected ID.
+func (s Service) resolveUserRelationship(ctx context.Context, userID uuid.UUID, query string, person PersonIntent, relations PersonRelationships, role string) (*PersonMatch, error) {
+	if person.Name != nil || len(relations.ToAuthor) > 0 || len(relations.ToUser) != 1 ||
+		relations.ToUser[0].Status != "exact" || !roleRelationshipQuoted(query, relations.ToUser[0].Raw, role) {
+		return nil, nil
+	}
+	resolver, ok := s.Persons.(interface {
+		RelationshipPerson(context.Context, uuid.UUID, string, string) (*PersonMatch, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	return resolver.RelationshipPerson(ctx, userID, relations.ToUser[0].Value, relations.ToUser[0].Raw)
 }
 
 func (s Service) resolve(ctx context.Context, userID uuid.UUID, query string, name *string, role string) (PersonMatch, error) {
