@@ -39,7 +39,8 @@ schema: it contains unsupported document types and obsolete taxonomy labels.
 When explicitly enabled by an operator, `POST /api/v1/discovery/interpret` requires
 a valid session and completed password reset. It accepts only
 `{"query":"..."}` (1–200 Unicode code points after trimming; request body at
-most 1024 bytes). It is **not** a search: no document, segment, relationship
+most 1024 bytes). Go rejects duplicate, differently cased, unknown, or
+non-string JSON fields before contacting the worker. It is **not** a search: no document, segment, relationship
 edge, or permission-filtered retrieval result is returned. The response contains
 `interpretation_version`, deployed emotion/theme taxonomy versions, focused
 LLM and decision-model provider/name/version provenance (not invented digests), and the bounded `interpretation` (`author`, `mentioned`,

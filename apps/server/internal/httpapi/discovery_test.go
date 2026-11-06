@@ -119,7 +119,9 @@ func TestDiscoveryPreviewRequiresSessionAndValidatesWorkerBeforeIdentity(t *test
 	if got := request(router, `{"query":"letters"}`, false); got.Code != http.StatusUnauthorized || !strings.Contains(got.Body.String(), "request_id") {
 		t.Fatalf("unauthenticated preview: %d", got.Code)
 	}
-	for _, body := range []string{`{"query":""}`, `{"query":"letters","extra":1}`, `{"query":"letters"}{}`, `{"query":"` + strings.Repeat("x", 1100) + `"}`} {
+	for _, body := range []string{`{"query":""}`, `{"query":null}`, `{"query":"letters","extra":1}`,
+		`{"query":"letters","query":"private different request"}`, `{"query":"letters","Query":"private different request"}`,
+		`{"query":"letters"}{}`, `{"query":"` + strings.Repeat("x", 1100) + `"}`} {
 		if got := request(router, body, true); got.Code != http.StatusBadRequest {
 			t.Fatalf("invalid body returned %d", got.Code)
 		}

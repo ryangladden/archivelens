@@ -1,9 +1,7 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -24,8 +22,6 @@ func NewDiscoveryHandler(service discoveryInterpreter) *DiscoveryHandler {
 	return &DiscoveryHandler{service: service}
 }
 
-// Interpret is an opt-in, interpretation-only preview: it never retrieves
-// documents or relationships. The route is not registered by default.
 // ReviewDate is a gated, review-only action. A selected date is never a
 // validated search filter; expired UTC references require a fresh preview.
 func (h *DiscoveryHandler) ReviewDate(c *gin.Context) {
@@ -57,6 +53,8 @@ func (h *DiscoveryHandler) ReviewDate(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+// Interpret is an opt-in, interpretation-only preview: it never retrieves
+// documents or relationships. The route is not registered by default.
 func (h *DiscoveryHandler) Interpret(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	data, err := io.ReadAll(c.Request.Body)
@@ -64,20 +62,12 @@ func (h *DiscoveryHandler) Interpret(c *gin.Context) {
 		writeValidationError(c, map[string]string{"body": "Discovery query is invalid."})
 		return
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	var input struct {
-		Query string `json:"query"`
-	}
-	if err = decoder.Decode(&input); err != nil {
+	query, err := discovery.ParseInterpretRequest(data)
+	if err != nil {
 		writeValidationError(c, map[string]string{"body": "Discovery query is invalid."})
 		return
 	}
-	if err = decoder.Decode(new(any)); err != io.EOF {
-		writeValidationError(c, map[string]string{"body": "Discovery query is invalid."})
-		return
-	}
-	result, err := h.service.Interpret(c.Request.Context(), authenticatedUser(c).ID, input.Query)
+	result, err := h.service.Interpret(c.Request.Context(), authenticatedUser(c).ID, query)
 	if errors.Is(err, discovery.ErrInvalidQuery) {
 		writeValidationError(c, map[string]string{"query": "Enter a query of 1 to 200 characters."})
 		return
