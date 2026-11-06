@@ -467,6 +467,17 @@ uses only temporary tables and passed after adding a third permitted Ada and
 subsequent permission/private-alias revocation checks. It does **not**
 authorize document retrieval or confirm a Person relationship.
 
+## User-owned unsupported-medium clarification
+
+The guarded `POST /api/v1/discovery/review-medium` accepts an exact quoted
+query phrase and an explicit choice between `unsupported_medium` and
+`topic_only`. The former remains blocked; the latter is a user correction of
+interpretation, not an automatic subject query or a way to whitelist audio
+and interviews. Tests cover word-boundary spoofing, unknown decisions,
+injected fields/IDs, authentication/password-reset protections and stale UTC
+references. No worker/provider, Person or document retrieval is involved;
+there is still no durable, assembled review of all criteria.
+
 ## User-owned absolute calendar correction
 
 The guarded `POST /api/v1/discovery/review-date-bounds` now accepts explicit

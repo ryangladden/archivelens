@@ -61,6 +61,7 @@ func NewRouter(
 		protected.POST("/discovery/review-person", discoveryPreview.ReviewPerson)
 		protected.POST("/discovery/review-taxonomy", discoveryPreview.ReviewTaxonomy)
 		protected.POST("/discovery/review-relationship", discoveryPreview.ReviewRelationship)
+		protected.POST("/discovery/review-medium", discoveryPreview.ReviewMedium)
 	}
 	protected.GET("/documents", documentHandler.List)
 	protected.POST("/documents", documentHandler.Create)

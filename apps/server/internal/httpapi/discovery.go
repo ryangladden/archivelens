@@ -19,6 +19,7 @@ type discoveryInterpreter interface {
 	ReviewPerson(context.Context, uuid.UUID, discovery.PersonReviewRequest) (discovery.PersonReviewResult, error)
 	ReviewTaxonomy(context.Context, uuid.UUID, discovery.TaxonomyReviewRequest) (discovery.TaxonomyReviewResult, error)
 	ReviewRelationship(context.Context, uuid.UUID, discovery.RelationshipReviewRequest) (discovery.RelationshipReviewResult, error)
+	ReviewMedium(context.Context, uuid.UUID, discovery.MediumReviewRequest) (discovery.MediumReviewResult, error)
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
@@ -208,6 +209,37 @@ func (h *DiscoveryHandler) ReviewRelationship(c *gin.Context) {
 	}
 	if err != nil {
 		writeInternalError(c, err, "Discovery relationship review could not be completed.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// ReviewMedium records a user's explicit medium-versus-topic correction;
+// unsupported media cannot be whitelisted or searched through this route.
+func (h *DiscoveryHandler) ReviewMedium(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery medium review is invalid."})
+		return
+	}
+	input, err := discovery.ParseMediumReviewRequest(data)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery medium review is invalid."})
+		return
+	}
+	result, err := h.service.ReviewMedium(c.Request.Context(), authenticatedUser(c).ID, input)
+	if errors.Is(err, discovery.ErrStaleDateReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_medium_review_expired",
+			"Refresh the Discovery interpretation before reviewing a medium.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrInvalidMediumReview) {
+		writeValidationError(c, map[string]string{"body": "Discovery medium review is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery medium review could not be completed.")
 		return
 	}
 	c.JSON(http.StatusOK, result)

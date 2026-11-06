@@ -125,6 +125,13 @@ Person IDs, stored edges, client-normalized values or evidence. This is
 **requested relationship intent**, not a claim that either selected Person is
 related to the user or author; any future search must join only current,
 authorized persisted edges after the whole interpretation is reviewed. The
+same gate protects `POST /api/v1/discovery/review-medium`: an authenticated
+reviewer marks an **exact phrase in the original query** as an
+`unsupported_medium` request or `topic_only`. The former stays
+`blocked_unsupported`; the latter is merely `user_says_topic_only`, **not**
+a semantic filter, a deleted worker warning, or permission to search that
+medium. Both are stateless and not search-ready. Neither decision lets a
+client declare that audio, interviews or another medium is supported. The
 preview does not infer the user's local timezone; unrecognized seasons or
 conflicting relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,

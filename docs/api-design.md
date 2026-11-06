@@ -311,8 +311,13 @@ confirmed document match, search permission or persistence. The guarded
 Go normalizes only supported, direction-consistent exact or family-class
 *intent*; `author` cannot use `to_author`. It does not inspect or create a
 Person edge, and rejects client-supplied Person IDs, normalized values and
-class options. Unsupported media and a durable, assembled confirmation contract
-still require separate review. None of the review endpoints returns search results; clients cannot use these fields
+class options. The guarded `POST /api/v1/discovery/review-medium` accepts
+`{"query":"letters about audio","reference_date":"YYYY-MM-DD","phrase":"audio","decision":"topic_only","confirm_user_edit":true}`
+(or `decision: "unsupported_medium"`). The phrase must be an exact
+word-boundary quote from the query; requested unsupported media remain
+blocked, and topic-only is not an automatically applied semantic query or a
+whitelist of media support. A durable, assembled confirmation contract still
+requires separate review. None of the review endpoints returns search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination
