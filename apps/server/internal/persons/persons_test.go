@@ -54,6 +54,33 @@ func (s *testStore) Get(_ context.Context, userID, personID uuid.UUID) (Person, 
 	}
 	return Person{ID: personID, Gender: "unspecified"}, nil
 }
+func (s *testStore) SetSelf(_ context.Context, userID, personID uuid.UUID) error {
+	if userID != s.allowedUser {
+		return ErrNotFound
+	}
+	p := s.people[personID]
+	p.IsSelf = true
+	s.people[personID] = p
+	return nil
+}
+func (s *testStore) ClearSelf(_ context.Context, userID, personID uuid.UUID) error {
+	if userID != s.allowedUser {
+		return ErrNotFound
+	}
+	p := s.people[personID]
+	p.IsSelf = false
+	s.people[personID] = p
+	return nil
+}
+func (s *testStore) SetRelationshipToYou(_ context.Context, userID, personID uuid.UUID, value string) error {
+	if userID != s.allowedUser {
+		return ErrNotFound
+	}
+	p := s.people[personID]
+	p.RelationshipToYou = value
+	s.people[personID] = p
+	return nil
+}
 func (s *testStore) Update(_ context.Context, userID, _ uuid.UUID, _ Input) (Person, error) {
 	if userID != s.allowedUser {
 		return Person{}, ErrNotFound

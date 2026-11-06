@@ -43,6 +43,7 @@ services:
       - ../apps/server/migrations/000029_bge_m3_hnsw.up.sql:/docker-entrypoint-initdb.d/029-bge-m3-hnsw.sql:ro
       - ../apps/server/migrations/000030_person_user_context.up.sql:/docker-entrypoint-initdb.d/030-person-user-context.sql:ro
       - ../apps/server/migrations/000031_discovery_review_drafts.up.sql:/docker-entrypoint-initdb.d/031-discovery-review-drafts.sql:ro
+      - ../apps/server/migrations/000032_user_self_person.up.sql:/docker-entrypoint-initdb.d/032-user-self-person.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s

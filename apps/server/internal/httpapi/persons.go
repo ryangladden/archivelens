@@ -89,6 +89,52 @@ func (h *PersonHandler) Update(c *gin.Context) {
 	c.JSON(http.StatusOK, person)
 }
 
+func (h *PersonHandler) SetSelf(c *gin.Context) {
+	personID, ok := pathUUID(c, "person_id")
+	if !ok {
+		return
+	}
+	person, err := h.service.SetSelf(c.Request.Context(), authenticatedUser(c).ID, personID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, person)
+}
+
+func (h *PersonHandler) ClearSelf(c *gin.Context) {
+	personID, ok := pathUUID(c, "person_id")
+	if !ok {
+		return
+	}
+	person, err := h.service.ClearSelf(c.Request.Context(), authenticatedUser(c).ID, personID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, person)
+}
+
+func (h *PersonHandler) SetRelationshipToYou(c *gin.Context) {
+	personID, ok := pathUUID(c, "person_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Relationship *string `json:"relationship_to_you" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || input.Relationship == nil {
+		writeValidationError(c, map[string]string{"relationship_to_you": "Choose a supported relationship or clear it."})
+		return
+	}
+	person, err := h.service.SetRelationshipToYou(c.Request.Context(), authenticatedUser(c).ID, personID, *input.Relationship)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, person)
+}
+
 func (h *PersonHandler) Delete(c *gin.Context) {
 	personID, ok := pathUUID(c, "person_id")
 	if !ok {

@@ -117,9 +117,13 @@ func (s *PostgresStore) loadContext(ctx context.Context, userID uuid.UUID, peopl
 		byID[person.ID] = i
 	}
 	rows, err := s.db.Query(ctx, `SELECT p.id, coalesce(r.relationship,''),
-		coalesce((SELECT array_agg(a.alias ORDER BY a.alias) FROM person_aliases a WHERE a.user_id=$1 AND a.person_id=p.id), ARRAY[]::text[])
+		coalesce((SELECT array_agg(a.alias ORDER BY a.alias) FROM person_aliases a WHERE a.user_id=$1 AND a.person_id=p.id), ARRAY[]::text[]),
+		coalesce(edge.relationship::text,''), coalesce(self_access.person_id=p.id,false)
 		FROM persons p JOIN person_permissions permission ON permission.person_id=p.id AND permission.user_id=$1
 		LEFT JOIN user_person_relationships r ON r.person_id=p.id AND r.user_id=$1
+		LEFT JOIN user_self_persons self ON self.user_id=$1
+		LEFT JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
+		LEFT JOIN person_person_relationships edge ON edge.from_person_id=self_access.person_id AND edge.to_person_id=p.id
 		WHERE p.id = ANY($2::uuid[])`, userID, ids)
 	if err != nil {
 		return diagnostics.At(err)
@@ -129,11 +133,15 @@ func (s *PostgresStore) loadContext(ctx context.Context, userID uuid.UUID, peopl
 		var id uuid.UUID
 		var relationship string
 		var aliases []string
-		if err := rows.Scan(&id, &relationship, &aliases); err != nil {
+		var derived string
+		var isSelf bool
+		if err := rows.Scan(&id, &relationship, &aliases, &derived, &isSelf); err != nil {
 			return diagnostics.At(err)
 		}
 		if i, ok := byID[id]; ok {
 			people[i].RelationshipToYou = relationship
+			people[i].DerivedRelationshipToYou = derived
+			people[i].IsSelf = isSelf
 			people[i].Aliases = aliases
 		}
 	}

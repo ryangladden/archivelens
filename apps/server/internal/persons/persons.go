@@ -25,19 +25,21 @@ var (
 )
 
 type Person struct {
-	ID                uuid.UUID  `json:"id"`
-	FirstName         string     `json:"first_name"`
-	LastName          string     `json:"last_name"`
-	DateOfBirth       *time.Time `json:"date_of_birth,omitempty"`
-	DateOfDeath       *time.Time `json:"date_of_death,omitempty"`
-	PortraitFilename  string     `json:"portrait_filename,omitempty"`
-	PortraitMIMEType  string     `json:"portrait_mime_type,omitempty"`
-	PortraitState     string     `json:"portrait_state"`
-	Gender            string     `json:"gender"`
-	RelationshipToYou string     `json:"relationship_to_you,omitempty"`
-	Aliases           []string   `json:"aliases,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	ID                       uuid.UUID  `json:"id"`
+	FirstName                string     `json:"first_name"`
+	LastName                 string     `json:"last_name"`
+	DateOfBirth              *time.Time `json:"date_of_birth,omitempty"`
+	DateOfDeath              *time.Time `json:"date_of_death,omitempty"`
+	PortraitFilename         string     `json:"portrait_filename,omitempty"`
+	PortraitMIMEType         string     `json:"portrait_mime_type,omitempty"`
+	PortraitState            string     `json:"portrait_state"`
+	Gender                   string     `json:"gender"`
+	RelationshipToYou        string     `json:"relationship_to_you,omitempty"`
+	DerivedRelationshipToYou string     `json:"derived_relationship_to_you,omitempty"`
+	IsSelf                   bool       `json:"is_self"`
+	Aliases                  []string   `json:"aliases,omitempty"`
+	CreatedAt                time.Time  `json:"created_at"`
+	UpdatedAt                time.Time  `json:"updated_at"`
 }
 
 type Input struct {
@@ -104,6 +106,9 @@ type Store interface {
 	ListRelationships(context.Context, uuid.UUID, uuid.UUID) ([]Relationship, error)
 	CreateRelationship(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) error
 	DeleteRelationship(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
+	SetSelf(context.Context, uuid.UUID, uuid.UUID) error
+	ClearSelf(context.Context, uuid.UUID, uuid.UUID) error
+	SetRelationshipToYou(context.Context, uuid.UUID, uuid.UUID, string) error
 }
 
 type Storage interface {
