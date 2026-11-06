@@ -291,9 +291,15 @@ candidates; an inaccessible ID and an invalid edit have the same safe 400
 response. The selected ID is marked `origin: "user_edit"`, not model evidence;
 no relationship edge, document retrieval or search authorization is created.
 The UTC reference must still be current, and a later review must recheck
-permission after revocation. Relationship, taxonomy, arbitrary media and
-general date corrections still require separately reviewed contracts. The
-endpoint does **not** return search results; clients cannot use these fields
+permission after revocation. The guarded, stateless
+`POST /api/v1/discovery/review-taxonomy` accepts
+`{"query":"...","reference_date":"YYYY-MM-DD","kind":"theme","requested_term":"politics","label":"political_civic_life","match":"exact","confirm_user_edit":true}`
+(or `kind: "emotion"`, `match: "adjacent"`). Go checks that the selected
+label belongs to the **current deployed** catalog for that kind. The response
+records `origin: "user_edit"` and its taxonomy version, but no model score,
+confirmed document match, search permission or persistence. Relationship,
+unsupported media and general date corrections still require separately
+reviewed contracts. None of the review endpoints returns search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination

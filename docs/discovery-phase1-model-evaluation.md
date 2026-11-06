@@ -467,6 +467,17 @@ uses only temporary tables and passed after adding a third permitted Ada and
 subsequent permission/private-alias revocation checks. It does **not**
 authorize document retrieval or confirm a Person relationship.
 
+## User-owned emotion/theme correction
+
+The guarded `POST /api/v1/discovery/review-taxonomy` accepts one explicitly
+selected `emotions-v2` or `themes-v2` label and `exact`/`adjacent` intent
+mapping. Go verifies catalog membership *for the correct kind* and reports
+`origin: "user_edit"`; no model probability, document classification,
+relationship or evidence is claimed. Tests cover a mismatched kind/label,
+unknown/duplicate JSON fields, forbidden provider scores, authentication,
+password-reset protection, safe errors and stale UTC references. This is a
+stateless preview correction, not a deployed label-calibration or search gate.
+
 ## Permission and alias revocation integration check
 
 The existing *running development* PostgreSQL instance was used to supply

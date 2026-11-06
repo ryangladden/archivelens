@@ -16,6 +16,7 @@ type discoveryInterpreter interface {
 	ReviewDate(context.Context, uuid.UUID, discovery.DateReviewRequest) (discovery.DateReviewResult, error)
 	ReviewCriteria(context.Context, uuid.UUID, discovery.CriteriaReviewRequest) (discovery.CriteriaReviewResult, error)
 	ReviewPerson(context.Context, uuid.UUID, discovery.PersonReviewRequest) (discovery.PersonReviewResult, error)
+	ReviewTaxonomy(context.Context, uuid.UUID, discovery.TaxonomyReviewRequest) (discovery.TaxonomyReviewResult, error)
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
@@ -112,6 +113,37 @@ func (h *DiscoveryHandler) ReviewPerson(c *gin.Context) {
 	}
 	if err != nil {
 		writeInternalError(c, err, "Discovery Person review could not be completed.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// ReviewTaxonomy checks a user-selected label against deployed catalogs;
+// it does not infer intent, classify documents or grant search access.
+func (h *DiscoveryHandler) ReviewTaxonomy(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery taxonomy review is invalid."})
+		return
+	}
+	input, err := discovery.ParseTaxonomyReviewRequest(data)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery taxonomy review is invalid."})
+		return
+	}
+	result, err := h.service.ReviewTaxonomy(c.Request.Context(), authenticatedUser(c).ID, input)
+	if errors.Is(err, discovery.ErrStaleDateReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_taxonomy_review_expired",
+			"Refresh the Discovery interpretation before reviewing a label.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrInvalidTaxonomyReview) {
+		writeValidationError(c, map[string]string{"body": "Discovery taxonomy review is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery taxonomy review could not be completed.")
 		return
 	}
 	c.JSON(http.StatusOK, result)

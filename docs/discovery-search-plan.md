@@ -101,9 +101,15 @@ revoked and other users' aliases produce the same safe invalid-review error;
 infrastructure failures are not disguised as missing identities. No
 relationship edge, document evidence, search permission or model provenance
 is inferred. The user edit is not required to appear as a role/name cue in
-the original query, unlike an untrusted worker proposal. All review actions
-require the current UTC reference date, supply no durable confirmation or
-taxonomy edit, and return `search_ready: false`. The preview does not infer the user's local timezone; unrecognized seasons or conflicting
+the original query, unlike an untrusted worker proposal. The gated
+`POST /api/v1/discovery/review-taxonomy` lets a user explicitly choose one
+currently deployed `emotions-v2` or `themes-v2` label and an interpretation
+`exact`/`adjacent` mapping for a bounded requested term. Go rechecks the
+label's **correct** deployed catalog; it accepts no provider score, reason,
+Person ID or document evidence. A user-selected `exact` *intent* is not an
+exact classification in any document. All review actions require the current
+UTC reference date, supply no durable confirmation, and return
+`search_ready: false`. The preview does not infer the user's local timezone; unrecognized seasons or conflicting
 relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,
 relative-date, or self-authorship intent. For the **model-proposed preview**, Go resolves a name only if its exact
