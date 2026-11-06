@@ -25,4 +25,7 @@ func TestStructuredEvidenceRejectsUnboundedOrUnscopedIDsBeforeDatabase(t *testin
 			t.Fatal("invalid request reached the database")
 		}
 	}
+	if _, err := store.LoadStructuredEvidence(context.Background(), user, []uuid.UUID{id}); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+		t.Fatal("missing store was misclassified as invalid user input")
+	}
 }

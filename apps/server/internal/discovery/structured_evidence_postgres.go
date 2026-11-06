@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -10,11 +11,13 @@ import (
 
 type PostgresStructuredEvidence struct{ DB *pgxpool.Pool }
 
+var ErrStructuredEvidenceUnavailable = errors.New("structured evidence store unavailable")
+
 // LoadStructuredEvidence does not accept raw text or client-supplied
 // relationship evidence. It rechecks document and Person permissions inside
 // every bounded query, BEFORE per-document caps. No endpoint calls it yet.
 func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, user uuid.UUID, ids []uuid.UUID) ([]StructuredEvidence, error) {
-	if user == uuid.Nil || len(ids) == 0 || len(ids) > MaxStructuredDocuments || s.DB == nil {
+	if user == uuid.Nil || len(ids) == 0 || len(ids) > MaxStructuredDocuments {
 		return nil, ErrInvalidCandidate
 	}
 	seen := make(map[uuid.UUID]bool, len(ids))
@@ -23,6 +26,9 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 			return nil, ErrInvalidCandidate
 		}
 		seen[id] = true
+	}
+	if s.DB == nil {
+		return nil, ErrStructuredEvidenceUnavailable
 	}
 	rows, err := s.DB.Query(ctx, `SELECT d.id,d.title,d.document_type,d.document_date
         FROM documents d
