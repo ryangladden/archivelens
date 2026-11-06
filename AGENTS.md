@@ -93,6 +93,7 @@ Treat questions and problem reports as conversation, not permission to act. A qu
 
 ## Change conventions
 
+- When the user authorizes commits, commit verified, coherent increments frequently instead of accumulating a large uncommitted batch. Stage only files relevant to the increment; inspect the staged diff and preserve unrelated user edits. Do not commit without explicit authorization, and never treat authorization to commit as authorization to deploy or restart services.
 - Preserve user edits and prior transcription versions. A new model or configuration creates a new version; it must not overwrite earlier machine output or user-owned span content.
 - Keep public API authentication and authorization in the Go API. Worker endpoints use service credentials and are not a second public API.
 - Keep object keys deterministic where the processing contract specifies them.
