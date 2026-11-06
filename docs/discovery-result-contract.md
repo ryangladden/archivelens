@@ -54,7 +54,12 @@ must bind/authenticate the token, recheck permissions and revisions, and impose
 an HTTP body limit before calling the parser. Require an applicable search
 criterion. An all-unresolved identity/relationship/date
 interpretation is a clarification request, **not** a request to scan the whole
-archive or grant a low-confidence Person filter. Version/tag each accepted edited interpretation. The unused Go
+archive or grant a low-confidence Person filter. The current version's bounded quoted
+`unsupported_medium_phrases`, `unresolved_time_phrases`, and
+`self_authorship_phrase` are clarification hints, not search criteria; a
+request with only hints is rejected by the unused Phase 0 search-request parser.
+Any future edited-query route must revalidate these phrases against the
+original query before they can affect authorization or filters. Version/tag each accepted edited interpretation. The unused Go
 `ValidateEditedInterpretation` shares worker-intent vocabulary/date/role
 validation without trusting worker provenance or browser-supplied Person IDs;
 a future request handler must still use a strict decoder and re-resolve every
@@ -110,11 +115,19 @@ The search response has a separate version from the worker's interpretation:
   "contract_version": "discovery-results-v1",
   "interpretation": { "validated": {}, "resolutions": {} },
   "provenance": {
-    "interpretation_version": "discovery-interpretation-v1",
+    "interpretation_version": "discovery-interpretation-v7",
+    "model_provider": "openai",
+    "model": "gpt-6-luna",
+    "model_version": "unavailable",
+    "decision_model_provider": "jev",
+    "decision_model": "jev-latest",
+    "decision_model_version": "jev-1.14.0",
+    "gate_yes_threshold": 0.5,
     "emotion_taxonomy_version": "emotions-v2",
     "theme_taxonomy_version": "themes-v2",
     "relationship_class_version": "family-relationships-v1",
-    "score_version": "discovery-score-v1",
+    "taxonomy_mapping_version": "discovery-taxonomy-mapping-v3",
+    "score_version": "discovery-score-v2",
     "embedding_profile": null
   },
   "lanes": {
@@ -126,12 +139,18 @@ The search response has a separate version from the worker's interpretation:
 }
 ```
 
+Hosted model aliases are not immutable digests: OpenAI currently supplies no
+validated immutable version (`model_version: unavailable`); Jev reports its
+concrete serving version per request. A change across Jev batches fails closed.
+This provenance does not substitute for representative accuracy review.
+
 The example is **a shape**, not an executable request, deployed version, or a
 claim that semantic similarity is calibrated. The deterministic initial score
 rules are implemented as a **pure, unused** Go contract in
 `apps/server/internal/discovery/scoring.go`; they do not retrieve evidence,
 check permissions, expose an endpoint, or constitute a released score. `interpretation.validated` contains only the
-Go-approved current interpretation; `resolutions` carries per-role statuses
+Go-approved current interpretation (including bounded quoted unresolved
+intent, if present); `resolutions` carries per-role statuses
 (`absent`, `unresolved`, `ambiguous`, `resolved`) aligned by index to the
 mentioned criteria. A `person_id` appears only for a uniquely resolved,
 currently permitted Person. Include model name/digest when a worker actually
@@ -230,7 +249,7 @@ than the returned authorized evidence supports.
 
 ## Scoring and ordering rules awaiting calibration
 
-The draft `discovery-score-v1` fixes **initial** active-component weights
+The draft `discovery-score-v2` fixes **initial** active-component weights
 (context 40; emotion 15; theme 15; author 15; mention 10; type 5; date 5),
 rounding to the nearest integer, soft-date proximity and author floor. An
 author-to-user relationship is part of the verified author criterion and a
@@ -240,8 +259,10 @@ component but cannot add points again for the same Person/edge. For multiple
 distinct requested labels in one category, divide that category's possible
 points evenly across those labels; exact duplicates collapse. Absent criteria
 are omitted and active weights renormalize in the percentage. An adjacent
-emotion/theme label can earn at most **half** that criterion's points, and
-only when a current compatible segment classification supports it. A soft
+emotion/theme label can earn at most **20%** of that criterion's points, and
+only when a current compatible segment classification supports it. An adjacent-only
+theme therefore cannot meet the 25% topical floor by itself; it may appear as
+a related alternative, never as an exact-theme match. A soft
 date beyond the boundary earns a fraction `0.49/(1 + days/365)` of the date
 component; `days` is the nonnegative number of whole calendar days past the
 strict bound, so a near date never receives a verified check mark. The
@@ -261,7 +282,9 @@ confidence, or an invented probability to the scorer. No weight, cosine threshol
 model. A context component uses the *best eligible
 segment*, not a sum of segment similarities or a raw cosine reported as a
 probability. An exact taxonomy request can be `verified` only when a current
-segment classification supports it. An adjacent proposal with supporting
+segment classification supports it. A model-suggested exact synonym without
+an explicitly versioned Go mapping is downgraded to adjacent for review; a
+mapping alone does not prove document evidence. An adjacent proposal with supporting
 classification remains `near` (the *mapping* is approximate), never ✓;
 without support it is `unverified` or `unknown`. Classifications are
 independent of document metadata: an author match cannot manufacture a topical passage. A missing
@@ -299,7 +322,8 @@ compatible current classification. For a soft date, near credit must be
 strictly less than verified credit and monotonically decrease as distance from
 the satisfied boundary increases; unknown earns none but remains visible.
 These deterministic, benchmark-free invariants have synthetic tests for the
-initial named `discovery-score-v1`; its weights and ANN profile calibration
+versioned `discovery-score-v2` (replacing the unshipped v1's 50% adjacent credit);
+its weights and ANN profile calibration
 still require representative verification before release.
 
 For a requested author/author-to-user relationship, a **verified** permitted
@@ -326,7 +350,7 @@ every component.
 Request `limit` is 1–20, default 20. Return a bounded number of document cards,
 up to four additional passages per card, bounded plain-text snippets (proposed
 max 400 Unicode code points each), and no unbounded Person arrays or page lists.
-Initial `discovery-score-v1` bounded budgets: up to **200 distinct authorized
+Initial `discovery-score-v2` bounded budgets: up to **200 distinct authorized
 structured documents**, reserving up to **100** for confirmed preferred-author
 candidates and filling unused slots from general candidates; up to **600
 authorized ANN segment candidates**, reserving up to **300** for an independently

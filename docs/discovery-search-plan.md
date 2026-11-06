@@ -1,8 +1,10 @@
 # Discovery search: planned contract and implementation checklist
 
 **Status: Phase 0 design reviewed; Phase 1 interpreter gated; Discovery is not usable yet.**
-The authenticated worker endpoint `POST /v1/discovery/interpret` has a preliminary
-schema-constrained Ollama interpretation. The Go API has an authorization-scoped validation/Person-resolution service
+The authenticated worker endpoint `POST /v1/discovery/interpret` defaults to
+schema-constrained OpenAI extraction plus hosted Jev content decisions (an
+explicit Ollama-only pair is also available). The Go API has an
+authorization-scoped validation/Person-resolution service
 and worker client. An **interpretation-only** `POST /api/v1/discovery/interpret`
 preview is wired behind `DISCOVERY_INTERPRET_PREVIEW=false` by default; it is
 not a search endpoint and does not retrieve evidence. The development deployment
@@ -13,7 +15,7 @@ This interpretation alone never confirms a Person or a relationship. The
 [Phase 0 search-result contract](discovery-result-contract.md) now proposes a
 response/evidence shape, partial-failure semantics, draft request/cursor
 lifecycle, and snapshot retention/expiry policy. An unused pure-Go
-`discovery-score-v1` implementation now fixes initial numeric weights, topical
+`discovery-score-v2` implementation now fixes initial numeric weights, topical
 floor, bounded and author/general-quota candidate selection, date-interval
 and relative-calendar rules, page-range and result-card shape helpers, and a
 strict future search-request parser with synthetic invariants. Unused Go
@@ -39,17 +41,82 @@ a valid session and completed password reset. It accepts only
 `{"query":"..."}` (1–200 Unicode code points after trimming; request body at
 most 1024 bytes). It is **not** a search: no document, segment, relationship
 edge, or permission-filtered retrieval result is returned. The response contains
-`interpretation_version`, deployed emotion/theme taxonomy versions, provider
-model and digest, and the bounded `interpretation` (`author`, `mentioned`,
-`emotions`, `themes`, `document_types`, `date`, `semantic_query`). Go adds
+`interpretation_version`, deployed emotion/theme taxonomy versions, focused
+LLM and decision-model provider/name/version provenance (not invented digests), and the bounded `interpretation` (`author`, `mentioned`,
+`emotions`, `themes`, `document_types`, `date`, `semantic_query`, plus quoted
+`unsupported_medium_phrases`, `unresolved_time_phrases`, and an optional
+`self_authorship_phrase` for clarification only). Go adds
 `relationship_normalization_version`, `relationship_class_version`,
+`taxonomy_mapping_version`,
 `author_match` and role-aligned `mention_matches` (`absent`, `unresolved`,
 `ambiguous`, `resolved` with `person_id` **only** for one currently accessible
 Person), plus `author_relationships` and role-aligned
 `mention_relationships`. Each relationship retains its raw phrase and status
 (`exact`, `class`, `direction_conflict`, `unresolved`); exact values and class
-options use only the versioned, deployed Go vocabulary. Neither a relationship
-term nor a model-suggested name confirms a database edge.
+options use only the versioned, deployed Go vocabulary. Go also returns
+`clarification_required` and bounded, Go-owned `clarifications[].code` for
+unresolved/ambiguous Person or relationship candidates, quoted model-proposed
+unsupported media, time or self-authorship phrases, and unsafe model-proposed
+date/type/taxonomy criteria. **Separately**, every Phase 1 response carries
+`criterion_coverage: "unverified"` and `search_ready: false`, including responses
+with zero clarifications: validation of proposed fields cannot prove the worker
+did not omit a requested criterion. The Go-owned `discovery-review-v1`
+`review_checklist` always lists author, mentioned people, document type,
+date/time, medium, emotion, theme, and semantic context as either
+`proposal_present` or `no_proposal`, **after** Go discards invalid proposed
+filters. `no_proposal` does not mean the user did not request it, and
+`proposal_present` does not mean verified intent. The checklist is a bounded
+review aid, not an automatic completeness verdict or an edit/save API. These
+fields are not a future search grant that a client can flip; search authorization
+must have its own reviewed contract.
+An unsupported-media hint blocks author-ID lookup;
+an unresolved-time hint suppresses any date filter until review. Go captures one
+UTC `reference_date` per interpretation and passes it to the worker prompt;
+for an exact quoted `last year` or `last month` it separately offers bounded,
+Go-derived `resolved_time_suggestions` with the human-readable calendar period
+and strict date bounds. For example, at `2026-11-06` UTC these are `2025`
+and `2026-10`. They are **proposals**, not applied date filters. The preview
+does not infer the user's local timezone; unrecognized seasons or conflicting
+relative phrases continue to require review. Go no longer
+scans query keywords to infer omitted author, mention, media, type, theme,
+relative-date, or self-authorship intent. Go resolves a name only if its exact phrase occurs at a
+Unicode word boundary **and an explicit matching author/mention cue** in the
+user's query; a model-invented or role-swapped name never triggers a Person
+lookup. The deliberately narrow cue list can leave legitimate names unresolved
+for reviewer correction. Relationship terms require both a quoted phrase and
+an explicit matching direction (“my …” versus “author's …”) before Go
+normalizes them; the broad author-as-family-member/relative cue is also
+recognized. Model-translated colloquialisms and role-swapped relations stay
+unresolved. Go withholds author-ID resolution for a model-proposed self name or self
+relationship. It suppresses a model-proposed absolute date without the same
+explicit before/after direction and literal value in the query, or if the
+worker omits an explicit directed bound (`date_requires_clarification`). A
+relative or decade expression receives `unresolved_time_requires_review`
+only when the worker supplies an exact quoted phrase; Go does not infer one
+from keywords. The warning is not a date filter. Only the narrow, versioned
+Go calendar resolver may suggest `last year`/`last month` intervals using
+the captured UTC date; ambiguous seasons, decades, a user's intended local
+timezone, and confirmation before applying any suggested bounds require a
+later reviewed contract.
+A model-proposed hard date filter without a **date-scoped** user cue becomes
+soft with `hard_date_requires_confirmation`. A user-requested hard date the
+worker left soft is also flagged rather than silently upgraded.
+Inferred year/decade bounds need a later versioned calendar parser. Go still
+drops a worker-proposed type or taxonomy term whose requested phrase is absent
+from the query (`unanchored_document_type` / `unanchored_taxonomy_term`), but
+no longer scans for omitted literal document types. This does not establish
+that a remaining suggested taxonomy mapping is correct. A worker's `exact` synonym mapping
+without an explicitly versioned Go rule is downgraded to `adjacent` with
+`taxonomy_mapping_requires_review` (the v3 map permits literal label identity,
+`politics` → `political_civic_life`, `moving` → `moving_relocation`, and the
+explicit phrase “loved one’s passing” → `bereavement`, not `upset` → `angry`
+or grief without a death cue). Go no longer supplies keyword-based omission
+warnings for explicit bereavement, politics, author or mention cues; worker
+quality and user review must handle omissions. Even an approved mapping is not
+verified document evidence. **No clarification** is not permission to search:
+future retrieval must independently revalidate the original query, edits,
+identities, unsupported media/date intent, and access. Neither a relationship term nor a
+model-suggested name confirms a database edge.
 
 Errors use the normal request-ID envelope: 400 for invalid input, 401 for no
 session, 403 for required password reset, 502
@@ -206,7 +273,7 @@ Strong context/theme/emotion matches by other authors remain visible. An author
 match with essentially no topical relevance loses priority to a strong other-
 author match **when the query expresses a topical intent**; metadata-only author
 searches need no topical floor. The initial pure-Go
-`discovery-score-v1` floor is 25% of active topical support **from one passage**;
+`discovery-score-v2` floor is 25% of active topical support **from one passage**;
 it is a synthetic-test baseline, not empirical model calibration. Unresolved or
 ambiguous names never earn the author tier. Display author-priority tier/reason
 separately from the numeric relevance score so ordering is explainable. Define
@@ -252,7 +319,7 @@ end-to-end authorization tests, and release gates pass.
   defines evidence fields, soft/hard date treatment, component/status meanings,
   permission-safe failure and cursor semantics, draft cursor/window TTL,
   bounded saved-snapshot retention and invalidation. The unused pure-Go
-  `discovery-score-v1` fixes an initial numeric component table, 25% topical
+  `discovery-score-v2` fixes an initial numeric component table, 25% topical
   floor, date proximity curve, bounded candidate/author-quota selection,
   deterministic ordering, strict partial-date checks, bounded page coverage, structural
   result-card checks, and a bounded/strict future request parser; synthetic
@@ -275,16 +342,43 @@ end-to-end authorization tests, and release gates pass.
 - [ ] **1. Query worker and Go boundary (in progress).** A preliminary service-token-
   protected worker parser/decision endpoint and model override exist. A
   feature-gated Go service validates the current taxonomy, document types, roles,
-  bounds, and worker response size and resolves *exact* names/private aliases
+  bounds, duplicate/nested worker JSON keys, and worker response size and
+  resolves *exact* names/private aliases
   only through user-scoped Person permissions; ambiguity remains unresolved.
+  Preview-level PostgreSQL tests recheck both permission and private-alias
+  revocation on a subsequent request; this is not document retrieval authorization.
   Go also distinguishes exact supported relationship terms, unresolved phrases,
   direction conflicts, and the versioned broad family class without turning any
-  of them into Person IDs. The authenticated, password-reset-protected
+  of them into Person IDs. Names must occur in the user's query before a Person
+  lookup with a matching author/mention cue, and speaker/self-author cues
+  cannot resolve an author ID. The preview
+  now carries worker-quoted unsupported media, unresolved time and
+  self-authorship clarification hints. Go validates each quoted phrase against
+  the original query, blocks unsupported-media/self author-ID resolution and
+  unresolved-time date filters, and continues to check explicit date-bound
+  provenance and hard-date exclusions. Unrequested document types and taxonomy
+  terms are dropped with clarification; Go does **not** infer missing cues
+  from query keywords. The preview can still omit a user criterion; its
+  `discovery-review-v1` checklist exposes every category for review but cannot
+  detect omissions automatically. A future search must not treat no
+  clarifications or a proposed checklist item as a readiness grant.
+  Unreviewed model `exact` taxonomy synonyms become flagged `adjacent`
+  suggestions, not verified matches. The [Phase 1 evaluation protocol](discovery-phase1-evaluation-protocol.md)
+  defines the remaining model-quality gate; a [small live-model probe](discovery-phase1-model-evaluation.md)
+  measured schema validity and interpretation errors for Qwen 9B/4B and Gemma
+  12B against Phase 0 examples; **none passed** the Phase 1 accuracy gate.
+  The authenticated, password-reset-protected
   interpretation-only preview route is feature-gated off by default and returns
   validated interpretation plus user-scoped identity statuses, never documents
   or relationship edges. Its contract remains subject to gate 0. The worker
-  retrieves a model digest from Ollama and Go validates it; a missing digest
-  fails rather than inventing provenance. The broad family class is versioned
+  defaults to hosted OpenAI `gpt-6-luna` for people/date/type plus hosted Jev
+  `jev-latest` for a Python-only content-intent gate and bounded taxonomy
+  decisions. Go validates provider pairs, model names and truthful versions:
+  OpenAI has no immutable digest here, while Jev reports its serving version
+  per request. The explicit local Ollama pair still requires model digests.
+  Missing credentials fail closed; query text is sent to both hosted services,
+  not archive documents or permission-scoped Person candidates. Decision
+  scores are suggestions, not calibrated probabilities or document evidence. The broad family class is versioned
   and has identical membership for “relative” and “family member.” Complete
   broader public search wiring and end-to-end retrieval authorization before
   exposing Discovery search; never return guessed IDs. Continue testing malformed output,

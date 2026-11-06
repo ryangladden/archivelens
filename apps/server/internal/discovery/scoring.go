@@ -11,7 +11,8 @@ import (
 // Initial deterministic contract, not a calibrated probability or a public
 // search implementation. Retrieval must supply only authorized, current
 // evidence; this package does not query data or determine permissions.
-const ScoreVersion = "discovery-score-v1"
+const ScoreVersion = "discovery-score-v2"
+const AdjacentTaxonomyStrength = 0.20 // related evidence, not an exact-theme substitute
 const TopicalFloor = 0.25
 const MaxResultPageSize = 20
 const MaxAdditionalPassages = 4
@@ -88,7 +89,7 @@ func validEvidence(e ScoreEvidence) bool {
 		return e.Strength == 1
 	case "near":
 		if e.Criterion == ScoreEmotion || e.Criterion == ScoreTheme {
-			return e.Strength == 0.5 // adjacent mapping, never exact credit
+			return e.Strength == AdjacentTaxonomyStrength // related mapping, never exact credit
 		}
 		if e.Criterion == ScoreDate {
 			return e.Strength > 0 && e.Strength <= 0.49

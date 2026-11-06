@@ -120,8 +120,18 @@ Deployment configuration should provide:
 it on adds only the authenticated, password-reset-protected interpretation
 preview; it does not enable Discovery search or document retrieval. Leave it
 off until the remaining [Discovery contract and authorization gates](discovery-search-plan.md)
-are reviewed. `DISCOVERY_QUERY_MODEL` selects the worker's separate Ollama
-interpretation model; interpretation remains service-token-only on the worker.
+are reviewed. The worker's default interpretation-only pair is
+`DISCOVERY_QUERY_PROVIDER=openai`, `DISCOVERY_QUERY_MODEL=gpt-6-luna`,
+`DISCOVERY_DECISION_PROVIDER=jev`, and `DISCOVERY_DECISION_MODEL=jev-latest`.
+It requires `OPENAI_API_KEY` and `JEV_API_KEY` and HTTPS provider endpoints;
+queries (not private archive documents or Person candidates) reach both
+services only when a user calls the still-disabled preview. Do not infer
+that query text contains no personal information. Missing credentials fail
+closed, and no automatic fallback to a local model occurs. The explicit
+`ollama`/`ollama` pair remains available for local pilots. Interpretation is
+service-token-only on the worker; its 75-second aggregate deadline is below
+Go's 90-second worker-client timeout. Provider aliases are not immutable
+digests, and the initial decision thresholds are not release-calibrated.
 
 Secrets must be injected through the deployment environment or a secret manager. They should not be baked into images or committed to the repository. In the development Compose stack, Jev credentials may be stored in the ignored `deploy/.env.jev`; OpenAI and optional Ollama API keys are injected from the Compose environment. Ollama may use a trusted local HTTP endpoint; OpenAI-compatible and Jev endpoints should use HTTPS. User-specific credentials/endpoints are not implemented yet.
 

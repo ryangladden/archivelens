@@ -78,6 +78,22 @@ func TestScoreUnavailableStaysInDenominatorAndNearIsNotVerified(t *testing.T) {
 	}
 }
 
+func TestAdjacentThemeIsVisibleButCannotPassTopicalFloorAlone(t *testing.T) {
+	input := ScoreInput{Requested: []ScoreRequirement{req(ScoreTheme, "political_civic_life")},
+		Passages: [][]ScoreEvidence{{evidence(ScoreTheme, "political_civic_life", "near", AdjacentTaxonomyStrength)}}}
+	related, err := ScoreDocument(input)
+	if err != nil || related.Percentage == nil || *related.Percentage != 20 || related.TopicTier != "unsupported" ||
+		related.Components[0].Status != "near" {
+		t.Fatal("adjacent-only theme received exact-tier credit", err)
+	}
+	input.Passages[0][0] = evidence(ScoreTheme, "political_civic_life", "verified", 1)
+	exact, err := ScoreDocument(input)
+	if err != nil || exact.Percentage == nil || *exact.Percentage != 100 ||
+		!BetterScore(exact, uuid.New(), related, uuid.New()) {
+		t.Fatal("expressed theme did not outrank adjacent-only evidence", err)
+	}
+}
+
 func TestScoreRejectsUnboundedOrUnsupportedEvidence(t *testing.T) {
 	base := ScoreInput{Requested: []ScoreRequirement{req(ScoreDate, "")}}
 	for _, bad := range []ScoreInput{
@@ -125,13 +141,13 @@ func TestScoreOrderingPrefersSupportedAuthorThenStrongAlternative(t *testing.T) 
 	}
 }
 
-func TestScoreV1BudgetsRemainBoundedAndPartitioned(t *testing.T) {
-	if ScoreVersion != "discovery-score-v1" || TopicalFloor != 0.25 ||
+func TestScoreV2BudgetsRemainBoundedAndPartitioned(t *testing.T) {
+	if ScoreVersion != "discovery-score-v2" || AdjacentTaxonomyStrength != 0.20 || TopicalFloor != 0.25 ||
 		MaxResultPageSize != 20 || MaxAdditionalPassages != 4 || MaxSnippetRunes != 400 ||
 		MaxStructuredDocuments != 200 || PreferredAuthorDocumentQuota != 100 ||
 		MaxSemanticSegments != 600 || PreferredAuthorSegmentQuota != 300 ||
 		MaxSemanticDocuments != 200 || MaxSavedDocuments != 200 {
-		t.Fatal("score-v1 quotas changed without a versioned contract review")
+		t.Fatal("score-v2 quotas changed without a versioned contract review")
 	}
 }
 
@@ -148,9 +164,9 @@ func TestScoreDateCurveIsBoundedAndFallsWithCalendarDistance(t *testing.T) {
 		t.Fatal("negative distance accepted")
 	}
 	input := ScoreInput{Requested: []ScoreRequirement{req(ScoreEmotion, "angry")},
-		Passages: [][]ScoreEvidence{{evidence(ScoreEmotion, "angry", "near", 0.5)}}}
+		Passages: [][]ScoreEvidence{{evidence(ScoreEmotion, "angry", "near", AdjacentTaxonomyStrength)}}}
 	result, err := ScoreDocument(input)
-	if err != nil || *result.Percentage != 50 || result.Components[0].Status != "near" {
+	if err != nil || *result.Percentage != 20 || result.Components[0].Status != "near" {
 		t.Fatal("adjacent classification treated as verified")
 	}
 	input.Passages[0][0].Strength = 0.8

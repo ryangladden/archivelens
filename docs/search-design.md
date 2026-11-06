@@ -65,7 +65,7 @@ embeddings and classifications only.
 Taxonomy, relationship, interpretation, and scoring versions must be retained
 alongside search provenance so later changes do not silently reinterpret saved
 results. The draft specifies a proposed response shape and an unused, synthetic-tested
-initial Go `discovery-score-v1` baseline (weights, topical floor, candidate
+versioned Go `discovery-score-v2` draft baseline (weights, topical floor, candidate
 budgets). It is **not** a deployed search: profile-specific semantic
 calibration and permission-filtered candidate coverage require representative
 verification before release.
