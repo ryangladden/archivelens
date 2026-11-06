@@ -472,8 +472,11 @@ authorize document retrieval or confirm a Person relationship.
 The opt-in `assemble-review` path requires one explicit
 `selected`/`not_requested`/`needs_review` decision for **each** of eight
 categories and revalidates user edits, Person IDs, relationship directions,
-calendar bounds and taxonomy. Assembly v2 also preserves a relationship-only
-author/mention request without guessing a Person name or ID. `POST /discovery/reviews` persists the same
+calendar bounds and taxonomy. Assembly v3 preserves relationship-only
+author/mention requests without guessing a Person name or ID, and a quoted
+supported relative period without accepting client calendar bounds. Its
+review-only period is re-derived from the same frozen UTC date on reopen.
+`POST /discovery/reviews` persists the same
 user-owned input; `GET` scopes the saved ID to its owner and rechecks the
 entire draft and current Person/alias permissions **before** returning the
 stored query or identities. It reuses the frozen UTC date on reopen; new saves

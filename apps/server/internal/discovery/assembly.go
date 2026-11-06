@@ -13,7 +13,7 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
-const AssemblyVersion = "discovery-review-assembly-v2"
+const AssemblyVersion = "discovery-review-assembly-v3"
 
 var ErrInvalidAssembly = errors.New("invalid Discovery review assembly")
 
@@ -33,6 +33,7 @@ type ReviewedDate struct {
 	Before string `json:"before"`
 	After  string `json:"after"`
 	Hard   *bool  `json:"hard"`
+	Phrase string `json:"phrase"` // mutually exclusive with absolute bounds
 }
 
 type ReviewedMedium struct {
@@ -64,13 +65,14 @@ type AssemblyRequest struct {
 }
 
 type AssemblyResult struct {
-	ReviewVersion     string           `json:"review_version"`
-	ReferenceDate     string           `json:"reference_date"`
-	Origin            string           `json:"origin"`
-	Decisions         []ReviewDecision `json:"decisions"`
-	NeedsReview       bool             `json:"needs_review"`
-	CriterionCoverage string           `json:"criterion_coverage"`
-	SearchReady       bool             `json:"search_ready"`
+	ReviewVersion        string                `json:"review_version"`
+	ReferenceDate        string                `json:"reference_date"`
+	Origin               string                `json:"origin"`
+	Decisions            []ReviewDecision      `json:"decisions"`
+	ReviewedRelativeDate *ResolvedRelativeDate `json:"reviewed_relative_date,omitempty"` // display only; never a filter
+	NeedsReview          bool                  `json:"needs_review"`
+	CriterionCoverage    string                `json:"criterion_coverage"`
+	SearchReady          bool                  `json:"search_ready"`
 }
 
 func ParseAssemblyRequest(data []byte) (AssemblyRequest, error) {
@@ -225,7 +227,15 @@ func ValidateAssembly(input AssemblyRequest) error {
 		seen[kind] = true
 	}
 	if input.Date != nil {
-		if input.Date.Hard == nil || !validDateBoundsReview(DateBoundsReviewRequest{Query: input.Query, ReferenceDate: input.ReferenceDate, Before: input.Date.Before, After: input.Date.After, Hard: *input.Date.Hard, ConfirmUserEdit: true}) {
+		if input.Date.Phrase != "" {
+			if input.Date.Before != "" || input.Date.After != "" || input.Date.Hard != nil ||
+				!validText(input.Date.Phrase, 80) || !quotedNameInQuery(input.Query, input.Date.Phrase) {
+				return ErrInvalidAssembly
+			}
+			if _, err := ResolveRelativeDate(input.Date.Phrase, day); err != nil {
+				return ErrInvalidAssembly
+			}
+		} else if input.Date.Hard == nil || !validDateBoundsReview(DateBoundsReviewRequest{Query: input.Query, ReferenceDate: input.ReferenceDate, Before: input.Date.Before, After: input.Date.After, Hard: *input.Date.Hard, ConfirmUserEdit: true}) {
 			return ErrInvalidAssembly
 		}
 	}
@@ -299,6 +309,12 @@ func (s Service) validateAssemblyForUser(ctx context.Context, user uuid.UUID, in
 			needs = true
 		}
 	}
-	return AssemblyResult{ReviewVersion: AssemblyVersion, ReferenceDate: input.ReferenceDate, Origin: "user_review",
-		Decisions: append([]ReviewDecision{}, input.Decisions...), NeedsReview: needs, CriterionCoverage: "unverified", SearchReady: false}, nil
+	result := AssemblyResult{ReviewVersion: AssemblyVersion, ReferenceDate: input.ReferenceDate, Origin: "user_review",
+		Decisions: append([]ReviewDecision{}, input.Decisions...), NeedsReview: needs, CriterionCoverage: "unverified", SearchReady: false}
+	if input.Date != nil && input.Date.Phrase != "" {
+		frozen, _ := time.Parse("2006-01-02", input.ReferenceDate)    // validated above
+		proposal, _ := ResolveRelativeDate(input.Date.Phrase, frozen) // same validated supported phrase
+		result.ReviewedRelativeDate = &proposal
+	}
+	return result, nil
 }

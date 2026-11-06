@@ -104,6 +104,43 @@ func TestRelationshipOnlyDraftReopensWithoutPersonLookup(t *testing.T) {
 	}
 }
 
+func TestSavedRelativeDateUsesFrozenReferenceOnReopen(t *testing.T) {
+	user, id := uuid.New(), uuid.New()
+	day := time.Date(2026, time.November, 6, 23, 59, 0, 0, time.UTC)
+	service := Service{Parser: &parserStub{}, Persons: &personStub{people: map[string][]uuid.UUID{"Ada": {id}}},
+		Drafts: &assemblyMemoryStore{}, Now: func() time.Time { return day }}
+	input := assembledFixture(id)
+	input.Query = "letters by Ada from last month"
+	input.Date = &ReviewedDate{Phrase: "last month"}
+	input.Decisions[3].Status = "selected"
+	saved, err := service.SaveAssembly(context.Background(), user, input)
+	if err != nil || saved.Review.ReviewedRelativeDate == nil ||
+		saved.Review.ReviewedRelativeDate.CalendarPeriod != "2026-10" || saved.Review.SearchReady {
+		t.Fatal("accepted relative phrase was not derived from captured UTC reference", err)
+	}
+	day = day.Add(2 * time.Minute)
+	opened, err := service.OpenAssembly(context.Background(), user, saved.ID)
+	if err != nil || opened.Review.ReviewedRelativeDate == nil ||
+		opened.Review.ReviewedRelativeDate.CalendarPeriod != "2026-10" ||
+		opened.Review.ReviewedRelativeDate.ReferenceDate != "2026-11-06" || opened.Review.SearchReady {
+		t.Fatal("relative phrase was silently reinterpreted after midnight", err)
+	}
+	for _, change := range []func(*AssemblyRequest){
+		func(r *AssemblyRequest) { r.Date.Before = "2026-01-01" },
+		func(r *AssemblyRequest) { r.Date.Hard = boolPointer(true) },
+		func(r *AssemblyRequest) { r.Date.Phrase = "last winter" },
+		func(r *AssemblyRequest) { r.Query = "letters by Ada" },
+	} {
+		candidate := input
+		date := *input.Date
+		candidate.Date = &date
+		change(&candidate)
+		if !errors.Is(ValidateAssembly(candidate), ErrInvalidAssembly) {
+			t.Fatal("unquoted/ambiguous relative date or injected bound was accepted")
+		}
+	}
+}
+
 func TestDraftInfrastructureErrorNeverBecomesMissingReview(t *testing.T) {
 	user, id := uuid.New(), uuid.New()
 	outage := errors.New("private database failure")

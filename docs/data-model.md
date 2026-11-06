@@ -359,7 +359,7 @@ silently resolve to one Person.
 
 ## Discovery review drafts (Phase 1; preview-gated)
 
-`discovery_review_drafts` stores one user-owned `discovery-review-assembly-v2`
+`discovery_review_drafts` stores one user-owned `discovery-review-assembly-v3`
 JSON review input per opaque UUID with `user_id` (cascades when the user is
 deleted), `assembly_version` and creation time. The payload can contain the
 user's query, selected Person names and IDs, explicit eight-category decisions,

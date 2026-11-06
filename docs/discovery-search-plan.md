@@ -140,9 +140,13 @@ user-edited values. An edit cannot coexist with `not_requested` or
 must stay `needs_review`; medium `topic_only` does not add semantic context.
 Go rechecks current Person name/ID permission, deployed taxonomy labels,
 relationship directions, calendar bounds and the frozen current UTC day.
-Version `discovery-review-assembly-v2` also permits explicit relationship-only
+Version `discovery-review-assembly-v3` permits explicit relationship-only
 author/mention intent with **both name and ID absent**; it never fabricates a
 Person to satisfy that request. A partially supplied name or ID is invalid.
+It also permits a *mutually exclusive* quoted `last year`/`last month` date
+selection with no client-supplied bounds or hardness: Go re-derives a
+review-display period from the frozen UTC date on both save and reopen.
+Ambiguous phrases remain unselected and this display is never a filter.
 `needs_review` is reported explicitly; even with every category answered,
 `criterion_coverage` stays `unverified` and `search_ready` stays false.
 The assembly itself is stateless, but private drafts can now be persisted via
