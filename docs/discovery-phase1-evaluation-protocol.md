@@ -1,0 +1,61 @@
+# Phase 1 evaluation protocol (draft; gate not approved)
+
+The [Discovery plan](discovery-search-plan.md) controls whether Phase 1 is
+accepted. This document prevents small, prompt-visible development probes from
+being mistaken for evidence that interpretations are complete or search-ready.
+
+## Freeze a genuinely independent corpus before evaluating it
+
+- Collect representative, consented or synthetic queries across explicit and
+  absent author/mention roles, private aliases, kinship direction, document
+  type, media-as-target versus media-as-topic, absolute/relative/decade dates,
+  hard/soft date exclusions, themes, emotions, residual subject, paraphrases,
+  mixed criteria, prompt injection, and deliberately unsupported requests.
+  Do not include archive text or permission-scoped Person candidates in hosted
+  provider prompts. Query text itself can contain personal data.
+- Two reviewers independently annotate **all ten** worker dimensions for
+  every query, including explicit empty/absent values; adjudicate disagreements
+  without looking at model answers. Annotate requested source phrases and
+  ambiguous cases separately. Do not silently discard difficult or failed
+  queries. Freeze case IDs, expectations and the provider/configuration before
+  running the model. Freeze the UTC query `reference_date` as part of every
+  case, especially near month/year rollover; do not score relative-date
+  answers against an evaluator machine's current clock. Keep private queries
+  and raw model output in restricted
+  local files; report only aggregate metrics and safe case IDs.
+- The existing development, paraphrase and adversarial fixtures are spent.
+  Their selected-field agreement is not an estimate of overall accuracy.
+  `evaluate_discovery_phase1.py --require-full-annotations` refuses to run
+  incomplete fixtures; it does **not** establish that annotations are correct,
+  representative or permission-safe.
+
+## Measure the *Go-validated* interpretation
+
+- Run the worker probe and authenticated Go replay together. Report for each
+  dimension: annotated denominator, unexpected/omitted/wrong proposals, hard
+  versus soft date errors, role/direction swaps, false supported-media hints,
+  missed unsupported requests, and taxonomy exact versus adjacent mistakes.
+  Count worker rejection/outages separately; a schema-valid or clarification-
+  free result is not a success by itself. Audit unannotated fields explicitly.
+- Re-run the frozen corpus for repeatability and tail latency. Separate
+  requested-phrase drift from harmless free-form explanation changes; retain
+  model/provider provenance. Hosted aliases do not provide immutable digests.
+- Test worker failures, Go parser failures, permission-scoped Person lookup,
+  private alias changes, revocation on a later request, and password-reset
+  protections with a configured test database. No archive document or private
+  candidate may be sent to the hosted parser or decision model.
+- Review the 0.5 gate and 0.6/0.85 label cutoffs as decision signals, **not**
+  calibrated probabilities. Approve numerical acceptance thresholds and
+  unacceptable safety-failure categories **before** examining the frozen
+  evaluation results. Do not select thresholds or a prompt on the holdout and
+  then reuse that same holdout as independent evidence.
+
+## Current gate status
+
+No representative, fully annotated independent corpus or approved acceptance
+thresholds exist. The three-repeat development probe showed medium-quote and
+semantic-context drift. `ARCHIVELENS_TEST_DATABASE_URL` was not configured for
+permission/revocation replay in the audit environment. The preview therefore
+continues to report `criterion_coverage: "unverified"`,
+`search_ready: false`, and a proposal-only review checklist; it remains off by
+default. This protocol does not enable Discovery retrieval or release.

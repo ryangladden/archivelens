@@ -1,0 +1,131 @@
+import asyncio
+import contextlib
+import io
+import json
+import os
+import stat
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import evaluate_discovery_phase1 as evaluator
+
+
+class DiscoveryPhase1EvaluationTests(unittest.TestCase):
+    def test_fixture_has_bounded_distinct_queries_and_quoted_warnings(self):
+        cases = json.loads(evaluator.FIXTURE.read_text(encoding="utf-8"))
+        holdout = json.loads(evaluator.HOLDOUT.read_text(encoding="utf-8"))
+        adversarial = json.loads(evaluator.ADVERSARIAL.read_text(encoding="utf-8"))
+        self.assertEqual((len(cases), len(holdout), len(adversarial)), (12, 9, 8))
+        all_cases = cases + holdout + adversarial
+        self.assertEqual(len({case["query"] for case in all_cases}), len(all_cases))
+        for case in all_cases:
+            self.assertLessEqual(len(case["query"]), 200)
+            self.assertTrue(case["expected"])
+            self.assertTrue(case["go_expected"])
+            for field in ("unsupported_medium_phrases", "unresolved_time_phrases"):
+                for phrase in case["expected"].get(field, []):
+                    self.assertIn(phrase.casefold(), case["query"].casefold())
+            phrase = case["expected"].get("self_authorship_phrase")
+            if phrase:
+                self.assertIn(phrase.casefold(), case["query"].casefold())
+
+    def test_partial_annotations_are_reported_and_strict_gate_blocks_model_calls(self):
+        cases = json.loads(evaluator.FIXTURE.read_text(encoding="utf-8"))
+        annotated = sum(len(case["expected"]) for case in cases)
+        self.assertEqual(annotated, 42)
+        self.assertEqual(len(cases) * len(evaluator.ANNOTATABLE_FIELDS), 120)
+        self.assertEqual(evaluator.mismatch_kind([], ["letter"]), "unexpected_proposal")
+        self.assertEqual(evaluator.mismatch_kind(["letter"], []), "omitted_proposal")
+        self.assertEqual(evaluator.mismatch_kind(["letter"], ["journal"]), "wrong_value")
+        mock = AsyncMock()
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+             patch.object(evaluator, "interpret", mock):
+            with self.assertRaisesRegex(SystemExit, "incomplete evaluation annotations"):
+                asyncio.run(evaluator.main(require_full_annotations=True))
+        mock.assert_not_awaited()
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+             patch.object(evaluator, "interpret", mock):
+            with self.assertRaisesRegex(SystemExit, "invalid UTC reference date"):
+                asyncio.run(evaluator.main(reference_date="not-a-date"))
+        mock.assert_not_awaited()
+
+    def test_export_is_private_and_logs_only_case_numbers_not_queries(self):
+        cases = json.loads(evaluator.FIXTURE.read_text(encoding="utf-8"))
+        outputs = [{"interpretation": dict(case["expected"], emotions=[], themes=[])}
+                   for case in cases]
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "observations.json")
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+                 patch.object(evaluator, "interpret", AsyncMock(side_effect=outputs)), \
+                 contextlib.redirect_stdout(io.StringIO()) as logs:
+                asyncio.run(evaluator.main(path, reference_date="2026-11-06"))
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            with open(path, encoding="utf-8") as source:
+                exported = json.load(source)
+            self.assertEqual(exported["case_count"], 12)
+            self.assertEqual(exported["reference_date"], "2026-11-06")
+            self.assertEqual(len(exported["observations"]), 12)
+            self.assertEqual(exported["observations"][0]["go_expected"], cases[0]["go_expected"])
+            for case in cases:
+                self.assertNotIn(case["query"], logs.getvalue())
+            self.assertIn('"failed_checks": 0', logs.getvalue())
+            self.assertIn('"annotated_fields": 42', logs.getvalue())
+            self.assertIn('"possible_fields": 120', logs.getvalue())
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+                 patch.object(evaluator, "interpret", AsyncMock(side_effect=outputs)), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(FileExistsError):
+                    asyncio.run(evaluator.main(path))
+
+    def test_worker_mismatch_is_preserved_for_go_and_not_silently_approved(self):
+        cases = json.loads(evaluator.FIXTURE.read_text(encoding="utf-8"))
+        outputs = [{"interpretation": dict(case["expected"], emotions=[], themes=[])}
+                   for case in cases]
+        outputs[0]["interpretation"]["document_types"] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "mismatch.json")
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+                 patch.object(evaluator, "interpret", AsyncMock(side_effect=outputs)), \
+                 contextlib.redirect_stdout(io.StringIO()) as logs:
+                asyncio.run(evaluator.main(path))
+            with open(path, encoding="utf-8") as source:
+                exported = json.load(source)
+            self.assertEqual(exported["observations"][0]["worker_mismatches"], ["document_types"])
+            self.assertIn('"failed_checks": 1', logs.getvalue())
+            self.assertIn('"omitted_proposal": 1', logs.getvalue())
+
+    def test_repeats_count_drift_even_when_annotated_fields_match(self):
+        cases = json.loads(evaluator.FIXTURE.read_text(encoding="utf-8"))
+        outputs = [{"interpretation": dict(case["expected"], emotions=[], themes=[], semantic_query="same")}
+                   for case in cases]
+        repeated = [{"interpretation": dict(case["expected"], emotions=[], themes=[],
+                                             semantic_query="changed" if index == 0 else "same")}
+                    for index, case in enumerate(cases)]
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+             patch.object(evaluator, "interpret", AsyncMock(side_effect=outputs + repeated)), \
+             contextlib.redirect_stdout(io.StringIO()) as logs:
+            asyncio.run(evaluator.main(repeats=2))
+        self.assertIn('"field_checks": 84', logs.getvalue())
+        self.assertIn('"failed_checks": 0', logs.getvalue())
+        self.assertIn('"unstable_fields": 1', logs.getvalue())
+        self.assertNotIn(cases[0]["query"], logs.getvalue())
+
+    def test_provider_failures_are_counted_without_leaking_exception_or_query(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "failures.json")
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+                 patch.object(evaluator, "interpret", AsyncMock(side_effect=RuntimeError("private query text"))), \
+                 contextlib.redirect_stdout(io.StringIO()) as logs:
+                asyncio.run(evaluator.main(path))
+            with open(path, encoding="utf-8") as source:
+                exported = json.load(source)
+            self.assertEqual(exported["case_count"], 12)
+            self.assertTrue(all("worker" not in case for case in exported["observations"]))
+            self.assertEqual(logs.getvalue().count('"failure_type": "RuntimeError"'), 12)
+            self.assertNotIn("private query text", logs.getvalue())
+            self.assertNotIn('"failed_checks": 0', logs.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
