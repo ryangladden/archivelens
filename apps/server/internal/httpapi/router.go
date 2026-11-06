@@ -56,6 +56,7 @@ func NewRouter(
 	if discoveryPreview != nil {
 		protected.POST("/discovery/interpret", discoveryPreview.Interpret)
 		protected.POST("/discovery/review-date", discoveryPreview.ReviewDate)
+		protected.POST("/discovery/review-date-bounds", discoveryPreview.ReviewDateBounds)
 		protected.POST("/discovery/review-criteria", discoveryPreview.ReviewCriteria)
 		protected.POST("/discovery/review-person", discoveryPreview.ReviewPerson)
 		protected.POST("/discovery/review-taxonomy", discoveryPreview.ReviewTaxonomy)

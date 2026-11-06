@@ -276,6 +276,14 @@ bounds, and re-derives the review-only proposal without another model call.
 An expired UTC day returns 409 `discovery_date_review_expired`; the user must
 refresh the preview. The result is neither persisted nor search-ready. This
 is not an interpretation edit API or an authorization to retrieve documents.
+The distinct guarded `POST /api/v1/discovery/review-date-bounds` accepts
+`{"query":"...","reference_date":"YYYY-MM-DD","before":"1971","after":"1969","hard":true,"confirm_user_edit":true}`.
+The explicit user edit can use year or day bounds; both strings are required
+and `""` clears one bound. Go validates the exclusive interval, rejects
+impossible or free-form bounds, and returns `origin: "user_edit"` with a
+review-only `selected_date`, not a search filter. Stale UTC references
+return 409 `discovery_date_bounds_review_expired`. No model call or persistence
+occurs, and `search_ready` remains false.
 A second guarded, stateless `POST /api/v1/discovery/review-criteria` accepts
 `{"query":"...","reference_date":"YYYY-MM-DD","document_types":["letter"],"semantic_query":"...","confirm_user_edit":true}`
 for explicit edits limited to supported document types and bounded residual
@@ -303,8 +311,8 @@ confirmed document match, search permission or persistence. The guarded
 Go normalizes only supported, direction-consistent exact or family-class
 *intent*; `author` cannot use `to_author`. It does not inspect or create a
 Person edge, and rejects client-supplied Person IDs, normalized values and
-class options. Unsupported media and general date corrections still require
-separately reviewed contracts. None of the review endpoints returns search results; clients cannot use these fields
+class options. Unsupported media and a durable, assembled confirmation contract
+still require separate review. None of the review endpoints returns search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination

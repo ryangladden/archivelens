@@ -467,6 +467,18 @@ uses only temporary tables and passed after adding a third permitted Ada and
 subsequent permission/private-alias revocation checks. It does **not**
 authorize document retrieval or confirm a Person relationship.
 
+## User-owned absolute calendar correction
+
+The guarded `POST /api/v1/discovery/review-date-bounds` now accepts explicit
+`before`/`after` calendar bounds and an explicit hard/soft choice, including
+omitted absolute dates, without invoking the worker or applying a filter.
+Go checks the existing exclusive year/day calendar semantics and also rejects
+one-sided bounds with no possible supported date. Tests cover impossible
+ranges, invalid leap days and free-form seasons, client-supplied Person/model
+fields, authentication/password-reset protections, and stale UTC references.
+This is a stateless review artifact, not confirmation of complete user intent
+or a date-retrieval authorization. Phase 1 retains the UTC convention.
+
 ## User-owned emotion/theme correction
 
 The guarded `POST /api/v1/discovery/review-taxonomy` accepts one explicitly

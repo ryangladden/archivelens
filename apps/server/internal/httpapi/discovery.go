@@ -14,6 +14,7 @@ import (
 type discoveryInterpreter interface {
 	Interpret(context.Context, uuid.UUID, string) (discovery.Result, error)
 	ReviewDate(context.Context, uuid.UUID, discovery.DateReviewRequest) (discovery.DateReviewResult, error)
+	ReviewDateBounds(context.Context, uuid.UUID, discovery.DateBoundsReviewRequest) (discovery.DateBoundsReviewResult, error)
 	ReviewCriteria(context.Context, uuid.UUID, discovery.CriteriaReviewRequest) (discovery.CriteriaReviewResult, error)
 	ReviewPerson(context.Context, uuid.UUID, discovery.PersonReviewRequest) (discovery.PersonReviewResult, error)
 	ReviewTaxonomy(context.Context, uuid.UUID, discovery.TaxonomyReviewRequest) (discovery.TaxonomyReviewResult, error)
@@ -52,6 +53,37 @@ func (h *DiscoveryHandler) ReviewDate(c *gin.Context) {
 	}
 	if err != nil {
 		writeInternalError(c, err, "Discovery date review could not be completed.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// ReviewDateBounds validates explicit, review-only calendar bounds and a
+// hard/soft choice without claiming they match any document.
+func (h *DiscoveryHandler) ReviewDateBounds(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery date bounds review is invalid."})
+		return
+	}
+	input, err := discovery.ParseDateBoundsReviewRequest(data)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery date bounds review is invalid."})
+		return
+	}
+	result, err := h.service.ReviewDateBounds(c.Request.Context(), authenticatedUser(c).ID, input)
+	if errors.Is(err, discovery.ErrStaleDateReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_date_bounds_review_expired",
+			"Refresh the Discovery interpretation before reviewing date bounds.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrInvalidDateBoundsReview) {
+		writeValidationError(c, map[string]string{"body": "Discovery date bounds review is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery date bounds review could not be completed.")
 		return
 	}
 	c.JSON(http.StatusOK, result)

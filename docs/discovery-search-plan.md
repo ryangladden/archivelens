@@ -84,7 +84,14 @@ in Go, rejects client-supplied dates/Person IDs, and returns a selected date
 only as a review artifact (`search_ready: false`). The original UTC date must
 still equal the current UTC date; a midnight rollover returns a safe 409 and
 requires a fresh interpretation rather than silently changing the period.
-The gated `POST /api/v1/discovery/review-criteria` separately accepts an
+A separate gated `POST /api/v1/discovery/review-date-bounds` accepts an
+**explicit user edit** to exclusive `before` and/or `after` calendar bounds
+(`YYYY` or `YYYY-MM-DD`) with an explicit `hard: true/false` choice. Both
+string fields must be supplied, using `""` to clear a bound; empty, invalid,
+ambiguous, or impossible ranges fail. It does not infer bounds from model
+proposals or free-form calendar phrases. Its `selected_date` is a stateless
+review artifact, **not** an applied filter or a claim about document dates;
+no search becomes ready. The gated `POST /api/v1/discovery/review-criteria` separately accepts an
 explicit authenticated user edit of only `document_types` (`letter`/`journal`)
 and bounded residual `semantic_query` for the same current UTC reference date.
 It requires `confirm_user_edit: true` and at least one remaining criterion;
@@ -137,9 +144,11 @@ relative or decade expression receives `unresolved_time_requires_review`
 only when the worker supplies an exact quoted phrase; Go does not infer one
 from keywords. The warning is not a date filter. Only the narrow, versioned
 Go calendar resolver may suggest `last year`/`last month` intervals using
-the captured UTC date; ambiguous seasons, decades, a user's intended local
-timezone, and confirmation before applying any suggested bounds require a
-later reviewed contract.
+the captured UTC date. UTC is the Phase 1 calendar convention; no user-local
+timezone behavior is planned here. Ambiguous seasons, decades, and
+confirmation before applying suggested bounds require a later reviewed,
+durable search contract. The user-edit date-bounds review above supplies no
+persisted confirmation or retrieval permission.
 A model-proposed hard date filter without a **date-scoped** user cue becomes
 soft with `hard_date_requires_confirmation`. A user-requested hard date the
 worker left soft is also flagged rather than silently upgraded.
