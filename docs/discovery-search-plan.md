@@ -184,8 +184,13 @@ for reviewer correction. Relationship terms require both a quoted phrase and
 an explicit matching direction (“my …” versus “author's …”) before Go
 normalizes them; the broad author-as-family-member/relative cue is also
 recognized. Model-translated colloquialisms and role-swapped relations stay
-unresolved. Go withholds author-ID resolution for a model-proposed self name or self
-relationship. It suppresses a model-proposed absolute date without the same
+unresolved. For a model-proposed self author, Go never resolves the word
+“self” as a relationship or searches names: it offers the user's explicitly
+selected, currently accessible self Person **only** when the query also has a
+conservative Go-owned first-person author cue and no conflicting author or
+unsupported-medium proposal. Otherwise it retains `self_identity_unavailable`.
+The reviewer must explicitly choose that Person; opening a saved draft
+rechecks permissions. It suppresses a model-proposed absolute date without the same
 explicit before/after direction and literal value in the query, or if the
 worker omits an explicit directed bound (`date_requires_clarification`). A
 relative or decade expression receives `unresolved_time_requires_review`
@@ -462,7 +467,10 @@ end-to-end authorization tests, and release gates pass.
   lookup with a matching author/mention cue, and speaker/self-author cues
   cannot resolve an author ID. The preview
   now carries worker-quoted unsupported media, unresolved time and
-  self-authorship clarification hints. Go validates each quoted phrase against
+  self-authorship clarification hints. Go may offer an explicitly designated
+self Person as a review-only author candidate after checking the query's
+first-person author cue and current Person permission; no relationship called
+`self` is created and the reviewer must choose the candidate. Go validates each quoted phrase against
   the original query, blocks unsupported-media/self author-ID resolution and
   unresolved-time date filters, and continues to check explicit date-bound
   provenance and hard-date exclusions. Unrequested document types and taxonomy

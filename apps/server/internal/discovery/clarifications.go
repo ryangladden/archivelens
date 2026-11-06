@@ -229,6 +229,11 @@ func explicitHardDateCue(query string, intent *DateIntent) bool {
 	return false
 }
 
+// A worker-quoted self phrase is not enough to decide an author role. Only
+// conservative, Go-owned first-person authorship cues can offer the user's
+// explicit self Person as a review candidate, never a search filter.
+var selfAuthorshipCue = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:i\s+(?:wrote|authored)|(?:written|authored)\s+by\s+me|(?:by|from)\s+(?:me|myself))(?:$|[^\p{L}\p{N}])`)
+
 func isSelfRelation(raw string) bool {
 	value := strings.ToLower(strings.TrimSpace(raw))
 	return value == "self" || value == "myself" || value == "my self"
@@ -250,11 +255,12 @@ func interpretationClarifications(result Result) []Clarification {
 	if len(result.Interpretation.UnresolvedTimePhrases) > 0 {
 		seen["unresolved_time_requires_review"] = true
 	}
-	if result.Interpretation.SelfAuthorshipPhrase != nil {
+	selfCandidate := result.AuthorMatch != nil && result.AuthorMatch.Status == "resolved" && result.AuthorMatch.PersonID != nil
+	if result.Interpretation.SelfAuthorshipPhrase != nil && !selfCandidate {
 		seen["self_identity_unavailable"] = true
 	}
 	if result.Interpretation.Author != nil && result.Interpretation.Author.Name != nil &&
-		isSelfName(*result.Interpretation.Author.Name) {
+		isSelfName(*result.Interpretation.Author.Name) && !selfCandidate {
 		seen["self_identity_unavailable"] = true
 	}
 	checkMatch := func(match PersonMatch) {
@@ -272,6 +278,9 @@ func interpretationClarifications(result Result) []Clarification {
 		for _, relation := range append(append([]RelationshipTerm{}, relationships.ToUser...), relationships.ToAuthor...) {
 			switch relation.Status {
 			case "unresolved":
+				if isSelfRelation(relation.Raw) && selfCandidate {
+					continue // self is a Person identity, never a relationship term
+				}
 				seen["unresolved_relationship"] = true
 				if isSelfRelation(relation.Raw) {
 					seen["self_identity_unavailable"] = true

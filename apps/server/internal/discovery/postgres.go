@@ -2,13 +2,36 @@ package discovery
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type PostgresPersons struct{ DB *pgxpool.Pool }
+
+// SelfPerson returns only the user's explicit private selection while both the
+// selection and current Person read permission exist. It never guesses identity
+// from an account name, alias, model output, or an unconfirmed edge.
+func (s PostgresPersons) SelfPerson(ctx context.Context, userID uuid.UUID) (*PersonMatch, error) {
+	var match PersonMatch
+	var id uuid.UUID
+	err := s.DB.QueryRow(ctx, `SELECT p.id, concat_ws(' ',p.first_name,p.last_name)
+		FROM user_self_persons self
+		JOIN persons p ON p.id=self.person_id
+		JOIN person_permissions access ON access.person_id=p.id AND access.user_id=$1
+		WHERE self.user_id=$1`, userID).Scan(&id, &match.Name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	match.Status, match.PersonID = "resolved", &id
+	return &match, nil
+}
 
 // Candidates requires a Person permission and matches only an exact canonical
 // name/first name/last name or this user's private alias. Never resolve a

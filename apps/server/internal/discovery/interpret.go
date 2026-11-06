@@ -354,6 +354,41 @@ func (s Service) Interpret(ctx context.Context, userID uuid.UUID, query string) 
 			result.AuthorMatch = &match
 		}
 	}
+	// Self is an explicit user-owned Person selection, not a stored relationship
+	// label. Offer it only when the worker reported self-authorship, the query
+	// itself has an author cue, and no conflicting author name/relationship was
+	// proposed. A proposal still requires an explicit review choice.
+	selfProposed := parsed.Interpretation.SelfAuthorshipPhrase != nil
+	compatibleAuthor := true
+	if author := parsed.Interpretation.Author; author != nil {
+		if author.Name != nil {
+			selfProposed = selfProposed || isSelfName(*author.Name)
+			compatibleAuthor = isSelfName(*author.Name)
+		}
+		for _, relation := range author.RelationshipToUser {
+			selfProposed = selfProposed || isSelfRelation(relation)
+			if !isSelfRelation(relation) {
+				compatibleAuthor = false
+			}
+		}
+	}
+	if selfProposed && compatibleAuthor && len(parsed.Interpretation.UnsupportedMediumPhrases) == 0 &&
+		selfAuthorshipCue.MatchString(query) {
+		if resolver, ok := s.Persons.(interface {
+			SelfPerson(context.Context, uuid.UUID) (*PersonMatch, error)
+		}); ok {
+			self, err := resolver.SelfPerson(ctx, userID)
+			if err != nil {
+				return Result{}, err
+			}
+			if self != nil {
+				result.AuthorMatch = self
+			}
+		}
+	}
+	if selfProposed && result.AuthorMatch == nil {
+		result.AuthorMatch = &PersonMatch{Status: "absent"}
+	}
 	for _, mention := range parsed.Interpretation.Mentioned {
 		relationships := resolveRelationships(mention)
 		anchorRelationships(&relationships, query)

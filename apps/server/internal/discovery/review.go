@@ -18,7 +18,7 @@ func reviewChecklist(q Interpretation) []ReviewCriterion {
 		name    string
 		present bool
 	}{
-		{"author", q.Author != nil},
+		{"author", q.Author != nil || q.SelfAuthorshipPhrase != nil},
 		{"mentioned_people", len(q.Mentioned) > 0},
 		{"document_type", len(q.DocumentTypes) > 0},
 		{"date_or_time", q.Date != nil || len(q.UnresolvedTimePhrases) > 0},

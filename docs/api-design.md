@@ -272,7 +272,12 @@ unresolved relative/decade time, or self-authorship phrases; an unanchored
 model-proposed date/type/taxonomy criterion; a missing explicit directed date
 bound; a date-scoped hard-cue disagreement; or an unreviewed model `exact`
 taxonomy mapping). The Go API checks proposed phrases against the query but
-does not infer missing type/media/time intent from raw keywords. Missing model
+does not infer missing type/media/time intent from raw keywords. If the worker
+proposes self-authorship and the query independently contains a narrow
+first-person author cue (for example “I wrote” or “by me”), Go can offer the
+user's explicit, currently permitted self Person as a review-only author
+candidate. It does not silently select the Person, resolve conflicting author
+cues, or treat `self` as a stored relationship. Missing model
 hints remain possible and never authorize a future search. Unreviewed exact mappings become `adjacent` suggestions, not verified
 matches. Every preview response explicitly reports `criterion_coverage: "unverified"`
 and `search_ready: false`, even when its clarification list is empty. A
