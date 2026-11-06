@@ -59,6 +59,6 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest ordered migration currently is `000030_person_user_context.up.sql`. Do not rerun migrations
+The latest ordered migration currently is `000031_discovery_review_drafts.up.sql`. Do not rerun migrations
 that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
 mounts only set up a fresh database.

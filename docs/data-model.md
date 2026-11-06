@@ -357,6 +357,21 @@ users do not inherit the alias. Alias matches appear as candidates in future Per
 suggestion pickers and in the Person library's name search; ambiguous names never
 silently resolve to one Person.
 
+## Discovery review drafts (Phase 1; preview-gated)
+
+`discovery_review_drafts` stores one user-owned `discovery-review-assembly-v1`
+JSON review input per opaque UUID with `user_id` (cascades when the user is
+deleted), `assembly_version` and creation time. The payload can contain the
+user's query, selected Person names and IDs, explicit eight-category decisions,
+and user-edited criteria. It is **untrusted private data**, not a saved search,
+not a document match, and never a grant. The Go API requires the owner on
+read/delete and revalidates all stored fields, current taxonomy labels, and
+current permission for every Person name/ID **before** returning the payload.
+Revocation or an incompatible old version yields a safe conflict without
+revealing the stored query or identity; deletion remains possible. The saved
+UTC reference date is frozen across reopening. No background worker or hosted
+provider receives these drafts, and no Discovery retrieval route consumes them.
+
 ## Normalization and segmentation
 
 Normalization and segmentation are attempt-scoped, versioned derived data.

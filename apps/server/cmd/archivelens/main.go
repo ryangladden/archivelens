@@ -77,6 +77,7 @@ func main() {
 		discoveryPreview = httpapi.NewDiscoveryHandler(discovery.Service{
 			Parser:  discovery.NewWorkerParser(cfg.WorkerURL, cfg.WorkerServiceToken),
 			Persons: discovery.PostgresPersons{DB: db},
+			Drafts:  discovery.PostgresAssemblyDrafts{DB: db},
 		})
 	}
 	internalJobHandler := httpapi.NewInternalJobHandler(jobService)

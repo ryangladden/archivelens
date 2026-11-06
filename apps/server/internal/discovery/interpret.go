@@ -103,7 +103,8 @@ type PersonResolver interface {
 type Service struct {
 	Parser  Parser
 	Persons PersonResolver
-	Now     func() time.Time // optional UTC reference clock for deterministic tests
+	Drafts  AssemblyDraftStore // optional; only configured under the preview gate
+	Now     func() time.Time   // optional UTC reference clock for deterministic tests
 }
 
 func validText(value string, maximum int) bool {

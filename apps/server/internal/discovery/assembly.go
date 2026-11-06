@@ -240,18 +240,24 @@ func ValidateAssembly(input AssemblyRequest) error {
 // checked at the time this whole review is assembled; saved read/open must
 // recheck again. Infrastructure failure never becomes an unknown identity.
 func (s Service) AssembleReview(ctx context.Context, user uuid.UUID, input AssemblyRequest) (AssemblyResult, error) {
+	return s.validateAssemblyForUser(ctx, user, input, true)
+}
+
+func (s Service) validateAssemblyForUser(ctx context.Context, user uuid.UUID, input AssemblyRequest, currentDay bool) (AssemblyResult, error) {
 	if user == uuid.Nil || s.Parser == nil || s.Persons == nil {
 		return AssemblyResult{}, ErrInvalidAssembly
 	}
 	if err := ValidateAssembly(input); err != nil {
 		return AssemblyResult{}, err
 	}
-	now := time.Now()
-	if s.Now != nil {
-		now = s.Now()
-	}
-	if now.IsZero() || now.UTC().Format("2006-01-02") != input.ReferenceDate {
-		return AssemblyResult{}, ErrStaleDateReview
+	if currentDay {
+		now := time.Now()
+		if s.Now != nil {
+			now = s.Now()
+		}
+		if now.IsZero() || now.UTC().Format("2006-01-02") != input.ReferenceDate {
+			return AssemblyResult{}, ErrStaleDateReview
+		}
 	}
 	selector, ok := s.Persons.(PersonSelector)
 	if !ok && (input.Author != nil || len(input.Mentioned) > 0) {

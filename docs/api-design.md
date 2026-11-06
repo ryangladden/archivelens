@@ -321,7 +321,15 @@ requires separate review. The gated `POST /api/v1/discovery/assemble-review`
 requires one `selected`/`not_requested`/`needs_review` decision per checklist
 category, matching user-edited values and current permissions for every
 selected Person. Its response remains `criterion_coverage: "unverified"` and
-`search_ready: false`; it is not yet persisted. None of the review endpoints returns search results; clients cannot use these fields
+`search_ready: false`. `POST /api/v1/discovery/reviews` persists that same
+validated input as a user-owned **draft** (`201` with opaque ID and review
+status); `GET` and `DELETE /api/v1/discovery/reviews/:id` require the owner.
+GET revalidates current Person/alias permissions and the draft vocabulary
+before returning any saved names, IDs or query. Revoked or incompatible
+drafts return safe 409; missing or other-user IDs return 404. Drafts retain
+the original UTC reference date when opened, cannot authorize retrieval,
+and do not contain results or confirmed document evidence. Apply migration
+`000031` before opting in. None of the review endpoints returns search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination

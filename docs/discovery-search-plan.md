@@ -142,8 +142,21 @@ Go rechecks current Person name/ID permission, deployed taxonomy labels,
 relationship directions, calendar bounds and the frozen current UTC day.
 `needs_review` is reported explicitly; even with every category answered,
 `criterion_coverage` stays `unverified` and `search_ready` stays false.
-This **stateless** assembly does not yet persist a confirmed interpretation,
-prove a user actually considered each checkbox, or authorize retrieval.
+The assembly itself is stateless, but private drafts can now be persisted via
+`POST /api/v1/discovery/reviews` and reopened or deleted with
+`GET`/`DELETE /api/v1/discovery/reviews/:id`. Draft creation validates the
+whole assembly and checks every Person name/ID against current permission;
+opening scopes the ID to the current user and **revalidates the untrusted
+stored JSON, current taxonomy, and current Person/alias permission before
+returning private input**. Revocation or an incompatible draft yields a safe
+409 without the stored query or identities. An old draft reuses its frozen
+UTC reference date, not the day of opening; a *new* save still requires the
+current day. Delete works even after revocation. No document, relationship
+edge, result, embedding or model output is stored in a draft. Drafts are
+user-owned, not saved searches, confirmation that someone clicked each
+checkbox, or permission to retrieve; all remain non-search-ready. The
+migration `000031_discovery_review_drafts` must be applied explicitly to an
+existing database before an opt-in operator enables this preview.
 The preview does not infer the user's local timezone; unrecognized seasons or
 conflicting relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,

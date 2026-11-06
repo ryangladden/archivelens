@@ -467,6 +467,23 @@ uses only temporary tables and passed after adding a third permitted Ada and
 subsequent permission/private-alias revocation checks. It does **not**
 authorize document retrieval or confirm a Person relationship.
 
+## Assembled private review drafts (not saved searches)
+
+The opt-in `assemble-review` path requires one explicit
+`selected`/`not_requested`/`needs_review` decision for **each** of eight
+categories and revalidates user edits, Person IDs, relationship directions,
+calendar bounds and taxonomy. `POST /discovery/reviews` persists the same
+user-owned input; `GET` scopes the saved ID to its owner and rechecks the
+entire draft and current Person/alias permissions **before** returning the
+stored query or identities. It reuses the frozen UTC date on reopen; new saves
+must use the current UTC date. Revoked identities and incompatible drafts
+return a safe 409, while another user receives 404. Focused service, HTTP,
+and temporary-table PostgreSQL tests passed for revocation, private alias,
+user isolation and deletion. The persistent migration was **not applied**
+to the development database and the preview was not enabled. An answered
+checklist is a user-supplied attestation, not proof of complete model
+coverage: `criterion_coverage: "unverified"` and `search_ready: false` remain.
+
 ## User-owned unsupported-medium clarification
 
 The guarded `POST /api/v1/discovery/review-medium` accepts an exact quoted

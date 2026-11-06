@@ -21,6 +21,9 @@ type discoveryInterpreter interface {
 	ReviewRelationship(context.Context, uuid.UUID, discovery.RelationshipReviewRequest) (discovery.RelationshipReviewResult, error)
 	ReviewMedium(context.Context, uuid.UUID, discovery.MediumReviewRequest) (discovery.MediumReviewResult, error)
 	AssembleReview(context.Context, uuid.UUID, discovery.AssemblyRequest) (discovery.AssemblyResult, error)
+	SaveAssembly(context.Context, uuid.UUID, discovery.AssemblyRequest) (discovery.SavedAssembly, error)
+	OpenAssembly(context.Context, uuid.UUID, uuid.UUID) (discovery.OpenedAssembly, error)
+	DeleteAssembly(context.Context, uuid.UUID, uuid.UUID) error
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
@@ -275,6 +278,82 @@ func (h *DiscoveryHandler) AssembleReview(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+// SaveAssembly stores private user-owned review input, not search results.
+func (h *DiscoveryHandler) SaveAssembly(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12288)
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery review draft is invalid."})
+		return
+	}
+	input, err := discovery.ParseAssemblyRequest(data)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery review draft is invalid."})
+		return
+	}
+	result, err := h.service.SaveAssembly(c.Request.Context(), authenticatedUser(c).ID, input)
+	if errors.Is(err, discovery.ErrStaleDateReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_assembly_expired", "Refresh the Discovery interpretation before saving review.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrInvalidAssembly) {
+		writeValidationError(c, map[string]string{"body": "Discovery review draft is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery review draft could not be saved.")
+		return
+	}
+	c.JSON(http.StatusCreated, result)
+}
+
+func discoveryDraftID(c *gin.Context) (uuid.UUID, bool) {
+	id, err := uuid.Parse(c.Param("id"))
+	return id, err == nil && id != uuid.Nil && id.String() == c.Param("id")
+}
+
+// OpenAssembly scopes the draft by user and rechecks current Person access
+// *before* returning stored query text, aliases or selected IDs.
+func (h *DiscoveryHandler) OpenAssembly(c *gin.Context) {
+	id, valid := discoveryDraftID(c)
+	if !valid {
+		writeError(c, http.StatusNotFound, "discovery_review_not_found", "Discovery review draft not found.")
+		return
+	}
+	result, err := h.service.OpenAssembly(c.Request.Context(), authenticatedUser(c).ID, id)
+	if errors.Is(err, discovery.ErrAssemblyDraftNotFound) {
+		writeErrorWithCause(c, http.StatusNotFound, "discovery_review_not_found", "Discovery review draft not found.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrAssemblyDraftRequiresReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_review_requires_refresh", "Discovery review draft needs fresh review.", err)
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery review draft could not be opened.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (h *DiscoveryHandler) DeleteAssembly(c *gin.Context) {
+	id, valid := discoveryDraftID(c)
+	if !valid {
+		writeError(c, http.StatusNotFound, "discovery_review_not_found", "Discovery review draft not found.")
+		return
+	}
+	err := h.service.DeleteAssembly(c.Request.Context(), authenticatedUser(c).ID, id)
+	if errors.Is(err, discovery.ErrAssemblyDraftNotFound) {
+		writeErrorWithCause(c, http.StatusNotFound, "discovery_review_not_found", "Discovery review draft not found.", err)
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery review draft could not be deleted.")
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 // Interpret is an opt-in, interpretation-only preview: it never retrieves

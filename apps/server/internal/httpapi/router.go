@@ -63,6 +63,9 @@ func NewRouter(
 		protected.POST("/discovery/review-relationship", discoveryPreview.ReviewRelationship)
 		protected.POST("/discovery/review-medium", discoveryPreview.ReviewMedium)
 		protected.POST("/discovery/assemble-review", discoveryPreview.AssembleReview)
+		protected.POST("/discovery/reviews", discoveryPreview.SaveAssembly)
+		protected.GET("/discovery/reviews/:id", discoveryPreview.OpenAssembly)
+		protected.DELETE("/discovery/reviews/:id", discoveryPreview.DeleteAssembly)
 	}
 	protected.GET("/documents", documentHandler.List)
 	protected.POST("/documents", documentHandler.Create)
