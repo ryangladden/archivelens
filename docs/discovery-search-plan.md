@@ -84,9 +84,17 @@ in Go, rejects client-supplied dates/Person IDs, and returns a selected date
 only as a review artifact (`search_ready: false`). The original UTC date must
 still equal the current UTC date; a midnight rollover returns a safe 409 and
 requires a fresh interpretation rather than silently changing the period.
-There is no durable confirmation, edit route for other criteria, or search
-grant. The preview does not infer the user's local timezone; unrecognized
-seasons or conflicting relative phrases continue to require review. Go no longer
+The gated `POST /api/v1/discovery/review-criteria` separately accepts an
+explicit authenticated user edit of only `document_types` (`letter`/`journal`)
+and bounded residual `semantic_query` for the same current UTC reference date.
+It requires `confirm_user_edit: true` and at least one remaining criterion;
+there are no Person IDs, date bounds, model provenance or taxonomy labels in
+this input. Its `origin: "user_edit"` response is stateless, remains
+`criterion_coverage: "unverified"` and `search_ready: false`, and never calls
+a provider or Person resolver. Neither review action supplies a durable
+confirmation, general identity/taxonomy edit, or search grant. The preview
+does not infer the user's local timezone; unrecognized seasons or conflicting
+relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,
 relative-date, or self-authorship intent. Go resolves a name only if its exact phrase occurs at a
 Unicode word boundary **and an explicit matching author/mention cue** in the

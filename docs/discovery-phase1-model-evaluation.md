@@ -434,6 +434,19 @@ and safe errors. This is **not** the general correction UI or a future search
 confirmation contract; an accepted `selected_date` is review-only and
 `search_ready` remains false.
 
+## Narrow user-owned criteria edits
+
+The guarded `POST /api/v1/discovery/review-criteria` now accepts explicit,
+bounded user edits for only `letter`/`journal` document type and residual
+semantic subject. The caller must opt in to `confirm_user_edit: true`, include
+at least one criterion, and reuse the current UTC preview reference date.
+Go rejects unknown/duplicate fields, client Person IDs, provider provenance,
+unsupported types, stale dates, and control/oversized text. Tests verify
+session/password-reset protection, safe errors, no worker or Person lookup,
+and `origin: "user_edit"` with `search_ready: false`. There is no durable
+edit, general author/taxonomy correction, search route, or grant. The existing
+annotation and accuracy gate remains open.
+
 ## Permission and alias revocation integration check
 
 The existing *running development* PostgreSQL instance was used to supply

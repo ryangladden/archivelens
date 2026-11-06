@@ -14,6 +14,7 @@ import (
 type discoveryInterpreter interface {
 	Interpret(context.Context, uuid.UUID, string) (discovery.Result, error)
 	ReviewDate(context.Context, uuid.UUID, discovery.DateReviewRequest) (discovery.DateReviewResult, error)
+	ReviewCriteria(context.Context, uuid.UUID, discovery.CriteriaReviewRequest) (discovery.CriteriaReviewResult, error)
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
@@ -48,6 +49,37 @@ func (h *DiscoveryHandler) ReviewDate(c *gin.Context) {
 	}
 	if err != nil {
 		writeInternalError(c, err, "Discovery date review could not be completed.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// ReviewCriteria accepts only explicit user-owned type and residual-context
+// edits. It is stateless, never calls a model and never authorizes search.
+func (h *DiscoveryHandler) ReviewCriteria(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery criteria review is invalid."})
+		return
+	}
+	input, err := discovery.ParseCriteriaReviewRequest(data)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery criteria review is invalid."})
+		return
+	}
+	result, err := h.service.ReviewCriteria(c.Request.Context(), authenticatedUser(c).ID, input)
+	if errors.Is(err, discovery.ErrStaleDateReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_criteria_review_expired",
+			"Refresh the Discovery interpretation before reviewing criteria.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrInvalidCriteriaReview) {
+		writeValidationError(c, map[string]string{"body": "Discovery criteria review is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery criteria review could not be completed.")
 		return
 	}
 	c.JSON(http.StatusOK, result)

@@ -275,7 +275,16 @@ UTC reference date, rejects duplicate/unknown fields and client-supplied
 bounds, and re-derives the review-only proposal without another model call.
 An expired UTC day returns 409 `discovery_date_review_expired`; the user must
 refresh the preview. The result is neither persisted nor search-ready. This
-is not an interpretation edit API or an authorization to retrieve documents. The
+is not an interpretation edit API or an authorization to retrieve documents.
+A second guarded, stateless `POST /api/v1/discovery/review-criteria` accepts
+`{"query":"...","reference_date":"YYYY-MM-DD","document_types":["letter"],"semantic_query":"...","confirm_user_edit":true}`
+for explicit edits limited to supported document types and bounded residual
+subject context. It returns only `origin: "user_edit"`, the bounded edit,
+`criterion_coverage: "unverified"`, and `search_ready: false`; duplicate or
+unknown fields, client Person IDs/model provenance, unsupported types and
+stale reference dates fail closed. No provider/Person call, storage or search
+occurs. Author/mention, relationship, taxonomy, arbitrary media and date
+corrections require separately reviewed contracts. The
 endpoint does **not** return search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
