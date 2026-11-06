@@ -246,6 +246,9 @@ authenticated worker request returned 200 with v7 OpenAI/Jev provenance.
 The opted-in development flag is recorded only in ignored local `.env` and
 `deploy/.env` files so subsequent local Compose rebuilds do not silently
 turn the review page off; the committed example remains disabled by default.
+The subsequent explicit-self/one-hop relationship candidate changes and compact
+review form are verified in source but **not yet deployed** to that running
+API/web; the deployed preview still has the older review behavior.
 This smoke is **not** a representative accuracy evaluation, and deployment is
 not Phase 1 accuracy approval or permission to enable Discovery search.
 
