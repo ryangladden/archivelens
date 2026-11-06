@@ -20,6 +20,7 @@ type discoveryInterpreter interface {
 	ReviewTaxonomy(context.Context, uuid.UUID, discovery.TaxonomyReviewRequest) (discovery.TaxonomyReviewResult, error)
 	ReviewRelationship(context.Context, uuid.UUID, discovery.RelationshipReviewRequest) (discovery.RelationshipReviewResult, error)
 	ReviewMedium(context.Context, uuid.UUID, discovery.MediumReviewRequest) (discovery.MediumReviewResult, error)
+	AssembleReview(context.Context, uuid.UUID, discovery.AssemblyRequest) (discovery.AssemblyResult, error)
 }
 
 type DiscoveryHandler struct{ service discoveryInterpreter }
@@ -240,6 +241,37 @@ func (h *DiscoveryHandler) ReviewMedium(c *gin.Context) {
 	}
 	if err != nil {
 		writeInternalError(c, err, "Discovery medium review could not be completed.")
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// AssembleReview checks the full user-owned inventory and current Person
+// permissions. It cannot persist, retrieve or authorize a search.
+func (h *DiscoveryHandler) AssembleReview(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12288)
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery assembled review is invalid."})
+		return
+	}
+	input, err := discovery.ParseAssemblyRequest(data)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Discovery assembled review is invalid."})
+		return
+	}
+	result, err := h.service.AssembleReview(c.Request.Context(), authenticatedUser(c).ID, input)
+	if errors.Is(err, discovery.ErrStaleDateReview) {
+		writeErrorWithCause(c, http.StatusConflict, "discovery_assembly_expired",
+			"Refresh the Discovery interpretation before assembling review.", err)
+		return
+	}
+	if errors.Is(err, discovery.ErrInvalidAssembly) {
+		writeValidationError(c, map[string]string{"body": "Discovery assembled review is invalid."})
+		return
+	}
+	if err != nil {
+		writeInternalError(c, err, "Discovery assembled review could not be completed.")
 		return
 	}
 	c.JSON(http.StatusOK, result)

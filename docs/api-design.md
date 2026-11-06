@@ -317,7 +317,11 @@ class options. The guarded `POST /api/v1/discovery/review-medium` accepts
 word-boundary quote from the query; requested unsupported media remain
 blocked, and topic-only is not an automatically applied semantic query or a
 whitelist of media support. A durable, assembled confirmation contract still
-requires separate review. None of the review endpoints returns search results; clients cannot use these fields
+requires separate review. The gated `POST /api/v1/discovery/assemble-review`
+requires one `selected`/`not_requested`/`needs_review` decision per checklist
+category, matching user-edited values and current permissions for every
+selected Person. Its response remains `criterion_coverage: "unverified"` and
+`search_ready: false`; it is not yet persisted. None of the review endpoints returns search results; clients cannot use these fields
 as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination

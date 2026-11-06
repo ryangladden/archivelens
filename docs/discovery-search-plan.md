@@ -132,7 +132,19 @@ reviewer marks an **exact phrase in the original query** as an
 a semantic filter, a deleted worker warning, or permission to search that
 medium. Both are stateless and not search-ready. Neither decision lets a
 client declare that audio, interviews or another medium is supported. The
-preview does not infer the user's local timezone; unrecognized seasons or
+`POST /api/v1/discovery/assemble-review` contract accepts a single
+user-authored inventory of **all eight** criterion categories, each explicitly
+`selected`, `not_requested`, or `needs_review`, together with the actual
+user-edited values. An edit cannot coexist with `not_requested` or
+`needs_review`, nor can `selected` omit its value. Unsupported medium requests
+must stay `needs_review`; medium `topic_only` does not add semantic context.
+Go rechecks current Person name/ID permission, deployed taxonomy labels,
+relationship directions, calendar bounds and the frozen current UTC day.
+`needs_review` is reported explicitly; even with every category answered,
+`criterion_coverage` stays `unverified` and `search_ready` stays false.
+This **stateless** assembly does not yet persist a confirmed interpretation,
+prove a user actually considered each checkbox, or authorize retrieval.
+The preview does not infer the user's local timezone; unrecognized seasons or
 conflicting relative phrases continue to require review. Go no longer
 scans query keywords to infer omitted author, mention, media, type, theme,
 relative-date, or self-authorship intent. For the **model-proposed preview**, Go resolves a name only if its exact
