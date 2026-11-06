@@ -21,7 +21,7 @@ Reviewed 2026-11-05 against the current source tree. Code, migrations, tests, an
 3. **Suggestions:** implement review workflows for location suggestions and user proposals for document date/location. Inline transcription correction remains OCR-specific until text anchoring for Tika/continuous text is designed.
 4. **Processing history and observability:** expose attempt history, timestamps, segment/vector counts, and a safe detailed failure view where useful. The current document panel summarizes stage status and latest job metadata.
 5. **Collaboration, collections, and audio:** these require explicit resource-scoped authorization, permissions-aware retrieval, and separate source/navigation contracts.
-6. **Natural-language search and ranking:** Relationship-to-you values and aliases are stored, but queries such as “letters from my brother” are not yet parsed into relationship filters. Query parsing, structured filters, hybrid ranking, and summaries remain planned. Exact/fuzzy/semantic modes are distinct and implemented.
+6. **Discovery search:** Queries such as “letters from my brother” are not yet parsed into relationship filters. The [Discovery contract and implementation checklist](discovery-search-plan.md) covers a planned Collections → Discovery screen, two-lane structured/segment-ANN retrieval, explainable per-document rankings and page coverage, relative dates, and private saved-result snapshots. Collections, parsing, structured filters, fusion, saved searches, and summaries are not implemented. Existing exact/fuzzy/semantic modes remain distinct.
 7. **Inline Person tagging verification:** PDF text, OCR transcription overlays, and continuous typed-document text now expose context-menu tagging actions anchored to a current normalized span and offset. Accepted tags link to Person profiles; details show tagged-reference counts and page links; pending Person suggestions can be rejected inline or in the Persons details. Direct right-click on PDF and OCR Person highlights opens their review or tag actions, and reference links navigate to the specific accepted occurrence where it can be anchored exactly (OCR markers, PDF.js highlights, or unique typed-document text). Ambiguous/unmatched text is not guessed. Verify context-menu behavior, exact reference navigation, and highlight placement in a browser against digital PDFs, scanned/handwritten PDFs, handwritten images, and typed documents. Ambiguous PDF text is deliberately skipped; no character boxes are available for names drawn directly on an OCR image.
 
 ## Operational verification still required
@@ -36,6 +36,7 @@ Reviewed 2026-11-05 against the current source tree. Code, migrations, tests, an
 
 - [Document processing](document-processing.md)
 - [Search design](search-design.md)
+- [Discovery search plan](discovery-search-plan.md)
 - [Model providers](model-providers.md)
 - [Deployment](deployment.md)
 - [Processing reliability follow-ups](processing-cleanup-plan.md)

@@ -14,10 +14,11 @@ Archive Lens is an open-source, self-hostable archive for narrative documents. I
 - [Public API design](api-design.md) — browser-facing resources and API conventions.
 - [Worker protocol](worker-protocol.md) — durable job lifecycle and service-to-service communication.
 - [Error handling and logging](error-handling-and-logging.md) — safe public errors and diagnostic conventions.
-- [Search design](search-design.md) — implemented exact/fuzzy/semantic search and planned query parsing.
+- [Search design](search-design.md) — implemented exact/fuzzy/semantic search and Discovery status.
+- [Discovery search plan](discovery-search-plan.md) — planned natural-language search contract, UX, saving, ranking, and delivery gates.
 - [Frontend design](frontend-design.md) — application areas and viewer behavior.
 - [Current status and roadmap](current-status-roadmap.md) — current capabilities, operational caveats, and remaining work.
 - [Architecture decisions](decisions/README.md) — open cross-cutting decisions.
-- [Query prompt](query-prompt.md) — proposed natural-language query extraction prompt; not active in search.
+- [Query prompt](query-prompt.md) — historical draft, superseded by the Discovery search plan; not active in search.
 
 The implementation and migrations are authoritative. These documents distinguish implemented behavior from proposals; planned material must not be read as an available API, file type, processing stage, or user experience.

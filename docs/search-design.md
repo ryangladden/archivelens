@@ -46,81 +46,19 @@ The SQL candidate relation requires a `document_permissions` row for the authent
 
 The backend requests query vectors from the authenticated Python worker at `POST /v1/embeddings/query`; the worker does not access the database or vector store. The query text is sent to the same configured provider/profile used for segment embeddings.
 
-## Natural-language search
+## Discovery (planned)
 
-The query worker parses a user's question into structured filters: author, mentioned Persons, relationships, emotions, themes, date range, and document type. The canonical extraction prompt is maintained in [query-prompt.md](query-prompt.md). Parsed filters should be validated against known enums and then combined with strict or vector search.
+[Discovery search: planned contract and implementation checklist](discovery-search-plan.md)
+is the canonical plan for natural-language parsing, author/mention and relationship
+resolution, structured plus segment-ANN retrieval, explainable document-level
+ranking, page coverage, soft dates, private saved results, and the planned
+**Collections → Discovery** screen. Neither a parser route nor a Discovery public
+search mode is implemented today. The example in [query-prompt.md](query-prompt.md)
+is a historical draft, not a live prompt or valid current taxonomy. There are
+no summary embeddings; Discovery's initial retrieval uses existing segment
+embeddings and classifications only.
 
-Natural-language search uses:
-
-```text
-POST /internal/v1/query/parse
-```
-
-The worker returns structured data, but names are not treated as database identities. The backend resolves names and relationships against Persons the current user can access. Unresolved names remain explicit parser output and do not grant access to any Person or document.
-
-The backend uses the parsed filters to search and rank documents. Natural-language retrieval searches both segment and summary embeddings, then combines semantic relevance with the structured author, emotion, theme, and date criteria returned by the worker. The response should include the interpreted query so the UI can show what the system understood.
-
-The search response should explain why a result matched and preserve enough source location information to open the relevant page, span range, or audio timestamp.
-
-## Natural-language ranking
-
-Each ranking component is normalized to a value from `0` to `1`:
-
-- **Author match** — exact person, alias, or resolved relationship match.
-- **Emotion match** — match between requested emotions and document or segment classifications.
-- **Theme match** — overlap between requested themes and document or segment themes.
-- **Vector relevance** — normalized similarity from segment and summary embeddings.
-- **Date match** — overlap between the requested date range and the document date or date range.
-
-The initial default weights are configurable and may be revised after evaluation:
-
-```text
-author:  0.25
-emotion: 0.10
-theme:   0.20
-vector:  0.30
-date:    0.15
-```
-
-Only criteria present in the parsed query contribute to the score. The active weights are renormalized so a query that does not specify an emotion is not penalized for lacking an emotion match.
-
-```text
-score = Σ(active_weight × component_score) / Σ(active_weight)
-```
-
-Results are ordered from highest score to lowest score. Each result should expose the total score and component contributions so users and developers can understand the ranking. A vector match may provide the source segment or summary that contributed the strongest semantic relevance.
-
-Theme matching may use the proportion of requested themes matched. Date matching should distinguish an exact date match, range overlap, and no overlap rather than treating dates as a simple equality test.
-
-Result shape:
-
-```json
-{
-  "document_id": "uuid",
-  "segment_id": "uuid",
-  "score": 0.91,
-  "match_type": "exact | semantic | filtered",
-  "vector_source": "segment | summary | null",
-  "score_components": {
-    "author": 1.0,
-    "emotion": null,
-    "theme": 0.75,
-    "vector": 0.88,
-    "date": null
-  },
-  "snippet": "...",
-  "location": {
-    "page_id": "uuid",
-    "first_span_id": "uuid",
-    "last_span_id": "uuid",
-    "audio_start": null,
-    "audio_end": null
-  }
-}
-```
-
-The response also includes pagination metadata and, for natural-language searches, the validated interpreted query.
-
-## Taxonomies and versions
-
-Emotion and theme taxonomies are configuration, not hard-coded API behavior. A classification result should record the taxonomy and model versions so existing results remain interpretable when the vocabulary changes.
+Taxonomy, relationship, interpretation, and scoring versions must be retained
+alongside search provenance so later changes do not silently reinterpret saved
+results. No fixed ranking weights, numeric relevance floor, or API response
+shape is finalized until the plan's contracts and acceptance tests are defined.

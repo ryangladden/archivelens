@@ -1,5 +1,8 @@
-**Planned query parser.** Natural-language search does not currently invoke this prompt. This is
-design material, not a live model or API contract. The relationship and document-type lists below
+**Historical draft; superseded by [Discovery search plan](discovery-search-plan.md).**
+Natural-language search does not currently invoke this prompt. Do not use its
+example outputs, enum lists, or relationship inferences as an implementation
+contract. The planned validated schema and acceptance gates live in the linked
+Discovery plan. This page remains for comparison only. The relationship and document-type lists below
 are proposed query vocabulary and do not exactly match today's controlled lists: the app currently
 supports the relationship values in its Person relationship form and only `letter` and `journal`
 as PostgreSQL document types. Reconcile these lists with the supported schema and UI before
