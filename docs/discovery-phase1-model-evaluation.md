@@ -444,8 +444,12 @@ Go rejects unknown/duplicate fields, client Person IDs, provider provenance,
 unsupported types, stale dates, and control/oversized text. Tests verify
 session/password-reset protection, safe errors, no worker or Person lookup,
 and `origin: "user_edit"` with `search_ready: false`. There is no durable
-edit, general author/taxonomy correction, search route, or grant. The existing
-annotation and accuracy gate remains open.
+edit, general author/taxonomy correction, search route, or grant. An HTTP
+integration test now exercises an omitted literal `letter` request end to end:
+the model supplies no type and no clarification, the preview checklist shows
+`no_proposal`, and the explicit user edit adds `letter` without a second
+worker call or a Person lookup. The edit still reports unverified coverage
+and is not search-ready. The existing annotation and accuracy gate remains open.
 
 ## Permission and alias revocation integration check
 

@@ -13,6 +13,46 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
 )
 
+func TestDiscoveryOmittedTypeCanBeEditedWithoutRepeatingModelOrGrantingSearch(t *testing.T) {
+	userID := uuid.New()
+	calls := 0
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("Authorization") != "Bearer worker-secret" {
+			t.Error("unauthenticated query reached worker")
+		}
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"semantic_query":"politics"}}`))
+	}))
+	defer worker.Close()
+	service := discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "worker-secret"),
+		Persons: unavailableDiscoveryPeople{},
+		Now:     func() time.Time { return time.Date(2026, time.November, 6, 0, 0, 0, 0, time.UTC) }}
+	session := auth.NewService(discoveryAuthStore{user: auth.User{ID: userID}}, time.Hour)
+	router := NewRouter(nil, session, nil, nil, nil, nil, nil, "internal", NewDiscoveryHandler(service))
+	post := func(path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "test-session"})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	preview := post("/api/v1/discovery/interpret", `{"query":"letters about politics"}`)
+	var understood discovery.Result
+	if preview.Code != http.StatusOK || json.Unmarshal(preview.Body.Bytes(), &understood) != nil ||
+		calls != 1 || understood.ClarificationRequired || len(understood.ReviewChecklist) != 8 ||
+		understood.ReviewChecklist[2].Status != "no_proposal" ||
+		understood.SearchReady || understood.ReferenceDate != "2026-11-06" {
+		t.Fatal("worker type omission was silently treated as complete")
+	}
+	edit := post("/api/v1/discovery/review-criteria", `{"query":"letters about politics","reference_date":"2026-11-06","document_types":["letter"],"semantic_query":"politics","confirm_user_edit":true}`)
+	var corrected discovery.CriteriaReviewResult
+	if edit.Code != http.StatusOK || json.Unmarshal(edit.Body.Bytes(), &corrected) != nil ||
+		calls != 1 || corrected.Origin != "user_edit" || corrected.CriterionCoverage != "unverified" ||
+		corrected.SearchReady || len(corrected.DocumentTypes) != 1 || corrected.DocumentTypes[0] != "letter" {
+		t.Fatal("explicit type correction reran model or became a search grant")
+	}
+}
+
 func TestDiscoveryCriteriaReviewIsGatedSessionScopedAndNotSearchReady(t *testing.T) {
 	userID := uuid.New()
 	service := discovery.Service{Parser: discovery.NewWorkerParser("http://127.0.0.1:1", "unused"),
