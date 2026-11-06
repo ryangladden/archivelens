@@ -15,6 +15,34 @@ import (
 	"github.com/google/uuid"
 )
 
+func evaluationReferenceDate(caseDate, fallback string) (time.Time, error) {
+	if caseDate == "" {
+		caseDate = fallback // legacy synthetic exports; independent exports supply each date
+	}
+	frozen, err := time.Parse("2006-01-02", caseDate)
+	if err != nil || frozen.Year() < 3 || frozen.Format("2006-01-02") != caseDate {
+		return time.Time{}, fmt.Errorf("evaluation reference date absent or invalid")
+	}
+	return frozen, nil
+}
+
+func TestPhase1EvaluationUsesPerCaseFrozenUTCDate(t *testing.T) {
+	frozen, err := evaluationReferenceDate("2026-12-01", "2026-11-06")
+	if err != nil || frozen.Format("2006-01-02") != "2026-12-01" {
+		t.Fatal("per-case reference was replaced with a global clock")
+	}
+	fallback, err := evaluationReferenceDate("", "2026-11-06")
+	if err != nil || fallback.Format("2006-01-02") != "2026-11-06" {
+		t.Fatal("legacy synthetic date unavailable")
+	}
+	if _, err := evaluationReferenceDate("2026-11-6", "2026-11-06"); err == nil {
+		t.Fatal("invalid per-case date silently fell back to global reference")
+	}
+	if _, err := evaluationReferenceDate("", ""); err == nil {
+		t.Fatal("unfrozen independent evaluation accepted")
+	}
+}
+
 // This opt-in test validates real worker observations through the same Go
 // Service as the disabled preview, without a database or public route. Never
 // print the synthetic query, model response, or provider errors in failures.
@@ -24,7 +52,7 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 		t.Skip("set DISCOVERY_PHASE1_EVAL_FILE to a synthetic probe export")
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) > 256*1024 {
+	if err != nil || len(data) > 2*1024*1024 {
 		t.Fatal("evaluation file unavailable or oversized")
 	}
 	type expectations struct {
@@ -45,6 +73,7 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 		ReferenceDate string `json:"reference_date"`
 		Observations  []struct {
 			Query            string          `json:"query"`
+			ReferenceDate    string          `json:"reference_date"`
 			Worker           json.RawMessage `json:"worker"`
 			WorkerMismatches []string        `json:"worker_mismatches"`
 			GoExpected       expectations    `json:"go_expected"`
@@ -54,13 +83,16 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 		len(export.Observations) != export.CaseCount {
 		t.Fatal("invalid evaluation export or incomplete fixture")
 	}
-	frozen, err := time.Parse("2006-01-02", export.ReferenceDate)
-	if err != nil || frozen.Year() < 3 || frozen.Format("2006-01-02") != export.ReferenceDate {
-		t.Fatal("evaluation reference date absent or invalid")
-	}
 	personID := uuid.MustParse("00000000-0000-4000-8000-000000000001")
 	for index, item := range export.Observations {
 		t.Run(fmt.Sprintf("case_%02d", index+1), func(t *testing.T) {
+			// Independent cases may have different frozen UTC dates. Do not
+			// re-derive any of them using the evaluator machine's clock.
+			frozen, err := evaluationReferenceDate(item.ReferenceDate, export.ReferenceDate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			caseDate := frozen.Format("2006-01-02")
 			for _, field := range item.WorkerMismatches {
 				t.Errorf("worker %s mismatched annotation", field)
 			}
@@ -88,7 +120,7 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 					t.Errorf("Go-validated %s mismatched annotation", field)
 				}
 			}
-			check("frozen UTC reference", result.ReferenceDate == export.ReferenceDate)
+			check("frozen UTC reference", result.ReferenceDate == caseDate)
 			check("preview coverage", result.CriterionCoverage == "unverified" && !result.SearchReady &&
 				result.ReviewContractVersion == ReviewContractVersion && len(result.ReviewChecklist) == 8)
 			codes := map[string]bool{}
@@ -145,7 +177,7 @@ func TestPhase1AnnotatedWorkerObservations(t *testing.T) {
 				periods := make([]string, 0, len(result.ResolvedTimeSuggestions))
 				for _, suggestion := range result.ResolvedTimeSuggestions {
 					periods = append(periods, suggestion.CalendarPeriod)
-					check("resolved date provenance", suggestion.ReferenceDate == export.ReferenceDate &&
+					check("resolved date provenance", suggestion.ReferenceDate == caseDate &&
 						suggestion.CalendarVersion == RelativeCalendarVersion)
 				}
 				check("review-only resolved periods", slices.Equal(periods, *item.GoExpected.ResolvedPeriods) &&

@@ -9,6 +9,7 @@ import asyncio
 from datetime import date, datetime, timezone
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -24,6 +25,12 @@ ANNOTATABLE_FIELDS = ("author", "mentioned", "document_types", "date", "semantic
 STABILITY_FIELDS = ("author", "mentioned", "document_types", "date", "semantic_query",
                     "unsupported_medium_phrases", "unresolved_time_phrases", "self_authorship_phrase",
                     "emotion_labels", "theme_labels", "emotion_matches", "theme_matches")
+GO_ANNOTATABLE_FIELDS = frozenset(("required_clarifications", "forbidden_clarifications",
+                                   "author_status", "mention_status", "author_to_user",
+                                   "mention_to_user", "mention_to_author", "document_types",
+                                   "emotion_labels", "resolved_periods", "date"))
+LIST_ANNOTATABLE_FIELDS = frozenset(("mentioned", "document_types", "unsupported_medium_phrases",
+                                      "unresolved_time_phrases", "emotion_labels", "theme_labels"))
 
 
 def projected(result: dict) -> dict:
@@ -45,23 +52,34 @@ def mismatch_kind(expected: object, actual: object) -> str:
     return "wrong_value"
 
 
+def canonical_reference_date(value: str) -> bool:
+    try:
+        return date.fromisoformat(value).isoformat() == value and date.fromisoformat(value).year >= 3
+    except (TypeError, ValueError):
+        return False
+
+
 async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repeats: int = 1,
-               require_full_annotations: bool = False, reference_date: str | None = None) -> None:
+               require_full_annotations: bool = False, reference_date: str | None = None,
+               independent_fixture: Path | None = None) -> None:
     if not os.environ.get("OPENAI_API_KEY") or not os.environ.get("JEV_API_KEY"):
         raise SystemExit("OPENAI_API_KEY and JEV_API_KEY required for opt-in probe")
     if repeats < 1 or repeats > 5:
         raise SystemExit("repeats must be between 1 and 5")
-    if reference_date is None:
+    if independent_fixture is not None:
+        if reference_date is not None:
+            raise SystemExit("independent fixture must freeze UTC dates per case")
+        fixture = independent_fixture
+        require_full_annotations = True
+    elif reference_date is None:
         reference_date = datetime.now(timezone.utc).date().isoformat()
-    try:
-        if date.fromisoformat(reference_date).isoformat() != reference_date:
-            raise ValueError("noncanonical date")
-    except ValueError as error:
-        raise SystemExit("invalid UTC reference date") from error
+    if reference_date is not None and not canonical_reference_date(reference_date):
+        raise SystemExit("invalid UTC reference date")
     cases = json.loads(fixture.read_text(encoding="utf-8"))
     if not isinstance(cases, list) or len(cases) < 8 or any(
-        not isinstance(case, dict) or not case.get("expected") or not case.get("go_expected")
-        or not isinstance(case.get("query"), str) for case in cases
+        not isinstance(case, dict) or not isinstance(case.get("expected"), dict)
+        or not case["expected"] or not isinstance(case.get("go_expected"), dict)
+        or not case["go_expected"] or not isinstance(case.get("query"), str) for case in cases
     ):
         raise SystemExit("incomplete synthetic evaluation fixture")
     allowed = set(ANNOTATABLE_FIELDS)
@@ -69,8 +87,27 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
         raise SystemExit("unknown evaluation annotation field")
     annotated = sum(len(case["expected"]) for case in cases)
     possible = len(cases) * len(ANNOTATABLE_FIELDS)
-    if require_full_annotations and annotated != possible:
+    if require_full_annotations and (annotated != possible or any(
+        set(case["expected"]) != allowed for case in cases
+    )):
         raise SystemExit("incomplete evaluation annotations; no model calls made")
+    if independent_fixture is not None:
+        ids = [case.get("case_id") for case in cases]
+        if (any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", item)
+                for item in ids) or len(set(ids)) != len(ids)
+                or len({case["query"] for case in cases}) != len(cases)
+                or any(not 0 < len(case["query"]) <= 200 or not canonical_reference_date(case.get("reference_date"))
+                       for case in cases)):
+            raise SystemExit("independent fixture requires unique opaque case IDs, queries and frozen UTC dates")
+        if any(set(case["go_expected"]) - GO_ANNOTATABLE_FIELDS or
+               any(not isinstance(case["expected"][field], list) for field in LIST_ANNOTATABLE_FIELDS) or
+               not isinstance(case["expected"]["semantic_query"], str) or
+               not (case["expected"]["self_authorship_phrase"] is None or
+                    isinstance(case["expected"]["self_authorship_phrase"], str)) or
+               any(case["expected"][field] is not None and
+                   not isinstance(case["expected"][field], dict) for field in ("author", "date"))
+               for case in cases):
+            raise SystemExit("independent fixture has invalid annotation types or unknown Go checks")
     coverage = {field: sum(field in case["expected"] for case in cases) for field in ANNOTATABLE_FIELDS}
     checks = failures = unstable = 0
     mismatch_counts = {"unexpected_proposal": 0, "omitted_proposal": 0, "wrong_value": 0}
@@ -80,12 +117,13 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
         for index, case in enumerate(cases, start=1):
             started = time.monotonic()
             try:
+                case_date = case["reference_date"] if independent_fixture is not None else reference_date
                 output = await interpret(
                     case["query"], "https://api.openai.com/v1", "gpt-6-luna", 35,
                     os.environ["OPENAI_API_KEY"], "jev-latest", provider="openai",
                     decision_provider="jev", decision_endpoint="https://api.typesafe.ai/v1/systemone",
                     decision_api_key=os.environ["JEV_API_KEY"], gate_threshold=0.5,
-                    reference_date=reference_date,
+                    reference_date=case_date,
                 )
                 observed = projected(output["interpretation"])
                 mismatches = [field for field, expected in case["expected"].items()
@@ -94,7 +132,8 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                          for field in mismatches}
                 for kind in kinds.values():
                     mismatch_counts[kind] += 1
-                observations.append({"query": case["query"], "worker": output,
+                observations.append({"case_id": case.get("case_id"), "query": case["query"],
+                                     "reference_date": case_date, "worker": output,
                                      "worker_mismatches": mismatches,
                                      "go_expected": case["go_expected"]})
                 baseline = baselines.setdefault(index, observed)
@@ -108,7 +147,9 @@ async def main(output_path: str | None = None, *, fixture: Path = FIXTURE, repea
                                   "mismatched_fields": mismatches, "mismatch_kinds": kinds,
                                   "unstable_fields": changes}), flush=True)
             except Exception as exc:
-                observations.append({"query": case["query"], "go_expected": case["go_expected"]})
+                observations.append({"case_id": case.get("case_id"), "query": case["query"],
+                                     "reference_date": case.get("reference_date", reference_date),
+                                     "go_expected": case["go_expected"]})
                 failures += len(case["expected"])
                 checks += len(case["expected"])
                 print(json.dumps({"case": index, "repeat": repeat,
@@ -137,9 +178,11 @@ if __name__ == "__main__":
     parser.add_argument("--reference-date", help="frozen UTC YYYY-MM-DD (default: capture today once)")
     parser.add_argument("--require-full-annotations", action="store_true",
                         help="reject incomplete fixtures before any provider call")
+    parser.add_argument("--independent-fixture", type=Path,
+                        help="opt-in private annotated JSON; requires per-case IDs and frozen UTC dates")
     args = parser.parse_args()
     fixture = {"development": FIXTURE, "holdout": HOLDOUT, "adversarial": ADVERSARIAL,
                "date": DATE_EVAL}[args.set]
     asyncio.run(main(args.output, fixture=fixture, repeats=args.repeats,
                      require_full_annotations=args.require_full_annotations,
-                     reference_date=args.reference_date))
+                     reference_date=args.reference_date, independent_fixture=args.independent_fixture))

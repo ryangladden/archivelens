@@ -27,11 +27,25 @@ being mistaken for evidence that interpretations are complete or search-ready.
   Their selected-field agreement is not an estimate of overall accuracy.
   `evaluate_discovery_phase1.py --require-full-annotations` refuses to run
   incomplete fixtures; it does **not** establish that annotations are correct,
-  representative or permission-safe.
+  representative or permission-safe. For a separately prepared private corpus,
+  use `--independent-fixture /restricted/path/cases.json`: each case needs a
+  unique opaque `case_id`, unique bounded `query`, independently annotated
+  **all ten** `expected` fields, nonempty `go_expected`, and a canonical
+  per-case UTC `reference_date`. The runner refuses to contact a provider if
+  these are missing, and refuses a CLI date override. The sample date fixture
+  shows the annotation format, **not** an independent holdout. This is an
+  opt-in hosted query-text disclosure: obtain appropriate consent and do not
+  place archive contents, Person candidates, or private queries in git. No
+  independent corpus has yet been collected or run.
 
 ## Measure the *Go-validated* interpretation
 
-- Run the worker probe and authenticated Go replay together. Report for each
+- Run the worker probe and authenticated Go replay together (private
+  `--output` file, then `DISCOVERY_PHASE1_EVAL_FILE=... go test ./internal/discovery -run '^TestPhase1AnnotatedWorkerObservations$' -count=1` from `apps/server`).
+  The export uses mode 0600 and no-overwrite creation; keep both it and the
+  independently annotated fixture in restricted storage. The Go replay now
+  uses each case's frozen UTC date rather than the evaluator's current date;
+  its synthetic Person stub is **not** a database permission audit. Report for each
   dimension: annotated denominator, unexpected/omitted/wrong proposals, hard
   versus soft date errors, role/direction swaps, false supported-media hints,
   missed unsupported requests, and taxonomy exact versus adjacent mistakes.

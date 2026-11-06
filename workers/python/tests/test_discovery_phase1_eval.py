@@ -53,6 +53,62 @@ class DiscoveryPhase1EvaluationTests(unittest.TestCase):
                 asyncio.run(evaluator.main(reference_date="not-a-date"))
         mock.assert_not_awaited()
 
+    def test_independent_fixture_freezes_each_date_and_preflights_before_provider(self):
+        cases = json.loads(evaluator.DATE_EVAL.read_text(encoding="utf-8"))
+        for index, case in enumerate(cases):
+            case["case_id"] = f"opaque-{index:03d}"
+            case["reference_date"] = "2026-11-06" if index % 2 == 0 else "2026-12-01"
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = os.path.join(directory, "independent.json")
+            output = os.path.join(directory, "export.json")
+            with open(fixture, "w", encoding="utf-8") as target:
+                json.dump(cases, target)
+            responses = [{"interpretation": dict(case["expected"], emotions=[], themes=[])}
+                         for case in cases]
+            provider = AsyncMock(side_effect=responses)
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+                 patch.object(evaluator, "interpret", provider), \
+                 contextlib.redirect_stdout(io.StringIO()) as logs:
+                asyncio.run(evaluator.main(output, independent_fixture=evaluator.Path(fixture)))
+            self.assertEqual(provider.await_count, len(cases))
+            self.assertEqual([call.kwargs["reference_date"] for call in provider.await_args_list],
+                             [case["reference_date"] for case in cases])
+            with open(output, encoding="utf-8") as source:
+                observations = json.load(source)["observations"]
+            self.assertEqual([item["reference_date"] for item in observations],
+                             [case["reference_date"] for case in cases])
+            self.assertEqual([item["case_id"] for item in observations],
+                             [case["case_id"] for case in cases])
+            self.assertTrue(all(case["query"] not in logs.getvalue() for case in cases))
+            for invalid in ("case_id", "reference_date", "expected", "query", "go_expected", "annotation_type"):
+                broken = json.loads(json.dumps(cases))
+                if invalid == "expected":
+                    del broken[0]["expected"]["date"]
+                elif invalid == "query":
+                    broken[0]["query"] = broken[1]["query"]
+                elif invalid == "go_expected":
+                    broken[0]["go_expected"]["unrecognized_check"] = True
+                elif invalid == "annotation_type":
+                    broken[0]["expected"]["mentioned"] = "not an annotated list"
+                else:
+                    del broken[0][invalid]
+                with open(fixture, "w", encoding="utf-8") as target:
+                    json.dump(broken, target)
+                provider = AsyncMock()
+                with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+                     patch.object(evaluator, "interpret", provider), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        asyncio.run(evaluator.main(independent_fixture=evaluator.Path(fixture)))
+                provider.assert_not_awaited()
+            provider = AsyncMock()
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test", "JEV_API_KEY": "test"}), \
+                 patch.object(evaluator, "interpret", provider):
+                with self.assertRaisesRegex(SystemExit, "must freeze UTC dates per case"):
+                    asyncio.run(evaluator.main(independent_fixture=evaluator.Path(fixture),
+                                               reference_date="2026-11-06"))
+            provider.assert_not_awaited()
+
     def test_export_is_private_and_logs_only_case_numbers_not_queries(self):
         cases = json.loads(evaluator.FIXTURE.read_text(encoding="utf-8"))
         outputs = [{"interpretation": dict(case["expected"], emotions=[], themes=[])}
