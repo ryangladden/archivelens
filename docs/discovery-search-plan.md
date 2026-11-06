@@ -231,6 +231,9 @@ An initial synthetic worker smoke exposed a stale worker image rejecting
 `reference_date` (422); after checking that no jobs were running or accepted,
 the Python worker was rebuilt and became healthy. A repeat synthetic,
 authenticated worker request returned 200 with v7 OpenAI/Jev provenance.
+The opted-in development flag is recorded only in ignored local `.env` and
+`deploy/.env` files so subsequent local Compose rebuilds do not silently
+turn the review page off; the committed example remains disabled by default.
 This smoke is **not** a representative accuracy evaluation, and deployment is
 not Phase 1 accuracy approval or permission to enable Discovery search.
 
