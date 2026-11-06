@@ -501,9 +501,13 @@ user isolation, bounded metadata-only listing with same-time cursor ties,
 and deletion. Migration 000031 was applied and its table, index, and columns
 verified on the existing development database after an explicit request;
 the preview was **not enabled during that migration**. Subsequently, after
-an explicit build/deploy request, only the development API and web were
-rebuilt with the gated interpretation-only preview enabled; the worker was not
-restarted. Authenticated review remains non-search-ready. An answered
+an explicit build/deploy request, the development API and web were rebuilt
+with the gated interpretation-only preview enabled. A synthetic worker smoke
+initially failed (422) because the running worker image was stale; after
+confirming no jobs were running or accepted, the worker was rebuilt and a
+synthetic authenticated v7 OpenAI/Jev request returned 200. This is a
+connectivity/contract smoke, **not** a representative model evaluation.
+Authenticated review remains non-search-ready. An answered
 checklist is a user-supplied attestation, not proof of complete model
 coverage: `criterion_coverage: "unverified"` and `search_ready: false` remain.
 
