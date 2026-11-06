@@ -7,8 +7,9 @@ explicit Ollama-only pair is also available). The Go API has an
 authorization-scoped validation/Person-resolution service
 and worker client. An **interpretation-only** `POST /api/v1/discovery/interpret`
 preview is wired behind `DISCOVERY_INTERPRET_PREVIEW=false` by default; it is
-not a search endpoint and does not retrieve evidence. The development deployment
-has not enabled it. Go recognizes exact supported
+not a search endpoint and does not retrieve evidence. The development API/web
+preview was explicitly enabled for experimental review after the UI build;
+default configuration remains disabled. Go recognizes exact supported
 relationship terms with explicit direction and expands `relative`, `relatives`,
 `family`, and `family member(s)` into **one identical**, versioned family class.
 This interpretation alone never confirms a Person or a relationship. The
@@ -223,9 +224,11 @@ session, 403 for required password reset, 502
 unexpected database failure. Never echo the query, model response, credential,
 or dependency error in a failure or operational log. Unknown identities and
 relationships remain visible for user correction, never guessed into filters.
-The preview is disabled by default. An operator may explicitly deploy the
-**experimental, review-only** UI and guarded API for evaluation; doing so
-is not Phase 1 accuracy approval or permission to enable Discovery search.
+The preview remains disabled by default. The development API/web were
+explicitly deployed with the **experimental, review-only** preview enabled;
+unauthenticated status/taxonomy requests returned 401, the web page served,
+and the Python worker was not rebuilt or restarted. Deployment is not Phase 1
+accuracy approval or permission to enable Discovery search.
 
 ## Experience and query interpretation
 

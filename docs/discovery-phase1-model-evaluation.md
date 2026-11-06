@@ -500,7 +500,10 @@ and temporary-table PostgreSQL tests passed for revocation, private alias,
 user isolation, bounded metadata-only listing with same-time cursor ties,
 and deletion. Migration 000031 was applied and its table, index, and columns
 verified on the existing development database after an explicit request;
-the preview was **not** enabled, deployed, or restarted. An answered
+the preview was **not enabled during that migration**. Subsequently, after
+an explicit build/deploy request, only the development API and web were
+rebuilt with the gated interpretation-only preview enabled; the worker was not
+restarted. Authenticated review remains non-search-ready. An answered
 checklist is a user-supplied attestation, not proof of complete model
 coverage: `criterion_coverage: "unverified"` and `search_ready: false` remain.
 
