@@ -78,6 +78,9 @@ func ParseSearchRequest(data []byte) (SearchRequest, error) {
 	if input.Interpretation == nil {
 		return SearchRequest{}, ErrInvalidSearchRequest
 	}
+	if !hasSearchCriterion(*input.Interpretation) {
+		return SearchRequest{}, ErrInvalidSearchRequest // warnings alone are not search criteria
+	}
 	if err := ValidateEditedInterpretation(*input.Interpretation); err != nil {
 		if errors.Is(err, ErrInvalidInterpretation) {
 			return SearchRequest{}, ErrInvalidSearchRequest

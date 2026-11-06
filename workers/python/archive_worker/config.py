@@ -69,7 +69,10 @@ class Settings:
     ocr_window_context: int = 5
     ocr_input_token_budget: int = 3200
     ocr_output_retries: int = 1
-    discovery_query_model: str = "qwen3.5:9b"
+    discovery_query_provider: str = "openai"
+    discovery_query_model: str = "gpt-6-luna"
+    discovery_decision_provider: str = "jev"
+    discovery_decision_model: str = "jev-latest"
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -110,6 +113,14 @@ class Settings:
                 or ocr_window_context < 0 or not 0 <= ocr_output_retries <= 3
                 or ocr_input_token_budget + ocr_num_predict + 512 > ocr_num_ctx):
             raise ValueError("invalid OCR normalization settings or context budget")
+        discovery_query_provider = os.environ.get("DISCOVERY_QUERY_PROVIDER", "openai").strip().lower()
+        discovery_decision_provider = os.environ.get("DISCOVERY_DECISION_PROVIDER", "jev").strip().lower()
+        if (discovery_query_provider, discovery_decision_provider) not in {("openai", "jev"), ("ollama", "ollama")}:
+            raise ValueError("unsupported Discovery provider pair")
+        discovery_query_model = os.environ.get("DISCOVERY_QUERY_MODEL", "gpt-6-luna" if discovery_query_provider == "openai" else "qwen3.5:9b").strip()
+        discovery_decision_model = os.environ.get("DISCOVERY_DECISION_MODEL", "jev-latest" if discovery_decision_provider == "jev" else "nimble-32k").strip()
+        if not discovery_query_model or not discovery_decision_model or max(len(discovery_query_model), len(discovery_decision_model)) > 120:
+            raise ValueError("Discovery model names must be nonempty and bounded")
         return cls(
             backend_url=os.environ.get("BACKEND_URL", "http://localhost:8080").rstrip("/"),
             internal_service_token=internal_token,
@@ -150,5 +161,8 @@ class Settings:
             ocr_window_context=ocr_window_context,
             ocr_input_token_budget=ocr_input_token_budget,
             ocr_output_retries=ocr_output_retries,
-            discovery_query_model=os.environ.get("DISCOVERY_QUERY_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b",
+            discovery_query_provider=discovery_query_provider,
+            discovery_query_model=discovery_query_model,
+            discovery_decision_provider=discovery_decision_provider,
+            discovery_decision_model=discovery_decision_model,
         )

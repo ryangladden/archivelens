@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from datetime import date
 from hashlib import sha256
 import logging
 from pathlib import Path
@@ -81,6 +82,7 @@ class QueryEmbeddingRequest(BaseModel):
 class DiscoveryInterpretRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=1, max_length=200)
+    reference_date: date  # Go-captured UTC date, not a date extracted from query
 
 
 async def authenticate(authorization: str | None = Header(default=None)) -> None:
@@ -307,14 +309,28 @@ async def interpret_discovery_query(request: DiscoveryInterpretRequest) -> dict:
     query = request.query.strip()
     if not query or any(ord(character) < 32 or ord(character) == 127 for character in query):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
-    if not settings.ollama_endpoint:
+    provider = settings.discovery_query_provider
+    endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
+    key = settings.openai_api_key if provider == "openai" else settings.ollama_api_key
+    decision_endpoint = settings.jev_endpoint if settings.discovery_decision_provider == "jev" else settings.ollama_endpoint
+    decision_key = settings.jev_api_key if settings.discovery_decision_provider == "jev" else settings.ollama_api_key
+    if not endpoint or not decision_endpoint or (provider == "openai" and not key) or (settings.discovery_decision_provider == "jev" and not decision_key):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Discovery interpretation unavailable")
     try:
-        async with _model_slot("ollama"):
-            return await interpret_discovery(query, settings.ollama_endpoint,
-                                             settings.discovery_query_model,
-                                             settings.ollama_timeout_seconds,
-                                             settings.ollama_api_key)
+        # Go's worker client times out at 90s. Bound the entire interpretation,
+        # including queueing and all taxonomy batches, below that deadline.
+        async with asyncio.timeout(75):
+            async with _model_slot(provider):
+                return await interpret_discovery(query, endpoint, settings.discovery_query_model,
+                                                 min(settings.ollama_timeout_seconds, 60.0), key,
+                                                 settings.discovery_decision_model,
+                                                 provider=provider,
+                                                 decision_provider=settings.discovery_decision_provider,
+                                                 decision_endpoint=decision_endpoint,
+                                                 decision_api_key=decision_key,
+                                                 gate_threshold=(settings.jev_classification_yes_threshold
+                                                                 if settings.discovery_decision_provider == "jev" else 0.5),
+                                                 reference_date=request.reference_date.isoformat())
     except Exception as error:
         logger.error("Discovery interpretation failed: %s", _safe_log_summary(error))
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

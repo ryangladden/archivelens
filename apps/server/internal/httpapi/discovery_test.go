@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,12 @@ func (s discoveryAuthStore) UserBySession(_ context.Context, hash []byte, _ time
 	return s.user, nil
 }
 
+type unavailableDiscoveryPeople struct{}
+
+func (unavailableDiscoveryPeople) Candidates(context.Context, uuid.UUID, string) ([]uuid.UUID, error) {
+	return nil, errors.New("private dependency detail")
+}
+
 type discoveryPeople struct {
 	owner uuid.UUID
 	id    uuid.UUID
@@ -45,6 +52,15 @@ func (p discoveryPeople) Candidates(_ context.Context, user uuid.UUID, name stri
 		return []uuid.UUID{p.id}, nil
 	}
 	return []uuid.UUID{}, nil
+}
+
+func containsClarification(items []discovery.Clarification, code string) bool {
+	for _, item := range items {
+		if item.Code == code {
+			return true
+		}
+	}
+	return false
 }
 
 func TestDiscoveryPreviewRequiresSessionAndValidatesWorkerBeforeIdentity(t *testing.T) {
@@ -65,10 +81,23 @@ func TestDiscoveryPreviewRequiresSessionAndValidatesWorkerBeforeIdentity(t *test
 			_, _ = w.Write([]byte(`{"interpretation_version":"unknown"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v1","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model":"test","model_version":"` + strings.Repeat("a", 64) + `","interpretation":{"author":{"name":"Ada","relationship_to_user":["family member"],"relationship_to_author":[]},"mentioned":[{"name":"Hidden","relationship_to_user":[],"relationship_to_author":["wife"]}],"semantic_query":"letters"}}`))
+		if workerResponse == "clean" {
+			_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"document_types":["letter"]}}`))
+			return
+		}
+		if workerResponse == "typed" || workerResponse == "invented_hint" {
+			phrase := "audio interview"
+			if workerResponse == "invented_hint" {
+				phrase = "unquoted interview"
+			}
+			_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"openai","decision_model_provider":"jev","model":"gpt-6-luna","model_version":"unavailable","decision_model":"jev-latest","decision_model_version":"jev-1.14.0","gate_yes_threshold":0.5,"interpretation":{"unsupported_medium_phrases":["` + phrase + `"],"unresolved_time_phrases":["last year"]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"author":{"name":"Ada","relationship_to_user":["family member"],"relationship_to_author":[]},"mentioned":[{"name":"Hidden","relationship_to_user":[],"relationship_to_author":["wife"]}],"semantic_query":"letters"}}`))
 	}))
 	defer worker.Close()
-	service := discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "worker-secret"), Persons: discoveryPeople{owner: userID, id: personID}}
+	service := discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "worker-secret"), Persons: discoveryPeople{owner: userID, id: personID},
+		Now: func() time.Time { return time.Date(2026, time.November, 6, 0, 0, 0, 0, time.UTC) }}
 	session := auth.NewService(discoveryAuthStore{user: auth.User{ID: userID}}, time.Hour)
 	build := func(handler *DiscoveryHandler) http.Handler {
 		return NewRouter(nil, session, nil, nil, nil, nil, nil, "internal-secret", handler)
@@ -98,7 +127,7 @@ func TestDiscoveryPreviewRequiresSessionAndValidatesWorkerBeforeIdentity(t *test
 	if calls != 0 {
 		t.Fatal("invalid/unauthenticated query reached worker")
 	}
-	got := request(router, `{"query":"letters"}`, true)
+	got := request(router, `{"query":"letters by Ada my family member"}`, true)
 	if got.Code != http.StatusOK || calls != 1 {
 		t.Fatalf("authorized preview: status=%d calls=%d", got.Code, calls)
 	}
@@ -106,8 +135,56 @@ func TestDiscoveryPreviewRequiresSessionAndValidatesWorkerBeforeIdentity(t *test
 	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil || result.AuthorMatch == nil ||
 		result.AuthorMatch.PersonID == nil || *result.AuthorMatch.PersonID != personID ||
 		result.MentionMatches[0].Status != "unresolved" || result.MentionMatches[0].PersonID != nil ||
-		result.AuthorRelationships.ToUser[0].Value != "family" {
+		result.AuthorRelationships.ToUser[0].Value != "family" || !result.ClarificationRequired ||
+		!containsClarification(result.Clarifications, "unresolved_person") {
 		t.Fatal("preview guessed a hidden identity or lost relationship provenance")
+	}
+	failing := build(NewDiscoveryHandler(discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "worker-secret"),
+		Persons: unavailableDiscoveryPeople{}}))
+	failure := request(failing, `{"query":"letters by Ada"}`, true)
+	if failure.Code != http.StatusInternalServerError || !strings.Contains(failure.Body.String(), "request_id") ||
+		strings.Contains(failure.Body.String(), "private dependency detail") {
+		t.Fatal("Person lookup failure leaked a dependency error or lost its request ID")
+	}
+	workerResponse = "clean"
+	clean := request(router, `{"query":"letters"}`, true)
+	var coverage discovery.Result
+	if clean.Code != http.StatusOK || json.Unmarshal(clean.Body.Bytes(), &coverage) != nil ||
+		coverage.ClarificationRequired || coverage.CriterionCoverage != "unverified" || coverage.SearchReady ||
+		coverage.ReviewContractVersion != discovery.ReviewContractVersion || len(coverage.ReviewChecklist) != 8 ||
+		coverage.ReviewChecklist[2].Criterion != "document_type" ||
+		coverage.ReviewChecklist[2].Status != "proposal_present" ||
+		coverage.ReviewChecklist[4].Criterion != "medium" ||
+		coverage.ReviewChecklist[4].Status != "no_proposal" {
+		t.Fatal("empty clarification list incorrectly declared coverage or omitted review sections")
+	}
+	workerResponse = "typed"
+	preview := request(router, `{"query":"audio interview from last year"}`, true)
+	var hinted discovery.Result
+	if preview.Code != http.StatusOK || json.Unmarshal(preview.Body.Bytes(), &hinted) != nil ||
+		!containsClarification(hinted.Clarifications, "unsupported_medium") ||
+		!containsClarification(hinted.Clarifications, "unresolved_time_requires_review") ||
+		hinted.Interpretation.Date != nil || len(hinted.Interpretation.DocumentTypes) != 0 ||
+		hinted.ReferenceDate != "2026-11-06" || len(hinted.ResolvedTimeSuggestions) != 1 ||
+		hinted.ResolvedTimeSuggestions[0].CalendarPeriod != "2025" || hinted.SearchReady {
+		t.Fatal("typed worker warnings did not survive the authenticated Go boundary")
+	}
+	workerResponse = "invented_hint"
+	if bad := request(router, `{"query":"audio interview from last year"}`, true); bad.Code != http.StatusBadGateway ||
+		!strings.Contains(bad.Body.String(), "invalid_discovery_interpretation") ||
+		strings.Contains(bad.Body.String(), "unquoted interview") {
+		t.Fatal("unquoted worker hint escaped validation or leaked in response")
+	}
+	workerResponse = "valid"
+	for _, query := range []string{"an audio interview", "letters from last year"} {
+		preview := request(router, `{"query":`+strconv.Quote(query)+`}`, true)
+		var interpreted discovery.Result
+		if preview.Code != http.StatusOK || json.Unmarshal(preview.Body.Bytes(), &interpreted) != nil ||
+			containsClarification(interpreted.Clarifications, "unsupported_medium") ||
+			containsClarification(interpreted.Clarifications, "relative_date_requires_reference") ||
+			(interpreted.AuthorMatch != nil && interpreted.AuthorMatch.PersonID != nil) {
+			t.Fatalf("Go inferred keyword intent or confirmed an unsupported identity from %q", query)
+		}
 	}
 	for _, tc := range []struct {
 		workerResponse string
@@ -176,28 +253,56 @@ func TestDiscoveryPreviewPrivateAliasRequiresCurrentUsersPersonPermission(t *tes
 		}
 	}
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v1","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model":"test","model_version":"` + strings.Repeat("a", 64) + `","interpretation":{"author":{"name":"private alias","relationship_to_user":[],"relationship_to_author":[]},"mentioned":[{"name":"Hidden Smith","relationship_to_user":[],"relationship_to_author":[]}]}}`))
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"author":{"name":"private alias","relationship_to_user":[],"relationship_to_author":[]},"mentioned":[{"name":"Hidden Smith","relationship_to_user":[],"relationship_to_author":[]}]}}`))
 	}))
 	defer worker.Close()
 	service := discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "secret"), Persons: discovery.PostgresPersons{DB: pool}}
+	preview := func(userID uuid.UUID) (discovery.Result, string, int) {
+		session := auth.NewService(discoveryAuthStore{user: auth.User{ID: userID}}, time.Hour)
+		router := NewRouter(pool, session, nil, nil, nil, nil, nil, "internal", NewDiscoveryHandler(service))
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/interpret", strings.NewReader(`{"query":"letters by private alias mentioning Hidden Smith"}`))
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "test-session"})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		var result discovery.Result
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result, w.Body.String(), w.Code
+	}
 	for _, tc := range []struct {
 		user, expected uuid.UUID
 		mention        string
 	}{
 		{user, visible, "unresolved"}, {other, hidden, "resolved"},
 	} {
-		session := auth.NewService(discoveryAuthStore{user: auth.User{ID: tc.user}}, time.Hour)
-		router := NewRouter(pool, session, nil, nil, nil, nil, nil, "internal", NewDiscoveryHandler(service))
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/interpret", strings.NewReader(`{"query":"private alias"}`))
-		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "test-session"})
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, r)
-		var result discovery.Result
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+		result, body, status := preview(tc.user)
+		if status != http.StatusOK ||
 			result.AuthorMatch == nil || result.AuthorMatch.PersonID == nil ||
 			*result.AuthorMatch.PersonID != tc.expected || result.MentionMatches[0].Status != tc.mention ||
-			(tc.mention == "unresolved" && strings.Contains(w.Body.String(), hidden.String())) {
+			(tc.mention == "unresolved" && strings.Contains(body, hidden.String())) {
 			t.Fatal("session-scoped alias or Person visibility failed")
 		}
+	}
+	// A previous preview is not an access grant. Re-evaluate Person permissions
+	// and private aliases on the next request, including after revocation.
+	if _, err := pool.Exec(ctx, `DELETE FROM person_permissions WHERE person_id=$1 AND user_id=$2`, visible, user); err != nil {
+		t.Fatal(err)
+	}
+	result, body, status := preview(user)
+	if status != http.StatusOK || result.AuthorMatch == nil || result.AuthorMatch.Status != "unresolved" ||
+		result.AuthorMatch.PersonID != nil || strings.Contains(body, visible.String()) {
+		t.Fatal("revoked Person permission survived a new preview")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO person_permissions VALUES ($1,$2)`, visible, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM person_aliases WHERE person_id=$1 AND user_id=$2`, visible, user); err != nil {
+		t.Fatal(err)
+	}
+	result, body, status = preview(user)
+	if status != http.StatusOK || result.AuthorMatch == nil || result.AuthorMatch.Status != "unresolved" ||
+		result.AuthorMatch.PersonID != nil || strings.Contains(body, visible.String()) {
+		t.Fatal("revoked private alias survived a new preview")
 	}
 }

@@ -26,10 +26,14 @@ func NewWorkerParser(url, token string) *WorkerParser {
 		client: &http.Client{Timeout: 90 * time.Second}}
 }
 
-func (w *WorkerParser) Parse(ctx context.Context, query string) (WorkerResult, error) {
+func (w *WorkerParser) Parse(ctx context.Context, query, referenceDate string) (WorkerResult, error) {
+	if parsed, err := time.Parse("2006-01-02", referenceDate); err != nil || parsed.Format("2006-01-02") != referenceDate {
+		return WorkerResult{}, ErrInvalidInterpretation
+	}
 	body, err := json.Marshal(struct {
-		Query string `json:"query"`
-	}{query})
+		Query         string `json:"query"`
+		ReferenceDate string `json:"reference_date"`
+	}{query, referenceDate})
 	if err != nil {
 		return WorkerResult{}, ErrWorkerUnavailable
 	}
@@ -51,6 +55,9 @@ func (w *WorkerParser) Parse(ctx context.Context, query string) (WorkerResult, e
 	const maximum = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(response.Body, maximum+1))
 	if err != nil || len(data) > maximum {
+		return WorkerResult{}, ErrInvalidInterpretation
+	}
+	if _, err := rejectDuplicateKeys(data); err != nil {
 		return WorkerResult{}, ErrInvalidInterpretation
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))

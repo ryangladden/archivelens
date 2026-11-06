@@ -251,9 +251,25 @@ proposes a future document-level response, not a public route.
 
 The opt-in `POST /api/v1/discovery/interpret` preview is disabled by default
 (`DISCOVERY_INTERPRET_PREVIEW=false`). When enabled, it requires a session and
-completed password reset, returns only a Go-validated interpretation and
-permission-scoped Person resolution statuses, and does **not** return search
-results. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
+completed password reset, returns only a Go-validated interpretation,
+permission-scoped Person resolution statuses (only for explicitly role-cued
+names in the query) and clarification codes (including **worker-quoted** unsupported media,
+unresolved relative/decade time, or self-authorship phrases; an unanchored
+model-proposed date/type/taxonomy criterion; a missing explicit directed date
+bound; a date-scoped hard-cue disagreement; or an unreviewed model `exact`
+taxonomy mapping). The Go API checks proposed phrases against the query but
+does not infer missing type/media/time intent from raw keywords. Missing model
+hints remain possible and never authorize a future search. Unreviewed exact mappings become `adjacent` suggestions, not verified
+matches. Every preview response explicitly reports `criterion_coverage: "unverified"`
+and `search_ready: false`, even when its clarification list is empty. A
+`discovery-review-v1` checklist lists all eight supported criterion categories
+with `proposal_present` or `no_proposal` after Go validation; these states
+report proposals, not completeness or confirmed user intent. Go captures a
+UTC `reference_date` once and sends it to the worker; quoted `last year` and
+`last month` can produce review-only `resolved_time_suggestions` with
+calendar period and exclusive bounds. They never become automatic date filters. The
+endpoint does **not** return search results; clients cannot use these fields
+as a grant or bypass a future independent search authorization review. See [the Discovery preview contract](discovery-search-plan.md#phase-1-interpretation-only-preview-contract).
 
 `POST /api/v1/search` accepts `mode: "exact"` or `mode: "semantic"`, a query, and pagination
 (exact mode also accepts optional `fuzzy: true`). Exact matching runs in the backend against the

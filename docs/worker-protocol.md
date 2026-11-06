@@ -31,6 +31,14 @@ POST /v1/validate/person-portrait
 POST /v1/transcribe/line
 ```
 
+The authenticated Discovery interpretation request is `{ "query": "...",
+"reference_date": "YYYY-MM-DD" }`; Go captures that UTC date once and includes
+it in the focused model prompt. The model quotes relative date phrases instead
+of inventing absolute bounds. Go alone may derive review-only intervals for
+`last year` or `last month` against the captured date; other phrases remain
+unresolved. This endpoint never receives archive documents or private Person
+candidates and returns no document results.
+
 Job endpoints resolve current dispatch details from Go and safely resume duplicate delivery for the same current attempt. Normalization and segmentation input comes from `/internal/v1/jobs/{job_id}/input`; classification and embedding use their segment-scoped input endpoints. Artifact jobs validate sources before accepting. Workers heartbeat, submit results, and report completion against the active attempt.
 
 Artifact generation requests attempt-scoped upload URLs after conversion/rendering establishes outputs. Continuous TXT/Markdown/RTF outputs use sanitized `continuous_html` and `extracted_text`; PDFium-readable PDFs use page-aware extracted text without page previews; image documents and PDFs without meaningful PDFium text use per-page preview/transcription-source pairs. Paginated typed documents may also produce a normalized PDF. Go verifies the required artifact set before marking the stage successful.

@@ -18,7 +18,7 @@ def environment(monkeypatch, **values):
         "LLM_TRANSCRIPTION_SUGGESTIONS", "MAXIMUM_SOURCE_BYTES", "MAXIMUM_TRANSCRIPTION_SOURCE_BYTES",
         "OCR_OLLAMA_NUM_CTX", "OCR_OLLAMA_NUM_PREDICT", "OCR_INPUT_TOKEN_BUDGET",
         "OCR_CORRECTION_MODEL", "OCR_PERSON_MODEL", "OCR_WINDOW_TARGETS", "OCR_WINDOW_CONTEXT", "OCR_OUTPUT_RETRIES",
-        "DISCOVERY_QUERY_MODEL",
+        "DISCOVERY_QUERY_PROVIDER", "DISCOVERY_QUERY_MODEL", "DISCOVERY_DECISION_PROVIDER", "DISCOVERY_DECISION_MODEL",
     ):
         monkeypatch.delenv(key, raising=False)
     for key, value in {**defaults, **values}.items():
@@ -43,7 +43,8 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert settings.maximum_source_bytes == 250 << 20
     assert settings.maximum_transcription_source_bytes == 1 << 30
     assert settings.ocr_correction_model == settings.ocr_person_model == "qwen3.5:9b"
-    assert settings.discovery_query_model == "qwen3.5:9b"
+    assert (settings.discovery_query_provider, settings.discovery_query_model) == ("openai", "gpt-6-luna")
+    assert (settings.discovery_decision_provider, settings.discovery_decision_model) == ("jev", "jev-latest")
     assert (settings.ocr_num_ctx, settings.ocr_num_predict, settings.ocr_window_targets, settings.ocr_window_context, settings.ocr_input_token_budget) == (8192, 2048, 20, 5, 3200)
 
 
@@ -66,6 +67,24 @@ def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
     assert settings.ollama_classification_yes_threshold == 0.65
     assert settings.ollama_classification_num_ctx == 16384
     assert settings.jev_classification_yes_threshold == 0.55
+
+
+def test_discovery_provider_pairs_fail_closed(monkeypatch):
+    environment(monkeypatch, DISCOVERY_QUERY_PROVIDER="openai", DISCOVERY_DECISION_PROVIDER="ollama")
+    with pytest.raises(ValueError, match="Discovery provider pair"):
+        Settings.from_environment()
+    environment(monkeypatch, DISCOVERY_QUERY_PROVIDER="ollama", DISCOVERY_DECISION_PROVIDER="ollama")
+    settings = Settings.from_environment()
+    assert (settings.discovery_query_model, settings.discovery_decision_model) == ("qwen3.5:9b", "nimble-32k")
+
+
+def test_discovery_models_must_be_named(monkeypatch):
+    environment(monkeypatch, DISCOVERY_QUERY_MODEL="  ")
+    with pytest.raises(ValueError, match="Discovery model names"):
+        Settings.from_environment()
+    environment(monkeypatch, DISCOVERY_DECISION_MODEL="  ")
+    with pytest.raises(ValueError, match="Discovery model names"):
+        Settings.from_environment()
 
 
 def test_openai_and_jev_custom_endpoints_require_https(monkeypatch):

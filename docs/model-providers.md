@@ -84,19 +84,46 @@ Segment-level classification uses the emotion options, descriptions, themes, the
 
 ## Discovery interpretation (in progress)
 
-`DISCOVERY_QUERY_MODEL` defaults to `qwen3.5:9b` in the development worker. The
-service-token-only `/v1/discovery/interpret` endpoint uses structured Ollama
-output with thinking disabled, temperature zero, and the live v2 emotion/theme
-taxonomies. It returns *unresolved* person names and raw relationship phrases,
-never database identities or permissions. This does not implement a public
+`DISCOVERY_QUERY_PROVIDER=openai` and `DISCOVERY_QUERY_MODEL=gpt-6-luna`
+select the focused schema-constrained Responses API interpreter;
+`DISCOVERY_DECISION_PROVIDER=jev` and `DISCOVERY_DECISION_MODEL=jev-latest`
+select the hosted SystemOne content-intent gate and taxonomy decisions. Only
+the authenticated Python worker calls these HTTPS services; query text is
+sent to both, but document content and private Person candidates are not.
+Credentials are required for an interpretation attempt; a missing credential
+fails closed. Explicit `ollama`/`ollama` remains available for local pilots.
+The decision stage checks deployed v2 taxonomy labels in batches of at most
+24. The gate converts Jev Noul signals to binary Yes/No using the existing
+`JEV_CLASSIFICATION_YES_THRESHOLD` (default **0.5**); literal query subject/tone
+phrases must also be present. This is not a probability. Subsequent label
+proposal settings remain separate (strong 0.85, related 0.6), **uncalibrated
+and not release-approved**; source phrases and Go validation constrain every
+proposal. OpenAI does not provide an immutable digest here (recorded as
+`unavailable`); Jev's actual serving version is checked across batches and
+recorded. Never present either provider's aliases as digests. It returns *unresolved* person names and raw relationship
+phrases, never database identities or permissions. This does not implement a public
 Discovery search. A feature-gated Go service validates taxonomy and resolves
 exact names/private aliases within the user's Person permissions without
 choosing among ambiguous names. A versioned Go-side family class treats
 “relative” and “family member” identically; the model cannot expand it on its
 own. The Go interpretation-only preview is wired but feature-gated off by default.
+The focused interpreter also returns bounded, exact quoted hints for requested
+unsupported media, unresolved relative/decade time phrases, and self-authorship.
+Go checks the quotes against the user's query and turns valid hints into
+clarification codes; it no longer scans query keywords on its own. An
+unsupported-media or self hint prevents author-ID resolution and a time hint
+suppresses date filters. The Go API captures and sends a UTC reference date
+for the worker prompt, then independently suggests calendar intervals for
+quoted `last year` and `last month` (review-only, not applied filters).
+Missing hints remain possible model omissions, **not** proof that media or time
+intent is supported. Go still rejects any proposed absolute bound lacking a
+matching explicit before/after direction and value; seasons, a user-local
+timezone, and application of relative dates need a reviewed calendar contract. A model-only hard date exclusion is
+downgraded to soft and flagged for confirmation.
 Search retrieval and end-to-end *document evidence* authorization tests are
-still required before user release. The preliminary interpreter requires a matching Ollama model digest
-for provenance; if it cannot obtain one, it fails closed.
+still required before user release. The local Ollama alternative requires
+matching model digests; hosted providers use their explicitly different
+provenance rules and fail closed on unsupported provider pairs.
 
 ## Ollama OCR suggestion passes
 
