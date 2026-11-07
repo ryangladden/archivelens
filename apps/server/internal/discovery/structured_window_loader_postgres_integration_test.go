@@ -12,6 +12,26 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+type changingPagePassageStore struct {
+	inner  PostgresStructuredPassageText
+	change func() error
+	calls  int
+}
+
+func (s *changingPagePassageStore) LoadStructuredPassageTexts(ctx context.Context, user uuid.UUID, segments []ClassifiedSegment) ([]StructuredPassageText, error) {
+	texts, err := s.inner.LoadStructuredPassageTexts(ctx, user, segments)
+	if err != nil {
+		return nil, err
+	}
+	s.calls++
+	if s.calls == 1 {
+		if err := s.change(); err != nil {
+			return nil, err
+		}
+	}
+	return texts, nil
+}
+
 func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *testing.T) {
 	url := os.Getenv("ARCHIVELENS_TEST_DATABASE_URL")
 	if url == "" {
@@ -45,7 +65,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,ordinal integer DEFAULT 0,first_span_id uuid DEFAULT gen_random_uuid(),last_span_id uuid DEFAULT gen_random_uuid())`,
 		`CREATE TEMP TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
 		`CREATE TEMP TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
-		`CREATE TEMP TABLE page_spans (page_id uuid,span_id uuid,ordinal_on_page integer)`,
+		`CREATE TEMP TABLE page_spans (page_id uuid,span_id uuid UNIQUE,ordinal_on_page integer)`,
 		`CREATE TEMP TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
@@ -151,10 +171,49 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			t.Fatal("unknown classification supplied a snippet", doc)
 		}
 	}
+	// A page link in the wrong document is not a citation, and no page 1 is
+	// invented for an otherwise valid normalized segment.
+	if _, err := db.Exec(ctx, `UPDATE pages SET document_id=$1 WHERE document_id=$2`, hidden, classDoc); err != nil {
+		t.Fatal(err)
+	}
+	unlinked, err := store.PrepareStructuredDelivery(ctx, user, query, result)
+	if err != nil {
+		t.Fatal("a valid passage with no linked pages must remain navigable by segment", err)
+	}
+	for _, doc := range unlinked.Documents {
+		if doc.DocumentID == classDoc && (len(doc.Passages) != 1 || len(doc.Passages[0].Pages) != 0 || len(doc.PageCoverage.Ranges) != 0) {
+			t.Fatal("foreign page links became a citation", doc)
+		}
+	}
+	if _, err := db.Exec(ctx, `UPDATE pages SET document_id=$1 WHERE document_id=$2`, classDoc, hidden); err != nil {
+		t.Fatal(err)
+	}
+	// Changing an actually linked page between text reads must suppress the
+	// whole prepared result, even if the document timestamp did not change.
+	interleaved := store
+	interleaved.PassageText = &changingPagePassageStore{inner: PostgresStructuredPassageText{DB: db}, change: func() error {
+		_, err := db.Exec(ctx, `UPDATE pages SET page_number=7 WHERE document_id=$1 AND page_number=2`, classDoc)
+		return err
+	}}
+	if changed, err := interleaved.PrepareStructuredDelivery(ctx, user, query, result); !errors.Is(err, ErrStructuredEvidenceChanged) || len(changed.Documents) != 0 {
+		t.Fatal("page-link change escaped repeated excerpt read", changed, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE pages SET page_number=2 WHERE document_id=$1 AND page_number=7`, classDoc); err != nil {
+		t.Fatal(err)
+	}
+	// Match the real one-page-per-span constraint: 501 distinct linked spans,
+	// rather than attaching 501 invented pages to one transcription span.
+	lastSpan := result.Passages[0].Segments[0].LastSpanID
+	if _, err := db.Exec(ctx, `INSERT INTO document_spans SELECT gen_random_uuid(),transcription_version_id,n FROM document_spans CROSS JOIN generate_series(3,503) n WHERE id=$1`, lastSpan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE document_spans SET ordinal=504 WHERE id=$1`, lastSpan); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `INSERT INTO pages (id,document_id,page_number) SELECT gen_random_uuid(),$1,generate_series(1000,1500)`, classDoc); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, `INSERT INTO page_spans SELECT id,$2,0 FROM pages WHERE document_id=$1 AND page_number BETWEEN 1000 AND 1500`, classDoc, result.Passages[0].Segments[0].LastSpanID); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO page_spans SELECT p.id,span.id,0 FROM pages p JOIN document_spans span ON span.ordinal=p.page_number-997 WHERE p.document_id=$1 AND p.page_number BETWEEN 1000 AND 1500`, classDoc); err != nil {
 		t.Fatal(err)
 	}
 	capped, err := store.PrepareStructuredDelivery(ctx, user, query, result)
@@ -170,6 +229,12 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM pages WHERE document_id=$1 AND page_number BETWEEN 1000 AND 1500`, classDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_spans WHERE ordinal BETWEEN 3 AND 503`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE document_spans SET ordinal=2 WHERE id=$1`, lastSpan); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, classDoc, user); err != nil {
