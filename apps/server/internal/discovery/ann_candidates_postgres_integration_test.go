@@ -72,7 +72,7 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	}
 	add(visible, "old superseded passage", "digest", unit, false, true, true)
 	selected := add(visible, "current authorized passage", "digest", lower, true, true, true)
-	add(hidden, "hidden closest passage", "digest", unit, true, true, true)
+	hiddenSegment := add(hidden, "hidden closest passage", "digest", unit, true, true, true)
 	add(audio, "unsupported audio passage", "digest", unit, true, true, true)
 	add(oldDoc, "stale text hash", "digest", unit, true, true, false)
 	q := ANNQuery{Embedding: testANNEmbedding(768)}
@@ -80,6 +80,26 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	got, err := store.FindANN(ctx, user, q)
 	if err != nil || got.Limited || len(got.Segments) != 1 || got.Segments[0].DocumentID != visible || got.Segments[0].SegmentID != selected || got.Segments[0].Cosine < 0.79 || got.Segments[0].Cosine > 0.81 {
 		t.Fatalf("hidden/high-similarity, stale revision/hash, or audio displaced accessible current passage: %+v %v", got, err)
+	}
+	// More than the entire ANN cap of closer private segments cannot displace
+	// a lower-similarity permitted segment before authorization.
+	var hiddenRun, hiddenSegmentation uuid.UUID
+	if err := db.QueryRow(ctx, `SELECT e.embedding_run_id,s.segmentation_run_id FROM segment_embeddings e
+        JOIN document_segments s ON s.id=e.segment_id WHERE e.segment_id=$1`, hiddenSegment).Scan(&hiddenRun, &hiddenSegmentation); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < MaxANNCandidateSegments; i++ {
+		id := uuid.New()
+		if _, err := db.Exec(ctx, `INSERT INTO document_segments VALUES ($1,$2,$3,$4,'private repeat')`, id, hiddenSegmentation, uuid.New(), uuid.New()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO segment_embeddings VALUES ($1,$2,$3,encode(sha256(convert_to('private repeat','UTF8')),'hex'),768,true,$4::vector)`, uuid.New(), id, hiddenRun, unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = store.FindANN(ctx, user, q)
+	if err != nil || got.Limited || len(got.Segments) != 1 || got.Segments[0].SegmentID != selected {
+		t.Fatalf("global private top-k displaced the permitted ANN candidate: %+v %v", got, err)
 	}
 	// A different profile is unavailable, never silently substituted.
 	q.Embedding.ModelVersion = "another-digest"
@@ -98,6 +118,24 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	got, err = store.FindANN(ctx, user, q)
 	if err != nil || len(got.Segments) != 1 {
 		t.Fatalf("soft date excluded candidate before ranking: %+v %v", got, err)
+	}
+	var visibleRun, visibleSegmentation uuid.UUID
+	if err := db.QueryRow(ctx, `SELECT e.embedding_run_id,s.segmentation_run_id FROM segment_embeddings e
+        JOIN document_segments s ON s.id=e.segment_id WHERE e.segment_id=$1`, selected).Scan(&visibleRun, &visibleSegmentation); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < MaxANNCandidateSegments; i++ {
+		id := uuid.New()
+		if _, err := db.Exec(ctx, `INSERT INTO document_segments VALUES ($1,$2,$3,$4,'authorized repeat')`, id, visibleSegmentation, uuid.New(), uuid.New()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO segment_embeddings VALUES ($1,$2,$3,encode(sha256(convert_to('authorized repeat','UTF8')),'hex'),768,true,$4::vector)`, uuid.New(), id, visibleRun, lower); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = store.FindANN(ctx, user, q)
+	if err != nil || !got.Limited || len(got.Segments) != MaxANNCandidateSegments {
+		t.Fatalf("257th permitted segment did not mark bounded ANN coverage: %+v %v", got, err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, visible, user); err != nil {
 		t.Fatal(err)
