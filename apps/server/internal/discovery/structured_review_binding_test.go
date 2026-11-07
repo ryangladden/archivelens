@@ -105,6 +105,25 @@ func TestBindReviewedStructuredIntentPreservesDirectedRelationshipAlternatives(t
 	}
 }
 
+func TestBindReviewedStructuredIntentKeepsMultipleAuthorsAndDirectedMentions(t *testing.T) {
+	user, ada, bea, cy := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {ada}, "Private Bea": {bea}, "Cy": {cy}}}
+	input := assembledFixture(ada)
+	input.AuthorAlternatives = []ReviewedPerson{{Name: "Private Bea", PersonID: bea.String()}}
+	input.Mentioned = []ReviewedPerson{{Name: "Cy", PersonID: cy.String(), RelationshipToAuthor: []string{"author's sister"}}}
+	selectedReview(&input, "mentioned_people")
+	bound, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || bound.Metadata == nil || bound.Metadata.AuthorID != ada || len(bound.AuthorAlternatives) != 1 ||
+		bound.AuthorAlternatives[0].AuthorID != bea || bound.AuthorAlternatives[0].MentionID != cy ||
+		len(selector.selected) != 3 {
+		t.Fatalf("selected authors or mention pairing lost: %+v %v", bound, err)
+	}
+	selector.people["Private Bea"] = nil
+	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredIdentityChanged) {
+		t.Fatal("revoked additional author survived binding", err)
+	}
+}
+
 func TestBindReviewedStructuredIntentKeepsMultipleSelectedMentionsSeparate(t *testing.T) {
 	user, author, bea, cy := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}, "Private Bea": {bea}, "Private Cy": {cy}}}

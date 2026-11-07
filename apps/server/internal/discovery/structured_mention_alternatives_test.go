@@ -26,6 +26,20 @@ func (s mentionAlternativesStore) FindStructuredCandidates(_ context.Context, _ 
 	return CandidateSelection[uuid.UUID]{}, ErrInvalidCandidate
 }
 
+type roleKey struct{ author, mention uuid.UUID }
+type roleBucketStore struct {
+	buckets map[roleKey][]uuid.UUID
+	fail    roleKey
+}
+
+func (s roleBucketStore) FindStructuredCandidates(_ context.Context, _ uuid.UUID, q StructuredCandidateQuery) (CandidateSelection[uuid.UUID], error) {
+	key := roleKey{q.AuthorID, q.MentionID}
+	if key == s.fail {
+		return CandidateSelection[uuid.UUID]{}, ErrStructuredEvidenceUnavailable
+	}
+	return CandidateSelection[uuid.UUID]{Items: s.buckets[key]}, nil
+}
+
 type mentionBucketStore struct{ buckets map[uuid.UUID][]uuid.UUID }
 
 func (s mentionBucketStore) FindStructuredCandidates(_ context.Context, _ uuid.UUID, q StructuredCandidateQuery) (CandidateSelection[uuid.UUID], error) {
@@ -36,6 +50,77 @@ type denyMentionSelector struct{ denied uuid.UUID }
 
 func (s denyMentionSelector) CanSelect(_ context.Context, _ uuid.UUID, _ string, id uuid.UUID) (bool, error) {
 	return id != s.denied, nil
+}
+
+func TestAuthorAndMentionSourcesShareBoundedSlotsFairly(t *testing.T) {
+	a, b, m, n, user := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	first := StructuredCandidateQuery{AuthorID: a, AuthorName: "A", MentionID: m, MentionName: "M"}
+	otherAuthor := first
+	otherAuthor.AuthorID, otherAuthor.AuthorName = b, "B"
+	otherMention := first
+	otherMention.MentionID, otherMention.MentionName = n, "N"
+	q := StructuredWindowRequest{Metadata: &first, AuthorAlternatives: []StructuredCandidateQuery{otherAuthor}, MentionAlternatives: []StructuredCandidateQuery{otherMention}}
+	if err := validateMentionAlternatives(q); err != nil {
+		t.Fatal(err)
+	}
+	buckets := map[roleKey][]uuid.UUID{}
+	for _, key := range []roleKey{{a, m}, {b, m}, {a, n}} {
+		for i := 0; i < MaxStructuredDocuments; i++ {
+			buckets[key] = append(buckets[key], uuid.New())
+		}
+	}
+	selected, err := (StructuredWindowStores{Metadata: roleBucketStore{buckets: buckets}}).findMentionAlternatives(context.Background(), user, q)
+	if err != nil || !selected.CandidateLimited || len(selected.Items) != MaxStructuredDocuments {
+		t.Fatalf("role sources not bounded: %+v %v", selected, err)
+	}
+	counts := map[roleKey]int{}
+	for _, id := range selected.Items {
+		for key, items := range buckets {
+			for _, candidate := range items {
+				if id == candidate {
+					counts[key]++
+					break
+				}
+			}
+		}
+	}
+	for _, key := range []roleKey{{a, m}, {b, m}, {a, n}} {
+		if counts[key] < 60 {
+			t.Fatalf("one selected role's independent source was starved: %+v", counts)
+		}
+	}
+}
+
+func TestFailedAdditionalAuthorSourceCannotSilentlyDisappear(t *testing.T) {
+	a, b, m, doc, user := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	first := StructuredCandidateQuery{AuthorID: a, AuthorName: "A", MentionID: m, MentionName: "M"}
+	other := first
+	other.AuthorID, other.AuthorName = b, "B"
+	q := StructuredWindowRequest{Metadata: &first, AuthorAlternatives: []StructuredCandidateQuery{other}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}}}
+	stores := StructuredWindowStores{Metadata: roleBucketStore{buckets: map[roleKey][]uuid.UUID{{a, m}: {doc}}, fail: roleKey{b, m}},
+		Taxonomy: windowTaxonomyStub{ids: []uuid.UUID{doc}}, Evidence: windowEvidenceStub{}, Revalidator: windowRecheckStub{},
+		Persons: denyMentionSelector{}, Status: windowStatusStub{status: "matched"}, Criteria: windowCriteriaStub{status: "matched"}, Segments: windowSegmentsStub{}}
+	w, err := stores.Load(context.Background(), user, q)
+	if err != nil || len(w.Evidence) != 1 || !w.MetadataUnavailable {
+		t.Fatalf("one failed selected author source was hidden: %+v %v", w, err)
+	}
+	out, err := ExplainStructuredWindow(q, w)
+	if err != nil || len(out.Documents) != 1 {
+		t.Fatal("degraded author explanation missing", err)
+	}
+	authors := map[int]string{}
+	for _, item := range out.Documents[0].Criteria {
+		if item.Criterion == ScoreAuthor {
+			authors[item.SelectionIndex] = item.Status
+		}
+	}
+	if len(authors) != 2 || authors[0] != "unavailable" || authors[1] != "unavailable" {
+		t.Fatal("failed author source became a match or a nonmatch", authors)
+	}
+	stores.Persons = denyMentionSelector{denied: b}
+	if revoked, err := stores.Load(context.Background(), user, q); !errors.Is(err, ErrStructuredEvidenceChanged) || len(revoked.Evidence) != 0 {
+		t.Fatal("degraded path leaked after second author revocation", revoked, err)
+	}
 }
 
 func TestMentionSourcesReserveSlotsBeforeSharedWindowCap(t *testing.T) {

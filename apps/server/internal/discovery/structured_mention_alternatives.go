@@ -12,14 +12,29 @@ import (
 // one Person with another Person's directed relationship. Source caps remain
 // per selection and the final metadata window is round-robin bounded.
 func validateMentionAlternatives(q StructuredWindowRequest) error {
-	if len(q.MentionAlternatives) == 0 {
+	if len(q.MentionAlternatives) == 0 && len(q.AuthorAlternatives) == 0 {
 		return nil
 	}
-	if q.Metadata == nil || len(q.MentionAlternatives) > 11 ||
-		q.Metadata.MentionID == uuid.Nil && len(q.Metadata.mentionUserTerms()) == 0 && len(q.Metadata.mentionAuthorTerms()) == 0 {
+	if q.Metadata == nil || len(q.MentionAlternatives) > 11 || len(q.AuthorAlternatives) > 11 ||
+		len(q.MentionAlternatives) > 0 && q.Metadata.MentionID == uuid.Nil && len(q.Metadata.mentionUserTerms()) == 0 && len(q.Metadata.mentionAuthorTerms()) == 0 ||
+		len(q.AuthorAlternatives) > 0 && q.Metadata.AuthorID == uuid.Nil && len(q.Metadata.authorTerms()) == 0 {
 		return ErrInvalidCandidate
 	}
 	ids := map[uuid.UUID]bool{q.Metadata.AuthorID: true, q.Metadata.MentionID: true}
+	for _, alt := range q.AuthorAlternatives {
+		if err := alt.validate(); err != nil {
+			return err
+		}
+		if alt.AuthorID == uuid.Nil && len(alt.authorTerms()) == 0 || alt.AuthorID != uuid.Nil && ids[alt.AuthorID] ||
+			alt.MentionID != q.Metadata.MentionID || alt.MentionName != q.Metadata.MentionName ||
+			!reflect.DeepEqual(alt.mentionUserTerms(), q.Metadata.mentionUserTerms()) || !reflect.DeepEqual(alt.mentionAuthorTerms(), q.Metadata.mentionAuthorTerms()) ||
+			alt.DocumentType != q.Metadata.DocumentType || !reflect.DeepEqual(alt.DocumentTypes, q.Metadata.DocumentTypes) || !reflect.DeepEqual(alt.Date, q.Metadata.Date) {
+			return ErrInvalidCandidate
+		}
+		if alt.AuthorID != uuid.Nil {
+			ids[alt.AuthorID] = true
+		}
+	}
 	for _, alt := range q.MentionAlternatives {
 		if err := alt.validate(); err != nil {
 			return err
@@ -40,8 +55,10 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 }
 
 func (s StructuredWindowStores) findMentionAlternatives(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) (CandidateSelection[uuid.UUID], error) {
-	sources := make([]CandidateSelection[uuid.UUID], 0, 1+len(q.MentionAlternatives))
-	for _, candidate := range append([]StructuredCandidateQuery{*q.Metadata}, q.MentionAlternatives...) {
+	sources := make([]CandidateSelection[uuid.UUID], 0, 1+len(q.AuthorAlternatives)+len(q.MentionAlternatives))
+	candidates := append([]StructuredCandidateQuery{*q.Metadata}, q.AuthorAlternatives...)
+	candidates = append(candidates, q.MentionAlternatives...)
+	for _, candidate := range candidates {
 		selected, err := s.Metadata.FindStructuredCandidates(ctx, user, candidate)
 		if err != nil {
 			return CandidateSelection[uuid.UUID]{}, err
@@ -86,6 +103,11 @@ func (s StructuredWindowStores) findMentionAlternatives(ctx context.Context, use
 func (s StructuredWindowStores) recheckAllSelectedPersons(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) error {
 	if err := s.recheckSelectedPersons(ctx, user, q.Metadata); err != nil {
 		return err
+	}
+	for i := range q.AuthorAlternatives {
+		if err := s.recheckSelectedPersons(ctx, user, &q.AuthorAlternatives[i]); err != nil {
+			return err
+		}
 	}
 	for i := range q.MentionAlternatives {
 		if err := s.recheckSelectedPersons(ctx, user, &q.MentionAlternatives[i]); err != nil {

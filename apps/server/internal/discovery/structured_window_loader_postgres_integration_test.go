@@ -340,6 +340,68 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Private Cy')`, user, cy); err != nil {
 		t.Fatal(err)
 	}
+	otherAuthor := uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO persons VALUES ($1,'Other','Writer')`, []any{otherAuthor}},
+		{`INSERT INTO person_permissions VALUES ($1,$2)`, []any{otherAuthor, user}},
+		{`INSERT INTO person_aliases VALUES ($1,$2,'Private Other')`, []any{user, otherAuthor}},
+		{`INSERT INTO persons_documents VALUES ($1,$2,'author')`, []any{classDoc, otherAuthor}},
+		{`INSERT INTO person_person_relationships VALUES ($1,$2,'sister')`, []any{otherAuthor, cy}},
+	} {
+		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	multiAuthorReview := review
+	multiAuthorReview.Decisions = append([]ReviewDecision(nil), review.Decisions...)
+	multiAuthorReview.AuthorAlternatives = []ReviewedPerson{{Name: "Private Other", PersonID: otherAuthor.String()}}
+	multiAuthorReview.Mentioned = []ReviewedPerson{{Name: "Private Cy", PersonID: cy.String(), RelationshipToAuthor: []string{"author's sister"}}}
+	selectedReview(&multiAuthorReview, "mentioned_people")
+	multiAuthorQuery, err := BindReviewedStructuredIntent(ctx, user, PostgresPersons{DB: db}, multiAuthorReview)
+	if err != nil || len(multiAuthorQuery.AuthorAlternatives) != 1 {
+		t.Fatalf("second reviewed author failed permission binding: %+v %v", multiAuthorQuery, err)
+	}
+	multiAuthorWindow, err := store.Load(ctx, user, multiAuthorQuery)
+	if err != nil || len(multiAuthorWindow.Evidence) != 3 {
+		t.Fatalf("second author did not enter bounded source: %+v %v", multiAuthorWindow, err)
+	}
+	multiAuthorExplanation, err := ExplainStructuredWindow(multiAuthorQuery, multiAuthorWindow)
+	if err != nil || len(multiAuthorExplanation.Documents) != 3 {
+		t.Fatal("multiple authors not explained", err)
+	}
+	for _, doc := range multiAuthorExplanation.Documents {
+		authors := map[int]string{}
+		mention := ""
+		for _, criterion := range doc.Criteria {
+			if criterion.Criterion == ScoreAuthor {
+				authors[criterion.SelectionIndex] = criterion.Status
+			}
+			if criterion.Criterion == ScoreMention {
+				mention = criterion.Status
+			}
+		}
+		if len(authors) != 2 || doc.DocumentID == classDoc && (authors[0] != "unknown" || authors[1] != "verified" || mention != "verified") ||
+			doc.DocumentID == metaDoc && (authors[0] != "verified" || authors[1] != "unknown" || mention != "unknown") {
+			t.Fatal("other author's identity or edge incorrectly satisfied a role", doc)
+		}
+	}
+	rolePriority, err := PrioritizeStructuredRoleEvidence(multiAuthorQuery, multiAuthorWindow, multiAuthorExplanation)
+	if err != nil || len(rolePriority) != 3 || rolePriority[0].DocumentID != classDoc || rolePriority[0].TopicTier != "substantive" ||
+		rolePriority[0].AuthorMatches != 1 || rolePriority[0].MentionMatches != 1 || rolePriority[1].TopicTier == "substantive" {
+		t.Fatalf("topical author+mention hit did not lead unranked structured window: %+v %v", rolePriority, err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2`, user, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	if rejected, err := store.Load(ctx, user, multiAuthorQuery); !errors.Is(err, ErrStructuredEvidenceChanged) || len(rejected.Evidence) > 0 {
+		t.Fatal("revoked additional author survived final check", rejected, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Private Other')`, user, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
 	unservedReview := review
 	unservedReview.Query = "letters by Dad last year around the farmhouse"
 	unservedReview.Date = &ReviewedDate{Phrase: "last year"}

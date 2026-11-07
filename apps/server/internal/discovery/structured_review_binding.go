@@ -156,6 +156,30 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 		result.MentionAlternatives = append(result.MentionAlternatives, metadata)
 		metadata = first
 	}
+	for _, person := range input.AuthorAlternatives {
+		first := metadata
+		metadata.AuthorID = uuid.Nil
+		metadata.AuthorName = ""
+		metadata.AuthorRelationship = ""
+		metadata.AuthorRelationships = nil
+		if err := bindPerson(person, true); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+		metadata.RelationshipClassVersion = ""
+		terms := append([]string(nil), metadata.authorTerms()...)
+		terms = append(terms, metadata.mentionUserTerms()...)
+		terms = append(terms, metadata.mentionAuthorTerms()...)
+		for _, term := range terms {
+			if term == "family" {
+				metadata.RelationshipClassVersion = RelationshipClassVersion
+			}
+		}
+		if err := metadata.validate(); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+		result.AuthorAlternatives = append(result.AuthorAlternatives, metadata)
+		metadata = first
+	}
 	if metadata.AuthorID != uuid.Nil || len(metadata.authorTerms()) > 0 || metadata.MentionID != uuid.Nil ||
 		len(metadata.mentionUserTerms()) > 0 || len(metadata.mentionAuthorTerms()) > 0 || metadata.DocumentType != "" || len(metadata.DocumentTypes) > 0 || metadata.Date != nil {
 		if err := metadata.validate(); err != nil {

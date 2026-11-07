@@ -656,12 +656,19 @@ first-person author cue and current Person permission; no relationship called
   not assert that all mentioned Persons must appear in one document. The
   review assembly now also accepts optional extra, individually permission-
   rechecked author selections without breaking existing single-author
-  JSON/drafts; their internal candidate/evidence wiring is still pending.
+  JSON/drafts. Each selected author and mention now receives an independently
+  bounded, permission-filtered metadata source, positional evidence and a
+  final alias recheck; a directed mention-to-author edge can verify only
+  against a selected author associated with that same document.
   The reviewed product rule now explicitly makes selected People **OR within
   each role**. A later ranker must put coherent topical relevance first,
   prioritize documents with at least one matched author and mention among
   comparably topical results, and use extra permitted matches only as a
-  tie-breaker, never additive score or invented semantic evidence. Multiple explicitly
+  tie-breaker, never additive score or invented semantic evidence. An internal
+  ordering diagnostic now uses shown, verified segment references to order
+  exact coherent emotion/theme coverage before role coverage and extra
+  distinct selected People. It is not a calibrated scorer or public result.
+  Multiple explicitly
   reviewed relationship terms **for the same author or mention** now remain
   alternatives within their original direction; to-user and to-author
   requirements stay separate. SQL and metadata evidence require a current

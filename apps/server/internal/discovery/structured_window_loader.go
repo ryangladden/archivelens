@@ -17,6 +17,7 @@ type StructuredWindowRequest struct {
 	// Additional independently permission-filtered mention criteria. They
 	// retain the same author/type/date intent but must never exchange one
 	// selected Person's alias or directed edges with another's.
+	AuthorAlternatives  []StructuredCandidateQuery
 	MentionAlternatives []StructuredCandidateQuery
 	Taxonomy            *ClassificationCandidateQuery
 	// Explicitly reviewed but not served by this structured lane. Never use
@@ -145,25 +146,11 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 			date = q.Taxonomy.Date
 		}
 		for _, document := range result.Evidence {
-			criteria, err := EvaluateStructuredMetadata(document, assessment, date)
+			criteria, err := EvaluateStructuredRoleMetadata(document, q, assessment, date)
 			if err != nil {
 				return StructuredWindow{}, err
 			}
 			result.MetadataCriteria = append(result.MetadataCriteria, criteria...)
-			if assessment != nil {
-				for index, alt := range q.MentionAlternatives {
-					other, err := EvaluateStructuredMetadata(document, &alt, date)
-					if err != nil {
-						return StructuredWindow{}, err
-					}
-					for _, item := range other {
-						if item.Criterion == ScoreMention {
-							item.SelectionIndex = index + 1
-							result.MetadataCriteria = append(result.MetadataCriteria, item)
-						}
-					}
-				}
-			}
 		}
 		if err = s.Revalidator.RevalidateStructuredEvidence(ctx, user, result.Evidence); err != nil {
 			return StructuredWindow{}, err

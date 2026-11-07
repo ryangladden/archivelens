@@ -370,8 +370,13 @@ order (1) verified preferred-author **and** substantive-topic cards,
 (2) substantive-topic alternatives, then (3) unsupported-topic cards, even
 when category 3 has a matching author. For metadata-only queries there is no
 topical floor: verified author matches lead without a fabricated passage.
-Within each ordering group sort by descending score, then descending
-best-passage topical score when applicable, then stable `document_id` ascending.
+Within each ordering group, compare coherent best-passage topical strength
+first; among comparably topical documents prefer verified coverage of both
+requested Person roles, then the calibrated score, then additional *distinct*
+permitted selected People as a tie-breaker, then stable `document_id` ascending.
+Do not add a new score bonus for Person count. The current internal diagnostic
+uses exact emotion/theme categories in one shown segment as a limited proxy,
+not a calibrated topical score or semantic retrieval.
 The `author_tier` and `topic_tier` explicitly explain this ordering separately
 from the percentage; score alone is not a claim that the first card wins on
 every component.

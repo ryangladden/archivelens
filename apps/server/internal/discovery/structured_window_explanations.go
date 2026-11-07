@@ -69,25 +69,11 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 		}
 		seen[e.DocumentID] = true
 		ids = append(ids, e.DocumentID)
-		assessed, err := EvaluateStructuredMetadata(e, metadata, date)
+		assessed, err := EvaluateStructuredRoleMetadata(e, q, metadata, date)
 		if err != nil {
 			return StructuredWindowExplanations{}, err
 		}
 		expectedMetadata = append(expectedMetadata, assessed...)
-		if metadata != nil {
-			for index, alt := range q.MentionAlternatives {
-				other, err := EvaluateStructuredMetadata(e, &alt, date)
-				if err != nil {
-					return StructuredWindowExplanations{}, err
-				}
-				for _, item := range other {
-					if item.Criterion == ScoreMention {
-						item.SelectionIndex = index + 1
-						expectedMetadata = append(expectedMetadata, item)
-					}
-				}
-			}
-		}
 	}
 	if !reflect.DeepEqual(expectedMetadata, w.MetadataCriteria) {
 		return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
@@ -138,6 +124,9 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 		if w.MetadataUnavailable && q.Metadata != nil {
 			for _, criterion := range requestedMetadataCriteria(q.Metadata) {
 				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: criterion, Status: "unavailable", ReasonCode: "metadata_source_unavailable"})
+			}
+			for index := range q.AuthorAlternatives {
+				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreAuthor, SelectionIndex: index + 1, Status: "unavailable", ReasonCode: "metadata_source_unavailable"})
 			}
 			for index := range q.MentionAlternatives {
 				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreMention, SelectionIndex: index + 1, Status: "unavailable", ReasonCode: "metadata_source_unavailable"})
