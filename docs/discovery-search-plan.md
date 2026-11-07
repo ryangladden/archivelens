@@ -678,8 +678,13 @@ first-person author cue and current Person permission; no relationship called
   internal window between reads and commits a document-permission revocation,
   private-alias revocation, or a new complete classification revision on a
   separate backend; the window fails closed and the test removes its schema.
-  Still test the eventual public response path under concurrent changes and
-  one-source failure/cap behavior without disclosing stale identity or
+  A PostgreSQL-backed window test now forces either candidate source to fail
+  while the other real source and all later permission/alias/date checks still
+  run; internal explanations mark only the failed criterion unavailable.
+  Both failed sources return no evidence, and revoking the selected private
+  alias fails closed even in either degraded path. Still test the eventual
+  public response path under concurrent changes and one-source failure/cap
+  behavior without disclosing stale identity or
   classification evidence. A separate PostgreSQL integration test now
   applies the actual `000033` SQL to an isolated pre-migration temporary
   document table, proves legacy January 1 remains **day** precision, rejects

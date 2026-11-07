@@ -220,11 +220,56 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			t.Fatal("reviewed types did not remain one explainable criterion", doc)
 		}
 	}
+	// Only the failed source is unavailable. The surviving source must still
+	// recheck the selected private alias, hard date, current classification,
+	// and per-document permissions before its internal explanations exist.
+	failure := errors.New("synthetic candidate source failure")
+	metadataDown := NewPostgresStructuredWindowStores(db)
+	metadataDown.Metadata = windowMetadataStub{err: failure}
+	fromTaxonomy, err := metadataDown.Load(ctx, user, query)
+	metadataCause, _ := fromTaxonomy.SourceCauses()
+	if err != nil || !fromTaxonomy.MetadataUnavailable || fromTaxonomy.ClassificationUnavailable || !errors.Is(metadataCause, failure) || len(fromTaxonomy.Evidence) != 1 || fromTaxonomy.Evidence[0].DocumentID != classDoc {
+		t.Fatalf("taxonomy fallback lost permission-scoped/current evidence: %+v %v", fromTaxonomy, err)
+	}
+	fallback, err := ExplainStructuredWindow(query, fromTaxonomy)
+	if err != nil || len(fallback.Documents) != 1 || len(fallback.Documents[0].Criteria) != 3 ||
+		fallback.Documents[0].Criteria[0].Criterion != ScoreAuthor || fallback.Documents[0].Criteria[0].Status != "unavailable" ||
+		fallback.Documents[0].Criteria[1].Criterion != ScoreDate || fallback.Documents[0].Criteria[1].Status != "verified" ||
+		fallback.Documents[0].Criteria[2].Criterion != ScoreEmotion || fallback.Documents[0].Criteria[2].Status != "verified" {
+		t.Fatalf("metadata failure invented author evidence or lost date/classification: %+v %v", fallback, err)
+	}
+	taxonomyDown := NewPostgresStructuredWindowStores(db)
+	taxonomyDown.Taxonomy = windowTaxonomyStub{err: failure}
+	fromMetadata, err := taxonomyDown.Load(ctx, user, query)
+	_, taxonomyCause := fromMetadata.SourceCauses()
+	if err != nil || fromMetadata.MetadataUnavailable || !fromMetadata.ClassificationUnavailable || !errors.Is(taxonomyCause, failure) || len(fromMetadata.Evidence) != 3 || len(fromMetadata.Passages) != 0 {
+		t.Fatalf("metadata fallback leaked classification or lost authorized candidates: %+v %v", fromMetadata, err)
+	}
+	fallback, err = ExplainStructuredWindow(query, fromMetadata)
+	if err != nil || len(fallback.Documents) != 3 {
+		t.Fatalf("classification failure not explained: %+v %v", fallback, err)
+	}
+	for _, doc := range fallback.Documents {
+		if len(doc.Criteria) != 3 || doc.Criteria[2].Criterion != ScoreEmotion || doc.Criteria[2].Status != "unavailable" || doc.Criteria[2].ReasonCode != "classification_source_unavailable" {
+			t.Fatal("classification source failure became a nonmatch", doc)
+		}
+	}
+	metadataDown.Taxonomy = windowTaxonomyStub{err: failure}
+	if empty, err := metadataDown.Load(ctx, user, query); !errors.Is(err, ErrStructuredEvidenceUnavailable) || !errors.Is(err, failure) || len(empty.Evidence) != 0 {
+		t.Fatal("both failed sources returned private evidence", empty, err)
+	}
+	metadataDown.Taxonomy = PostgresClassifiedEvidence{DB: db}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1`, user); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.Load(ctx, user, query); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("revoked alias survived final check", err)
+	}
+	if downgraded, err := metadataDown.Load(ctx, user, query); !errors.Is(err, ErrStructuredEvidenceChanged) || len(downgraded.Evidence) > 0 {
+		t.Fatal("other source disclosed a revoked private selection after metadata failure", downgraded, err)
+	}
+	if downgraded, err := taxonomyDown.Load(ctx, user, query); !errors.Is(err, ErrStructuredEvidenceChanged) || len(downgraded.Evidence) > 0 {
+		t.Fatal("other source disclosed a revoked private selection after taxonomy failure", downgraded, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Dad')`, user, author); err != nil {
 		t.Fatal(err)
