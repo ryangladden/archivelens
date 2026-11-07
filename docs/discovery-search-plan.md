@@ -52,10 +52,18 @@ reloads all selected authorized documents, rereads active ANN embeddings/profile
 and segment hashes for selected references, then repeats document/Person/edge
 snapshot checks; observed revocation or revision changes fail closed. Private
 aliases, classification evidence, citations and the eventual HTTP response
-still need their own rechecks; these sequential reads are **not atomic**. The sources still need
-current authorized evidence fusion, verified span-overlap deduplication,
-profile-specific calibration, stable pagination, response/cursor rechecks and
-the agreed five-calendar-year soft-date fallback. These diagnostics are **not**
+still need their own rechecks; these sequential reads are **not atomic**.
+An additional internal current-span reader verifies ordered first/last span
+ordinals against the latest permitted transcription and segmentation for each
+selected segment. It fails closed on changed/missing references. Candidate-only
+passage grouping uses pairwise ≥80% overlap of the shorter window within one
+document and segmentation run, avoiding transitive chain collapse and never
+pooling distinct segments' classifications or semantic scores. It is a display
+deduplication hint, not ranked or response-authorized evidence. The sources
+still need current authorized **ranking** of the best coherent passage,
+classification/citation rechecks, profile-specific calibration, stable
+pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
+fallback. These diagnostics are **not**
 a search grant or response-time authorization. No public Discovery search route
 or atomic HTTP response grant exists.
 This interpretation alone never confirms a Person or a relationship. The
