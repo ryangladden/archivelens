@@ -697,8 +697,10 @@ first-person author cue and current Person permission; no relationship called
   ordered index migration only for an observed bottleneck and rerun the plan.
   An opt-in, isolated-schema, two-session PostgreSQL test now pauses an
   internal window between reads and commits a document-permission revocation,
-  private-alias revocation, or a new complete classification revision on a
-  separate backend; the window fails closed and the test removes its schema.
+  private-alias revocation (including the **second** of multiple selected
+  mentioned Persons during the last recheck), or a new complete classification
+  revision on a separate backend; the window fails closed and the test removes
+  its schema.
   A PostgreSQL-backed window test now forces either candidate source to fail
   while the other real source and all later permission/alias/date checks still
   run; internal explanations mark only the failed criterion unavailable.

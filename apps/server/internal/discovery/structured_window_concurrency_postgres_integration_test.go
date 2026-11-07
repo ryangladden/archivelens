@@ -221,6 +221,66 @@ func TestStructuredWindowRejectsConcurrentRevocationsAndClassificationRevision(t
 	case <-ctx.Done():
 		t.Fatal("classification revision did not terminate")
 	}
+	firstMention, secondMention := uuid.New(), uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO persons VALUES ($1,'First','Mention'),($2,'Second','Mention')`, []any{firstMention, secondMention}},
+		{`INSERT INTO person_permissions VALUES ($1,$3),($2,$3)`, []any{firstMention, secondMention, user}},
+		{`INSERT INTO person_aliases VALUES ($1,$3,'Private First'),($2,$3,'Private Second')`, []any{firstMention, secondMention, user}},
+		{`INSERT INTO persons_documents VALUES ($1,$2,'mention'),($1,$3,'mention')`, []any{doc, firstMention, secondMention}},
+	} {
+		if _, err := reader.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pluralRequest := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{MentionID: firstMention, MentionName: "Private First"},
+		MentionAlternatives: []StructuredCandidateQuery{{MentionID: secondMention, MentionName: "Private Second"}}}
+	selectedReached, selectedRelease := make(chan struct{}), make(chan struct{})
+	stores = NewPostgresStructuredWindowStores(reader)
+	for _, candidate := range []StructuredCandidateQuery{*pluralRequest.Metadata, pluralRequest.MentionAlternatives[0]} {
+		found, err := stores.Metadata.FindStructuredCandidates(ctx, user, candidate)
+		if err != nil || len(found.Items) != 1 {
+			t.Fatalf("plural candidate fixture incomplete: %d %v", len(found.Items), err)
+		}
+	}
+	for _, selection := range []struct {
+		id   uuid.UUID
+		name string
+	}{{firstMention, "Private First"}, {secondMention, "Private Second"}} {
+		allowed, err := stores.Persons.CanSelect(ctx, user, selection.name, selection.id)
+		if err != nil || !allowed {
+			t.Fatalf("plural alias fixture unavailable: %t %v", allowed, err)
+		}
+	}
+	if _, err := stores.Load(ctx, user, pluralRequest); err != nil {
+		t.Fatal("plural fixture invalid before concurrency test", err)
+	}
+	stores.Persons = &pausingSecondPersonCheck{inner: PostgresPersons{DB: reader}, reached: selectedReached, release: selectedRelease, pauseCall: 4}
+	go func() { _, err := stores.Load(ctx, user, pluralRequest); complete <- err }()
+	select {
+	case <-selectedReached:
+	case err := <-complete:
+		close(selectedRelease)
+		t.Fatal("plural window exited before final selected Person recheck", err)
+	case <-ctx.Done():
+		close(selectedRelease)
+		t.Fatal("second selected Person not reread before window return")
+	}
+	if _, err := revoker.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2`, user, secondMention); err != nil {
+		close(selectedRelease)
+		t.Fatal(err)
+	}
+	close(selectedRelease)
+	select {
+	case err := <-complete:
+		if !errors.Is(err, ErrStructuredEvidenceChanged) {
+			t.Fatal("second selected alias revoked mid-load was disclosed", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("second selected alias revocation did not terminate")
+	}
 }
 
 type pausingSecondClassificationCheck struct {
@@ -246,11 +306,16 @@ type pausingSecondPersonCheck struct {
 	inner            PostgresPersons
 	reached, release chan struct{}
 	calls            int
+	pauseCall        int // defaults to second selection for the single-alias test
 }
 
 func (s *pausingSecondPersonCheck) CanSelect(ctx context.Context, user uuid.UUID, name string, id uuid.UUID) (bool, error) {
 	s.calls++
-	if s.calls == 2 {
+	pause := s.pauseCall
+	if pause == 0 {
+		pause = 2
+	}
+	if s.calls == pause {
 		close(s.reached)
 		select {
 		case <-s.release:
