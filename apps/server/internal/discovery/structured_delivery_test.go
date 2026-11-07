@@ -8,6 +8,59 @@ import (
 	"github.com/google/uuid"
 )
 
+type changingCitedSegments struct {
+	before, after ClassifiedDocumentEvidence
+	calls         int
+}
+
+func (s *changingCitedSegments) LoadClassifiedEvidence(context.Context, uuid.UUID, ClassificationEvidenceQuery) ([]ClassifiedDocumentEvidence, error) {
+	s.calls++
+	if s.calls > 1 {
+		return []ClassifiedDocumentEvidence{s.after}, nil
+	}
+	return []ClassifiedDocumentEvidence{s.before}, nil
+}
+
+type fixedCitedText struct{}
+
+func (fixedCitedText) LoadStructuredPassageTexts(_ context.Context, _ uuid.UUID, segments []ClassifiedSegment) ([]StructuredPassageText, error) {
+	out := make([]StructuredPassageText, 0, len(segments))
+	for _, segment := range segments {
+		out = append(out, StructuredPassageText{DocumentID: segment.DocumentID, SegmentID: segment.SegmentID, Snippet: "normalized excerpt", Pages: []int{2}})
+	}
+	return out, nil
+}
+
+func TestPreparedDeliveryRejectsChangedCitedSegmentWithinStillMatchedRun(t *testing.T) {
+	ctx, user, doc, run, segRun := context.Background(), uuid.New(), uuid.New(), windowStubRun, windowStubSeg
+	q := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{DocumentType: "letter"}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}}}
+	original := ClassifiedSegment{DocumentID: doc, SegmentID: uuid.New(), ClassificationRunID: run, SegmentationRunID: segRun, FirstSpanID: uuid.New(), LastSpanID: uuid.New(), Emotions: []string{"joy"}}
+	changed := original
+	changed.SegmentID = uuid.New()
+	w := StructuredWindow{Evidence: []StructuredEvidence{{DocumentID: doc, DocumentType: "letter"}},
+		Classification: []ClassificationStatus{{DocumentID: doc, Status: "matched"}},
+		Criteria:       []ClassificationCriterionStatus{{DocumentID: doc, Criterion: ScoreEmotion, Label: "joy", Status: "matched", ClassificationRunID: run, SegmentationRunID: segRun}},
+		Passages:       []ClassifiedDocumentEvidence{{DocumentID: doc, Segments: []ClassifiedSegment{original}}}}
+	assessed, err := EvaluateStructuredMetadata(w.Evidence[0], q.Metadata, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.MetadataCriteria = assessed
+	if _, err := ExplainStructuredWindow(q, w); err != nil {
+		t.Fatal("initial classified window invalid", err)
+	}
+	segments := &changingCitedSegments{before: w.Passages[0], after: ClassifiedDocumentEvidence{DocumentID: doc, Segments: []ClassifiedSegment{changed}}}
+	stores := StructuredWindowStores{Status: windowStatusStub{status: "matched"}, Criteria: windowCriteriaStub{status: "matched"},
+		Segments: segments, PassageText: fixedCitedText{}, Revalidator: windowRecheckStub{}}
+	// The second segment can carry the same current run and label: complete
+	// per-document classification stays matched while the cited passage moves.
+	// The change must not turn the earlier excerpt into verified passage evidence.
+	window, err := stores.PrepareStructuredDelivery(ctx, user, q, w)
+	if !errors.Is(err, ErrStructuredEvidenceChanged) || len(window.Documents) != 0 || segments.calls != 2 {
+		t.Fatal("obsolete classified segment survived final excerpt checks", window, err)
+	}
+}
+
 type revokeAtFinalSelection struct{ calls int }
 
 func (s *revokeAtFinalSelection) CanSelect(context.Context, uuid.UUID, string, uuid.UUID) (bool, error) {

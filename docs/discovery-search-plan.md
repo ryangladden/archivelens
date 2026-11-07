@@ -699,7 +699,9 @@ first-person author cue and current Person permission; no relationship called
   output. An isolated PostgreSQL fixture checks nonconsecutive pages, a
   revoked document, a changed segment hash, a 501st distinct-span linked-page
   cap, wrong-document page links, page changes between excerpt reads, and
-  degraded one-source delivery. Final alias/coverage checks follow the
+  degraded one-source delivery. The final check now repeats segment-level
+  labels as well as run/criterion coverage: a different segment in the same
+  run must not validate the earlier excerpt. Final alias/coverage checks follow the
   excerpt read; a two-session test also revokes document access during
   internal delivery. This is not a public route,
   scored result, or atomic HTTP response guarantee: a later public response

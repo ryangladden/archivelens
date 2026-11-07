@@ -77,7 +77,7 @@ func (s StructuredWindowStores) PrepareStructuredDelivery(ctx context.Context, u
 	if err = s.recheckAllSelectedPersons(ctx, user, q); err != nil {
 		return StructuredPreparedDelivery{}, err
 	}
-	if err = s.recheckPreparedClassification(ctx, user, q, w, ids, true); err != nil {
+	if err = s.recheckPreparedClassification(ctx, user, q, w, ids); err != nil {
 		return StructuredPreparedDelivery{}, err
 	}
 	// Repeat identity/revision checks after all classification reads. Like
@@ -101,7 +101,7 @@ func (s StructuredWindowStores) PrepareStructuredDelivery(ctx context.Context, u
 	}
 	// The final source reads must follow excerpt construction: a Person alias
 	// can be revoked while pages are read, or a complete run can be superseded.
-	if err = s.recheckPreparedClassification(ctx, user, q, w, ids, false); err != nil {
+	if err = s.recheckPreparedClassification(ctx, user, q, w, ids); err != nil {
 		return StructuredPreparedDelivery{}, err
 	}
 	if len(ids) > 0 {
@@ -145,14 +145,15 @@ func (s StructuredWindowStores) PrepareStructuredDelivery(ctx context.Context, u
 	return result, nil
 }
 
-// Both checks share the exact same status/label comparison; the first also
-// rereads the bounded passage references, while the last follows text/page
-// reads to catch a classification revision committed during citation loading.
-func (s StructuredWindowStores) recheckPreparedClassification(ctx context.Context, user uuid.UUID, q StructuredWindowRequest, w StructuredWindow, ids []uuid.UUID, checkPassages bool) error {
+// Both checks compare status, per-label coverage AND bounded segment labels:
+// a classification within the same run can change one cited segment while
+// another still matches the document-level criterion. The final read follows
+// text/page reads so it cannot silently keep the obsolete passage reference.
+func (s StructuredWindowStores) recheckPreparedClassification(ctx context.Context, user uuid.UUID, q StructuredWindowRequest, w StructuredWindow, ids []uuid.UUID) error {
 	if q.Taxonomy == nil || w.ClassificationUnavailable || len(ids) == 0 {
 		return nil
 	}
-	if s.Status == nil || s.Criteria == nil || checkPassages && s.Segments == nil {
+	if s.Status == nil || s.Criteria == nil || s.Segments == nil {
 		return ErrStructuredEvidenceUnavailable
 	}
 	query := ClassificationEvidenceQuery{DocumentIDs: ids, Emotions: q.Taxonomy.Emotions, Themes: q.Taxonomy.Themes}
@@ -181,9 +182,6 @@ func (s StructuredWindowStores) recheckPreparedClassification(ctx context.Contex
 	checked, err := checkClassificationCriteria(ids, *q.Taxonomy, byID, criteria)
 	if err != nil || !sameClassificationCriteria(checked, w.Criteria) {
 		return fmt.Errorf("classification criteria recheck: %w", ErrStructuredEvidenceChanged)
-	}
-	if !checkPassages {
-		return nil
 	}
 	passages, err := s.Segments.LoadClassifiedEvidence(ctx, user, query)
 	if err != nil {
