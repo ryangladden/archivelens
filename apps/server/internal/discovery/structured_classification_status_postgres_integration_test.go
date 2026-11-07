@@ -85,6 +85,9 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 	add(incomplete, user, `["joy"]`, true, false)
 	add(noRun, user, `["joy"]`, false, true)
 	add(hidden, other, `["joy"]`, false, false)
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET secondary_emotion='surprise',themes='["family_life"]' WHERE classification_run_id=$1`, fixtures[matched].run); err != nil {
+		t.Fatal(err)
+	}
 	store := PostgresClassifiedEvidence{DB: db}
 	q := ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{matched, negative, incomplete, noRun, hidden}, Emotions: []string{"joy"}}
 	load := func(owner uuid.UUID) map[uuid.UUID]string {
@@ -98,6 +101,35 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 			result[row.DocumentID] = row.Status
 		}
 		return result
+	}
+	perCriterion := func() map[uuid.UUID]map[string]string {
+		t.Helper()
+		perLabel, err := store.LoadClassificationCriteria(ctx, user, ClassificationEvidenceQuery{
+			DocumentIDs: q.DocumentIDs, Emotions: []string{"joy", "sadness", "surprise"}, Themes: []string{"family_life", "education_learning"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := map[uuid.UUID]map[string]string{}
+		for _, item := range perLabel {
+			if result[item.DocumentID] == nil {
+				result[item.DocumentID] = map[string]string{}
+			}
+			key := string(item.Criterion) + ":" + item.Label
+			if _, exists := result[item.DocumentID][key]; exists {
+				t.Fatal("duplicate classification criterion", key)
+			}
+			result[item.DocumentID][key] = item.Status
+		}
+		return result
+	}
+	criteria := perCriterion()
+	if len(criteria) != 4 || len(criteria[matched]) != 5 || criteria[hidden] != nil ||
+		criteria[matched]["emotion:joy"] != "matched" || criteria[matched]["emotion:surprise"] != "matched" ||
+		criteria[matched]["emotion:sadness"] != "not_matched" || criteria[matched]["theme:family_life"] != "matched" ||
+		criteria[matched]["theme:education_learning"] != "not_matched" ||
+		criteria[negative]["emotion:sadness"] != "matched" || criteria[negative]["theme:family_life"] != "not_matched" ||
+		criteria[incomplete]["emotion:joy"] != "unknown" || criteria[noRun]["emotion:joy"] != "unknown" {
+		t.Fatalf("per-label coverage inferred from incomplete or hidden evidence: %+v", criteria)
 	}
 	first := load(user)
 	if len(first) != 4 || first[matched] != "matched" || first[negative] != "not_matched" || first[incomplete] != "unknown" || first[noRun] != "unknown" || first[hidden] != "" {
@@ -113,26 +145,26 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256=$1 WHERE classification_run_id=$2`, fmt.Sprintf("%x", sha256.Sum256([]byte("different"))), fixtures[negative].run); err != nil {
 		t.Fatal(err)
 	}
-	if result := load(user); result[negative] != "unknown" {
+	if result := load(user); result[negative] != "unknown" || perCriterion()[negative]["emotion:sadness"] != "unknown" {
 		t.Fatal("stale hash treated as verified nonmatch")
 	}
 	if _, err := db.Exec(ctx, `UPDATE classification_runs SET theme_taxonomy_version='themes-v1' WHERE id=$1`, fixtures[matched].run); err != nil {
 		t.Fatal(err)
 	}
-	if result := load(user); result[matched] != "unknown" {
+	if result := load(user); result[matched] != "unknown" || perCriterion()[matched]["emotion:joy"] != "unknown" {
 		t.Fatal("incompatible taxonomy treated as current")
 	}
 	newer := uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-05-01')`, newer, matched); err != nil {
 		t.Fatal(err)
 	}
-	if result := load(user); result[matched] != "unknown" {
+	if result := load(user); result[matched] != "unknown" || perCriterion()[matched]["emotion:joy"] != "unknown" {
 		t.Fatal("older transcript's classification treated as current")
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, matched, user); err != nil {
 		t.Fatal(err)
 	}
-	if result := load(user); result[matched] != "" {
+	if result := load(user); result[matched] != "" || perCriterion()[matched] != nil {
 		t.Fatal("revoked document returned classification status")
 	}
 	candidates, err = store.FilterCurrentClassifiedCandidates(ctx, user, q)

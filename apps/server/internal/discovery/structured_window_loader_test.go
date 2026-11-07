@@ -52,6 +52,27 @@ func (s windowStatusStub) LoadClassificationStatus(_ context.Context, _ uuid.UUI
 	return out, nil
 }
 
+type windowCriteriaStub struct {
+	status string
+	omit   bool
+}
+
+func (s windowCriteriaStub) LoadClassificationCriteria(_ context.Context, _ uuid.UUID, q ClassificationEvidenceQuery) ([]ClassificationCriterionStatus, error) {
+	out := []ClassificationCriterionStatus{}
+	for _, id := range q.DocumentIDs {
+		for _, label := range q.Emotions {
+			out = append(out, ClassificationCriterionStatus{DocumentID: id, Criterion: ScoreEmotion, Label: label, Status: s.status})
+		}
+		for _, label := range q.Themes {
+			out = append(out, ClassificationCriterionStatus{DocumentID: id, Criterion: ScoreTheme, Label: label, Status: s.status})
+		}
+	}
+	if s.omit && len(out) > 0 {
+		out = out[1:]
+	}
+	return out, nil
+}
+
 type windowPersonStub struct{ allowed bool }
 
 func (s windowPersonStub) CanSelect(context.Context, uuid.UUID, string, uuid.UUID) (bool, error) {
@@ -62,12 +83,21 @@ func TestStructuredWindowLoaderRechecksSourcesAndNeverSilentlyDropsFailures(t *t
 	user, metaID, classID, person := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	failure := errors.New("internal source failed")
 	base := StructuredWindowStores{Metadata: windowMetadataStub{ids: []uuid.UUID{metaID}}, Taxonomy: windowTaxonomyStub{ids: []uuid.UUID{classID}},
-		Status: windowStatusStub{status: "matched"}, Evidence: windowEvidenceStub{}, Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true}}
+		Status: windowStatusStub{status: "matched"}, Criteria: windowCriteriaStub{status: "matched"}, Evidence: windowEvidenceStub{}, Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true}}
 	request := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{AuthorID: person, AuthorName: "Private"}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}}}
 	result, err := base.Load(context.Background(), user, request)
-	if err != nil || len(result.Evidence) != 2 || len(result.Classification) != 2 || result.MetadataUnavailable || result.ClassificationUnavailable {
+	if err != nil || len(result.Evidence) != 2 || len(result.Classification) != 2 || len(result.Criteria) != 2 || result.MetadataUnavailable || result.ClassificationUnavailable {
 		t.Fatalf("valid independent windows not assembled: %+v %v", result, err)
 	}
+	base.Criteria = windowCriteriaStub{status: "unknown"}
+	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("inconsistent per-label classification accepted", err)
+	}
+	base.Criteria = windowCriteriaStub{status: "matched", omit: true}
+	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("missing per-label evidence became a nonmatch", err)
+	}
+	base.Criteria = windowCriteriaStub{status: "matched"}
 	base.Status = windowStatusStub{status: "unknown"}
 	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("stale classification counted as verified", err)

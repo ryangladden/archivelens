@@ -92,7 +92,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	query := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{AuthorID: author, AuthorName: "Dad", Date: date}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: date}}
 	store := NewPostgresStructuredWindowStores(db)
 	result, err := store.Load(ctx, user, query)
-	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || result.MetadataUnavailable || result.ClassificationUnavailable {
+	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || result.MetadataUnavailable || result.ClassificationUnavailable {
 		t.Fatalf("two authorized independent sources failed: %+v %v", result, err)
 	}
 	foundAuthor := false
@@ -113,6 +113,21 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			unknown++
 		}
 	}
+	criteriaMatched, criteriaUnknown := 0, 0
+	for _, item := range result.Criteria {
+		if item.Criterion != ScoreEmotion || item.Label != "joy" {
+			t.Fatal("unrequested criterion escaped", item)
+		}
+		if item.DocumentID == classDoc && item.Status == "matched" {
+			criteriaMatched++
+		}
+		if (item.DocumentID == metaDoc || item.DocumentID == stale) && item.Status == "unknown" {
+			criteriaUnknown++
+		}
+	}
+	if criteriaMatched != 1 || criteriaUnknown != 2 {
+		t.Fatal("per-label coverage misreported", result.Criteria)
+	}
 	if matches != 1 || unknown != 2 {
 		t.Fatal("unknown metadata classification misrepresented as nonmatch", result.Classification)
 	}
@@ -129,12 +144,17 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		t.Fatal(err)
 	}
 	result, err = store.Load(ctx, user, query)
-	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 {
+	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 {
 		t.Fatalf("hard date alternative disappeared with taxonomy change: %+v %v", result, err)
 	}
 	for _, item := range result.Classification {
 		if item.Status != "unknown" {
 			t.Fatalf("stale taxonomy treated as verified: %+v", result.Classification)
+		}
+	}
+	for _, item := range result.Criteria {
+		if item.Status != "unknown" {
+			t.Fatalf("stale per-label evidence treated as verified: %+v", result.Criteria)
 		}
 	}
 	taxonomyOnly, err := store.Load(ctx, user, StructuredWindowRequest{Taxonomy: query.Taxonomy})

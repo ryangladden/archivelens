@@ -591,9 +591,17 @@ first-person author cue and current Person permission; no relationship called
   explicit unavailable flags and retain their internal causes; both failing
   sources fail the window. Unit and PostgreSQL tests cover these paths, hidden
   and stale taxonomy rows, aliases, and unknown metadata classification. This
-  is **not** a fully scored, explainable result or public search response;
-  segment excerpts, criterion-specific evidence, representative EXPLAIN plans,
-  and concurrent response-time guarantees remain outstanding.
+  is **not** a fully scored, explainable result or public search response.
+  A bounded, permission-scoped per-label reader now distinguishes current
+  `matched`, complete-run `not_matched`, and incomplete/stale `unknown` for
+  **each** requested emotion and theme. The window cross-checks this list
+  against its independent document-level status read and fails closed on
+  missing, duplicate, or contradictory coverage; PostgreSQL tests cover
+  secondary emotions, themes, hash/taxonomy/transcription changes, missing
+  runs, and revoked documents. A three-passage preview is never treated as
+  a complete nonmatch. Actual selected segment excerpts, metadata criterion
+  explanations, representative EXPLAIN plans, and concurrent response-time
+  guarantees remain outstanding.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

@@ -19,7 +19,8 @@ type StructuredWindowRequest struct {
 
 type StructuredWindow struct {
 	Evidence                  []StructuredEvidence
-	Classification            []ClassificationStatus // unknown is not a verified nonmatch
+	Classification            []ClassificationStatus          // unknown is not a verified nonmatch
+	Criteria                  []ClassificationCriterionStatus // per-label complete-run status
 	CandidateLimited          bool
 	MetadataUnavailable       bool
 	ClassificationUnavailable bool
@@ -41,6 +42,7 @@ type StructuredWindowStores struct {
 	Metadata    StructuredCandidateStore
 	Taxonomy    ClassifiedCandidateSource
 	Status      ClassifiedStatusStore
+	Criteria    ClassifiedCriteriaStore
 	Evidence    StructuredEvidenceStore
 	Revalidator StructuredEvidenceRevalidator
 	Persons     PersonSelector
@@ -50,7 +52,7 @@ type StructuredWindowStores struct {
 // not register an HTTP route or give a draft search authorization.
 func NewPostgresStructuredWindowStores(db *pgxpool.Pool) StructuredWindowStores {
 	return StructuredWindowStores{Metadata: PostgresStructuredCandidates{DB: db},
-		Taxonomy: PostgresClassifiedEvidence{DB: db}, Status: PostgresClassifiedEvidence{DB: db},
+		Taxonomy: PostgresClassifiedEvidence{DB: db}, Status: PostgresClassifiedEvidence{DB: db}, Criteria: PostgresClassifiedEvidence{DB: db},
 		Evidence: PostgresStructuredEvidence{DB: db}, Revalidator: PostgresStructuredEvidence{DB: db}, Persons: PostgresPersons{DB: db}}
 }
 
@@ -74,7 +76,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 	if q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) {
 		return StructuredWindow{}, ErrInvalidCandidate
 	}
-	result := StructuredWindow{Evidence: []StructuredEvidence{}, Classification: []ClassificationStatus{}}
+	result := StructuredWindow{Evidence: []StructuredEvidence{}, Classification: []ClassificationStatus{}, Criteria: []ClassificationCriterionStatus{}}
 	var metadata, taxonomy CandidateSelection[uuid.UUID]
 	if q.Metadata != nil {
 		if s.Metadata == nil {
@@ -139,7 +141,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 		}
 	}
 	if q.Taxonomy != nil && !result.ClassificationUnavailable && len(selected.Items) > 0 {
-		if s.Status == nil {
+		if s.Status == nil || s.Criteria == nil {
 			return StructuredWindow{}, ErrStructuredEvidenceUnavailable
 		}
 		status, err := s.Status.LoadClassificationStatus(ctx, user, ClassificationEvidenceQuery{
@@ -161,10 +163,19 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 		}
 		for _, id := range selected.Items {
 			value, ok := byID[id]
-			if !ok {
+			if !ok || value != "matched" && value != "not_matched" && value != "unknown" {
 				return StructuredWindow{}, ErrStructuredEvidenceChanged
 			}
 			result.Classification = append(result.Classification, ClassificationStatus{DocumentID: id, Status: value})
+		}
+		criteria, err := s.Criteria.LoadClassificationCriteria(ctx, user, ClassificationEvidenceQuery{
+			DocumentIDs: selected.Items, Emotions: q.Taxonomy.Emotions, Themes: q.Taxonomy.Themes})
+		if err != nil {
+			return StructuredWindow{}, err
+		}
+		result.Criteria, err = checkClassificationCriteria(selected.Items, *q.Taxonomy, byID, criteria)
+		if err != nil {
+			return StructuredWindow{}, err
 		}
 	}
 	return result, nil

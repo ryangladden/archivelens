@@ -34,7 +34,7 @@ func (s PostgresClassifiedEvidence) FilterCurrentClassifiedCandidates(ctx contex
 // and the independent taxonomy candidate source. The all-documents source
 // must not apply a global top-k before this authorization/revision predicate.
 const classificationStatusRelation = `WITH status_relation AS (
-    SELECT d.id,d.updated_at,
+    SELECT d.id,d.updated_at,run.id AS classification_run_id,segmentation.id AS segmentation_run_id,
       CASE WHEN run.id IS NOT NULL
          AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version='themes-v2'
          AND run.expected_segment_count>0

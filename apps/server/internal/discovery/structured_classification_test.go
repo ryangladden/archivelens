@@ -23,6 +23,9 @@ func TestClassifiedEvidenceRequiresBoundedDeployedLabelsAndIDs(t *testing.T) {
 		if _, err := store.LoadClassifiedEvidence(context.Background(), user, q); !errors.Is(err, ErrInvalidCandidate) {
 			t.Fatalf("untrusted label or IDs were accepted: %+v %v", q, err)
 		}
+		if _, err := store.LoadClassificationCriteria(context.Background(), user, q); !errors.Is(err, ErrInvalidCandidate) {
+			t.Fatalf("invalid per-label query accepted: %+v %v", q, err)
+		}
 		if _, err := store.LoadClassificationStatus(context.Background(), user, q); !errors.Is(err, ErrInvalidCandidate) {
 			t.Fatalf("untrusted classification status input accepted: %+v %v", q, err)
 		}
@@ -44,6 +47,9 @@ func TestClassifiedEvidenceRequiresBoundedDeployedLabelsAndIDs(t *testing.T) {
 	}
 	if _, err := store.LoadClassifiedEvidence(context.Background(), user, q); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
 		t.Fatal("unavailable store reported a user error")
+	}
+	if _, err := store.LoadClassificationCriteria(context.Background(), user, q); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+		t.Fatal("per-label status returned a false nonmatch when unavailable")
 	}
 	if _, err := store.LoadClassificationStatus(context.Background(), user, q); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
 		t.Fatal("unavailable classification status store reported a user error")

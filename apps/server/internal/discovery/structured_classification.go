@@ -76,6 +76,20 @@ type ClassificationStatus struct {
 	Status     string // matched, not_matched, unknown
 }
 
+// ClassificationCriterionStatus is a per-label fact about a complete current
+// run, not a document relevance judgment. A capped passage preview cannot
+// establish a nonmatch; only the complete checked run can.
+type ClassificationCriterionStatus struct {
+	DocumentID uuid.UUID
+	Criterion  ScoreCriterion // emotion or theme
+	Label      string
+	Status     string // matched, not_matched, unknown
+}
+
+type ClassifiedCriteriaStore interface {
+	LoadClassificationCriteria(context.Context, uuid.UUID, ClassificationEvidenceQuery) ([]ClassificationCriterionStatus, error)
+}
+
 type ClassifiedStatusStore interface {
 	// Every status is computed from one permission-scoped SQL statement. A
 	// future public response must recheck permissions and revisions again.
