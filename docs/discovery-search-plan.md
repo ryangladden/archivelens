@@ -24,7 +24,18 @@ private user-to-Person relationship selection first and a permitted, directed
 self-Person edge only when no direct selection exists for that Person. Direct
 selections remain distinct evidence (`to_user_direct`), not fabricated
 Person-to-Person edges. Changes/revocations are rechecked on later reads.
-There is still no public Discovery search route or atomic HTTP response grant.
+An **internal Phase 3 planning diagnostic** now expands a freshly parsed,
+role-anchored author/mention name against each currently permitted Person's
+complete first name, last name, full name, and only the searching user's exact
+private alias. It ORs all permitted People within the role; an exact to-user
+relationship can scope the same Person, while to-author remains document-
+dependent. Direct private relationship labels take precedence over self edges.
+Each independently bounded Person read reports the 65th match instead of
+claiming that the first 64 were all People; later reads recheck detected
+permission/alias/relationship changes. Model-only mappings, semantic wording,
+unsupported media and unresolved time remain explicit unserved intent.
+This diagnostic is **not** a search grant or a response-time authorization.
+No public Discovery search route or atomic HTTP response grant exists.
 This interpretation alone never confirms a Person or a relationship. The
 [Phase 0 search-result contract](discovery-result-contract.md) now proposes a
 response/evidence shape, partial-failure semantics, draft request/cursor
