@@ -667,9 +667,13 @@ first-person author cue and current Person permission; no relationship called
   separate backend; the window fails closed and the test removes its schema.
   Still test the eventual public response path under concurrent changes and
   one-source failure/cap behavior without disclosing stale identity or
-  classification evidence. Then verify year-only boundary/missing-date
-  behavior on an explicitly migrated test
-  schema, not by relying on a Compose mount for existing volumes.
+  classification evidence. A separate PostgreSQL integration test now
+  applies the actual `000033` SQL to an isolated pre-migration temporary
+  document table, proves legacy January 1 remains **day** precision, rejects
+  invalid year-only/undated writes, checks partial-year hard-bound exclusion
+  and explicit-year soft ambiguity, then revokes document access. Keep the
+  taxonomy source and eventual response path in the migrated-schema
+  verification gate; do not rely on a Compose mount for existing volumes.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author
