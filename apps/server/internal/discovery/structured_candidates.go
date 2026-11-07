@@ -10,28 +10,53 @@ import (
 // StructuredCandidateQuery is internal typed input, not a browser request or
 // parser output. The caller must revalidate any reviewed Person before using
 // candidates and must not treat an absent edge as a negative document fact.
-// Dates and classification evidence are not implemented by this initial slice.
+// Dates and classification evidence are separate, still-internal sources.
 type StructuredCandidateQuery struct {
-	AuthorID           uuid.UUID
-	AuthorRelationship string // exact stored to-user direction; no class expansion
-	MentionID          uuid.UUID
-	DocumentType       string
+	AuthorID                    uuid.UUID
+	AuthorRelationship          string // exact stored term or versioned family class, to user
+	MentionID                   uuid.UUID
+	MentionRelationshipToUser   string
+	MentionRelationshipToAuthor string // edge from an actual associated author to an associated mention
+	RelationshipClassVersion    string // required for "family", empty otherwise
+	DocumentType                string
 }
 
 func (q StructuredCandidateQuery) validate() error {
-	if q.AuthorID == uuid.Nil && q.AuthorRelationship == "" && q.MentionID == uuid.Nil && q.DocumentType == "" {
+	if q.AuthorID == uuid.Nil && q.AuthorRelationship == "" && q.MentionID == uuid.Nil &&
+		q.MentionRelationshipToUser == "" && q.MentionRelationshipToAuthor == "" && q.DocumentType == "" {
 		return ErrInvalidCandidate
 	}
 	if q.DocumentType != "" && q.DocumentType != "letter" && q.DocumentType != "journal" {
 		return ErrInvalidCandidate
 	}
-	if q.AuthorRelationship != "" {
-		canonical, ok := persons.CanonicalRelationshipTerm(q.AuthorRelationship)
-		if !ok || canonical != q.AuthorRelationship {
-			return ErrInvalidCandidate
+	classRequested := false
+	for _, value := range []string{q.AuthorRelationship, q.MentionRelationshipToUser, q.MentionRelationshipToAuthor} {
+		if value == "family" {
+			classRequested = true
+			continue
+		}
+		if value != "" {
+			canonical, ok := persons.CanonicalRelationshipTerm(value)
+			if !ok || canonical != value {
+				return ErrInvalidCandidate
+			}
 		}
 	}
+	if classRequested != (q.RelationshipClassVersion == RelationshipClassVersion) ||
+		q.RelationshipClassVersion != "" && q.RelationshipClassVersion != RelationshipClassVersion {
+		return ErrInvalidCandidate
+	}
 	return nil
+}
+
+func candidateRelationshipOptions(value string) []string {
+	if value == "family" {
+		return append([]string(nil), familyRelationships...)
+	}
+	if value == "" {
+		return []string{"spouse"}
+	} // valid inert SQL placeholder
+	return []string{value}
 }
 
 type StructuredCandidateStore interface {

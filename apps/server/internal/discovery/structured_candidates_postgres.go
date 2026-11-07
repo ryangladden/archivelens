@@ -24,10 +24,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
 	hasAuthor := query.AuthorID != uuid.Nil || query.AuthorRelationship != ""
 	hasID := query.AuthorID != uuid.Nil
 	hasRelation := query.AuthorRelationship != ""
-	relation := query.AuthorRelationship
-	if !hasRelation {
-		relation = "spouse"
-	} // valid enum value even when branch inactive
+	hasMention := query.MentionID != uuid.Nil || query.MentionRelationshipToUser != "" || query.MentionRelationshipToAuthor != ""
 	rows, err := s.DB.Query(ctx, `WITH eligible AS (
         SELECT d.id,d.updated_at,
           ($2::boolean AND EXISTS (
@@ -39,7 +36,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
                 SELECT 1 FROM user_self_persons self
                 JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
                 JOIN person_person_relationships edge ON edge.from_person_id=self.person_id
-                  AND edge.to_person_id=author_assoc.person_id AND edge.relationship=$6::person_relationship_type
+                  AND edge.to_person_id=author_assoc.person_id AND edge.relationship::text=ANY($6::text[])
                 WHERE self.user_id=$1
               ))
           )) AS preferred,
@@ -48,19 +45,37 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
               SELECT 1 FROM persons_documents mention_assoc
               JOIN person_permissions mention_access ON mention_access.person_id=mention_assoc.person_id AND mention_access.user_id=$1
               WHERE mention_assoc.document_id=d.id AND mention_assoc.role='mention'
-                AND mention_assoc.person_id=$9::uuid
+                AND (NOT $9::boolean OR mention_assoc.person_id=$10::uuid)
+                AND (NOT $11::boolean OR EXISTS (
+                    SELECT 1 FROM user_self_persons self
+                    JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
+                    JOIN person_person_relationships to_user ON to_user.from_person_id=self.person_id
+                      AND to_user.to_person_id=mention_assoc.person_id AND to_user.relationship::text=ANY($12::text[])
+                    WHERE self.user_id=$1
+                ))
+                AND (NOT $13::boolean OR EXISTS (
+                    SELECT 1 FROM persons_documents author_assoc
+                    JOIN person_permissions author_access ON author_access.person_id=author_assoc.person_id AND author_access.user_id=$1
+                    JOIN person_person_relationships to_author ON to_author.from_person_id=author_assoc.person_id
+                      AND to_author.to_person_id=mention_assoc.person_id AND to_author.relationship::text=ANY($14::text[])
+                    WHERE author_assoc.document_id=d.id AND author_assoc.role='author'
+                      AND (NOT $4::boolean OR author_assoc.person_id=$3::uuid)
+                ))
             ))) AS general
         FROM documents d JOIN document_permissions doc_access ON doc_access.document_id=d.id AND doc_access.user_id=$1
         WHERE d.upload_state='uploaded' AND d.medium='visual'
     ), preferred_pool AS (
-        SELECT id,updated_at FROM eligible WHERE preferred ORDER BY updated_at DESC,id DESC LIMIT $10
+        SELECT id,updated_at FROM eligible WHERE preferred ORDER BY updated_at DESC,id DESC LIMIT $15
     ), general_pool AS (
-        SELECT id,updated_at FROM eligible WHERE general AND NOT preferred ORDER BY updated_at DESC,id DESC LIMIT $10
+        SELECT id,updated_at FROM eligible WHERE general AND NOT preferred ORDER BY updated_at DESC,id DESC LIMIT $15
     )
     SELECT id,source FROM (
         SELECT id,updated_at,'preferred'::text AS source FROM preferred_pool
         UNION ALL SELECT id,updated_at,'general'::text FROM general_pool
-    ) pools ORDER BY source DESC,updated_at DESC,id DESC`, user, hasAuthor, query.AuthorID, hasID, hasRelation, relation, query.DocumentType, query.MentionID != uuid.Nil, query.MentionID, MaxStructuredDocuments+1)
+    ) pools ORDER BY source DESC,updated_at DESC,id DESC`, user, hasAuthor, query.AuthorID, hasID, hasRelation, candidateRelationshipOptions(query.AuthorRelationship),
+		query.DocumentType, hasMention, query.MentionID != uuid.Nil, query.MentionID,
+		query.MentionRelationshipToUser != "", candidateRelationshipOptions(query.MentionRelationshipToUser),
+		query.MentionRelationshipToAuthor != "", candidateRelationshipOptions(query.MentionRelationshipToAuthor), MaxStructuredDocuments+1)
 	if err != nil {
 		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
 	}

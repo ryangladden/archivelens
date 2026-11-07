@@ -13,6 +13,8 @@ func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.
 		{}, {DocumentType: "audio"}, {DocumentType: "book"},
 		{AuthorRelationship: "self"}, {AuthorRelationship: "family"},
 		{AuthorRelationship: "My Wife"},
+		{AuthorRelationship: "wife", RelationshipClassVersion: RelationshipClassVersion},
+		{MentionRelationshipToAuthor: "self"},
 	} {
 		if query.validate() != ErrInvalidCandidate {
 			t.Fatalf("invalid candidate input accepted: %+v", query)
@@ -20,6 +22,9 @@ func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.
 	}
 	for _, query := range []StructuredCandidateQuery{
 		{DocumentType: "letter"}, {AuthorID: uuid.New()}, {AuthorRelationship: "wife"}, {MentionID: uuid.New()},
+		{AuthorRelationship: "family", RelationshipClassVersion: RelationshipClassVersion},
+		{MentionRelationshipToAuthor: "family", RelationshipClassVersion: RelationshipClassVersion},
+		{MentionRelationshipToUser: "sister"},
 	} {
 		if err := query.validate(); err != nil {
 			t.Fatalf("valid input rejected: %v", err)

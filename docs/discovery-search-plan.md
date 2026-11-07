@@ -552,9 +552,13 @@ first-person author cue and current Person permission; no relationship called
   probe includes hidden newer documents, stale hashes, incomplete runs,
   incompatible versions, and revocation. This is still unranked internal
   retrieval, not a public result/score, Discovery search release, or search
-  grant. Still add safe cross-source fusion, private aliases, relationship
-  classes, partial dates, soft/hard ranges, final pre-response reauthorization,
-  and representative EXPLAIN/performance tests.
+  grant. The metadata candidate source also supports an explicit
+  `family-relationships-v1` class (never an unversioned substring match) and
+  directed mention-to-user or mention-to-associated-author edges, requiring
+  permission on every Person and an actual document role. PostgreSQL tests
+  cover reversed edges and revoked endpoints. Still add safe cross-source
+  fusion, private-alias revalidation, partial dates, soft/hard ranges, final
+  pre-response reauthorization, and representative EXPLAIN/performance tests.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author
