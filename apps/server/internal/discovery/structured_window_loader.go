@@ -55,6 +55,7 @@ type StructuredWindowStores struct {
 	Status      ClassifiedStatusStore
 	Criteria    ClassifiedCriteriaStore
 	Segments    ClassifiedEvidenceStore
+	PassageText StructuredPassageTextStore
 	Evidence    StructuredEvidenceStore
 	Revalidator StructuredEvidenceRevalidator
 	Persons     PersonSelector
@@ -64,7 +65,7 @@ type StructuredWindowStores struct {
 // not register an HTTP route or give a draft search authorization.
 func NewPostgresStructuredWindowStores(db *pgxpool.Pool) StructuredWindowStores {
 	return StructuredWindowStores{Metadata: PostgresStructuredCandidates{DB: db},
-		Taxonomy: PostgresClassifiedEvidence{DB: db}, Status: PostgresClassifiedEvidence{DB: db}, Criteria: PostgresClassifiedEvidence{DB: db}, Segments: PostgresClassifiedEvidence{DB: db},
+		Taxonomy: PostgresClassifiedEvidence{DB: db}, Status: PostgresClassifiedEvidence{DB: db}, Criteria: PostgresClassifiedEvidence{DB: db}, Segments: PostgresClassifiedEvidence{DB: db}, PassageText: PostgresStructuredPassageText{DB: db},
 		Evidence: PostgresStructuredEvidence{DB: db}, Revalidator: PostgresStructuredEvidence{DB: db}, Persons: PostgresPersons{DB: db}}
 }
 
@@ -215,7 +216,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 			return StructuredWindow{}, err
 		}
 		checked, err := checkClassificationCriteria(selected.Items, *q.Taxonomy, byID, fresh)
-		if err != nil || !reflect.DeepEqual(checked, result.Criteria) {
+		if err != nil || !sameClassificationCriteria(checked, result.Criteria) {
 			return StructuredWindow{}, ErrStructuredEvidenceChanged
 		}
 	}

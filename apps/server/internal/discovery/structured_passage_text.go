@@ -1,0 +1,134 @@
+package discovery
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
+)
+
+const MaxStructuredSnippetRunes = 240
+const maxStructuredPassageBytes = 262144
+
+// StructuredPassageText is an INTERNAL normalized segment excerpt. The page
+// numbers are actual links from spans in this segment's current transcription,
+// never a model-supplied page or a guessed continuous page range.
+type StructuredPassageText struct {
+	DocumentID   uuid.UUID
+	SegmentID    uuid.UUID
+	Snippet      string
+	Pages        []int
+	PagesLimited bool
+}
+
+type StructuredPassageTextStore interface {
+	LoadStructuredPassageTexts(context.Context, uuid.UUID, []ClassifiedSegment) ([]StructuredPassageText, error)
+}
+
+type PostgresStructuredPassageText struct{ DB *pgxpool.Pool }
+
+func boundedStructuredSnippet(content string) string {
+	content = strings.TrimSpace(content)
+	if utf8.RuneCountInString(content) <= MaxStructuredSnippetRunes {
+		return content
+	}
+	runes := []rune(content)
+	return strings.TrimSpace(string(runes[:MaxStructuredSnippetRunes])) + "…"
+}
+
+// Permission and latest-version joins are repeated here; a previously checked
+// window does not authorize dereferencing a stale or revoked segment. This
+// reader returns nothing unless every requested reference remains current.
+func (s PostgresStructuredPassageText) LoadStructuredPassageTexts(ctx context.Context, user uuid.UUID, segments []ClassifiedSegment) ([]StructuredPassageText, error) {
+	if user == uuid.Nil || len(segments) == 0 || len(segments) > MaxStructuredDocuments*maxClassifiedSegmentsPerDocument {
+		return nil, ErrInvalidCandidate
+	}
+	ids := make([]uuid.UUID, 0, len(segments))
+	expected := map[uuid.UUID]ClassifiedSegment{}
+	for _, segment := range segments {
+		if segment.DocumentID == uuid.Nil || segment.SegmentID == uuid.Nil || segment.ClassificationRunID == uuid.Nil || segment.SegmentationRunID == uuid.Nil || segment.FirstSpanID == uuid.Nil || segment.LastSpanID == uuid.Nil || expected[segment.SegmentID].SegmentID != uuid.Nil {
+			return nil, ErrInvalidCandidate
+		}
+		expected[segment.SegmentID] = segment
+		ids = append(ids, segment.SegmentID)
+	}
+	if s.DB == nil {
+		return nil, ErrStructuredEvidenceUnavailable
+	}
+	rows, err := s.DB.Query(ctx, `WITH wanted AS (SELECT segment_id,position FROM unnest($2::uuid[]) WITH ORDINALITY AS selected(segment_id,position))
+      SELECT wanted.segment_id,d.id,seg.content,seg.segmentation_run_id,c.id,seg.first_span_id,seg.last_span_id,
+        ARRAY(SELECT number FROM (
+          SELECT DISTINCT p.page_number AS number
+          FROM document_spans span
+          JOIN page_spans link ON link.span_id=span.id
+          JOIN pages p ON p.id=link.page_id AND p.document_id=d.id
+          WHERE span.transcription_version_id=t.id AND span.ordinal>=first_span.ordinal AND span.ordinal<=last_span.ordinal
+          ORDER BY number LIMIT $3
+        ) linked) AS pages
+      FROM wanted JOIN document_segments seg ON seg.id=wanted.segment_id
+      JOIN segmentation_runs s ON s.id=seg.segmentation_run_id AND s.status='succeeded'
+      JOIN documents d ON d.id=s.document_id AND d.upload_state='uploaded' AND d.medium='visual'
+      JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$1
+      JOIN normalization_versions n ON n.id=s.normalization_version_id AND n.document_id=d.id AND n.status='succeeded'
+      JOIN transcription_versions t ON t.id=n.transcription_version_id AND t.document_id=d.id AND t.status='succeeded'
+      JOIN document_spans first_span ON first_span.id=seg.first_span_id AND first_span.transcription_version_id=t.id
+      JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=t.id AND first_span.ordinal<=last_span.ordinal
+      JOIN classification_runs c ON c.segmentation_run_id=s.id AND c.document_id=d.id AND c.status='succeeded'
+        AND c.emotion_taxonomy_version='emotions-v2' AND c.theme_taxonomy_version='themes-v2'
+      JOIN segment_classifications sc ON sc.classification_run_id=c.id AND sc.segment_id=seg.id
+        AND sc.content_sha256=encode(sha256(convert_to(seg.content,'UTF8')),'hex')
+      WHERE s.id=(SELECT id FROM segmentation_runs WHERE document_id=d.id AND status='succeeded' AND normalization_version_id=n.id ORDER BY updated_at DESC,id DESC LIMIT 1)
+        AND n.id=(SELECT id FROM normalization_versions WHERE document_id=d.id AND status='succeeded' AND transcription_version_id=t.id ORDER BY updated_at DESC,id DESC LIMIT 1)
+        AND t.id=(SELECT id FROM transcription_versions WHERE document_id=d.id AND status='succeeded' ORDER BY updated_at DESC,id DESC LIMIT 1)
+        AND c.id=(SELECT id FROM classification_runs WHERE document_id=d.id AND segmentation_run_id=s.id AND status='succeeded' ORDER BY updated_at DESC,id DESC LIMIT 1)
+        AND octet_length(seg.content)<=$4
+      ORDER BY wanted.position`, user, ids, MaxMatchingPages+1, maxStructuredPassageBytes)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	result := make([]StructuredPassageText, 0, len(segments))
+	seen := map[uuid.UUID]bool{}
+	for rows.Next() {
+		var segmentID, docID, segRun, classRun, first, last uuid.UUID
+		var content string
+		var numbers []int32
+		if err := rows.Scan(&segmentID, &docID, &content, &segRun, &classRun, &first, &last, &numbers); err != nil {
+			rows.Close()
+			return nil, diagnostics.At(err)
+		}
+		original, ok := expected[segmentID]
+		if !ok || seen[segmentID] || original.DocumentID != docID || original.SegmentationRunID != segRun || original.ClassificationRunID != classRun || original.FirstSpanID != first || original.LastSpanID != last || !utf8.ValidString(content) {
+			rows.Close()
+			return nil, ErrStructuredEvidenceChanged
+		}
+		seen[segmentID] = true
+		item := StructuredPassageText{DocumentID: docID, SegmentID: segmentID, Snippet: boundedStructuredSnippet(content), Pages: []int{}, PagesLimited: len(numbers) > MaxMatchingPages}
+		for index, number := range numbers {
+			if index >= MaxMatchingPages {
+				break
+			}
+			if number < 1 {
+				rows.Close()
+				return nil, ErrStructuredEvidenceChanged
+			}
+			item.Pages = append(item.Pages, int(number))
+		}
+		if item.Snippet == "" {
+			rows.Close()
+			return nil, ErrStructuredEvidenceChanged
+		}
+		result = append(result, item)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	if len(result) != len(segments) {
+		return nil, ErrStructuredEvidenceChanged
+	}
+	return result, nil
+}

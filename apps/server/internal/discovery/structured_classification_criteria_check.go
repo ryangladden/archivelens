@@ -8,6 +8,31 @@ type classificationCriterionKey struct {
 	Label      string
 }
 
+// The evidence loader and a later delivery can enumerate the same authorized
+// documents in different orders. Only identity, per-label status and current
+// run IDs are evidence; array order is not.
+func sameClassificationCriteria(first, second []ClassificationCriterionStatus) bool {
+	if len(first) != len(second) {
+		return false
+	}
+	byKey := map[classificationCriterionKey]ClassificationCriterionStatus{}
+	for _, item := range first {
+		key := classificationCriterionKey{item.DocumentID, item.Criterion, item.Label}
+		if _, ok := byKey[key]; ok {
+			return false
+		}
+		byKey[key] = item
+	}
+	for _, item := range second {
+		key := classificationCriterionKey{item.DocumentID, item.Criterion, item.Label}
+		if byKey[key] != item {
+			return false
+		}
+		delete(byKey, key)
+	}
+	return len(byKey) == 0
+}
+
 // checkClassificationCriteria detects authorization/revision disagreement
 // between two independent reads rather than returning contradictory evidence.
 // The per-label list must be complete, unique, and consistent with the

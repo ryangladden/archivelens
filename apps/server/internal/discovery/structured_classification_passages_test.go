@@ -7,6 +7,23 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestClassificationCriteriaRecheckIsOrderIndependentButNeverRevisionIndependent(t *testing.T) {
+	a, b, run := uuid.New(), uuid.New(), uuid.New()
+	first := []ClassificationCriterionStatus{{DocumentID: a, Criterion: ScoreEmotion, Label: "joy", Status: "matched", ClassificationRunID: run},
+		{DocumentID: b, Criterion: ScoreEmotion, Label: "joy", Status: "unknown"}}
+	if !sameClassificationCriteria(first, []ClassificationCriterionStatus{first[1], first[0]}) {
+		t.Fatal("same current classifications in different document order were rejected")
+	}
+	changed := []ClassificationCriterionStatus{first[1], first[0]}
+	changed[1].ClassificationRunID = uuid.New()
+	if sameClassificationCriteria(first, changed) {
+		t.Fatal("new classification revision was accepted")
+	}
+	if sameClassificationCriteria(first, []ClassificationCriterionStatus{first[0], first[0]}) {
+		t.Fatal("duplicate label obscured missing document")
+	}
+}
+
 func TestClassifiedPassageCapNeverChangesPerCriterionCoverage(t *testing.T) {
 	doc, run, segRun, unknown := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	criteria := []ClassificationCriterionStatus{

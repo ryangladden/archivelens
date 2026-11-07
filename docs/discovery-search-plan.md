@@ -690,7 +690,16 @@ first-person author cue and current Person permission; no relationship called
   previews without making them proof of absence. The reviewed private-alias,
   date, and taxonomy PostgreSQL fixture exercises this handoff. It carries
   no score, private Person fields, snippet, page citation, or HTTP response
-  authorization; a later public response still needs an atomicity strategy.
+  authorization. A separate internal, permission-scoped reader now retrieves
+  only bounded excerpts of current classification-verified normalized segments
+  and citations from their actually linked transcription spans. It does not
+  infer pages for unlinked spans; a 501st page flags truncation. An internal
+  delivery handoff repeats document/Person, selected-alias, classification
+  run/label/passage, and excerpt/citation reads before returning any assembled
+  output. An isolated PostgreSQL fixture checks nonconsecutive pages, a
+  revoked document, and a changed segment hash. This is not a public route,
+  scored result, or atomic HTTP response guarantee: a later public response
+  still needs an explicitly tested response-boundary strategy.
   Representative EXPLAIN plans, page citations, and
   concurrent HTTP response-time guarantees remain outstanding. The internal
   window now repeats document/Person evidence and selected-alias checks after

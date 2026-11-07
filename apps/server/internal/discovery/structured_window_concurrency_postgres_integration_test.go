@@ -123,6 +123,42 @@ func TestStructuredWindowRejectsConcurrentRevocationsAndClassificationRevision(t
 	if _, err := reader.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, doc, user); err != nil {
 		t.Fatal(err)
 	}
+	// A previously loaded window is not a delivery grant: revoke access on a
+	// second PostgreSQL backend during the handoff's last evidence checks.
+	plainRequest := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{DocumentType: "letter"}}
+	plainStores := NewPostgresStructuredWindowStores(reader)
+	plainWindow, err := plainStores.Load(ctx, user, plainRequest)
+	if err != nil || len(plainWindow.Evidence) != 1 {
+		t.Fatal("delivery fixture failed to load", err)
+	}
+	deliveryReached, deliveryRelease := make(chan struct{}), make(chan struct{})
+	plainStores.Revalidator = &pausingStructuredRevalidator{inner: PostgresStructuredEvidence{DB: reader}, reached: deliveryReached, release: deliveryRelease}
+	go func() {
+		_, err := plainStores.PrepareStructuredDelivery(ctx, user, plainRequest, plainWindow)
+		complete <- err
+	}()
+	select {
+	case <-deliveryReached:
+	case <-ctx.Done():
+		close(deliveryRelease)
+		t.Fatal("delivery never entered recheck")
+	}
+	if _, err := revoker.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, doc, user); err != nil {
+		close(deliveryRelease)
+		t.Fatal(err)
+	}
+	close(deliveryRelease)
+	select {
+	case err := <-complete:
+		if !errors.Is(err, ErrStructuredEvidenceChanged) {
+			t.Fatal("revoked document survived delivery reauthorization", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("delivery did not terminate after revocation")
+	}
+	if _, err := reader.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, doc, user); err != nil {
+		t.Fatal(err)
+	}
 	author := uuid.New()
 	for _, entry := range []struct {
 		sql  string

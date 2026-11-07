@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -42,6 +43,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		`CREATE TEMP TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
 		`CREATE TEMP TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text)`,
 		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,ordinal integer DEFAULT 0,first_span_id uuid DEFAULT gen_random_uuid(),last_span_id uuid DEFAULT gen_random_uuid())`,
+		`CREATE TEMP TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
+		`CREATE TEMP TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
+		`CREATE TEMP TABLE page_spans (page_id uuid,span_id uuid,ordinal_on_page integer)`,
 		`CREATE TEMP TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
@@ -69,6 +73,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	for _, doc := range []uuid.UUID{classDoc, hidden, stale} {
 		trans, norm, segRun, classRun, segment := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		first, middle, last := uuid.New(), uuid.New(), uuid.New()
 		for _, entry := range []struct {
 			sql  string
 			args []any
@@ -77,11 +82,23 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{norm, doc, trans}},
 			{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1)`, []any{segRun, doc, norm}},
 			{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1,'emotions-v2','themes-v2')`, []any{classRun, doc, segRun}},
-			{`INSERT INTO document_segments VALUES ($1,$2,'verified passage')`, []any{segment, segRun}},
+			{`INSERT INTO document_spans VALUES ($1,$4,0),($2,$4,1),($3,$4,2)`, []any{first, middle, last, trans}},
+			{`INSERT INTO document_segments (id,segmentation_run_id,content,first_span_id,last_span_id) VALUES ($1,$2,'verified passage',$3,$4)`, []any{segment, segRun, first, last}},
 			{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('verified passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb)`, []any{classRun, segment}},
 		} {
 			if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
 				t.Fatal(err)
+			}
+		}
+		if doc == classDoc {
+			for i, span := range []uuid.UUID{first, middle, last} {
+				page := uuid.New()
+				if _, err := db.Exec(ctx, `INSERT INTO pages VALUES ($1,$2,$3)`, page, doc, []int{2, 5, 20}[i]); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(ctx, `INSERT INTO page_spans VALUES ($1,$2,0)`, page, span); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		if doc == stale {
@@ -112,6 +129,51 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	result, err := store.Load(ctx, user, query)
 	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || len(result.MetadataCriteria) != 6 || len(result.Passages) != 1 || result.Passages[0].DocumentID != classDoc || result.MetadataUnavailable || result.ClassificationUnavailable {
 		t.Fatalf("two authorized independent sources failed: %+v %v", result, err)
+	}
+	texts, err := (PostgresStructuredPassageText{DB: db}).LoadStructuredPassageTexts(ctx, user, result.Passages[0].Segments)
+	if err != nil || len(texts) != 1 || texts[0].DocumentID != classDoc || texts[0].Snippet != "verified passage" ||
+		!reflect.DeepEqual(texts[0].Pages, []int{2, 5, 20}) || texts[0].PagesLimited {
+		t.Fatalf("authorized current segment citation was not exact: %+v %v", texts, err)
+	}
+	if coverage, err := SummarizeMatchingPages([][]int{texts[0].Pages}); err != nil || !reflect.DeepEqual(coverage.Ranges, []PageRange{{First: 2, Last: 2}, {First: 5, Last: 5}, {First: 20, Last: 20}}) {
+		t.Fatal("nonconsecutive pages were fabricated into a range", coverage, err)
+	}
+	prepared, err := store.PrepareStructuredDelivery(ctx, user, query, result)
+	if err != nil || len(prepared.Documents) != 3 {
+		t.Fatal("structured excerpt delivery failed", err)
+	}
+	for _, doc := range prepared.Documents {
+		if doc.DocumentID == classDoc && (len(doc.Passages) != 1 || doc.Passages[0].Snippet != "verified passage" ||
+			!reflect.DeepEqual(doc.PageCoverage.Ranges, []PageRange{{First: 2, Last: 2}, {First: 5, Last: 5}, {First: 20, Last: 20}})) {
+			t.Fatal("page-linked normalized excerpt lost", doc)
+		}
+		if doc.DocumentID != classDoc && len(doc.Passages) != 0 {
+			t.Fatal("unknown classification supplied a snippet", doc)
+		}
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, classDoc, user); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := (PostgresStructuredPassageText{DB: db}).LoadStructuredPassageTexts(ctx, user, result.Passages[0].Segments); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("revoked document produced normalized snippet", leaked, err)
+	}
+	if leaked, err := store.PrepareStructuredDelivery(ctx, user, query, result); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.Documents) != 0 {
+		t.Fatal("revoked document survived delivery recheck", leaked, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, classDoc, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE document_segments SET content='new unverified text' WHERE id=$1`, texts[0].SegmentID); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := (PostgresStructuredPassageText{DB: db}).LoadStructuredPassageTexts(ctx, user, result.Passages[0].Segments); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("stale classification returned edited segment text", leaked, err)
+	}
+	if leaked, err := store.PrepareStructuredDelivery(ctx, user, query, result); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.Documents) != 0 {
+		t.Fatal("stale classification survived delivery", leaked, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE document_segments SET content='verified passage' WHERE id=$1`, texts[0].SegmentID); err != nil {
+		t.Fatal(err)
 	}
 	foundAuthor := false
 	for _, item := range result.Evidence {
@@ -264,6 +326,11 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		fallback.Documents[0].Criteria[2].Criterion != ScoreEmotion || fallback.Documents[0].Criteria[2].Status != "verified" {
 		t.Fatalf("metadata failure invented author evidence or lost date/classification: %+v %v", fallback, err)
 	}
+	preparedFallback, err := metadataDown.PrepareStructuredDelivery(ctx, user, query, fromTaxonomy)
+	if err != nil || !preparedFallback.MetadataUnavailable || len(preparedFallback.Documents) != 1 || len(preparedFallback.Documents[0].Passages) != 1 ||
+		preparedFallback.Documents[0].Criteria[0].Status != "unavailable" {
+		t.Fatal("metadata-source outage lost safe taxonomy excerpt or claimed Person evidence", preparedFallback, err)
+	}
 	taxonomyDown := NewPostgresStructuredWindowStores(db)
 	taxonomyDown.Taxonomy = windowTaxonomyStub{err: failure}
 	fromMetadata, err := taxonomyDown.Load(ctx, user, query)
@@ -278,6 +345,15 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	for _, doc := range fallback.Documents {
 		if len(doc.Criteria) != 3 || doc.Criteria[2].Criterion != ScoreEmotion || doc.Criteria[2].Status != "unavailable" || doc.Criteria[2].ReasonCode != "classification_source_unavailable" {
 			t.Fatal("classification source failure became a nonmatch", doc)
+		}
+	}
+	metadataOnly, err := taxonomyDown.PrepareStructuredDelivery(ctx, user, query, fromMetadata)
+	if err != nil || !metadataOnly.ClassificationUnavailable || len(metadataOnly.Documents) != 3 {
+		t.Fatal("taxonomy outage not retained in delivery", metadataOnly, err)
+	}
+	for _, doc := range metadataOnly.Documents {
+		if len(doc.Passages) != 0 || doc.Criteria[2].Status != "unavailable" {
+			t.Fatal("failed classification produced snippet or false nonmatch", doc)
 		}
 	}
 	metadataDown.Taxonomy = windowTaxonomyStub{err: failure}
@@ -446,6 +522,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if _, err = store.Load(ctx, user, query); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("revoked alias survived final check", err)
 	}
+	if staleDelivery, err := store.PrepareStructuredDelivery(ctx, user, query, result); !errors.Is(err, ErrStructuredEvidenceChanged) || len(staleDelivery.Documents) != 0 {
+		t.Fatal("revoked selected alias leaked from prepared delivery", staleDelivery, err)
+	}
 	if downgraded, err := metadataDown.Load(ctx, user, query); !errors.Is(err, ErrStructuredEvidenceChanged) || len(downgraded.Evidence) > 0 {
 		t.Fatal("other source disclosed a revoked private selection after metadata failure", downgraded, err)
 	}
@@ -457,6 +536,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256='stale' WHERE classification_run_id IN (SELECT r.id FROM classification_runs r WHERE r.document_id=$1)`, classDoc); err != nil {
 		t.Fatal(err)
+	}
+	if staleDelivery, err := store.PrepareStructuredDelivery(ctx, user, query, result); !errors.Is(err, ErrStructuredEvidenceChanged) || len(staleDelivery.Documents) != 0 {
+		t.Fatal("classification changed before prepared delivery", staleDelivery, err)
 	}
 	result, err = store.Load(ctx, user, query)
 	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || len(result.Passages) != 0 {
