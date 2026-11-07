@@ -125,6 +125,39 @@ func TestIndependentClassificationCandidatesAuthorizeAndValidateBeforeLimit(t *t
 // NOT a representative production latency or model-accuracy measurement.
 func profileIndependentClassificationPlan(t *testing.T, ctx context.Context, db *pgxpool.Pool, user uuid.UUID, tracer *candidatePlanTracer) {
 	t.Helper()
+	for _, sql := range []string{
+		`CREATE UNIQUE INDEX ON document_permissions(user_id,document_id)`,
+		`CREATE INDEX ON transcription_versions(document_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON normalization_versions(document_id,transcription_version_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON segmentation_runs(document_id,normalization_version_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON classification_runs(document_id,segmentation_run_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON document_segments(segmentation_run_id)`,
+		`CREATE UNIQUE INDEX ON segment_classifications(classification_run_id,segment_id)`,
+		`ANALYZE documents`, `ANALYZE document_permissions`, `ANALYZE transcription_versions`,
+		`ANALYZE normalization_versions`, `ANALYZE segmentation_runs`, `ANALYZE classification_runs`,
+		`ANALYZE document_segments`, `ANALYZE segment_classifications`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var smallRaw []byte
+	if err := db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+classificationCandidateSQL,
+		user, []uuid.UUID{}, true, []string{"joy"}, false, []string{}, true, MaxStructuredDocuments+1, false, nil, nil).Scan(&smallRaw); err != nil {
+		t.Fatal(err)
+	}
+	var small []struct {
+		Plan struct {
+			ActualRows      float64 `json:"Actual Rows"`
+			LocalHitBlocks  int64   `json:"Local Hit Blocks"`
+			LocalReadBlocks int64   `json:"Local Read Blocks"`
+		} `json:"Plan"`
+		ExecutionTime float64 `json:"Execution Time"`
+	}
+	if err := json.Unmarshal(smallRaw, &small); err != nil || len(small) != 1 || small[0].Plan.ActualRows != MaxStructuredDocuments+1 {
+		t.Fatalf("small indexed taxonomy source lost its bound: %+v %v", small, err)
+	}
+	t.Logf("synthetic indexed taxonomy source: 235 documents/235 segments, top %d, execution %.1f ms, local hits %d, local reads %d; not production latency", MaxStructuredDocuments+1, small[0].ExecutionTime, small[0].Plan.LocalHitBlocks, small[0].Plan.LocalReadBlocks)
 	_, err := db.Exec(ctx, `INSERT INTO test_rows
 		SELECT number,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),$1::uuid
 		FROM generate_series(236,2235) AS number`, user)
@@ -143,13 +176,6 @@ func profileIndependentClassificationPlan(t *testing.T, ctx context.Context, db 
 		`INSERT INTO document_segments SELECT segment_id,seg_run_id,'matched passage' FROM extra_segments`,
 		`INSERT INTO segment_classifications SELECT f.class_id,f.seg_id,encode(sha256(convert_to('matched passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb FROM test_rows f WHERE f.number>235`,
 		`INSERT INTO segment_classifications SELECT class_id,segment_id,encode(sha256(convert_to('matched passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb FROM extra_segments`,
-		`CREATE UNIQUE INDEX ON document_permissions(user_id,document_id)`,
-		`CREATE INDEX ON transcription_versions(document_id,updated_at DESC,id DESC)`,
-		`CREATE INDEX ON normalization_versions(document_id,transcription_version_id,updated_at DESC,id DESC)`,
-		`CREATE INDEX ON segmentation_runs(document_id,normalization_version_id,updated_at DESC,id DESC)`,
-		`CREATE INDEX ON classification_runs(document_id,segmentation_run_id,updated_at DESC,id DESC)`,
-		`CREATE INDEX ON document_segments(segmentation_run_id)`,
-		`CREATE UNIQUE INDEX ON segment_classifications(classification_run_id,segment_id)`,
 		`ANALYZE documents`, `ANALYZE document_permissions`, `ANALYZE transcription_versions`,
 		`ANALYZE normalization_versions`, `ANALYZE segmentation_runs`, `ANALYZE classification_runs`,
 		`ANALYZE document_segments`, `ANALYZE segment_classifications`,

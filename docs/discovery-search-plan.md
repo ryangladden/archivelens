@@ -656,8 +656,9 @@ first-person author cue and current Person permission; no relationship called
   cardinalities, truncation, and source limitations; synthetic timings are
   not representative archive latency or model-quality evidence. An opt-in
   temporary-table profile now records the **taxonomy-only candidate query's**
-  actual top-201 plan, time, and local buffer counts with indexed synthetic
-  2,235-document/6,235-segment input. A second opt-in probe captures the
+  actual top-201 plan, time, and local buffer counts at both 235-document/
+  235-segment and 2,235-document/6,235-segment indexed synthetic sizes. A
+  second opt-in probe captures the
   **actual metadata source SQL and arguments** and runs indexed EXPLAIN at
   265 and 2,265 synthetic documents, checking preferred/general row bounds
   and that newer hidden documents cannot consume a slot. Neither probe is a
@@ -670,8 +671,8 @@ first-person author cue and current Person permission; no relationship called
   230 and 2,230 synthetic documents (200 authorized, two associations and two
   edges per included document); it also checks a revoked document fails the
   recheck. These are still not representative archive timings or an atomic
-  public response guarantee. Additional taxonomy cardinalities and
-  representative plan review remain outstanding. Add a new
+  public response guarantee. Representative multi-distribution archive plan
+  review and preapproved performance thresholds remain outstanding. Add a new
   ordered index migration only for an observed bottleneck and rerun the plan.
   An opt-in, isolated-schema, two-session PostgreSQL test now pauses an
   internal window between reads and commits a document-permission revocation,
