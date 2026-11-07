@@ -1,0 +1,180 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"reflect"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// StructuredWindowRequest is server-owned reviewed intent, never a worker
+// response or a browser-supplied Person ID. Both sources must use identical
+// confirmed date bounds. This internal loader is not a public search route.
+type StructuredWindowRequest struct {
+	Metadata *StructuredCandidateQuery
+	Taxonomy *ClassificationCandidateQuery
+}
+
+type StructuredWindow struct {
+	Evidence                  []StructuredEvidence
+	Classification            []ClassificationStatus // unknown is not a verified nonmatch
+	CandidateLimited          bool
+	MetadataUnavailable       bool
+	ClassificationUnavailable bool
+	// Infrastructure causes are retained internally for classification by a
+	// future caller; neither cause is a public error or safe log message.
+	metadataCause       error
+	classificationCause error
+}
+
+func (w StructuredWindow) SourceCauses() (metadata, errorTaxonomy error) {
+	return w.metadataCause, w.classificationCause
+}
+
+type StructuredEvidenceRevalidator interface {
+	RevalidateStructuredEvidence(context.Context, uuid.UUID, []StructuredEvidence) error
+}
+
+type StructuredWindowStores struct {
+	Metadata    StructuredCandidateStore
+	Taxonomy    ClassifiedCandidateSource
+	Status      ClassifiedStatusStore
+	Evidence    StructuredEvidenceStore
+	Revalidator StructuredEvidenceRevalidator
+	Persons     PersonSelector
+}
+
+// NewPostgresStructuredWindowStores only wires the internal readers. It does
+// not register an HTTP route or give a draft search authorization.
+func NewPostgresStructuredWindowStores(db *pgxpool.Pool) StructuredWindowStores {
+	return StructuredWindowStores{Metadata: PostgresStructuredCandidates{DB: db},
+		Taxonomy: PostgresClassifiedEvidence{DB: db}, Status: PostgresClassifiedEvidence{DB: db},
+		Evidence: PostgresStructuredEvidence{DB: db}, Revalidator: PostgresStructuredEvidence{DB: db}, Persons: PostgresPersons{DB: db}}
+}
+
+func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) (StructuredWindow, error) {
+	if user == uuid.Nil || q.Metadata == nil && q.Taxonomy == nil {
+		return StructuredWindow{}, ErrInvalidCandidate
+	}
+	if q.Metadata != nil {
+		if err := q.Metadata.validate(); err != nil {
+			return StructuredWindow{}, err
+		}
+	}
+	if q.Taxonomy != nil {
+		if err := validateClassificationLabels(q.Taxonomy.Emotions, q.Taxonomy.Themes); err != nil {
+			return StructuredWindow{}, err
+		}
+		if _, _, _, err := structuredHardDateBounds(q.Taxonomy.Date); err != nil {
+			return StructuredWindow{}, err
+		}
+	}
+	if q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) {
+		return StructuredWindow{}, ErrInvalidCandidate
+	}
+	result := StructuredWindow{Evidence: []StructuredEvidence{}, Classification: []ClassificationStatus{}}
+	var metadata, taxonomy CandidateSelection[uuid.UUID]
+	if q.Metadata != nil {
+		if s.Metadata == nil {
+			result.metadataCause = ErrStructuredEvidenceUnavailable
+		} else {
+			metadata, result.metadataCause = s.Metadata.FindStructuredCandidates(ctx, user, *q.Metadata)
+		}
+		result.MetadataUnavailable = result.metadataCause != nil
+	}
+	if q.Taxonomy != nil {
+		if s.Taxonomy == nil {
+			result.classificationCause = ErrStructuredEvidenceUnavailable
+		} else {
+			taxonomy, result.classificationCause = s.Taxonomy.FindClassificationCandidates(ctx, user, *q.Taxonomy)
+		}
+		result.ClassificationUnavailable = result.classificationCause != nil
+	}
+	if q.Metadata != nil && result.MetadataUnavailable && (q.Taxonomy == nil || result.ClassificationUnavailable) ||
+		q.Taxonomy != nil && result.ClassificationUnavailable && q.Metadata == nil {
+		return StructuredWindow{}, errors.Join(ErrStructuredEvidenceUnavailable, result.metadataCause, result.classificationCause)
+	}
+	selected, err := MergeStructuredSources(metadata, taxonomy)
+	if err != nil {
+		return StructuredWindow{}, err
+	}
+	result.CandidateLimited = selected.CandidateLimited
+	if len(selected.Items) > 0 {
+		if s.Evidence == nil || s.Revalidator == nil {
+			return StructuredWindow{}, ErrStructuredEvidenceUnavailable
+		}
+		result.Evidence, err = s.Evidence.LoadStructuredEvidence(ctx, user, selected.Items)
+		if err != nil {
+			return StructuredWindow{}, err
+		}
+		if len(result.Evidence) != len(selected.Items) {
+			return StructuredWindow{}, ErrStructuredEvidenceChanged
+		}
+		if err = s.Revalidator.RevalidateStructuredEvidence(ctx, user, result.Evidence); err != nil {
+			return StructuredWindow{}, err
+		}
+	}
+	// Selected private names are rechecked even if their source failed or a
+	// document matched a different criterion. Their selection is not a grant.
+	if q.Metadata != nil {
+		for _, selection := range []struct {
+			id   uuid.UUID
+			name string
+		}{{q.Metadata.AuthorID, q.Metadata.AuthorName}, {q.Metadata.MentionID, q.Metadata.MentionName}} {
+			if selection.id == uuid.Nil {
+				continue
+			}
+			if s.Persons == nil {
+				return StructuredWindow{}, ErrStructuredEvidenceUnavailable
+			}
+			permitted, err := s.Persons.CanSelect(ctx, user, selection.name, selection.id)
+			if err != nil {
+				return StructuredWindow{}, err
+			}
+			if !permitted {
+				return StructuredWindow{}, ErrStructuredEvidenceChanged
+			}
+		}
+	}
+	if q.Taxonomy != nil && !result.ClassificationUnavailable && len(selected.Items) > 0 {
+		if s.Status == nil {
+			return StructuredWindow{}, ErrStructuredEvidenceUnavailable
+		}
+		status, err := s.Status.LoadClassificationStatus(ctx, user, ClassificationEvidenceQuery{
+			DocumentIDs: selected.Items, Emotions: q.Taxonomy.Emotions, Themes: q.Taxonomy.Themes})
+		if err != nil {
+			return StructuredWindow{}, err
+		}
+		byID := make(map[uuid.UUID]string, len(status))
+		for _, item := range status {
+			byID[item.DocumentID] = item.Status
+		}
+		for _, id := range taxonomy.Items {
+			if !containsUUID(selected.Items, id) {
+				continue
+			} // outside the capped merge window
+			if byID[id] != "matched" {
+				return StructuredWindow{}, ErrStructuredEvidenceChanged
+			}
+		}
+		for _, id := range selected.Items {
+			value, ok := byID[id]
+			if !ok {
+				return StructuredWindow{}, ErrStructuredEvidenceChanged
+			}
+			result.Classification = append(result.Classification, ClassificationStatus{DocumentID: id, Status: value})
+		}
+	}
+	return result, nil
+}
+
+func containsUUID(items []uuid.UUID, id uuid.UUID) bool {
+	for _, item := range items {
+		if item == id {
+			return true
+		}
+	}
+	return false
+}

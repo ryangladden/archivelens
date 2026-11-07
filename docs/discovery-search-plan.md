@@ -580,8 +580,20 @@ first-person author cue and current Person permission; no relationship called
   (including its author preference), 50 for independent taxonomy candidates,
   deduplicates both sources, backfills up to the 200-document cap, and reports
   either source's truncation. It takes already-authorized bounded IDs only;
-  it does not join evidence, perform response-time alias/classification checks,
-  or produce a relevance score.
+  the merge alone does not join evidence, perform response-time
+  alias/classification checks, or produce a relevance score. A separate
+  **internal** window loader now invokes both candidate sources with identical
+  reviewed date bounds, loads current authorized metadata/Person/edge evidence,
+  compares a fresh document/identity snapshot, rechecks selected names/aliases,
+  and checks classification status for each included document. A document
+  originally selected by taxonomy must still have complete current `matched`
+  status; metadata alternatives may remain `unknown`. One-lane failures carry
+  explicit unavailable flags and retain their internal causes; both failing
+  sources fail the window. Unit and PostgreSQL tests cover these paths, hidden
+  and stale taxonomy rows, aliases, and unknown metadata classification. This
+  is **not** a fully scored, explainable result or public search response;
+  segment excerpts, criterion-specific evidence, representative EXPLAIN plans,
+  and concurrent response-time guarantees remain outstanding.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

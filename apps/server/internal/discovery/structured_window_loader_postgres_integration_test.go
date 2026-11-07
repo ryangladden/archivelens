@@ -1,0 +1,144 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *testing.T) {
+	url := os.Getenv("ARCHIVELENS_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("ARCHIVELENS_TEST_DATABASE_URL is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, sql := range []string{
+		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,upload_state text,medium text,updated_at timestamptz)`,
+		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
+		`CREATE TEMP TABLE persons (id uuid PRIMARY KEY,first_name text,last_name text)`,
+		`CREATE TEMP TABLE person_permissions (person_id uuid,user_id uuid)`,
+		`CREATE TEMP TABLE person_aliases (user_id uuid,person_id uuid,alias text)`,
+		`CREATE TEMP TABLE persons_documents (document_id uuid,person_id uuid,role person_document_role)`,
+		`CREATE TEMP TABLE user_self_persons (user_id uuid,person_id uuid)`,
+		`CREATE TEMP TABLE person_person_relationships (from_person_id uuid,to_person_id uuid,relationship person_relationship_type)`,
+		`CREATE TEMP TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TEMP TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TEMP TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
+		`CREATE TEMP TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text)`,
+		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text)`,
+		`CREATE TEMP TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user, other, author, metaDoc, classDoc, hidden, stale := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO documents VALUES ($1,'Letter','letter','1965-01-02','uploaded','visual','2026-01-01'),($2,'Tagged','journal','1965-01-03','uploaded','visual','2026-01-02'),($3,'Private','journal','1965-01-04','uploaded','visual','2026-03-01'),($4,'Stale','journal','1965-01-05','uploaded','visual','2026-02-01')`, []any{metaDoc, classDoc, hidden, stale}},
+		{`INSERT INTO document_permissions VALUES ($1,$5),($2,$5),($3,$6),($4,$5)`, []any{metaDoc, classDoc, hidden, stale, user, other}},
+		{`INSERT INTO persons VALUES ($1,'Writer','Name')`, []any{author}},
+		{`INSERT INTO person_permissions VALUES ($1,$2)`, []any{author, user}},
+		{`INSERT INTO person_aliases VALUES ($1,$2,'Dad')`, []any{user, author}},
+		{`INSERT INTO persons_documents VALUES ($1,$2,'author')`, []any{metaDoc, author}},
+	} {
+		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, doc := range []uuid.UUID{classDoc, hidden, stale} {
+		trans, norm, segRun, classRun, segment := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		for _, entry := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-01-01')`, []any{trans, doc}},
+			{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{norm, doc, trans}},
+			{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1)`, []any{segRun, doc, norm}},
+			{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1,'emotions-v2','themes-v2')`, []any{classRun, doc, segRun}},
+			{`INSERT INTO document_segments VALUES ($1,$2,'verified passage')`, []any{segment, segRun}},
+			{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('verified passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb)`, []any{classRun, segment}},
+		} {
+			if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if doc == stale {
+			if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256='stale' WHERE segment_id=$1`, segment); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	before := "1970"
+	date := &DateIntent{Before: &before, Hard: true}
+	query := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{AuthorID: author, AuthorName: "Dad", Date: date}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: date}}
+	store := NewPostgresStructuredWindowStores(db)
+	result, err := store.Load(ctx, user, query)
+	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || result.MetadataUnavailable || result.ClassificationUnavailable {
+		t.Fatalf("two authorized independent sources failed: %+v %v", result, err)
+	}
+	foundAuthor := false
+	for _, item := range result.Evidence {
+		if item.DocumentID == metaDoc {
+			foundAuthor = true
+		}
+	}
+	if !foundAuthor {
+		t.Fatal("selected author absent")
+	}
+	matches, unknown := 0, 0
+	for _, item := range result.Classification {
+		if item.DocumentID == classDoc && item.Status == "matched" {
+			matches++
+		}
+		if (item.DocumentID == metaDoc || item.DocumentID == stale) && item.Status == "unknown" {
+			unknown++
+		}
+	}
+	if matches != 1 || unknown != 2 {
+		t.Fatal("unknown metadata classification misrepresented as nonmatch", result.Classification)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1`, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.Load(ctx, user, query); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("revoked alias survived final check", err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Dad')`, user, author); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256='stale' WHERE classification_run_id IN (SELECT r.id FROM classification_runs r WHERE r.document_id=$1)`, classDoc); err != nil {
+		t.Fatal(err)
+	}
+	result, err = store.Load(ctx, user, query)
+	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 {
+		t.Fatalf("hard date alternative disappeared with taxonomy change: %+v %v", result, err)
+	}
+	for _, item := range result.Classification {
+		if item.Status != "unknown" {
+			t.Fatalf("stale taxonomy treated as verified: %+v", result.Classification)
+		}
+	}
+	taxonomyOnly, err := store.Load(ctx, user, StructuredWindowRequest{Taxonomy: query.Taxonomy})
+	if err != nil || len(taxonomyOnly.Evidence) != 0 {
+		t.Fatalf("stale taxonomy-only document returned: %+v %v", taxonomyOnly, err)
+	}
+}
