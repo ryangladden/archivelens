@@ -42,6 +42,16 @@ func (s windowRecheckStub) RevalidateStructuredEvidence(context.Context, uuid.UU
 	return s.err
 }
 
+type windowDelayedRecheck struct{ calls int }
+
+func (s *windowDelayedRecheck) RevalidateStructuredEvidence(context.Context, uuid.UUID, []StructuredEvidence) error {
+	s.calls++
+	if s.calls >= 2 {
+		return ErrStructuredEvidenceChanged
+	}
+	return nil
+}
+
 type windowStatusStub struct{ status string }
 
 func (s windowStatusStub) LoadClassificationStatus(_ context.Context, _ uuid.UUID, q ClassificationEvidenceQuery) ([]ClassificationStatus, error) {
@@ -106,6 +116,13 @@ func (s windowSegmentsStub) LoadClassifiedEvidence(_ context.Context, _ uuid.UUI
 	return out, nil
 }
 
+type windowDelayedPersonRevocation struct{ calls int }
+
+func (s *windowDelayedPersonRevocation) CanSelect(context.Context, uuid.UUID, string, uuid.UUID) (bool, error) {
+	s.calls++
+	return s.calls == 1, nil
+}
+
 type windowPersonStub struct{ allowed bool }
 
 func (s windowPersonStub) CanSelect(context.Context, uuid.UUID, string, uuid.UUID) (bool, error) {
@@ -128,6 +145,16 @@ func TestStructuredWindowLoaderRechecksSourcesAndNeverSilentlyDropsFailures(t *t
 		t.Fatal("post-passage revision survived final criterion recheck", err)
 	}
 	base.Criteria = windowCriteriaStub{status: "matched"}
+	base.Revalidator = &windowDelayedRecheck{}
+	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("document revocation during taxonomy read survived last recheck", err)
+	}
+	base.Revalidator = windowRecheckStub{}
+	base.Persons = &windowDelayedPersonRevocation{}
+	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("alias revoked after first selection check survived last recheck", err)
+	}
+	base.Persons = windowPersonStub{allowed: true}
 	base.Segments = windowSegmentsStub{wrongRun: true}
 	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("old-run passage accepted with current status", err)

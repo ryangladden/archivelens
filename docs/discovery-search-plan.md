@@ -614,7 +614,11 @@ first-person author cue and current Person permission; no relationship called
   soft dates preserve near/unknown and hard dates fail closed on a changed or
   missing stored date. These are not public explanations or calibrated scores.
   Representative EXPLAIN plans, stored year precision, page citations, and
-  concurrent response-time guarantees remain outstanding.
+  concurrent HTTP response-time guarantees remain outstanding. The internal
+  window now repeats document/Person evidence and selected-alias checks after
+  taxonomy/passage reads; stub interleavings fail closed on a revocation
+  between the first and last checks. A later HTTP route must still define
+  its response and cursor revision/authorization contract explicitly.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

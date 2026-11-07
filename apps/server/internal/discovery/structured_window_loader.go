@@ -138,27 +138,10 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 			return StructuredWindow{}, err
 		}
 	}
-	// Selected private names are rechecked even if their source failed or a
-	// document matched a different criterion. Their selection is not a grant.
-	if q.Metadata != nil {
-		for _, selection := range []struct {
-			id   uuid.UUID
-			name string
-		}{{q.Metadata.AuthorID, q.Metadata.AuthorName}, {q.Metadata.MentionID, q.Metadata.MentionName}} {
-			if selection.id == uuid.Nil {
-				continue
-			}
-			if s.Persons == nil {
-				return StructuredWindow{}, ErrStructuredEvidenceUnavailable
-			}
-			permitted, err := s.Persons.CanSelect(ctx, user, selection.name, selection.id)
-			if err != nil {
-				return StructuredWindow{}, err
-			}
-			if !permitted {
-				return StructuredWindow{}, ErrStructuredEvidenceChanged
-			}
-		}
+	// A selected alias must remain permitted even if the metadata source
+	// failed or the document matched through a different criterion.
+	if err := s.recheckSelectedPersons(ctx, user, q.Metadata); err != nil {
+		return StructuredWindow{}, err
 	}
 	if q.Taxonomy != nil && !result.ClassificationUnavailable && len(selected.Items) > 0 {
 		if s.Status == nil || s.Criteria == nil || s.Segments == nil {
@@ -218,7 +201,43 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 			return StructuredWindow{}, ErrStructuredEvidenceChanged
 		}
 	}
+	// The evidence and selected names may have changed while current taxonomy
+	// and passage checks ran. Re-read permissions/revisions immediately before
+	// returning this internal window; this is not an HTTP response lock.
+	if len(result.Evidence) > 0 {
+		if err := s.Revalidator.RevalidateStructuredEvidence(ctx, user, result.Evidence); err != nil {
+			return StructuredWindow{}, err
+		}
+	}
+	if err := s.recheckSelectedPersons(ctx, user, q.Metadata); err != nil {
+		return StructuredWindow{}, err
+	}
 	return result, nil
+}
+
+func (s StructuredWindowStores) recheckSelectedPersons(ctx context.Context, user uuid.UUID, q *StructuredCandidateQuery) error {
+	if q == nil {
+		return nil
+	}
+	for _, selection := range []struct {
+		id   uuid.UUID
+		name string
+	}{{q.AuthorID, q.AuthorName}, {q.MentionID, q.MentionName}} {
+		if selection.id == uuid.Nil {
+			continue
+		}
+		if s.Persons == nil {
+			return ErrStructuredEvidenceUnavailable
+		}
+		permitted, err := s.Persons.CanSelect(ctx, user, selection.name, selection.id)
+		if err != nil {
+			return err
+		}
+		if !permitted {
+			return ErrStructuredEvidenceChanged
+		}
+	}
+	return nil
 }
 
 func containsUUID(items []uuid.UUID, id uuid.UUID) bool {
