@@ -557,7 +557,7 @@ first-person author cue and current Person permission; no relationship called
   directed mention-to-user or mention-to-associated-author edges, requiring
   permission on every Person and an actual document role. PostgreSQL tests
   cover reversed edges and revoked endpoints. Still add safe cross-source
-  fusion, private-alias revalidation, persisted year-precision dates, final
+  fusion, persisted year-precision dates, final
   pre-response reauthorization, and representative EXPLAIN/performance tests.
   Both structured candidate sources now validate reviewed date bounds and
   apply **hard**, exclusive UTC day/year boundaries inside SQL before source
@@ -565,6 +565,12 @@ first-person author cue and current Person permission; no relationship called
   candidates, and the existing Go date evaluator reports verified/near/unknown
   evidence for authorized day-precision metadata. `YYYY` stored precision is
   supported by that evaluator but **not** by the current database schema.
+  The metadata candidate SQL now requires the reviewed exact selected name
+  alongside each explicit Person ID, and rechecks canonical name or the
+  viewer's current private alias and Person permission in the **same**
+  permission-scoped candidate statement. Removed aliases do not resolve;
+  another viewer's alias cannot substitute. This is not a final response-time
+  authorization/revision check or a grant to use draft content as evidence.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

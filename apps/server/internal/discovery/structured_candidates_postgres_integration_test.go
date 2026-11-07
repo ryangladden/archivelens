@@ -32,6 +32,8 @@ func candidateTestDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,document_type text,upload_state text,medium text,updated_at timestamptz,document_date date)`,
 		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE person_permissions (person_id uuid,user_id uuid)`,
+		`CREATE TEMP TABLE persons (id uuid PRIMARY KEY,first_name text,last_name text)`,
+		`CREATE TEMP TABLE person_aliases (user_id uuid,person_id uuid,alias text)`,
 		`CREATE TEMP TABLE persons_documents (document_id uuid,person_id uuid,role person_document_role)`,
 		`CREATE TEMP TABLE user_self_persons (user_id uuid PRIMARY KEY,person_id uuid)`,
 		`CREATE TEMP TABLE person_person_relationships (from_person_id uuid,to_person_id uuid,relationship person_relationship_type)`,
@@ -52,6 +54,7 @@ func TestStructuredCandidatePoolsScopePermissionRoleAndRelationshipBeforeLimit(t
 		args []any
 	}{
 		{`INSERT INTO person_permissions VALUES ($1,$2),($3,$2),($4,$2),($5,$2),($6,$7)`, []any{self, user, wife, another, mention, hidden, other}},
+		{`INSERT INTO persons VALUES ($1,'Self',''),($2,'Wife',''),($3,'Another',''),($4,'Mention',''),($5,'Hidden','')`, []any{self, wife, another, mention, hidden}},
 		{`INSERT INTO user_self_persons VALUES ($1,$2)`, []any{user, self}},
 		{`INSERT INTO person_person_relationships VALUES ($1,$2,'wife'),($3,$2,'wife')`, []any{self, wife, another}},
 		{`INSERT INTO documents VALUES ($1,'letter','uploaded','visual','2026-01-01'),($2,'letter','uploaded','visual','2026-02-01'),($3,'letter','uploaded','visual','2026-03-01'),($4,'journal','uploaded','visual','2026-04-01'),($5,'letter','uploaded','visual','2026-05-01'),($6,'letter','uploaded','audio','2026-06-01'),($7,'letter','pending','visual','2026-07-01')`, []any{authorDoc, generalDoc, hiddenPersonDoc, mentionDoc, otherDoc, audioDoc, pendingDoc}},
@@ -63,7 +66,7 @@ func TestStructuredCandidatePoolsScopePermissionRoleAndRelationshipBeforeLimit(t
 		}
 	}
 	store := PostgresStructuredCandidates{DB: db}
-	q := StructuredCandidateQuery{AuthorRelationship: "wife", DocumentType: "letter", MentionID: mention}
+	q := StructuredCandidateQuery{AuthorRelationship: "wife", DocumentType: "letter", MentionID: mention, MentionName: "Mention"}
 	got, err := store.FindStructuredCandidates(ctx, user, q)
 	if err != nil || len(got.Items) != 4 || got.Items[0] != authorDoc || got.CandidateLimited {
 		t.Fatalf("preferred/alternatives were not independently authorized: %v %+v", err, got)
@@ -80,7 +83,7 @@ func TestStructuredCandidatePoolsScopePermissionRoleAndRelationshipBeforeLimit(t
 	if err != nil || len(got.Items) != 4 || got.Items[0] != mentionDoc {
 		t.Fatalf("revoked author still earned preferred tier: %v %+v", err, got)
 	}
-	got, err = store.FindStructuredCandidates(ctx, user, StructuredCandidateQuery{AuthorID: wife})
+	got, err = store.FindStructuredCandidates(ctx, user, StructuredCandidateQuery{AuthorID: wife, AuthorName: "Wife"})
 	if err != nil || len(got.Items) != 0 {
 		t.Fatal("revoked Person returned author candidates")
 	}
@@ -97,6 +100,9 @@ func TestStructuredCandidateQuotasReserveGeneralAlternativesBeforeSQLLimit(t *te
 	ctx, db := candidateTestDB(t)
 	user, author, other := uuid.New(), uuid.New(), uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO person_permissions VALUES ($1,$2)`, author, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO persons VALUES ($1,'Author','')`, author); err != nil {
 		t.Fatal(err)
 	}
 	preferred := make(map[uuid.UUID]bool)
@@ -123,7 +129,7 @@ func TestStructuredCandidateQuotasReserveGeneralAlternativesBeforeSQLLimit(t *te
 			general[id] = true
 		}
 	}
-	got, err := (PostgresStructuredCandidates{DB: db}).FindStructuredCandidates(ctx, user, StructuredCandidateQuery{AuthorID: author, DocumentType: "letter"})
+	got, err := (PostgresStructuredCandidates{DB: db}).FindStructuredCandidates(ctx, user, StructuredCandidateQuery{AuthorID: author, AuthorName: "Author", DocumentType: "letter"})
 	if err != nil || len(got.Items) != MaxStructuredDocuments || !got.CandidateLimited {
 		t.Fatalf("candidate window/limit incorrect: %v size=%d", err, len(got.Items))
 	}

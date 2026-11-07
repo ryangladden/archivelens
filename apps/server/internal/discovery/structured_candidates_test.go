@@ -15,13 +15,15 @@ func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.
 		{AuthorRelationship: "My Wife"},
 		{AuthorRelationship: "wife", RelationshipClassVersion: RelationshipClassVersion},
 		{MentionRelationshipToAuthor: "self"},
+		{AuthorID: uuid.New()}, {MentionID: uuid.New()},
+		{AuthorName: "Private"}, {MentionName: "Private"},
 	} {
 		if query.validate() != ErrInvalidCandidate {
 			t.Fatalf("invalid candidate input accepted: %+v", query)
 		}
 	}
 	for _, query := range []StructuredCandidateQuery{
-		{DocumentType: "letter"}, {AuthorID: uuid.New()}, {AuthorRelationship: "wife"}, {MentionID: uuid.New()},
+		{DocumentType: "letter"}, {AuthorID: uuid.New(), AuthorName: "Author"}, {AuthorRelationship: "wife"}, {MentionID: uuid.New(), MentionName: "Mention"},
 		{AuthorRelationship: "family", RelationshipClassVersion: RelationshipClassVersion},
 		{MentionRelationshipToAuthor: "family", RelationshipClassVersion: RelationshipClassVersion},
 		{MentionRelationshipToUser: "sister"},

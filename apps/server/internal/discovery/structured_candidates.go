@@ -13,8 +13,10 @@ import (
 // Dates and classification evidence are separate, still-internal sources.
 type StructuredCandidateQuery struct {
 	AuthorID                    uuid.UUID
+	AuthorName                  string // selected canonical name or current private alias, required with ID
 	AuthorRelationship          string // exact stored term or versioned family class, to user
 	MentionID                   uuid.UUID
+	MentionName                 string // selected canonical name or current private alias, required with ID
 	MentionRelationshipToUser   string
 	MentionRelationshipToAuthor string // edge from an actual associated author to an associated mention
 	RelationshipClassVersion    string // required for "family", empty otherwise
@@ -25,6 +27,10 @@ type StructuredCandidateQuery struct {
 func (q StructuredCandidateQuery) validate() error {
 	if q.AuthorID == uuid.Nil && q.AuthorRelationship == "" && q.MentionID == uuid.Nil &&
 		q.MentionRelationshipToUser == "" && q.MentionRelationshipToAuthor == "" && q.DocumentType == "" && q.Date == nil {
+		return ErrInvalidCandidate
+	}
+	if (q.AuthorID == uuid.Nil) != (q.AuthorName == "") || (q.MentionID == uuid.Nil) != (q.MentionName == "") ||
+		q.AuthorName != "" && !validText(q.AuthorName, 200) || q.MentionName != "" && !validText(q.MentionName, 200) {
 		return ErrInvalidCandidate
 	}
 	if q.DocumentType != "" && q.DocumentType != "letter" && q.DocumentType != "journal" {

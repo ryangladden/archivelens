@@ -26,13 +26,23 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
 	hasRelation := query.AuthorRelationship != ""
 	hasMention := query.MentionID != uuid.Nil || query.MentionRelationshipToUser != "" || query.MentionRelationshipToAuthor != ""
 	hard, before, after, _ := structuredHardDateBounds(query.Date) // validated above
-	rows, err := s.DB.Query(ctx, `WITH eligible AS (
+	rows, err := s.DB.Query(ctx, `WITH selected_author AS (
+        SELECT p.id FROM persons p JOIN person_permissions permission ON permission.person_id=p.id AND permission.user_id=$1
+        WHERE p.id=$3::uuid AND (lower(concat_ws(' ',p.first_name,p.last_name))=lower($20::text)
+          OR lower(p.first_name)=lower($20::text) OR lower(p.last_name)=lower($20::text)
+          OR EXISTS (SELECT 1 FROM person_aliases alias WHERE alias.user_id=$1 AND alias.person_id=p.id AND lower(alias.alias)=lower($20::text)))
+    ), selected_mention AS (
+        SELECT p.id FROM persons p JOIN person_permissions permission ON permission.person_id=p.id AND permission.user_id=$1
+        WHERE p.id=$10::uuid AND (lower(concat_ws(' ',p.first_name,p.last_name))=lower($21::text)
+          OR lower(p.first_name)=lower($21::text) OR lower(p.last_name)=lower($21::text)
+          OR EXISTS (SELECT 1 FROM person_aliases alias WHERE alias.user_id=$1 AND alias.person_id=p.id AND lower(alias.alias)=lower($21::text)))
+    ), eligible AS (
         SELECT d.id,d.updated_at,
           ($2::boolean AND EXISTS (
             SELECT 1 FROM persons_documents author_assoc
             JOIN person_permissions author_access ON author_access.person_id=author_assoc.person_id AND author_access.user_id=$1
             WHERE author_assoc.document_id=d.id AND author_assoc.role='author'
-              AND (NOT $4::boolean OR author_assoc.person_id=$3::uuid)
+              AND (NOT $4::boolean OR author_assoc.person_id IN (SELECT id FROM selected_author))
               AND (NOT $5::boolean OR EXISTS (
                 SELECT 1 FROM user_self_persons self
                 JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
@@ -46,7 +56,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
               SELECT 1 FROM persons_documents mention_assoc
               JOIN person_permissions mention_access ON mention_access.person_id=mention_assoc.person_id AND mention_access.user_id=$1
               WHERE mention_assoc.document_id=d.id AND mention_assoc.role='mention'
-                AND (NOT $9::boolean OR mention_assoc.person_id=$10::uuid)
+                AND (NOT $9::boolean OR mention_assoc.person_id IN (SELECT id FROM selected_mention))
                 AND (NOT $11::boolean OR EXISTS (
                     SELECT 1 FROM user_self_persons self
                     JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
@@ -60,7 +70,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
                     JOIN person_person_relationships to_author ON to_author.from_person_id=author_assoc.person_id
                       AND to_author.to_person_id=mention_assoc.person_id AND to_author.relationship::text=ANY($14::text[])
                     WHERE author_assoc.document_id=d.id AND author_assoc.role='author'
-                      AND (NOT $4::boolean OR author_assoc.person_id=$3::uuid)
+                      AND (NOT $4::boolean OR author_assoc.person_id IN (SELECT id FROM selected_author))
                 ))
             )) OR $16::boolean) AS general
         FROM documents d JOIN document_permissions doc_access ON doc_access.document_id=d.id AND doc_access.user_id=$1
@@ -80,7 +90,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
 		query.DocumentType, hasMention, query.MentionID != uuid.Nil, query.MentionID,
 		query.MentionRelationshipToUser != "", candidateRelationshipOptions(query.MentionRelationshipToUser),
 		query.MentionRelationshipToAuthor != "", candidateRelationshipOptions(query.MentionRelationshipToAuthor), MaxStructuredDocuments+1,
-		query.Date != nil, hard, before, after)
+		query.Date != nil, hard, before, after, query.AuthorName, query.MentionName)
 	if err != nil {
 		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
 	}

@@ -15,6 +15,7 @@ func TestStructuredCandidateRelationshipClassAndMentionDirection(t *testing.T) {
 		args []any
 	}{
 		{`INSERT INTO person_permissions VALUES ($1,$2),($3,$2),($4,$2),($5,$2)`, []any{self, user, author, otherAuthor, mention}},
+		{`INSERT INTO persons VALUES ($1,'Self',''),($2,'Author',''),($3,'Other',''),($4,'Mention','')`, []any{self, author, otherAuthor, mention}},
 		{`INSERT INTO user_self_persons VALUES ($1,$2)`, []any{user, self}},
 		{`INSERT INTO documents VALUES ($1,'letter','uploaded','visual','2026-01-01'),($2,'letter','uploaded','visual','2026-02-01')`, []any{first, second}},
 		{`INSERT INTO document_permissions VALUES ($1,$3),($2,$3)`, []any{first, second, user}},
@@ -35,7 +36,7 @@ func TestStructuredCandidateRelationshipClassAndMentionDirection(t *testing.T) {
 		{StructuredCandidateQuery{MentionRelationshipToUser: "family", RelationshipClassVersion: RelationshipClassVersion}, []uuid.UUID{second, first}},
 		{StructuredCandidateQuery{MentionRelationshipToUser: "mother"}, nil}, // reverse edge is not a match
 		{StructuredCandidateQuery{MentionRelationshipToAuthor: "sister"}, []uuid.UUID{second, first}},
-		{StructuredCandidateQuery{AuthorID: author, MentionRelationshipToAuthor: "sister"}, []uuid.UUID{first}}, // must be THIS author, not the other document's author
+		{StructuredCandidateQuery{AuthorID: author, AuthorName: "Author", MentionRelationshipToAuthor: "sister"}, []uuid.UUID{first}}, // must be THIS author, not the other document's author
 	} {
 		result, err := store.FindStructuredCandidates(ctx, user, test.q)
 		if err != nil || len(result.Items) != len(test.want) {
