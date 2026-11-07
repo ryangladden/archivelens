@@ -61,6 +61,24 @@ func TestStructuredMetadataCriteriaRequireSameConfirmedRoleAndDirectedEdge(t *te
 	}
 }
 
+func TestStructuredMetadataRelationshipAlternativesStayDirectional(t *testing.T) {
+	writer, mention, self, doc := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	e := StructuredEvidence{DocumentID: doc, People: []ConfirmedAssociation{{PersonID: writer, Role: "author"}, {PersonID: mention, Role: "mention"}},
+		Edges: []ConfirmedEdge{{FromPersonID: self, ToPersonID: writer, Scope: "to_user", Relationship: "wife"},
+			{FromPersonID: writer, ToPersonID: mention, Scope: "to_author", Relationship: "sister"}}}
+	q := &StructuredCandidateQuery{AuthorRelationships: []string{"wife", "mother"},
+		MentionRelationshipsToUser: []string{"wife", "sister"}, MentionRelationshipsToAuthor: []string{"sister", "daughter"}}
+	checks, err := EvaluateStructuredMetadata(e, q, nil)
+	if err != nil || len(checks) != 2 || checks[0].Status != "verified" || checks[1].Status != "unknown" {
+		t.Fatalf("one edge incorrectly satisfied both directions: %+v %v", checks, err)
+	}
+	e.Edges = append(e.Edges, ConfirmedEdge{FromPersonID: self, ToPersonID: mention, Scope: "to_user", Relationship: "sister"})
+	checks, err = EvaluateStructuredMetadata(e, q, nil)
+	if err != nil || checks[1].Status != "verified" {
+		t.Fatal("authorized alternatives missed a directed match", checks, err)
+	}
+}
+
 func TestStructuredMetadataTwoReviewedTypesAreOneBoundedCriterion(t *testing.T) {
 	q := &StructuredCandidateQuery{DocumentTypes: []string{"letter", "journal"}}
 	for _, kind := range []string{"letter", "journal"} {

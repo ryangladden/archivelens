@@ -67,21 +67,23 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 				return ErrStructuredIdentityChanged
 			}
 		}
-		normalize := func(terms []string, direction string) (string, error) {
-			if len(terms) > 1 {
-				return "", ErrStructuredCriterionUnsupported
+		normalize := func(terms []string, direction string) ([]string, error) {
+			result := []string{}
+			seen := map[string]bool{}
+			for _, raw := range terms {
+				term := NormalizeRelationship(raw, direction)
+				if term.Status != "exact" && term.Status != "class" {
+					return nil, ErrInvalidAssembly
+				}
+				if term.Status == "class" {
+					metadata.RelationshipClassVersion = RelationshipClassVersion
+				}
+				if !seen[term.Value] {
+					result = append(result, term.Value)
+					seen[term.Value] = true
+				}
 			}
-			if len(terms) == 0 {
-				return "", nil
-			}
-			term := NormalizeRelationship(terms[0], direction)
-			if term.Status != "exact" && term.Status != "class" {
-				return "", ErrInvalidAssembly
-			}
-			if term.Status == "class" {
-				metadata.RelationshipClassVersion = RelationshipClassVersion
-			}
-			return term.Value, nil
+			return result, nil
 		}
 		toUser, err := normalize(p.RelationshipToUser, "to_user")
 		if err != nil {
@@ -92,9 +94,24 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 			return err
 		}
 		if author {
-			metadata.AuthorID, metadata.AuthorName, metadata.AuthorRelationship = id, p.Name, toUser
+			metadata.AuthorID, metadata.AuthorName = id, p.Name
+			if len(toUser) == 1 {
+				metadata.AuthorRelationship = toUser[0]
+			} else if len(toUser) > 1 {
+				metadata.AuthorRelationships = toUser
+			}
 		} else {
-			metadata.MentionID, metadata.MentionName, metadata.MentionRelationshipToUser, metadata.MentionRelationshipToAuthor = id, p.Name, toUser, toAuthor
+			metadata.MentionID, metadata.MentionName = id, p.Name
+			if len(toUser) == 1 {
+				metadata.MentionRelationshipToUser = toUser[0]
+			} else if len(toUser) > 1 {
+				metadata.MentionRelationshipsToUser = toUser
+			}
+			if len(toAuthor) == 1 {
+				metadata.MentionRelationshipToAuthor = toAuthor[0]
+			} else if len(toAuthor) > 1 {
+				metadata.MentionRelationshipsToAuthor = toAuthor
+			}
 		}
 		return nil
 	}
@@ -109,8 +126,8 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 		}
 	}
 	result := StructuredWindowRequest{}
-	if metadata.AuthorID != uuid.Nil || metadata.AuthorRelationship != "" || metadata.MentionID != uuid.Nil ||
-		metadata.MentionRelationshipToUser != "" || metadata.MentionRelationshipToAuthor != "" || metadata.DocumentType != "" || len(metadata.DocumentTypes) > 0 || metadata.Date != nil {
+	if metadata.AuthorID != uuid.Nil || len(metadata.authorTerms()) > 0 || metadata.MentionID != uuid.Nil ||
+		len(metadata.mentionUserTerms()) > 0 || len(metadata.mentionAuthorTerms()) > 0 || metadata.DocumentType != "" || len(metadata.DocumentTypes) > 0 || metadata.Date != nil {
 		if err := metadata.validate(); err != nil {
 			return StructuredWindowRequest{}, err
 		}

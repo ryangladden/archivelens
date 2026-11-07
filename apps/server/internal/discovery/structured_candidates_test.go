@@ -15,6 +15,9 @@ func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.
 		{DocumentTypes: []string{"letter", "letter"}}, {DocumentTypes: []string{"letter", "journal", "letter"}},
 		{DocumentType: "letter", DocumentTypes: []string{"journal"}},
 		{AuthorRelationship: "self"}, {AuthorRelationship: "family"},
+		{AuthorRelationships: []string{}}, {AuthorRelationships: []string{"wife", "wife"}},
+		{AuthorRelationship: "wife", AuthorRelationships: []string{"mother"}},
+		{MentionRelationshipsToUser: []string{"family"}}, {MentionRelationshipsToAuthor: []string{"reversed"}},
 		{AuthorRelationship: "My Wife"},
 		{AuthorRelationship: "wife", RelationshipClassVersion: RelationshipClassVersion},
 		{MentionRelationshipToAuthor: "self"},
@@ -28,6 +31,9 @@ func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.
 	for _, query := range []StructuredCandidateQuery{
 		{DocumentType: "letter"}, {DocumentTypes: []string{"letter", "journal"}}, {AuthorID: uuid.New(), AuthorName: "Author"}, {AuthorRelationship: "wife"}, {MentionID: uuid.New(), MentionName: "Mention"},
 		{AuthorRelationship: "family", RelationshipClassVersion: RelationshipClassVersion},
+		{AuthorRelationships: []string{"wife", "family"}, RelationshipClassVersion: RelationshipClassVersion},
+		{MentionRelationshipsToUser: []string{"sister", "wife"}},
+		{MentionRelationshipsToAuthor: []string{"daughter", "sister"}},
 		{MentionRelationshipToAuthor: "family", RelationshipClassVersion: RelationshipClassVersion},
 		{MentionRelationshipToUser: "sister"},
 	} {

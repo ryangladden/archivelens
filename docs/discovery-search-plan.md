@@ -632,8 +632,14 @@ first-person author cue and current Person permission; no relationship called
   that mapped label does not prove the original phrase absent. Multiple terms
   sharing one label use one underlying classification read, not multiple
   document matches. The binder still refuses (rather than drops) semantic
-  context, review-only relative-date suggestions, and plural Person/relationship
-  values not represented by the current SQL source.
+  context, review-only relative-date suggestions, and multiple mentioned
+  Persons not yet represented by one internal window. Multiple explicitly
+  reviewed relationship terms **for the same author or mention** now remain
+  alternatives within their original direction; to-user and to-author
+  requirements stay separate. SQL and metadata evidence require a current
+  permitted confirmed association and the correct directed edge before a
+  verified match. A family-class term retains its version and expands only
+  through the deployed Go-owned relationship set.
   PostgreSQL tests exercise binding a current private alias, a reviewed
   letter-or-journal disjunction, and date/taxonomy through the internal window,
   then revoking that alias. The type OR is checked inside permission-scoped SQL

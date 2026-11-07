@@ -178,10 +178,10 @@ func explainTaxonomyMappings(q ClassificationCandidateQuery, rows []Classificati
 
 func requestedMetadataCriteria(q *StructuredCandidateQuery) []ScoreCriterion {
 	result := []ScoreCriterion{}
-	if q.AuthorID != uuid.Nil || q.AuthorRelationship != "" {
+	if q.AuthorID != uuid.Nil || len(q.authorTerms()) > 0 {
 		result = append(result, ScoreAuthor)
 	}
-	if q.MentionID != uuid.Nil || q.MentionRelationshipToUser != "" || q.MentionRelationshipToAuthor != "" {
+	if q.MentionID != uuid.Nil || len(q.mentionUserTerms()) > 0 || len(q.mentionAuthorTerms()) > 0 {
 		result = append(result, ScoreMention)
 	}
 	if len(q.selectedDocumentTypes()) > 0 {

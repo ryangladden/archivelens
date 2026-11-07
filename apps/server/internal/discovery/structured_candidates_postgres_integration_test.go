@@ -86,6 +86,16 @@ func TestStructuredCandidatePoolsScopePermissionRoleAndRelationshipBeforeLimit(t
 	if err != nil || len(plural.Items) != 4 || !containsUUID(plural.Items, mentionDoc) || containsUUID(plural.Items, otherDoc) || containsUUID(plural.Items, audioDoc) || containsUUID(plural.Items, pendingDoc) {
 		t.Fatalf("reviewed two-type OR failed to scope permission/medium: %+v %v", plural, err)
 	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'sister')`, self, another); err != nil {
+		t.Fatal(err)
+	}
+	alternatives := q
+	alternatives.AuthorRelationship = ""
+	alternatives.AuthorRelationships = []string{"wife", "sister"}
+	got, err = store.FindStructuredCandidates(ctx, user, alternatives)
+	if err != nil || len(got.Items) != 4 || got.Items[0] != generalDoc || got.Items[1] != authorDoc || containsUUID(got.Items, otherDoc) {
+		t.Fatalf("relationship alternatives lost direction, role, or permission: %+v %v", got, err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE user_id=$1 AND person_id=$2`, user, wife); err != nil {
 		t.Fatal(err)
 	}

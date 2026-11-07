@@ -86,6 +86,24 @@ func TestBindReviewedStructuredIntentPreservesAdjacentReviewedTerms(t *testing.T
 	}
 }
 
+func TestBindReviewedStructuredIntentPreservesDirectedRelationshipAlternatives(t *testing.T) {
+	user, author := uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
+	input := assembledFixture(author)
+	input.Author.RelationshipToUser = []string{"wife", "my family member"}
+	input.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"sister", "wife"}, RelationshipToAuthor: []string{"author's daughter", "author's sister"}}}
+	selectedReview(&input, "mentioned_people")
+	bound, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || bound.Metadata == nil || len(bound.Metadata.AuthorRelationships) != 2 || bound.Metadata.AuthorRelationships[0] != "wife" || bound.Metadata.AuthorRelationships[1] != "family" ||
+		len(bound.Metadata.MentionRelationshipsToUser) != 2 || len(bound.Metadata.MentionRelationshipsToAuthor) != 2 || bound.Metadata.RelationshipClassVersion != RelationshipClassVersion {
+		t.Fatalf("directed reviewed alternatives discarded or conflated: %+v %v", bound, err)
+	}
+	input.Author.RelationshipToUser[0] = "husband"
+	if bound.Metadata.AuthorRelationships[0] != "wife" {
+		t.Fatal("review alternatives alias mutable input")
+	}
+}
+
 func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testing.T) {
 	user, author := uuid.New(), uuid.New()
 	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
@@ -100,7 +118,6 @@ func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testi
 			a.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"wife"}}, {RelationshipToAuthor: []string{"author's sister"}}}
 			selectedReview(a, "mentioned_people")
 		},
-		"multiple author edges": func(a *AssemblyRequest) { a.Author.RelationshipToUser = []string{"wife", "mother"} },
 		"relative display only": func(a *AssemblyRequest) {
 			a.Date = &ReviewedDate{Phrase: "last year"}
 			selectedReview(a, "date_or_time")

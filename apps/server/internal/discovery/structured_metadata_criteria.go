@@ -33,13 +33,13 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 	}
 	result := []StructuredMetadataCriterion{}
 	if q != nil {
-		if q.AuthorID != uuid.Nil || q.AuthorRelationship != "" {
+		if q.AuthorID != uuid.Nil || len(q.authorTerms()) > 0 {
 			status := "unknown"
 			for _, person := range e.People {
 				if person.Role != "author" || q.AuthorID != uuid.Nil && person.PersonID != q.AuthorID {
 					continue
 				}
-				if q.AuthorRelationship != "" && !hasStructuredEdge(e, "to_user", uuid.Nil, person.PersonID, q.AuthorRelationship) {
+				if len(q.authorTerms()) > 0 && !hasStructuredEdgeAny(e, "to_user", uuid.Nil, person.PersonID, q.authorTerms()) {
 					continue
 				}
 				status = "verified"
@@ -47,16 +47,16 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 			}
 			result = append(result, StructuredMetadataCriterion{e.DocumentID, ScoreAuthor, status})
 		}
-		if q.MentionID != uuid.Nil || q.MentionRelationshipToUser != "" || q.MentionRelationshipToAuthor != "" {
+		if q.MentionID != uuid.Nil || len(q.mentionUserTerms()) > 0 || len(q.mentionAuthorTerms()) > 0 {
 			status := "unknown"
 			for _, person := range e.People {
 				if person.Role != "mention" || q.MentionID != uuid.Nil && person.PersonID != q.MentionID {
 					continue
 				}
-				if q.MentionRelationshipToUser != "" && !hasStructuredEdge(e, "to_user", uuid.Nil, person.PersonID, q.MentionRelationshipToUser) {
+				if len(q.mentionUserTerms()) > 0 && !hasStructuredEdgeAny(e, "to_user", uuid.Nil, person.PersonID, q.mentionUserTerms()) {
 					continue
 				}
-				if q.MentionRelationshipToAuthor != "" && !mentionedByAuthor(e, person.PersonID, q) {
+				if len(q.mentionAuthorTerms()) > 0 && !mentionedByAuthor(e, person.PersonID, q) {
 					continue
 				}
 				status = "verified"
@@ -92,7 +92,7 @@ func mentionedByAuthor(e StructuredEvidence, mention uuid.UUID, q *StructuredCan
 		if person.Role != "author" || q.AuthorID != uuid.Nil && person.PersonID != q.AuthorID {
 			continue
 		}
-		if hasStructuredEdge(e, "to_author", person.PersonID, mention, q.MentionRelationshipToAuthor) {
+		if hasStructuredEdgeAny(e, "to_author", person.PersonID, mention, q.mentionAuthorTerms()) {
 			return true
 		}
 	}
@@ -100,7 +100,11 @@ func mentionedByAuthor(e StructuredEvidence, mention uuid.UUID, q *StructuredCan
 }
 
 func hasStructuredEdge(e StructuredEvidence, scope string, from, to uuid.UUID, requested string) bool {
-	options := candidateRelationshipOptions(requested)
+	return hasStructuredEdgeAny(e, scope, from, to, []string{requested})
+}
+
+func hasStructuredEdgeAny(e StructuredEvidence, scope string, from, to uuid.UUID, requested []string) bool {
+	options := candidateRelationshipOptionsFor(requested)
 	for _, edge := range e.Edges {
 		if edge.Scope != scope || edge.ToPersonID != to || from != uuid.Nil && edge.FromPersonID != from {
 			continue
