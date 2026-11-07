@@ -1,0 +1,96 @@
+package discovery
+
+import (
+	"context"
+	"reflect"
+
+	"github.com/google/uuid"
+)
+
+// A mentioned Person/relationship selection is one independent criterion.
+// Separate permission-scoped source reads avoid cross-pairing an alias from
+// one Person with another Person's directed relationship. Source caps remain
+// per selection and the final metadata window is round-robin bounded.
+func validateMentionAlternatives(q StructuredWindowRequest) error {
+	if len(q.MentionAlternatives) == 0 {
+		return nil
+	}
+	if q.Metadata == nil || len(q.MentionAlternatives) > 11 ||
+		q.Metadata.MentionID == uuid.Nil && len(q.Metadata.mentionUserTerms()) == 0 && len(q.Metadata.mentionAuthorTerms()) == 0 {
+		return ErrInvalidCandidate
+	}
+	ids := map[uuid.UUID]bool{q.Metadata.AuthorID: true, q.Metadata.MentionID: true}
+	for _, alt := range q.MentionAlternatives {
+		if err := alt.validate(); err != nil {
+			return err
+		}
+		if alt.MentionID == uuid.Nil && len(alt.mentionUserTerms()) == 0 && len(alt.mentionAuthorTerms()) == 0 ||
+			alt.MentionID != uuid.Nil && ids[alt.MentionID] ||
+			alt.AuthorID != q.Metadata.AuthorID || alt.AuthorName != q.Metadata.AuthorName ||
+			!reflect.DeepEqual(alt.authorTerms(), q.Metadata.authorTerms()) ||
+			alt.DocumentType != q.Metadata.DocumentType || !reflect.DeepEqual(alt.DocumentTypes, q.Metadata.DocumentTypes) ||
+			!reflect.DeepEqual(alt.Date, q.Metadata.Date) {
+			return ErrInvalidCandidate
+		}
+		if alt.MentionID != uuid.Nil {
+			ids[alt.MentionID] = true
+		}
+	}
+	return nil
+}
+
+func (s StructuredWindowStores) findMentionAlternatives(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) (CandidateSelection[uuid.UUID], error) {
+	sources := make([]CandidateSelection[uuid.UUID], 0, 1+len(q.MentionAlternatives))
+	for _, candidate := range append([]StructuredCandidateQuery{*q.Metadata}, q.MentionAlternatives...) {
+		selected, err := s.Metadata.FindStructuredCandidates(ctx, user, candidate)
+		if err != nil {
+			return CandidateSelection[uuid.UUID]{}, err
+		}
+		if len(selected.Items) > MaxStructuredDocuments {
+			return CandidateSelection[uuid.UUID]{}, ErrInvalidCandidate
+		}
+		local := map[uuid.UUID]bool{}
+		for _, id := range selected.Items {
+			if id == uuid.Nil || local[id] {
+				return CandidateSelection[uuid.UUID]{}, ErrInvalidCandidate
+			}
+			local[id] = true
+		}
+		sources = append(sources, selected)
+	}
+	result := CandidateSelection[uuid.UUID]{Items: []uuid.UUID{}}
+	seen := map[uuid.UUID]bool{}
+	for _, source := range sources {
+		result.CandidateLimited = result.CandidateLimited || source.CandidateLimited
+	}
+	for position := 0; position < MaxStructuredDocuments; position++ {
+		for _, source := range sources {
+			if position >= len(source.Items) {
+				continue
+			}
+			id := source.Items[position]
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if len(result.Items) == MaxStructuredDocuments {
+				result.CandidateLimited = true
+				continue
+			}
+			result.Items = append(result.Items, id)
+		}
+	}
+	return result, nil
+}
+
+func (s StructuredWindowStores) recheckAllSelectedPersons(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) error {
+	if err := s.recheckSelectedPersons(ctx, user, q.Metadata); err != nil {
+		return err
+	}
+	for i := range q.MentionAlternatives {
+		if err := s.recheckSelectedPersons(ctx, user, &q.MentionAlternatives[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}

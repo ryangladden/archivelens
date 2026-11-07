@@ -27,11 +27,12 @@ type StructuredDocumentExplanation struct {
 }
 
 type StructuredCriterionExplanation struct {
-	Criterion     ScoreCriterion
-	Label         string // deployed label only; empty for document metadata
-	RequestedTerm string // user-reviewed term, never provider-supplied evidence
-	Status        string // verified, near, unknown, unavailable, not_matched
-	ReasonCode    string // stable, Go-owned; never provider-supplied prose
+	Criterion      ScoreCriterion
+	SelectionIndex int    // zero for first mentioned criterion; remaining positions follow review
+	Label          string // deployed label only; empty for document metadata
+	RequestedTerm  string // user-reviewed term, never provider-supplied evidence
+	Status         string // verified, near, unknown, unavailable, not_matched
+	ReasonCode     string // stable, Go-owned; never provider-supplied prose
 }
 
 // ExplainStructuredWindow refuses contradictory or partial window data. It
@@ -42,7 +43,7 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 	out := StructuredWindowExplanations{Documents: []StructuredDocumentExplanation{}, CandidateLimited: w.CandidateLimited,
 		MetadataUnavailable: w.MetadataUnavailable, ClassificationUnavailable: w.ClassificationUnavailable}
 	if q.Metadata == nil && q.Taxonomy == nil || q.Metadata == nil && w.MetadataUnavailable || q.Taxonomy == nil && w.ClassificationUnavailable ||
-		q.Metadata != nil && q.Metadata.validate() != nil || q.Taxonomy != nil && q.Taxonomy.validate() != nil ||
+		q.Metadata != nil && q.Metadata.validate() != nil || validateMentionAlternatives(q) != nil || q.Taxonomy != nil && q.Taxonomy.validate() != nil ||
 		q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) || len(w.Evidence) > MaxStructuredDocuments {
 		return StructuredWindowExplanations{}, ErrInvalidCandidate
 	}
@@ -73,6 +74,20 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 			return StructuredWindowExplanations{}, err
 		}
 		expectedMetadata = append(expectedMetadata, assessed...)
+		if metadata != nil {
+			for index, alt := range q.MentionAlternatives {
+				other, err := EvaluateStructuredMetadata(e, &alt, date)
+				if err != nil {
+					return StructuredWindowExplanations{}, err
+				}
+				for _, item := range other {
+					if item.Criterion == ScoreMention {
+						item.SelectionIndex = index + 1
+						expectedMetadata = append(expectedMetadata, item)
+					}
+				}
+			}
+		}
 	}
 	if !reflect.DeepEqual(expectedMetadata, w.MetadataCriteria) {
 		return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
@@ -124,9 +139,12 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 			for _, criterion := range requestedMetadataCriteria(q.Metadata) {
 				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: criterion, Status: "unavailable", ReasonCode: "metadata_source_unavailable"})
 			}
+			for index := range q.MentionAlternatives {
+				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreMention, SelectionIndex: index + 1, Status: "unavailable", ReasonCode: "metadata_source_unavailable"})
+			}
 		}
 		for _, item := range metadataByDoc[e.DocumentID] {
-			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: item.Criterion, Status: item.Status, ReasonCode: metadataReason(item)})
+			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: item.Criterion, SelectionIndex: item.SelectionIndex, Status: item.Status, ReasonCode: metadataReason(item)})
 		}
 		if q.Taxonomy != nil {
 			doc.Criteria = append(doc.Criteria, explainTaxonomyMappings(*q.Taxonomy, labelsByDoc[e.DocumentID], w.ClassificationUnavailable)...)

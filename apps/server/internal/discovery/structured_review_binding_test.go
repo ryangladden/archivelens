@@ -104,6 +104,27 @@ func TestBindReviewedStructuredIntentPreservesDirectedRelationshipAlternatives(t
 	}
 }
 
+func TestBindReviewedStructuredIntentKeepsMultipleSelectedMentionsSeparate(t *testing.T) {
+	user, author, bea, cy := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}, "Private Bea": {bea}, "Private Cy": {cy}}}
+	input := assembledFixture(author)
+	input.Mentioned = []ReviewedPerson{
+		{Name: "Private Bea", PersonID: bea.String(), RelationshipToUser: []string{"wife"}},
+		{Name: "Private Cy", PersonID: cy.String(), RelationshipToAuthor: []string{"author's sister"}},
+	}
+	selectedReview(&input, "mentioned_people")
+	q, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || q.Metadata == nil || q.Metadata.MentionID != bea || q.Metadata.MentionRelationshipToUser != "wife" ||
+		len(q.MentionAlternatives) != 1 || q.MentionAlternatives[0].MentionID != cy || q.MentionAlternatives[0].MentionRelationshipToAuthor != "sister" ||
+		q.MentionAlternatives[0].MentionRelationshipToUser != "" || len(selector.selected) != 3 {
+		t.Fatalf("selected identities or directed edges were merged: %+v %v", q, err)
+	}
+	selector.people["Private Cy"] = nil
+	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredIdentityChanged) {
+		t.Fatal("second private alias survived binding", err)
+	}
+}
+
 func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testing.T) {
 	user, author := uuid.New(), uuid.New()
 	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
@@ -113,10 +134,6 @@ func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testi
 		"semantic": func(a *AssemblyRequest) {
 			a.SemanticQuery = "around the farmhouse"
 			selectedReview(a, "semantic_context")
-		},
-		"multiple mentions": func(a *AssemblyRequest) {
-			a.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"wife"}}, {RelationshipToAuthor: []string{"author's sister"}}}
-			selectedReview(a, "mentioned_people")
 		},
 		"relative display only": func(a *AssemblyRequest) {
 			a.Date = &ReviewedDate{Phrase: "last year"}

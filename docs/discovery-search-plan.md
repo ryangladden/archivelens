@@ -632,8 +632,15 @@ first-person author cue and current Person permission; no relationship called
   that mapped label does not prove the original phrase absent. Multiple terms
   sharing one label use one underlying classification read, not multiple
   document matches. The binder still refuses (rather than drops) semantic
-  context, review-only relative-date suggestions, and multiple mentioned
-  Persons not yet represented by one internal window. Multiple explicitly
+  context and review-only relative-date suggestions. Multiple selected
+  mentioned Persons now run independently bounded, permission-filtered
+  metadata sources, with a round-robin 200-document shared window; every
+  selected name/alias is rechecked before the window returns. Their confirmed
+  mention criteria remain separate by reviewed position, so one Person's
+  association or directed edge cannot prove another's match. A failed
+  selected-Person source cannot be silently dropped. This does not assert
+  that all mentioned Persons must appear in one document or infer an AND/OR
+  preference beyond bounded candidate inclusion. Multiple explicitly
   reviewed relationship terms **for the same author or mention** now remain
   alternatives within their original direction; to-user and to-author
   requirements stay separate. SQL and metadata evidence require a current

@@ -11,9 +11,10 @@ import (
 // Missing Person/edge evidence is unknown: hidden associations and capped
 // lists cannot prove that a requested identity or relationship is absent.
 type StructuredMetadataCriterion struct {
-	DocumentID uuid.UUID
-	Criterion  ScoreCriterion // author, mention, type, date
-	Status     string         // verified, near, unknown, not_matched
+	DocumentID     uuid.UUID
+	Criterion      ScoreCriterion // author, mention, type, date
+	Status         string         // verified, near, unknown, not_matched
+	SelectionIndex int            // zero for first mention; additional mention positions follow the review
 }
 
 func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuery, date *DateIntent) ([]StructuredMetadataCriterion, error) {
@@ -45,7 +46,7 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 				status = "verified"
 				break
 			}
-			result = append(result, StructuredMetadataCriterion{e.DocumentID, ScoreAuthor, status})
+			result = append(result, StructuredMetadataCriterion{DocumentID: e.DocumentID, Criterion: ScoreAuthor, Status: status})
 		}
 		if q.MentionID != uuid.Nil || len(q.mentionUserTerms()) > 0 || len(q.mentionAuthorTerms()) > 0 {
 			status := "unknown"
@@ -62,7 +63,7 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 				status = "verified"
 				break
 			}
-			result = append(result, StructuredMetadataCriterion{e.DocumentID, ScoreMention, status})
+			result = append(result, StructuredMetadataCriterion{DocumentID: e.DocumentID, Criterion: ScoreMention, Status: status})
 		}
 		if len(q.selectedDocumentTypes()) > 0 {
 			status := "unknown"
@@ -71,7 +72,7 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 			} else if e.DocumentType == "letter" || e.DocumentType == "journal" {
 				status = "not_matched"
 			}
-			result = append(result, StructuredMetadataCriterion{e.DocumentID, ScoreType, status})
+			result = append(result, StructuredMetadataCriterion{DocumentID: e.DocumentID, Criterion: ScoreType, Status: status})
 		}
 	}
 	if date != nil {
@@ -82,7 +83,7 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 		if date.Hard && !match.Eligible {
 			return nil, ErrStructuredEvidenceChanged
 		}
-		result = append(result, StructuredMetadataCriterion{e.DocumentID, ScoreDate, match.Status})
+		result = append(result, StructuredMetadataCriterion{DocumentID: e.DocumentID, Criterion: ScoreDate, Status: match.Status})
 	}
 	return result, nil
 }

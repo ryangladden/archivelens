@@ -285,6 +285,61 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		t.Fatal("both failed sources returned private evidence", empty, err)
 	}
 	metadataDown.Taxonomy = PostgresClassifiedEvidence{DB: db}
+	bea, cy := uuid.New(), uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO persons VALUES ($1,'Bea',''),($2,'Cy','')`, []any{bea, cy}},
+		{`INSERT INTO person_permissions VALUES ($1,$3),($2,$3)`, []any{bea, cy, user}},
+		{`INSERT INTO person_aliases VALUES ($1,$3,'Private Bea'),($1,$2,'Private Cy')`, []any{user, cy, bea}},
+		{`INSERT INTO persons_documents VALUES ($1,$3,'mention'),($2,$4,'mention')`, []any{metaDoc, classDoc, bea, cy}},
+	} {
+		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	multiReview := review
+	multiReview.Decisions = append([]ReviewDecision(nil), review.Decisions...)
+	multiReview.Mentioned = []ReviewedPerson{{Name: "Private Bea", PersonID: bea.String()}, {Name: "Private Cy", PersonID: cy.String()}}
+	selectedReview(&multiReview, "mentioned_people")
+	multiQuery, err := BindReviewedStructuredIntent(ctx, user, PostgresPersons{DB: db}, multiReview)
+	if err != nil || multiQuery.Metadata == nil || len(multiQuery.MentionAlternatives) != 1 {
+		t.Fatalf("multiple selected private mentions were not rechecked: %+v %v", multiQuery, err)
+	}
+	multiWindow, err := store.Load(ctx, user, multiQuery)
+	if err != nil || len(multiWindow.Evidence) != 3 || len(multiWindow.MetadataCriteria) != 12 {
+		t.Fatalf("independent permitted mentioned criteria missing: %+v %v", multiWindow, err)
+	}
+	multiExplained, err := ExplainStructuredWindow(multiQuery, multiWindow)
+	if err != nil || len(multiExplained.Documents) != 3 {
+		t.Fatal("multiple mention explanations failed", err)
+	}
+	for _, doc := range multiExplained.Documents {
+		if len(doc.Criteria) != 5 {
+			t.Fatal("a selected mention criterion was dropped", doc)
+		}
+		status := map[int]string{}
+		for _, criterion := range doc.Criteria {
+			if criterion.Criterion == ScoreMention {
+				status[criterion.SelectionIndex] = criterion.Status
+			}
+		}
+		if len(status) != 2 || doc.DocumentID == metaDoc && (status[0] != "verified" || status[1] != "unknown") ||
+			doc.DocumentID == classDoc && (status[0] != "unknown" || status[1] != "verified") ||
+			doc.DocumentID == stale && (status[0] != "unknown" || status[1] != "unknown") {
+			t.Fatal("one private Person's association was credited to another", doc)
+		}
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2`, user, cy); err != nil {
+		t.Fatal(err)
+	}
+	if unavailable, err := store.Load(ctx, user, multiQuery); !errors.Is(err, ErrStructuredEvidenceChanged) || len(unavailable.Evidence) > 0 {
+		t.Fatal("second private alias survived final recheck", unavailable, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Private Cy')`, user, cy); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1`, user); err != nil {
 		t.Fatal(err)
 	}

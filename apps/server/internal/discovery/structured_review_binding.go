@@ -35,9 +35,6 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 	if input.Date != nil && input.Date.Phrase != "" {
 		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
 	} // display-only relative date
-	if len(input.Mentioned) > 1 {
-		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
-	}
 	metadata := StructuredCandidateQuery{}
 	if len(input.DocumentTypes) == 1 {
 		metadata.DocumentType = input.DocumentTypes[0]
@@ -120,12 +117,41 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 			return StructuredWindowRequest{}, err
 		}
 	}
-	if len(input.Mentioned) == 1 {
+	if len(input.Mentioned) > 0 {
 		if err := bindPerson(input.Mentioned[0], false); err != nil {
 			return StructuredWindowRequest{}, err
 		}
 	}
 	result := StructuredWindowRequest{}
+	for index, person := range input.Mentioned {
+		if index == 0 {
+			continue
+		}
+		first := metadata
+		metadata.MentionID = uuid.Nil
+		metadata.MentionName = ""
+		metadata.MentionRelationshipToUser = ""
+		metadata.MentionRelationshipsToUser = nil
+		metadata.MentionRelationshipToAuthor = ""
+		metadata.MentionRelationshipsToAuthor = nil
+		if err := bindPerson(person, false); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+		metadata.RelationshipClassVersion = ""
+		terms := append([]string(nil), metadata.authorTerms()...)
+		terms = append(terms, metadata.mentionUserTerms()...)
+		terms = append(terms, metadata.mentionAuthorTerms()...)
+		for _, term := range terms {
+			if term == "family" {
+				metadata.RelationshipClassVersion = RelationshipClassVersion
+			}
+		}
+		if err := metadata.validate(); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+		result.MentionAlternatives = append(result.MentionAlternatives, metadata)
+		metadata = first
+	}
 	if metadata.AuthorID != uuid.Nil || len(metadata.authorTerms()) > 0 || metadata.MentionID != uuid.Nil ||
 		len(metadata.mentionUserTerms()) > 0 || len(metadata.mentionAuthorTerms()) > 0 || metadata.DocumentType != "" || len(metadata.DocumentTypes) > 0 || metadata.Date != nil {
 		if err := metadata.validate(); err != nil {

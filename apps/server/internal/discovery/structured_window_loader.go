@@ -14,7 +14,11 @@ import (
 // confirmed date bounds. This internal loader is not a public search route.
 type StructuredWindowRequest struct {
 	Metadata *StructuredCandidateQuery
-	Taxonomy *ClassificationCandidateQuery
+	// Additional independently permission-filtered mention criteria. They
+	// retain the same author/type/date intent but must never exchange one
+	// selected Person's alias or directed edges with another's.
+	MentionAlternatives []StructuredCandidateQuery
+	Taxonomy            *ClassificationCandidateQuery
 }
 
 type StructuredWindow struct {
@@ -68,6 +72,9 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 			return StructuredWindow{}, err
 		}
 	}
+	if err := validateMentionAlternatives(q); err != nil {
+		return StructuredWindow{}, err
+	}
 	if q.Taxonomy != nil {
 		if err := q.Taxonomy.validate(); err != nil {
 			return StructuredWindow{}, err
@@ -82,7 +89,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 		if s.Metadata == nil {
 			result.metadataCause = ErrStructuredEvidenceUnavailable
 		} else {
-			metadata, result.metadataCause = s.Metadata.FindStructuredCandidates(ctx, user, *q.Metadata)
+			metadata, result.metadataCause = s.findMentionAlternatives(ctx, user, q)
 		}
 		result.MetadataUnavailable = result.metadataCause != nil
 	}
@@ -130,6 +137,20 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 				return StructuredWindow{}, err
 			}
 			result.MetadataCriteria = append(result.MetadataCriteria, criteria...)
+			if assessment != nil {
+				for index, alt := range q.MentionAlternatives {
+					other, err := EvaluateStructuredMetadata(document, &alt, date)
+					if err != nil {
+						return StructuredWindow{}, err
+					}
+					for _, item := range other {
+						if item.Criterion == ScoreMention {
+							item.SelectionIndex = index + 1
+							result.MetadataCriteria = append(result.MetadataCriteria, item)
+						}
+					}
+				}
+			}
 		}
 		if err = s.Revalidator.RevalidateStructuredEvidence(ctx, user, result.Evidence); err != nil {
 			return StructuredWindow{}, err
@@ -137,7 +158,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 	}
 	// A selected alias must remain permitted even if the metadata source
 	// failed or the document matched through a different criterion.
-	if err := s.recheckSelectedPersons(ctx, user, q.Metadata); err != nil {
+	if err := s.recheckAllSelectedPersons(ctx, user, q); err != nil {
 		return StructuredWindow{}, err
 	}
 	if q.Taxonomy != nil && !result.ClassificationUnavailable && len(selected.Items) > 0 {
@@ -206,7 +227,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 			return StructuredWindow{}, err
 		}
 	}
-	if err := s.recheckSelectedPersons(ctx, user, q.Metadata); err != nil {
+	if err := s.recheckAllSelectedPersons(ctx, user, q); err != nil {
 		return StructuredWindow{}, err
 	}
 	return result, nil
