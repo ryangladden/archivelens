@@ -15,6 +15,7 @@ type StructuredEvidence struct {
 	Title         string
 	DocumentType  string
 	DocumentDate  *time.Time // database day precision only; nil means unknown
+	UpdatedAt     time.Time  // revision check only; never a relevance signal
 	People        []ConfirmedAssociation
 	Edges         []ConfirmedEdge
 	PeopleLimited bool

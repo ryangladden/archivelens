@@ -10,6 +10,12 @@ import (
 
 func TestStructuredEvidenceRejectsUnboundedOrUnscopedIDsBeforeDatabase(t *testing.T) {
 	store := PostgresStructuredEvidence{}
+	if err := store.RevalidateStructuredEvidence(context.Background(), uuid.New(), nil); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("empty revalidation accepted", err)
+	}
+	if err := store.RevalidateStructuredEvidence(context.Background(), uuid.Nil, []StructuredEvidence{{DocumentID: uuid.New()}}); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("unscoped revalidation accepted", err)
+	}
 	user, id := uuid.New(), uuid.New()
 	for _, item := range []struct {
 		user uuid.UUID

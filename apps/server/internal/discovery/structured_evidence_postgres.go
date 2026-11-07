@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
@@ -30,7 +31,14 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 	if s.DB == nil {
 		return nil, ErrStructuredEvidenceUnavailable
 	}
-	rows, err := s.DB.Query(ctx, `SELECT d.id,d.title,d.document_type,d.document_date
+	// All metadata and permitted identity/edge rows represent ONE read
+	// snapshot. A later revalidation makes the window fail closed on changes.
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT d.id,d.title,d.document_type,d.document_date,d.updated_at
         FROM documents d
         JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$1
         WHERE d.id=ANY($2::uuid[]) AND d.upload_state='uploaded' AND d.medium='visual'
@@ -42,7 +50,7 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 	byID := map[uuid.UUID]int{}
 	for rows.Next() {
 		var item StructuredEvidence
-		if err := rows.Scan(&item.DocumentID, &item.Title, &item.DocumentType, &item.DocumentDate); err != nil {
+		if err := rows.Scan(&item.DocumentID, &item.Title, &item.DocumentType, &item.DocumentDate, &item.UpdatedAt); err != nil {
 			rows.Close()
 			return nil, diagnostics.At(err)
 		}
@@ -57,13 +65,16 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 		return nil, diagnostics.At(err)
 	}
 	if len(result) == 0 {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, diagnostics.At(err)
+		}
 		return result, nil
 	}
 	permittedIDs := make([]uuid.UUID, 0, len(result))
 	for _, item := range result {
 		permittedIDs = append(permittedIDs, item.DocumentID)
 	}
-	rows, err = s.DB.Query(ctx, `WITH permitted AS (
+	rows, err = tx.Query(ctx, `WITH permitted AS (
         SELECT a.document_id,a.person_id,a.role::text AS role,concat_ws(' ',p.first_name,p.last_name) AS name
         FROM persons_documents a
         JOIN documents d ON d.id=a.document_id AND d.upload_state='uploaded' AND d.medium='visual'
@@ -99,7 +110,7 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}
-	rows, err = s.DB.Query(ctx, `WITH permitted AS (
+	rows, err = tx.Query(ctx, `WITH permitted AS (
         SELECT a.document_id,a.person_id,a.role::text AS role
         FROM persons_documents a
         JOIN documents d ON d.id=a.document_id AND d.upload_state='uploaded' AND d.medium='visual'
@@ -146,6 +157,9 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, diagnostics.At(err)
 	}
 	return result, nil

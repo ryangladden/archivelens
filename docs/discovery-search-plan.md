@@ -569,8 +569,13 @@ first-person author cue and current Person permission; no relationship called
   alongside each explicit Person ID, and rechecks canonical name or the
   viewer's current private alias and Person permission in the **same**
   permission-scoped candidate statement. Removed aliases do not resolve;
-  another viewer's alias cannot substitute. This is not a final response-time
-  authorization/revision check or a grant to use draft content as evidence.
+  another viewer's alias cannot substitute. Structured metadata/Person/edge
+  evidence loads now use a read-only repeatable-read snapshot and carry a
+  document revision timestamp. An unused revalidation method repeats that
+  permission-scoped snapshot and rejects changed documents, visible identities,
+  or edges before they could be returned. A future response must also recheck
+  selected aliases and classification status after cross-source assembly;
+  no route invokes these methods or grants access from a review draft.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

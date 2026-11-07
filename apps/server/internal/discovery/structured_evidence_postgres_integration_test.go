@@ -29,7 +29,7 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 	}
 	defer db.Close()
 	for _, sql := range []string{
-		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,upload_state text,medium text)`,
+		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,upload_state text,medium text,updated_at timestamptz DEFAULT now())`,
 		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE persons (id uuid PRIMARY KEY,first_name text,last_name text)`,
 		`CREATE TEMP TABLE person_permissions (person_id uuid,user_id uuid)`,
@@ -95,6 +95,15 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 	if private.DocumentDate != nil || len(private.People) != 0 || len(private.Edges) != 0 {
 		t.Fatal("hidden Person or edge leaked through permitted document")
 	}
+	if err := store.RevalidateStructuredEvidence(ctx, user, got); err != nil {
+		t.Fatal("unchanged snapshot rejected", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE documents SET title='Revised',updated_at=updated_at+interval '1 second' WHERE id=$1`, visibleDoc); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevalidateStructuredEvidence(ctx, user, got); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("document revision was not rechecked", err)
+	}
 	toUser, toAuthor := 0, 0
 	for _, edge := range visible.Edges {
 		switch edge.Scope {
@@ -136,8 +145,12 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 			t.Fatal("authorized association cap was not marked")
 		}
 	}
+	beforePersonRevocation := got
 	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE user_id=$1 AND person_id=$2`, user, author); err != nil {
 		t.Fatal(err)
+	}
+	if err := store.RevalidateStructuredEvidence(ctx, user, beforePersonRevocation); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("revoked Person was not rechecked", err)
 	}
 	got, err = store.LoadStructuredEvidence(ctx, user, ids)
 	if err != nil {
@@ -155,8 +168,12 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 			}
 		}
 	}
+	beforeDocumentRevocation := got
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE user_id=$1 AND document_id=$2`, user, visibleDoc); err != nil {
 		t.Fatal(err)
+	}
+	if err := store.RevalidateStructuredEvidence(ctx, user, beforeDocumentRevocation); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("revoked document was not rechecked", err)
 	}
 	got, err = store.LoadStructuredEvidence(ctx, user, ids)
 	if err != nil || len(got) != 1 || got[0].DocumentID != hiddenDoc {
