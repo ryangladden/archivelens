@@ -43,7 +43,12 @@ limit. It returns at most 256 current segment references with raw cosine,
 never snippets, calibrated relevance, or a claim of complete recall; overflow
 is explicit. The semantic handoff sends only residual query wording to the
 authenticated worker, not archive documents or private Person candidates.
-Structured and ANN sources still need authorized fusion, overlap deduplication,
+An additional pure internal candidate-fusion helper reserves independent
+structured/ANN document quotas, collapses the same document across lanes, and
+marks per-document passage and per-lane truncation or degradation. This only
+shapes IDs and raw segment references; it does **not** prove passage overlap,
+refresh permissions, rank hits, or deliver results. The sources still need
+current authorized evidence fusion, verified span-overlap deduplication,
 profile-specific calibration, stable pagination, response/cursor rechecks and
 the agreed five-calendar-year soft-date fallback. These diagnostics are **not**
 a search grant or response-time authorization. No public Discovery search route
