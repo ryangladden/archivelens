@@ -42,9 +42,9 @@ Updates require edit/share/own permission for date/location (type requires
 edit/own); malformed dates, unknown fields, or precision without a date are
 rejected. A document outside the user's edit scope is returned as not found.
 `GET` and list responses expose `date_precision` for populated dates; a year
-is stored as January 1 but displayed only as `YYYY`. Migration 000033 must be
-applied before the updated API runs on an existing database; it has **not**
-been applied to the existing development database. Viewer-only date and
+is stored as January 1 but displayed only as `YYYY`. Migration 000033 has
+been applied to the existing development database; other existing databases
+must apply it before running the updated API. Viewer-only date and
 location suggestion controls remain inactive.
 
 The implemented public surface is:

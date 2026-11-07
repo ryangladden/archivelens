@@ -75,8 +75,8 @@ Migration `000033_document_date_precision` backfills **existing non-null dates a
 no January 1 date is retroactively interpreted as a whole year. A year-only date
 is accepted only from an explicit `YYYY` plus `date_precision: "year"` edit and
 stored as January 1 with an explicit year marker. Both date and precision must
-be null when undated. This migration is committed but **not applied to the
-existing development database**; apply it before running the updated API.
+be null when undated. This migration has been applied to the existing development
+database; other existing databases must apply it before running the updated API.
 
 The schema can represent `audio` or `visual` media, but current document creation accepts
 visual documents only. Processing state is the current stage summary. Durable job attempts,

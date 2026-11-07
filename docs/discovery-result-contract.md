@@ -315,7 +315,7 @@ awarding proximity. An undated document under a **soft** date stays eligible as
 bound only if its **entire possible interval** satisfies every bound. The
 unused Go `EvaluateDate` / `ParseDocumentDate` contract tests day/year
 intervals, exclusive boundaries, hard exclusion, missing dates, and
-ambiguous partial dates. The committed, **unapplied-on-existing-development-DB** migration 000033 adds
+ambiguous partial dates. The committed migration 000033, applied to the existing development database, adds
 explicit day/year precision; it backfills prior populated dates as `day` and
 requires a distinct user edit for `year`. A year-only date is stored as January 1
 with `date_precision: "year"`, but its evidence interval covers the whole year.

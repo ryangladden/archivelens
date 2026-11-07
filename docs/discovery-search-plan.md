@@ -564,7 +564,8 @@ first-person author cue and current Person permission; no relationship called
   limits; unknown stored dates fail a hard filter. Soft bounds never exclude
   candidates. Committed migration `000033_document_date_precision` explicitly
   stores user-selected year-only dates (and backfills existing populated dates
-  as `day`); it is **not applied to the existing development database**. Both
+  as `day`); it has been applied to the existing development database only.
+  Other existing databases must apply it before the updated API runs. Both
   source SQL hard bounds compare the entire stored year interval, while the
   permission-scoped metadata assessment reports year overlap as `unknown`
   rather than inventing January 1 evidence. The document editor requires an

@@ -47,8 +47,9 @@ Normalization uses deployment-configured providers (Ollama by default); Compose 
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
 `000033_document_date_precision.up.sql`. The existing development database has
-received 000032 but **not** 000033; apply the latter before running the newer
-date-precision API against that database. Its Compose mount initializes only fresh volumes.
+received 000033; other existing databases must apply their unapplied migrations
+in order before running the newer date-precision API. Its Compose mount initializes
+only fresh volumes.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
 
