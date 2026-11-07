@@ -605,9 +605,16 @@ first-person author cue and current Person permission; no relationship called
   per-label coverage. A repeated coverage read rejects a revision occurring
   while passages were loaded. An unknown or incomplete run can never turn its
   partial matching rows into verified evidence. It does **not** return passage
-  text/snippets or page citations yet. Metadata criterion explanations,
-  representative EXPLAIN plans, and concurrent response-time guarantees
-  remain outstanding.
+  text/snippets or page citations yet. Internal metadata assessments now
+  report author, mention, type, and date criteria from the currently permitted
+  document/Person/edge snapshot. An author/mention relationship must have the
+  requested direction and same confirmed role (and the requested author when
+  one is selected); absent or truncated Person evidence stays `unknown`, never
+  a verified nonmatch. Known document types can prove type nonmatches, while
+  soft dates preserve near/unknown and hard dates fail closed on a changed or
+  missing stored date. These are not public explanations or calibrated scores.
+  Representative EXPLAIN plans, stored year precision, page citations, and
+  concurrent response-time guarantees remain outstanding.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

@@ -92,7 +92,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	query := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{AuthorID: author, AuthorName: "Dad", Date: date}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: date}}
 	store := NewPostgresStructuredWindowStores(db)
 	result, err := store.Load(ctx, user, query)
-	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || len(result.Passages) != 1 || result.Passages[0].DocumentID != classDoc || result.MetadataUnavailable || result.ClassificationUnavailable {
+	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || len(result.MetadataCriteria) != 6 || len(result.Passages) != 1 || result.Passages[0].DocumentID != classDoc || result.MetadataUnavailable || result.ClassificationUnavailable {
 		t.Fatalf("two authorized independent sources failed: %+v %v", result, err)
 	}
 	foundAuthor := false
@@ -103,6 +103,25 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	if !foundAuthor {
 		t.Fatal("selected author absent")
+	}
+	verifiedAuthor, unknownAuthors, verifiedDates := 0, 0, 0
+	for _, item := range result.MetadataCriteria {
+		switch item.Criterion {
+		case ScoreAuthor:
+			if item.DocumentID == metaDoc && item.Status == "verified" {
+				verifiedAuthor++
+			}
+			if item.DocumentID != metaDoc && item.Status == "unknown" {
+				unknownAuthors++
+			}
+		case ScoreDate:
+			if item.Status == "verified" {
+				verifiedDates++
+			}
+		}
+	}
+	if verifiedAuthor != 1 || unknownAuthors != 2 || verifiedDates != 3 {
+		t.Fatal("metadata criteria not tied to confirmed roles/dates", result.MetadataCriteria)
 	}
 	matches, unknown := 0, 0
 	for _, item := range result.Classification {

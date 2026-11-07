@@ -19,6 +19,7 @@ type StructuredWindowRequest struct {
 
 type StructuredWindow struct {
 	Evidence                  []StructuredEvidence
+	MetadataCriteria          []StructuredMetadataCriterion
 	Classification            []ClassificationStatus          // unknown is not a verified nonmatch
 	Criteria                  []ClassificationCriterionStatus // per-label complete-run status
 	Passages                  []ClassifiedDocumentEvidence    // bounded verified current matching segments only
@@ -78,7 +79,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 	if q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) {
 		return StructuredWindow{}, ErrInvalidCandidate
 	}
-	result := StructuredWindow{Evidence: []StructuredEvidence{}, Classification: []ClassificationStatus{}, Criteria: []ClassificationCriterionStatus{}, Passages: []ClassifiedDocumentEvidence{}}
+	result := StructuredWindow{Evidence: []StructuredEvidence{}, MetadataCriteria: []StructuredMetadataCriterion{}, Classification: []ClassificationStatus{}, Criteria: []ClassificationCriterionStatus{}, Passages: []ClassifiedDocumentEvidence{}}
 	var metadata, taxonomy CandidateSelection[uuid.UUID]
 	if q.Metadata != nil {
 		if s.Metadata == nil {
@@ -115,6 +116,23 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 		}
 		if len(result.Evidence) != len(selected.Items) {
 			return StructuredWindow{}, ErrStructuredEvidenceChanged
+		}
+		var assessment *StructuredCandidateQuery
+		var date *DateIntent
+		if q.Metadata != nil && !result.MetadataUnavailable {
+			assessment = q.Metadata
+		}
+		if q.Metadata != nil {
+			date = q.Metadata.Date
+		} else if q.Taxonomy != nil {
+			date = q.Taxonomy.Date
+		}
+		for _, document := range result.Evidence {
+			criteria, err := EvaluateStructuredMetadata(document, assessment, date)
+			if err != nil {
+				return StructuredWindow{}, err
+			}
+			result.MetadataCriteria = append(result.MetadataCriteria, criteria...)
 		}
 		if err = s.Revalidator.RevalidateStructuredEvidence(ctx, user, result.Evidence); err != nil {
 			return StructuredWindow{}, err
