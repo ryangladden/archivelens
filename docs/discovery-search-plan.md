@@ -623,6 +623,18 @@ first-person author cue and current Person permission; no relationship called
   taxonomy/passage reads; stub interleavings fail closed on a revocation
   between the first and last checks. A later HTTP route must still define
   its response and cursor revision/authorization contract explicitly.
+  **Next Phase 2 gate (internal, not a release):** use reproducible, indexed
+  PostgreSQL fixtures at several authorized-document and segment counts to
+  capture `EXPLAIN (ANALYZE, BUFFERS)` for both independent candidate queries,
+  the per-label status query, and final evidence/recheck reads. Record sizes,
+  cardinalities, truncation, and source limitations; synthetic timings are
+  not representative archive latency or model-quality evidence. Add a new
+  ordered index migration only for an observed bottleneck and rerun the plan.
+  Test real two-session revocation and revision changes during loading, and
+  verify the final internal window fails closed or marks one-source failure
+  without disclosing stale identity or classification evidence. Then verify
+  year-only boundary/missing-date behavior on an explicitly migrated test
+  schema, not by relying on a Compose mount for existing volumes.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author
