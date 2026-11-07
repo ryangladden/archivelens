@@ -52,23 +52,56 @@ func (s windowStatusStub) LoadClassificationStatus(_ context.Context, _ uuid.UUI
 	return out, nil
 }
 
+var windowStubRun = uuid.MustParse("10000000-0000-0000-0000-000000000001")
+var windowStubSeg = uuid.MustParse("10000000-0000-0000-0000-000000000002")
+
 type windowCriteriaStub struct {
 	status string
 	omit   bool
+	calls  *int // simulate a run changing after the passage read
 }
 
 func (s windowCriteriaStub) LoadClassificationCriteria(_ context.Context, _ uuid.UUID, q ClassificationEvidenceQuery) ([]ClassificationCriterionStatus, error) {
 	out := []ClassificationCriterionStatus{}
+	run := windowStubRun
+	if s.calls != nil {
+		(*s.calls)++
+		if *s.calls > 1 {
+			run = uuid.MustParse("10000000-0000-0000-0000-000000000003")
+		}
+	}
 	for _, id := range q.DocumentIDs {
 		for _, label := range q.Emotions {
-			out = append(out, ClassificationCriterionStatus{DocumentID: id, Criterion: ScoreEmotion, Label: label, Status: s.status})
+			out = append(out, ClassificationCriterionStatus{DocumentID: id, Criterion: ScoreEmotion, Label: label, Status: s.status, ClassificationRunID: run, SegmentationRunID: windowStubSeg})
 		}
 		for _, label := range q.Themes {
-			out = append(out, ClassificationCriterionStatus{DocumentID: id, Criterion: ScoreTheme, Label: label, Status: s.status})
+			out = append(out, ClassificationCriterionStatus{DocumentID: id, Criterion: ScoreTheme, Label: label, Status: s.status, ClassificationRunID: run, SegmentationRunID: windowStubSeg})
 		}
 	}
 	if s.omit && len(out) > 0 {
 		out = out[1:]
+	}
+	return out, nil
+}
+
+type windowSegmentsStub struct {
+	wrongRun bool
+	err      error
+}
+
+func (s windowSegmentsStub) LoadClassifiedEvidence(_ context.Context, _ uuid.UUID, q ClassificationEvidenceQuery) ([]ClassifiedDocumentEvidence, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	out := []ClassifiedDocumentEvidence{}
+	for _, id := range q.DocumentIDs {
+		run := windowStubRun
+		if s.wrongRun {
+			run = uuid.New()
+		}
+		segment := ClassifiedSegment{DocumentID: id, SegmentID: uuid.New(), ClassificationRunID: run,
+			SegmentationRunID: windowStubSeg, FirstSpanID: uuid.New(), LastSpanID: uuid.New(), Emotions: q.Emotions, Themes: q.Themes}
+		out = append(out, ClassifiedDocumentEvidence{DocumentID: id, Segments: []ClassifiedSegment{segment}})
 	}
 	return out, nil
 }
@@ -83,12 +116,23 @@ func TestStructuredWindowLoaderRechecksSourcesAndNeverSilentlyDropsFailures(t *t
 	user, metaID, classID, person := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	failure := errors.New("internal source failed")
 	base := StructuredWindowStores{Metadata: windowMetadataStub{ids: []uuid.UUID{metaID}}, Taxonomy: windowTaxonomyStub{ids: []uuid.UUID{classID}},
-		Status: windowStatusStub{status: "matched"}, Criteria: windowCriteriaStub{status: "matched"}, Evidence: windowEvidenceStub{}, Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true}}
+		Status: windowStatusStub{status: "matched"}, Criteria: windowCriteriaStub{status: "matched"}, Segments: windowSegmentsStub{}, Evidence: windowEvidenceStub{}, Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true}}
 	request := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{AuthorID: person, AuthorName: "Private"}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}}}
 	result, err := base.Load(context.Background(), user, request)
-	if err != nil || len(result.Evidence) != 2 || len(result.Classification) != 2 || len(result.Criteria) != 2 || result.MetadataUnavailable || result.ClassificationUnavailable {
+	if err != nil || len(result.Evidence) != 2 || len(result.Classification) != 2 || len(result.Criteria) != 2 || len(result.Passages) != 2 || result.MetadataUnavailable || result.ClassificationUnavailable {
 		t.Fatalf("valid independent windows not assembled: %+v %v", result, err)
 	}
+	calls := 0
+	base.Criteria = windowCriteriaStub{status: "matched", calls: &calls}
+	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("post-passage revision survived final criterion recheck", err)
+	}
+	base.Criteria = windowCriteriaStub{status: "matched"}
+	base.Segments = windowSegmentsStub{wrongRun: true}
+	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("old-run passage accepted with current status", err)
+	}
+	base.Segments = windowSegmentsStub{}
 	base.Criteria = windowCriteriaStub{status: "unknown"}
 	if _, err = base.Load(context.Background(), user, request); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("inconsistent per-label classification accepted", err)

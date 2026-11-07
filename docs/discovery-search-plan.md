@@ -599,9 +599,15 @@ first-person author cue and current Person permission; no relationship called
   missing, duplicate, or contradictory coverage; PostgreSQL tests cover
   secondary emotions, themes, hash/taxonomy/transcription changes, missing
   runs, and revoked documents. A three-passage preview is never treated as
-  a complete nonmatch. Actual selected segment excerpts, metadata criterion
-  explanations, representative EXPLAIN plans, and concurrent response-time
-  guarantees remain outstanding.
+  a complete nonmatch. The internal window can now attach up to three matching
+  **segment references** per document only for a fully verified current run;
+  each cited run ID and requested label must agree with independently checked
+  per-label coverage. A repeated coverage read rejects a revision occurring
+  while passages were loaded. An unknown or incomplete run can never turn its
+  partial matching rows into verified evidence. It does **not** return passage
+  text/snippets or page citations yet. Metadata criterion explanations,
+  representative EXPLAIN plans, and concurrent response-time guarantees
+  remain outstanding.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

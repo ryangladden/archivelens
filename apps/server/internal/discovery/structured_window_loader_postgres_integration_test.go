@@ -41,7 +41,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		`CREATE TEMP TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
 		`CREATE TEMP TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text)`,
-		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text)`,
+		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,ordinal integer DEFAULT 0,first_span_id uuid DEFAULT gen_random_uuid(),last_span_id uuid DEFAULT gen_random_uuid())`,
 		`CREATE TEMP TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
@@ -92,7 +92,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	query := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{AuthorID: author, AuthorName: "Dad", Date: date}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: date}}
 	store := NewPostgresStructuredWindowStores(db)
 	result, err := store.Load(ctx, user, query)
-	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || result.MetadataUnavailable || result.ClassificationUnavailable {
+	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || len(result.Passages) != 1 || result.Passages[0].DocumentID != classDoc || result.MetadataUnavailable || result.ClassificationUnavailable {
 		t.Fatalf("two authorized independent sources failed: %+v %v", result, err)
 	}
 	foundAuthor := false
@@ -144,7 +144,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		t.Fatal(err)
 	}
 	result, err = store.Load(ctx, user, query)
-	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 {
+	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || len(result.Passages) != 0 {
 		t.Fatalf("hard date alternative disappeared with taxonomy change: %+v %v", result, err)
 	}
 	for _, item := range result.Classification {

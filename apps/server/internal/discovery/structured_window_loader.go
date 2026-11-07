@@ -21,6 +21,7 @@ type StructuredWindow struct {
 	Evidence                  []StructuredEvidence
 	Classification            []ClassificationStatus          // unknown is not a verified nonmatch
 	Criteria                  []ClassificationCriterionStatus // per-label complete-run status
+	Passages                  []ClassifiedDocumentEvidence    // bounded verified current matching segments only
 	CandidateLimited          bool
 	MetadataUnavailable       bool
 	ClassificationUnavailable bool
@@ -43,6 +44,7 @@ type StructuredWindowStores struct {
 	Taxonomy    ClassifiedCandidateSource
 	Status      ClassifiedStatusStore
 	Criteria    ClassifiedCriteriaStore
+	Segments    ClassifiedEvidenceStore
 	Evidence    StructuredEvidenceStore
 	Revalidator StructuredEvidenceRevalidator
 	Persons     PersonSelector
@@ -52,7 +54,7 @@ type StructuredWindowStores struct {
 // not register an HTTP route or give a draft search authorization.
 func NewPostgresStructuredWindowStores(db *pgxpool.Pool) StructuredWindowStores {
 	return StructuredWindowStores{Metadata: PostgresStructuredCandidates{DB: db},
-		Taxonomy: PostgresClassifiedEvidence{DB: db}, Status: PostgresClassifiedEvidence{DB: db}, Criteria: PostgresClassifiedEvidence{DB: db},
+		Taxonomy: PostgresClassifiedEvidence{DB: db}, Status: PostgresClassifiedEvidence{DB: db}, Criteria: PostgresClassifiedEvidence{DB: db}, Segments: PostgresClassifiedEvidence{DB: db},
 		Evidence: PostgresStructuredEvidence{DB: db}, Revalidator: PostgresStructuredEvidence{DB: db}, Persons: PostgresPersons{DB: db}}
 }
 
@@ -76,7 +78,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 	if q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) {
 		return StructuredWindow{}, ErrInvalidCandidate
 	}
-	result := StructuredWindow{Evidence: []StructuredEvidence{}, Classification: []ClassificationStatus{}, Criteria: []ClassificationCriterionStatus{}}
+	result := StructuredWindow{Evidence: []StructuredEvidence{}, Classification: []ClassificationStatus{}, Criteria: []ClassificationCriterionStatus{}, Passages: []ClassifiedDocumentEvidence{}}
 	var metadata, taxonomy CandidateSelection[uuid.UUID]
 	if q.Metadata != nil {
 		if s.Metadata == nil {
@@ -141,7 +143,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 		}
 	}
 	if q.Taxonomy != nil && !result.ClassificationUnavailable && len(selected.Items) > 0 {
-		if s.Status == nil || s.Criteria == nil {
+		if s.Status == nil || s.Criteria == nil || s.Segments == nil {
 			return StructuredWindow{}, ErrStructuredEvidenceUnavailable
 		}
 		status, err := s.Status.LoadClassificationStatus(ctx, user, ClassificationEvidenceQuery{
@@ -176,6 +178,26 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 		result.Criteria, err = checkClassificationCriteria(selected.Items, *q.Taxonomy, byID, criteria)
 		if err != nil {
 			return StructuredWindow{}, err
+		}
+		passages, err := s.Segments.LoadClassifiedEvidence(ctx, user, ClassificationEvidenceQuery{
+			DocumentIDs: selected.Items, Emotions: q.Taxonomy.Emotions, Themes: q.Taxonomy.Themes})
+		if err != nil {
+			return StructuredWindow{}, err
+		}
+		result.Passages, err = checkClassifiedPassages(result.Criteria, result.Classification, passages)
+		if err != nil {
+			return StructuredWindow{}, err
+		}
+		// A segment from an earlier run must not survive a revision that occurs
+		// after the first coverage check. This is still not an HTTP response lock.
+		fresh, err := s.Criteria.LoadClassificationCriteria(ctx, user, ClassificationEvidenceQuery{
+			DocumentIDs: selected.Items, Emotions: q.Taxonomy.Emotions, Themes: q.Taxonomy.Themes})
+		if err != nil {
+			return StructuredWindow{}, err
+		}
+		checked, err := checkClassificationCriteria(selected.Items, *q.Taxonomy, byID, fresh)
+		if err != nil || !reflect.DeepEqual(checked, result.Criteria) {
+			return StructuredWindow{}, ErrStructuredEvidenceChanged
 		}
 	}
 	return result, nil

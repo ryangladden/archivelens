@@ -28,6 +28,7 @@ func checkClassificationCriteria(ids []uuid.UUID, q ClassificationCandidateQuery
 	}
 	found := make(map[classificationCriterionKey]ClassificationCriterionStatus, len(rows))
 	matched := make(map[uuid.UUID]bool, len(ids))
+	runByDoc := make(map[uuid.UUID][2]uuid.UUID, len(ids))
 	for _, row := range rows {
 		key := classificationCriterionKey{row.DocumentID, row.Criterion, row.Label}
 		if !permitted[key] {
@@ -36,9 +37,14 @@ func checkClassificationCriteria(ids []uuid.UUID, q ClassificationCandidateQuery
 		if _, duplicate := found[key]; duplicate {
 			return nil, ErrStructuredEvidenceChanged
 		}
+		run := [2]uuid.UUID{row.ClassificationRunID, row.SegmentationRunID}
+		if old, exists := runByDoc[row.DocumentID]; exists && old != run {
+			return nil, ErrStructuredEvidenceChanged
+		}
+		runByDoc[row.DocumentID] = run
 		switch overall[row.DocumentID] {
 		case "matched", "not_matched":
-			if row.Status != "matched" && row.Status != "not_matched" {
+			if row.Status != "matched" && row.Status != "not_matched" || run[0] == uuid.Nil || run[1] == uuid.Nil {
 				return nil, ErrStructuredEvidenceChanged
 			}
 		case "unknown":

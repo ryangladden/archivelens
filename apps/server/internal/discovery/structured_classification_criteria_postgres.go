@@ -34,7 +34,9 @@ func (s PostgresClassifiedEvidence) LoadClassificationCriteria(ctx context.Conte
               AND ((requested.criterion='emotion' AND
                       (sc.base_emotions ? requested.label OR sc.secondary_emotion=requested.label))
                    OR (requested.criterion='theme' AND sc.themes ? requested.label))
-          ) THEN 'matched' ELSE 'not_matched' END
+          ) THEN 'matched' ELSE 'not_matched' END,
+        coalesce(sr.classification_run_id,'00000000-0000-0000-0000-000000000000'::uuid),
+        coalesce(sr.segmentation_run_id,'00000000-0000-0000-0000-000000000000'::uuid)
       FROM status_relation sr CROSS JOIN requested_labels requested
       ORDER BY sr.id,requested.criterion,requested.label LIMIT $8`,
 		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes,
@@ -45,7 +47,7 @@ func (s PostgresClassifiedEvidence) LoadClassificationCriteria(ctx context.Conte
 	result := []ClassificationCriterionStatus{}
 	for rows.Next() {
 		var item ClassificationCriterionStatus
-		if err := rows.Scan(&item.DocumentID, &item.Criterion, &item.Label, &item.Status); err != nil {
+		if err := rows.Scan(&item.DocumentID, &item.Criterion, &item.Label, &item.Status, &item.ClassificationRunID, &item.SegmentationRunID); err != nil {
 			rows.Close()
 			return nil, diagnostics.At(err)
 		}

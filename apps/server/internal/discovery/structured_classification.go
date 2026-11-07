@@ -80,10 +80,12 @@ type ClassificationStatus struct {
 // run, not a document relevance judgment. A capped passage preview cannot
 // establish a nonmatch; only the complete checked run can.
 type ClassificationCriterionStatus struct {
-	DocumentID uuid.UUID
-	Criterion  ScoreCriterion // emotion or theme
-	Label      string
-	Status     string // matched, not_matched, unknown
+	DocumentID          uuid.UUID
+	Criterion           ScoreCriterion // emotion or theme
+	Label               string
+	Status              string    // matched, not_matched, unknown
+	ClassificationRunID uuid.UUID // only usable when status is verified
+	SegmentationRunID   uuid.UUID
 }
 
 type ClassifiedCriteriaStore interface {
