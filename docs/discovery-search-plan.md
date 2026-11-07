@@ -638,7 +638,10 @@ first-person author cue and current Person permission; no relationship called
   selected name/alias is rechecked before the window returns. Their confirmed
   mention criteria remain separate by reviewed position, so one Person's
   association or directed edge cannot prove another's match. A failed
-  selected-Person source cannot be silently dropped. This does not assert
+  selected-Person source cannot be silently dropped: if taxonomy retrieval
+  survives, all affected Person criteria stay unavailable and every selected
+  alias is still rechecked before any other evidence is returned. This does
+  not assert
   that all mentioned Persons must appear in one document or infer an AND/OR
   preference beyond bounded candidate inclusion. Multiple explicitly
   reviewed relationship terms **for the same author or mention** now remain

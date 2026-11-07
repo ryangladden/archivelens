@@ -126,4 +126,24 @@ func TestStructuredWindowKeepsMultipleMentionSourcesAndEvidenceDistinct(t *testi
 	if missing, err := stores.Load(context.Background(), user, q); !errors.Is(err, ErrStructuredEvidenceUnavailable) || len(missing.Evidence) != 0 {
 		t.Fatal("one failed mention source silently dropped its criterion", missing, err)
 	}
+	q.Taxonomy = &ClassificationCandidateQuery{Emotions: []string{"joy"}}
+	stores.Taxonomy = windowTaxonomyStub{ids: []uuid.UUID{shared}}
+	stores.Status = windowStatusStub{status: "matched"}
+	stores.Criteria = windowCriteriaStub{status: "matched"}
+	stores.Segments = windowSegmentsStub{}
+	partial, err := stores.Load(context.Background(), user, q)
+	if err != nil || !partial.MetadataUnavailable || len(partial.Evidence) != 1 {
+		t.Fatalf("independent taxonomy source was discarded: %+v %v", partial, err)
+	}
+	out, err := ExplainStructuredWindow(q, partial)
+	if err != nil || len(out.Documents) != 1 || len(out.Documents[0].Criteria) != 5 ||
+		out.Documents[0].Criteria[1].Criterion != ScoreMention || out.Documents[0].Criteria[1].Status != "unavailable" ||
+		out.Documents[0].Criteria[3].SelectionIndex != 1 || out.Documents[0].Criteria[3].Status != "unavailable" ||
+		out.Documents[0].Criteria[4].Status != "verified" {
+		t.Fatalf("failed mentioned source became a private match: %+v %v", out, err)
+	}
+	stores.Persons = denyMentionSelector{denied: cy}
+	if leaked, err := stores.Load(context.Background(), user, q); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.Evidence) != 0 {
+		t.Fatal("taxonomy alternative disclosed revoked second alias", leaked, err)
+	}
 }
