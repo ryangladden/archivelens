@@ -24,6 +24,11 @@ const PreferredAuthorSegmentQuota = 300
 const MaxSemanticDocuments = 200
 const MaxSavedDocuments = 200
 
+// A single reviewed query can request 12 emotions, 16 themes and five
+// non-label categories. Raw duplicate proposals are bounded separately.
+const MaxScoreRequirements = 33
+const MaxScorePassages = MaxAdditionalPassages + 1
+
 var ErrInvalidScoreInput = errors.New("invalid Discovery score input")
 
 type ScoreCriterion string
@@ -94,7 +99,9 @@ func validEvidence(e ScoreEvidence) bool {
 		if e.Criterion == ScoreDate {
 			return e.Strength > 0 && e.Strength <= 0.49
 		}
-		return e.Strength > 0 && e.Strength < 1
+		// A partial Person role or document type is not evidence. Only
+		// calibrated semantic context can be near outside dates/taxonomy.
+		return e.Criterion == ScoreContext && e.Strength > 0 && e.Strength < 1
 	case "unverified", "unknown", "unavailable", "not_matched":
 		return e.Strength == 0
 	default:
@@ -116,6 +123,14 @@ func DateNearStrength(days int) (float64, error) {
 // Relationship evidence is part of the author/mention requirement supplied by
 // authorized retrieval, not another independently weighted Person component.
 func ScoreDocument(input ScoreInput) (ScoreOutput, error) {
+	if len(input.Requested) > 2*MaxScoreRequirements || len(input.Metadata) > 2*MaxScoreRequirements || len(input.Passages) > MaxScorePassages {
+		return ScoreOutput{}, ErrInvalidScoreInput
+	}
+	for _, passage := range input.Passages {
+		if len(passage) > 2*MaxScoreRequirements {
+			return ScoreOutput{}, ErrInvalidScoreInput
+		}
+	}
 	result := ScoreOutput{Components: []ScoreComponent{}, BestPassageIndex: -1, AuthorTier: "not_applicable", TopicTier: "not_applicable"}
 	requested := map[ScoreRequirement]bool{}
 	counts := map[ScoreCriterion]int{}
@@ -131,7 +146,8 @@ func ScoreDocument(input ScoreInput) (ScoreOutput, error) {
 			counts[req.Criterion]++
 		}
 	}
-	if len(order) == 0 || (counts[ScoreContext]+counts[ScoreEmotion]+counts[ScoreTheme] == 0 && len(input.Passages) != 0) {
+	if len(order) == 0 || len(order) > MaxScoreRequirements || counts[ScoreEmotion] > 12 || counts[ScoreTheme] > 16 ||
+		(counts[ScoreContext]+counts[ScoreEmotion]+counts[ScoreTheme] == 0 && len(input.Passages) != 0) {
 		return ScoreOutput{}, ErrInvalidScoreInput
 	}
 	selectEvidence := func(items []ScoreEvidence, allowTopical bool) (map[ScoreRequirement]ScoreEvidence, error) {
@@ -210,10 +226,58 @@ func ScoreDocument(input ScoreInput) (ScoreOutput, error) {
 	return result, nil
 }
 
-// BetterScore sorts cards within one authorized query/window. Unsupported
-// topical author matches cannot outrank substantively topical alternatives.
-// Never compare scores from different interpretation/score versions.
+// RoleMatchCounts are distinct currently permitted, confirmed selected People
+// whose role actually matched this document. Relationship-only criteria may
+// satisfy a role but cannot prove a second distinct Person. Retrieval, not this
+// pure helper, must establish these counts after permission rechecks.
+type RoleMatchCounts struct {
+	Authors  int
+	Mentions int
+}
+
+// BetterScoreWithRoles applies the reviewed topical-first OR-within-role order.
+// Counts affect ties only, never the percentage. It refuses role counts that
+// contradict verified role components; it cannot establish authorization.
+func BetterScoreWithRoles(a ScoreOutput, aRoles RoleMatchCounts, aID uuid.UUID, b ScoreOutput, bRoles RoleMatchCounts, bID uuid.UUID) (bool, error) {
+	if !validRoleMatchCounts(a, aRoles) || !validRoleMatchCounts(b, bRoles) {
+		return false, ErrInvalidScoreInput
+	}
+	return betterScoreWithRoles(a, aRoles, aID, b, bRoles, bID), nil
+}
+
+func validRoleMatchCounts(output ScoreOutput, counts RoleMatchCounts) bool {
+	if counts.Authors < 0 || counts.Authors > 12 || counts.Mentions < 0 || counts.Mentions > 12 {
+		return false
+	}
+	matched := map[ScoreCriterion]bool{}
+	for _, component := range output.Components {
+		if component.Criterion == ScoreAuthor || component.Criterion == ScoreMention {
+			matched[component.Criterion] = component.Status == "verified"
+		}
+	}
+	return (counts.Authors > 0) == matched[ScoreAuthor] && (counts.Mentions > 0) == matched[ScoreMention]
+}
+
+// BetterScore retains the single-role Phase 0 signature for callers that
+// have no independently verified distinct-Person counts. It derives only
+// whether each role was verified, never guesses additional People.
 func BetterScore(a ScoreOutput, aID uuid.UUID, b ScoreOutput, bID uuid.UUID) bool {
+	roles := func(s ScoreOutput) RoleMatchCounts {
+		out := RoleMatchCounts{}
+		for _, component := range s.Components {
+			if component.Criterion == ScoreAuthor && component.Status == "verified" {
+				out.Authors = 1
+			}
+			if component.Criterion == ScoreMention && component.Status == "verified" {
+				out.Mentions = 1
+			}
+		}
+		return out
+	}
+	return betterScoreWithRoles(a, roles(a), aID, b, roles(b), bID)
+}
+
+func betterScoreWithRoles(a ScoreOutput, aRoles RoleMatchCounts, aID uuid.UUID, b ScoreOutput, bRoles RoleMatchCounts, bID uuid.UUID) bool {
 	rank := func(s ScoreOutput) int {
 		if s.TopicTier == "not_applicable" {
 			if s.AuthorTier == "preferred" {
@@ -238,11 +302,20 @@ func BetterScore(a ScoreOutput, aID uuid.UUID, b ScoreOutput, bID uuid.UUID) boo
 		}
 		return *s.Percentage
 	}
+	// Topic strength precedes metadata/person coverage within a tier. An
+	// unsupported-topic author cannot bypass the substantive-topic tier.
+	if a.TopicScore != b.TopicScore {
+		return a.TopicScore > b.TopicScore
+	}
+	both := func(r RoleMatchCounts) bool { return r.Authors > 0 && r.Mentions > 0 }
+	if both(aRoles) != both(bRoles) {
+		return both(aRoles)
+	}
 	if percent(a) != percent(b) {
 		return percent(a) > percent(b)
 	}
-	if a.TopicScore != b.TopicScore {
-		return a.TopicScore > b.TopicScore
+	if aRoles.Authors+aRoles.Mentions != bRoles.Authors+bRoles.Mentions {
+		return aRoles.Authors+aRoles.Mentions > bRoles.Authors+bRoles.Mentions
 	}
 	return bytes.Compare(aID[:], bID[:]) < 0
 }

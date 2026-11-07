@@ -245,10 +245,14 @@ important; field names are not yet a published API):
   pages and explicitly sets `page_coverage_truncated` if more are present;
   a UI must say “Page coverage incomplete” rather than imply exhaustiveness.
   Only immediately consecutive pages collapse. The unused Phase 0
-  `ValidateCardShape` checks source revision/anchor IDs, a consistent
-  segmentation/normalization revision per card, nonduplicated source segments,
-  bounded snippets, displayed passage count, and that page coverage equals the
-  union of **shown** passages. This is a structural check, **not** proof that
+  `ValidateCardShape` checks source revision/anchor IDs, declared lane and
+  corresponding classification/embedding run references, document-bound
+  navigation targets, consistent segmentation/normalization and
+  per-lane classification/embedding run references per card, nonduplicated
+  source segments, bounded snippets/page lists, displayed
+  passage count, and that page coverage equals the union of **shown** passages
+  with an explicit flag if a cited page list was capped. This is a structural
+  check, **not** proof that
   IDs or text are authorized/current; retrieval must establish that first. The UI may format `pp. 2, 5, 20`;
   it may not claim a word-level hit or exact highlighting from an embedding
   window. Continuous documents with no meaningful pages have an empty range
@@ -268,7 +272,11 @@ than the returned authorized evidence supports.
 
 The draft `discovery-score-v2` fixes **initial** active-component weights
 (context 40; emotion 15; theme 15; author 15; mention 10; type 5; date 5),
-rounding to the nearest integer, soft-date proximity and author floor. An
+rounding to the nearest integer, soft-date proximity and author floor. The
+unused pure scorer bounds one input to five coherent passages, 33 distinct
+requested criteria (12 emotions, 16 themes, five other categories), and at
+most 66 raw entries per criteria/evidence collection including duplicates.
+These caps are structural; they do not authorize any evidence. An
 author-to-user relationship is part of the verified author criterion and a
 mention-to-author relationship is part of the verified mention criterion;
 `relationship` may be a separately explained **zero-weight** diagnostic
@@ -306,7 +314,10 @@ classification remains `near` (the *mapping* is approximate), never ✓;
 without support it is `unverified` or `unknown`. Classifications are
 independent of document metadata: an author match cannot manufacture a topical passage. A missing
 classification or embedding is unknown/unavailable, not evidence of absence.
-Only active components contribute to `possible`; requested but unavailable
+Author, mention, and document type criteria cannot earn fractional `near`
+credit: only confirmed permitted roles/types are verified, while missing or
+unconfirmed roles remain unknown. `near` applies only to calibrated context,
+adjacent emotion/theme, or explicitly soft dates. Only active components contribute to `possible`; requested but unavailable
 components stay in that denominator with zero earned credit **and an explicit
 status**, rather than being quietly dropped and inflating the percentage.
 If no active criteria can be scored, return `percentage: null` and explain why,
@@ -377,7 +388,11 @@ Within each ordering group, compare coherent best-passage topical strength
 first; among comparably topical documents prefer verified coverage of both
 requested Person roles, then the calibrated score, then additional *distinct*
 permitted selected People as a tie-breaker, then stable `document_id` ascending.
-Do not add a new score bonus for Person count. The current internal diagnostic
+Do not add a new score bonus for Person count. The unused pure Go Phase 0
+`BetterScoreWithRoles` now enforces this ordering from bounded, independently
+verified distinct-Person counts; its predecessor `BetterScore` cannot infer
+extra People from one verified role component and assumes at most one per role.
+Neither helper checks permissions or grants access. The current internal diagnostic
 uses exact emotion/theme categories in one shown segment as a limited proxy,
 not a calibrated topical score or semantic retrieval.
 The `author_tier` and `topic_tier` explicitly explain this ordering separately

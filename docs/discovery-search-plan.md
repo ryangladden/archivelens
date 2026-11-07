@@ -454,10 +454,16 @@ release is authorized by that acceptance alone.
   floor, date proximity curve, bounded candidate/author-quota selection,
   deterministic ordering, strict partial-date checks, bounded page coverage, structural
   result-card checks, and a bounded/strict future request parser; synthetic
-  invariant tests pass. Verify/tune profile-specific
-  Reviewed the proposed result shape, initial weights/budgets/floor,
+  invariant tests pass. The reviewed design covers the proposed result shape,
+  initial weights/budgets/floor,
   calibration-policy mechanism (**no actual profiles approved**), cursor expiry,
-  retention and revocation semantics. Fixed a quota-overlap issue: preferred
+  retention and revocation semantics. Pure Go shape checks now also require
+  declared passage lanes, compatible run references, document-bound navigation,
+  and honest per-passage page truncation; the unused score comparator puts
+  coherent topical strength before both-role coverage and numeric score, with
+  independently verified extra distinct People only breaking ties. Neither
+  helper authorizes a document or supplies calibrated ranking. Fixed a
+  quota-overlap issue: preferred
   documents cannot consume general-alternative slots, including before SQL
   limits. SQL permission/ANN coverage, window
   migration, revocation/concurrency tests, and representative model calibration
