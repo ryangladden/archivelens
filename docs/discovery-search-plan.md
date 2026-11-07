@@ -34,8 +34,20 @@ Each independently bounded Person read reports the 65th match instead of
 claiming that the first 64 were all People; later reads recheck detected
 permission/alias/relationship changes. Model-only mappings, semantic wording,
 unsupported media and unresolved time remain explicit unserved intent.
-This diagnostic is **not** a search grant or a response-time authorization.
-No public Discovery search route or atomic HTTP response grant exists.
+A separate **internal Phase 3 segment ANN source** accepts only a finite,
+nonzero worker query embedding with an exact supported cosine profile. It
+filters currently permitted, uploaded visual documents, current transcription
+→ normalization → segmentation, active succeeded embedding runs, matching
+segment content hashes, and explicit hard dates **before** its HNSW candidate
+limit. It returns at most 256 current segment references with raw cosine,
+never snippets, calibrated relevance, or a claim of complete recall; overflow
+is explicit. The semantic handoff sends only residual query wording to the
+authenticated worker, not archive documents or private Person candidates.
+Structured and ANN sources still need authorized fusion, overlap deduplication,
+profile-specific calibration, stable pagination, response/cursor rechecks and
+the agreed five-calendar-year soft-date fallback. These diagnostics are **not**
+a search grant or response-time authorization. No public Discovery search route
+or atomic HTTP response grant exists.
 This interpretation alone never confirms a Person or a relationship. The
 [Phase 0 search-result contract](discovery-result-contract.md) now proposes a
 response/evidence shape, partial-failure semantics, draft request/cursor
