@@ -709,10 +709,10 @@ first-person author cue and current Person permission; no relationship called
   taxonomy/passage reads; stub interleavings fail closed on a revocation
   between the first and last checks. A later HTTP route must still define
   its response and cursor revision/authorization contract explicitly.
-  **Next Phase 2 gate (internal, not a release):** use reproducible, indexed
-  PostgreSQL fixtures at several authorized-document and segment counts to
+  **Phase 2 profiling (internal, not a release):** reproducible, indexed
+  PostgreSQL fixtures at several authorized-document and segment counts now
   capture `EXPLAIN (ANALYZE, BUFFERS)` for both independent candidate queries,
-  the per-label status query, and final evidence/recheck reads. Record sizes,
+  the per-label status query, and evidence/recheck reads. They record sizes,
   cardinalities, truncation, and source limitations; synthetic timings are
   not representative archive latency or model-quality evidence. An opt-in
   temporary-table profile now records the **taxonomy-only candidate query's**
@@ -760,6 +760,11 @@ first-person author cue and current Person permission; no relationship called
   priority, stable pagination, component explanations, and explicit degradation
   on one-lane failure. Test no count-based score boost, multi-page/noncontiguous
   ranges, insufficient ANN candidates, extreme irrelevance, and revision changes.
+  The internal Phase 2 handoff can be used while building this phase, but the
+  HTTP response/cursor authorization contract and response-time concurrency
+  checks must accompany the first public search route. Internal rechecks do
+  not by themselves make that route safe. Representative archive profiling
+  remains separately authorized work, not a consequence of synthetic tests.
 - [ ] **4. Saved-search API/storage.** Add private saved-query and bounded result
   snapshot migration plus create/list/open/rename/delete/refresh endpoints. On
   every open, reauthorize and suppress revoked content before sending any cached
