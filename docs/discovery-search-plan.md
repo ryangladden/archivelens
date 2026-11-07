@@ -12,7 +12,7 @@ preview was explicitly enabled for experimental review after the UI build;
 default configuration remains disabled. Go recognizes exact supported
 relationship terms with explicit direction and expands `relative`, `relatives`,
 `family`, and `family member(s)` into **one identical**, versioned family class.
-The **undeployed** v8 interpreter receives the complete public relationship
+The **development-deployed** v8 interpreter receives the complete public relationship
 vocabulary directly from Go, quotes original phrases and may propose a
 separate canonical mapping. Go checks mapping values against its own versioned
 normalization (v3), including narrowly approved `grandpa` → `grandfather` and
@@ -267,6 +267,13 @@ served 200. A signed-in browser walkthrough of this update remains for the
 reviewer; this smoke does not establish model quality or search authorization.
 This smoke is **not** a representative accuracy evaluation, and deployment is
 not Phase 1 accuracy approval or permission to enable Discovery search.
+After commit `3862e4c`, the development API, Python worker and web were
+rebuilt/recreated together with zero accepted/running/dispatching attempts;
+PostgreSQL, Valkey and RustFS were not restarted. Go tests (including temporary
+PostgreSQL fixtures), web checks, and Python Discovery worker tests in the
+built image passed. Readiness and `/discovery` returned 200, unauthenticated
+review returned 401, and `/api/v1/discovery/search` remained 404. No live v8
+model-quality finding or public Discovery result route is implied.
 
 ## Experience and query interpretation
 
