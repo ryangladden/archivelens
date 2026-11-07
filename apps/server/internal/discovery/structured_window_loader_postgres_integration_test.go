@@ -91,8 +91,23 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		}
 	}
 	before := "1970"
-	date := &DateIntent{Before: &before, Hard: true}
-	query := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{AuthorID: author, AuthorName: "Dad", Date: date}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: date}}
+	review := assembledFixture(author)
+	review.Query = "letters by Dad before 1970"
+	review.Author.Name = "Dad"
+	review.DocumentTypes = []string{}
+	for i := range review.Decisions {
+		if review.Decisions[i].Criterion == "document_type" {
+			review.Decisions[i].Status = "not_requested"
+		}
+	}
+	review.Date = &ReviewedDate{Before: before, Hard: boolPointer(true)}
+	review.Emotions = []ReviewedLabel{{RequestedTerm: "joy", Label: "joy", Match: "exact"}}
+	selectedReview(&review, "date_or_time")
+	selectedReview(&review, "emotion")
+	query, err := BindReviewedStructuredIntent(ctx, user, PostgresPersons{DB: db}, review)
+	if err != nil || query.Metadata == nil || query.Metadata.AuthorID != author || query.Metadata.Date == nil || query.Taxonomy == nil || query.Taxonomy.Date != query.Metadata.Date {
+		t.Fatalf("reviewed alias/date/taxonomy did not bind: %+v %v", query, err)
+	}
 	store := NewPostgresStructuredWindowStores(db)
 	result, err := store.Load(ctx, user, query)
 	if err != nil || len(result.Evidence) != 3 || len(result.Classification) != 3 || len(result.Criteria) != 3 || len(result.MetadataCriteria) != 6 || len(result.Passages) != 1 || result.Passages[0].DocumentID != classDoc || result.MetadataUnavailable || result.ClassificationUnavailable {

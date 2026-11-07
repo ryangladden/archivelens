@@ -1,0 +1,148 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+)
+
+var ErrStructuredReviewIncomplete = errors.New("Discovery review requires further decisions")
+var ErrStructuredCriterionUnsupported = errors.New("reviewed criterion has no structured retrieval representation")
+var ErrStructuredIdentityChanged = errors.New("reviewed Person is no longer accessible")
+
+// BindReviewedStructuredIntent is an INTERNAL, conservative handoff. Its input
+// must first come from strict ParseAssemblyRequest, not a worker result or a
+// persisted draft ID. It validates all eight explicit review decisions again,
+// rechecks selected names/aliases, and refuses any active criterion that the
+// current bounded structured lane cannot faithfully represent. It does NOT
+// turn the Phase 1 preview's search_ready=false into a public search grant.
+func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector PersonSelector, input AssemblyRequest) (StructuredWindowRequest, error) {
+	if user == uuid.Nil || selector == nil {
+		return StructuredWindowRequest{}, ErrInvalidAssembly
+	}
+	if err := ValidateAssembly(input); err != nil {
+		return StructuredWindowRequest{}, err
+	}
+	for _, decision := range input.Decisions {
+		if decision.Status == "needs_review" {
+			return StructuredWindowRequest{}, ErrStructuredReviewIncomplete
+		}
+		if decision.Criterion == "semantic_context" && decision.Status == "selected" {
+			return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported // ANN lane is not wired
+		}
+	}
+	if input.Date != nil && input.Date.Phrase != "" {
+		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
+	} // display-only relative date
+	if len(input.DocumentTypes) > 1 || len(input.Mentioned) > 1 {
+		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
+	}
+	for _, group := range [][]ReviewedLabel{input.Emotions, input.Themes} {
+		for _, item := range group {
+			if item.Match != "exact" {
+				return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
+			}
+		}
+	}
+	metadata := StructuredCandidateQuery{}
+	if len(input.DocumentTypes) == 1 {
+		metadata.DocumentType = input.DocumentTypes[0]
+	}
+	if input.Date != nil {
+		before, after := input.Date.Before, input.Date.After
+		interval := DateIntent{Hard: *input.Date.Hard}
+		if before != "" {
+			interval.Before = &before
+		}
+		if after != "" {
+			interval.After = &after
+		}
+		metadata.Date = &interval
+	}
+	bindPerson := func(p ReviewedPerson, author bool) error {
+		id := uuid.Nil
+		if p.PersonID != "" {
+			id, _ = uuid.Parse(p.PersonID) // strict ValidateAssembly above
+			permitted, err := selector.CanSelect(ctx, user, p.Name, id)
+			if err != nil {
+				return err
+			}
+			if !permitted {
+				return ErrStructuredIdentityChanged
+			}
+		}
+		normalize := func(terms []string, direction string) (string, error) {
+			if len(terms) > 1 {
+				return "", ErrStructuredCriterionUnsupported
+			}
+			if len(terms) == 0 {
+				return "", nil
+			}
+			term := NormalizeRelationship(terms[0], direction)
+			if term.Status != "exact" && term.Status != "class" {
+				return "", ErrInvalidAssembly
+			}
+			if term.Status == "class" {
+				metadata.RelationshipClassVersion = RelationshipClassVersion
+			}
+			return term.Value, nil
+		}
+		toUser, err := normalize(p.RelationshipToUser, "to_user")
+		if err != nil {
+			return err
+		}
+		toAuthor, err := normalize(p.RelationshipToAuthor, "to_author")
+		if err != nil {
+			return err
+		}
+		if author {
+			metadata.AuthorID, metadata.AuthorName, metadata.AuthorRelationship = id, p.Name, toUser
+		} else {
+			metadata.MentionID, metadata.MentionName, metadata.MentionRelationshipToUser, metadata.MentionRelationshipToAuthor = id, p.Name, toUser, toAuthor
+		}
+		return nil
+	}
+	if input.Author != nil {
+		if err := bindPerson(*input.Author, true); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+	}
+	if len(input.Mentioned) == 1 {
+		if err := bindPerson(input.Mentioned[0], false); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+	}
+	result := StructuredWindowRequest{}
+	if metadata.AuthorID != uuid.Nil || metadata.AuthorRelationship != "" || metadata.MentionID != uuid.Nil ||
+		metadata.MentionRelationshipToUser != "" || metadata.MentionRelationshipToAuthor != "" || metadata.DocumentType != "" || metadata.Date != nil {
+		if err := metadata.validate(); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+		result.Metadata = &metadata
+	}
+	if len(input.Emotions)+len(input.Themes) > 0 {
+		taxonomy := ClassificationCandidateQuery{Date: metadata.Date, Emotions: []string{}, Themes: []string{}}
+		seenEmotions, seenThemes := map[string]bool{}, map[string]bool{}
+		for _, item := range input.Emotions {
+			if !seenEmotions[item.Label] {
+				taxonomy.Emotions = append(taxonomy.Emotions, item.Label)
+				seenEmotions[item.Label] = true
+			}
+		}
+		for _, item := range input.Themes {
+			if !seenThemes[item.Label] {
+				taxonomy.Themes = append(taxonomy.Themes, item.Label)
+				seenThemes[item.Label] = true
+			}
+		}
+		if err := validateClassificationLabels(taxonomy.Emotions, taxonomy.Themes); err != nil {
+			return StructuredWindowRequest{}, err
+		}
+		result.Taxonomy = &taxonomy
+	}
+	if result.Metadata == nil && result.Taxonomy == nil {
+		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
+	}
+	return result, nil
+}

@@ -618,6 +618,16 @@ first-person author cue and current Person permission; no relationship called
   a verified nonmatch. Known document types can prove type nonmatches, while
   soft dates preserve near/unknown and hard dates fail closed on a changed or
   missing stored date. These are not public explanations or calibrated scores.
+  An internal, fail-closed review-to-structured binder now requires the
+  explicit eight-category assembly inventory, rejects unresolved decisions,
+  and checks every selected Person name/ID/alias again. It converts only
+  supported single author/mention/type, absolute date, exact taxonomy, and
+  directed/versioned relationship criteria; it refuses (rather than drops)
+  semantic context, adjacent label mappings, review-only relative-date
+  suggestions, and multiple values not represented by the current SQL source.
+  A PostgreSQL test exercises binding a current private alias and reviewed
+  date/taxonomy through the internal window, then revoking that alias. This
+  binder is not an API, a saved-search grant, or Phase 1 search readiness.
   Representative EXPLAIN plans, page citations, and
   concurrent HTTP response-time guarantees remain outstanding. The internal
   window now repeats document/Person evidence and selected-alias checks after

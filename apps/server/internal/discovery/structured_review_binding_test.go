@@ -1,0 +1,122 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func selectedReview(input *AssemblyRequest, criterion string) {
+	for i := range input.Decisions {
+		if input.Decisions[i].Criterion == criterion {
+			input.Decisions[i].Status = "selected"
+			return
+		}
+	}
+}
+
+func TestBindReviewedStructuredIntentRechecksSelectionsAndPreservesOnlySupportedIntent(t *testing.T) {
+	user, author := uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Private Ada": {author}}}
+	input := assembledFixture(author)
+	input.Author.Name = "Private Ada"
+	input.Author.RelationshipToUser = []string{"my family member"}
+	input.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"my sister"}, RelationshipToAuthor: []string{"author's wife"}}}
+	selectedReview(&input, "mentioned_people")
+	input.Date = &ReviewedDate{Before: "1970", Hard: boolPointer(true)}
+	selectedReview(&input, "date_or_time")
+	input.Emotions = []ReviewedLabel{{RequestedTerm: "joy", Label: "joy", Match: "exact"}, {RequestedTerm: "delight", Label: "joy", Match: "exact"}}
+	input.Themes = []ReviewedLabel{{RequestedTerm: "family", Label: "family_life", Match: "exact"}}
+	selectedReview(&input, "emotion")
+	selectedReview(&input, "theme")
+	result, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || result.Metadata == nil || result.Taxonomy == nil {
+		t.Fatal("supported reviewed criteria were discarded", err)
+	}
+	if result.Metadata.AuthorID != author || result.Metadata.AuthorName != "Private Ada" || result.Metadata.AuthorRelationship != "family" ||
+		result.Metadata.MentionID != uuid.Nil || result.Metadata.MentionRelationshipToUser != "sister" || result.Metadata.MentionRelationshipToAuthor != "wife" ||
+		result.Metadata.RelationshipClassVersion != RelationshipClassVersion || result.Metadata.DocumentType != "letter" ||
+		result.Metadata.Date == nil || result.Metadata.Date.Before == nil || *result.Metadata.Date.Before != "1970" || !result.Metadata.Date.Hard ||
+		result.Taxonomy.Date != result.Metadata.Date || len(result.Taxonomy.Emotions) != 1 || result.Taxonomy.Emotions[0] != "joy" ||
+		len(result.Taxonomy.Themes) != 1 || result.Taxonomy.Themes[0] != "family_life" || len(selector.selected) != 1 || selector.user != user {
+		t.Fatalf("reviewed roles/aliases/class/date were dropped or invented: %+v %+v", result, selector)
+	}
+	input.Date.Before = "1980"
+	if *result.Metadata.Date.Before != "1970" {
+		t.Fatal("returned query aliases mutable review input")
+	}
+	selector.people["Private Ada"] = nil
+	if _, err = BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredIdentityChanged) {
+		t.Fatal("revoked private alias survived binding", err)
+	}
+}
+
+func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testing.T) {
+	user, author := uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
+	base := assembledFixture(author)
+	base.Query = "letters by Ada last year"
+	for name, change := range map[string]func(*AssemblyRequest){
+		"semantic": func(a *AssemblyRequest) {
+			a.SemanticQuery = "around the farmhouse"
+			selectedReview(a, "semantic_context")
+		},
+		"adjacent": func(a *AssemblyRequest) {
+			a.Emotions = []ReviewedLabel{{RequestedTerm: "happy", Label: "joy", Match: "adjacent"}}
+			selectedReview(a, "emotion")
+		},
+		"multiple types": func(a *AssemblyRequest) { a.DocumentTypes = []string{"letter", "journal"} },
+		"multiple mentions": func(a *AssemblyRequest) {
+			a.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"wife"}}, {RelationshipToAuthor: []string{"author's sister"}}}
+			selectedReview(a, "mentioned_people")
+		},
+		"multiple author edges": func(a *AssemblyRequest) { a.Author.RelationshipToUser = []string{"wife", "mother"} },
+		"relative display only": func(a *AssemblyRequest) {
+			a.Date = &ReviewedDate{Phrase: "last year"}
+			selectedReview(a, "date_or_time")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := base
+			input.Decisions = append([]ReviewDecision(nil), base.Decisions...)
+			if base.Author != nil {
+				authorCopy := *base.Author
+				input.Author = &authorCopy
+			}
+			change(&input)
+			if err := ValidateAssembly(input); err != nil {
+				t.Fatal("test case is not an otherwise valid review", err)
+			}
+			if result, err := BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredCriterionUnsupported) || result.Metadata != nil || result.Taxonomy != nil {
+				t.Fatalf("active criterion silently dropped: %+v %v", result, err)
+			}
+		})
+	}
+	unresolved := assembledFixture(author)
+	unresolved.Decisions[0].Status = "needs_review"
+	unresolved.Author = nil
+	if err := ValidateAssembly(unresolved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, unresolved); !errors.Is(err, ErrStructuredReviewIncomplete) {
+		t.Fatal("unresolved review was treated as search-ready", err)
+	}
+	if _, err := BindReviewedStructuredIntent(context.Background(), uuid.Nil, selector, base); !errors.Is(err, ErrInvalidAssembly) {
+		t.Fatal("missing user bound review", err)
+	}
+}
+
+type failingReviewSelector struct{ cause error }
+
+func (s failingReviewSelector) CanSelect(context.Context, uuid.UUID, string, uuid.UUID) (bool, error) {
+	return false, s.cause
+}
+func TestBindReviewedStructuredIntentPreservesPersonInfrastructureCause(t *testing.T) {
+	cause := errors.New("private store down")
+	_, err := BindReviewedStructuredIntent(context.Background(), uuid.New(), failingReviewSelector{cause}, assembledFixture(uuid.New()))
+	if !errors.Is(err, cause) || errors.Is(err, ErrStructuredIdentityChanged) {
+		t.Fatal("infrastructure failure became an absent Person", err)
+	}
+}
