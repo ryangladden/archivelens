@@ -33,8 +33,7 @@ type ClassifiedDocumentEvidence struct {
 }
 
 func (q ClassificationEvidenceQuery) validate() error {
-	if len(q.DocumentIDs) == 0 || len(q.DocumentIDs) > MaxStructuredDocuments || len(q.Emotions)+len(q.Themes) == 0 ||
-		len(q.Emotions) > 12 || len(q.Themes) > 16 {
+	if len(q.DocumentIDs) == 0 || len(q.DocumentIDs) > MaxStructuredDocuments {
 		return ErrInvalidCandidate
 	}
 	ids := map[uuid.UUID]bool{}
@@ -44,6 +43,13 @@ func (q ClassificationEvidenceQuery) validate() error {
 		}
 		ids[id] = true
 	}
+	return validateClassificationLabels(q.Emotions, q.Themes)
+}
+
+func validateClassificationLabels(requestedEmotions, requestedThemes []string) error {
+	if len(requestedEmotions)+len(requestedThemes) == 0 || len(requestedEmotions) > 12 || len(requestedThemes) > 16 {
+		return ErrInvalidCandidate
+	}
 	emotions, themes, err := jobs.DiscoveryTaxonomyLabels()
 	if err != nil {
 		return err
@@ -51,7 +57,7 @@ func (q ClassificationEvidenceQuery) validate() error {
 	for _, group := range []struct {
 		values  []string
 		allowed map[string]bool
-	}{{q.Emotions, emotions}, {q.Themes, themes}} {
+	}{{requestedEmotions, emotions}, {requestedThemes, themes}} {
 		seen := map[string]bool{}
 		for _, label := range group.values {
 			if !group.allowed[label] || seen[label] {
@@ -74,6 +80,10 @@ type ClassifiedStatusStore interface {
 	// Every status is computed from one permission-scoped SQL statement. A
 	// future public response must recheck permissions and revisions again.
 	LoadClassificationStatus(context.Context, uuid.UUID, ClassificationEvidenceQuery) ([]ClassificationStatus, error)
+}
+
+type ClassifiedCandidateSource interface {
+	FindClassificationCandidates(context.Context, uuid.UUID, ClassificationCandidateQuery) (CandidateSelection[uuid.UUID], error)
 }
 
 type ClassifiedCandidateFilter interface {

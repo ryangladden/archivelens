@@ -544,12 +544,17 @@ first-person author cue and current Person permission; no relationship called
   distinguishes a complete current `matched`/`not_matched` classification
   from `unknown` (missing run, incomplete segments, stale hash/taxonomy or
   newer transcription). A bounded-ID filter retains only verified current
-  matches from an input candidate set; it **cannot find taxonomy-only documents
-  outside that input set**, and is not an independent taxonomy candidate lane.
-  None of this is a public result/score, a Discovery search release, or a
-  search grant. Still add independent classification-backed candidate selection,
-  private aliases, relationship classes, partial dates, soft/hard ranges,
-  final pre-response reauthorization, and evidence/performance testing.
+  matches from an input candidate set. A new **independent** taxonomy-only
+  candidate SQL source shares that same permission/current-run/completeness
+  relation but scans the user's authorized documents for deployed emotion/theme
+  matches before applying its 201-row source limit; it flags truncation and
+  never filters a global top-k after the limit. A 235-document temporary-table
+  probe includes hidden newer documents, stale hashes, incomplete runs,
+  incompatible versions, and revocation. This is still unranked internal
+  retrieval, not a public result/score, Discovery search release, or search
+  grant. Still add safe cross-source fusion, private aliases, relationship
+  classes, partial dates, soft/hard ranges, final pre-response reauthorization,
+  and representative EXPLAIN/performance tests.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author

@@ -30,6 +30,14 @@ func TestClassifiedEvidenceRequiresBoundedDeployedLabelsAndIDs(t *testing.T) {
 			t.Fatalf("untrusted candidate filter input accepted: %+v %v", q, err)
 		}
 	}
+	for _, bad := range []ClassificationCandidateQuery{{}, {Emotions: []string{"not_a_label"}}, {Emotions: []string{"joy", "joy"}}} {
+		if _, err := store.FindClassificationCandidates(context.Background(), user, bad); !errors.Is(err, ErrInvalidCandidate) {
+			t.Fatalf("untrusted standalone taxonomy candidate input accepted: %+v %v", bad, err)
+		}
+	}
+	if _, err := store.FindClassificationCandidates(context.Background(), user, ClassificationCandidateQuery{Emotions: []string{"joy"}}); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+		t.Fatal("standalone taxonomy source unavailable was reported as user error")
+	}
 	q := ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{id}, Emotions: []string{"joy"}, Themes: []string{"family_life"}}
 	if _, err := store.LoadClassifiedEvidence(context.Background(), uuid.Nil, q); !errors.Is(err, ErrInvalidCandidate) {
 		t.Fatal("missing user accepted")

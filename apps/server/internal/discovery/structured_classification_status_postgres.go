@@ -30,20 +30,11 @@ func (s PostgresClassifiedEvidence) FilterCurrentClassifiedCandidates(ctx contex
 	return result, nil
 }
 
-// LoadClassificationStatus distinguishes a complete, currently classified
-// nonmatch from missing/stale data in ONE SQL snapshot. An absent status is
-// never inferred for an inaccessible document; no route consumes this yet.
-func (s PostgresClassifiedEvidence) LoadClassificationStatus(ctx context.Context, user uuid.UUID, q ClassificationEvidenceQuery) ([]ClassificationStatus, error) {
-	if user == uuid.Nil {
-		return nil, ErrInvalidCandidate
-	}
-	if err := q.validate(); err != nil {
-		return nil, err
-	}
-	if s.DB == nil {
-		return nil, ErrStructuredEvidenceUnavailable
-	}
-	rows, err := s.DB.Query(ctx, `SELECT d.id,
+// This one permission-scoped relation is shared by the bounded status reader
+// and the independent taxonomy candidate source. The all-documents source
+// must not apply a global top-k before this authorization/revision predicate.
+const classificationStatusRelation = `WITH status_relation AS (
+    SELECT d.id,d.updated_at,
       CASE WHEN run.id IS NOT NULL
          AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version='themes-v2'
          AND run.expected_segment_count>0
@@ -87,8 +78,25 @@ func (s PostgresClassifiedEvidence) LoadClassificationStatus(ctx context.Context
         LEFT JOIN segment_classifications sc ON sc.classification_run_id=run.id AND sc.segment_id=seg.id
         WHERE seg.segmentation_run_id=segmentation.id
       ) stats ON true
-      WHERE d.id=ANY($2::uuid[]) AND d.upload_state='uploaded' AND d.medium='visual'
-      ORDER BY d.id LIMIT 200`, user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes)
+      WHERE ($7::boolean OR d.id=ANY($2::uuid[])) AND d.upload_state='uploaded' AND d.medium='visual'
+    )`
+
+// LoadClassificationStatus distinguishes a complete, currently classified
+// nonmatch from missing/stale data in ONE SQL snapshot. An absent status is
+// never inferred for an inaccessible document; no route consumes this yet.
+func (s PostgresClassifiedEvidence) LoadClassificationStatus(ctx context.Context, user uuid.UUID, q ClassificationEvidenceQuery) ([]ClassificationStatus, error) {
+	if user == uuid.Nil {
+		return nil, ErrInvalidCandidate
+	}
+	if err := q.validate(); err != nil {
+		return nil, err
+	}
+	if s.DB == nil {
+		return nil, ErrStructuredEvidenceUnavailable
+	}
+	rows, err := s.DB.Query(ctx, classificationStatusRelation+`
+        SELECT id,status FROM status_relation ORDER BY id LIMIT 200`,
+		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, false)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

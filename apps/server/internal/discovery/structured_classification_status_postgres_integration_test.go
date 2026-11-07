@@ -30,7 +30,7 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 	}
 	defer db.Close()
 	for _, sql := range []string{
-		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,upload_state text,medium text)`,
+		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,upload_state text,medium text,updated_at timestamptz DEFAULT now())`,
 		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
