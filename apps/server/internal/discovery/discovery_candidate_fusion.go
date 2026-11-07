@@ -67,7 +67,7 @@ func ShapeDiscoveryCandidateFusion(input DiscoveryFusionInput) (DiscoveryCandida
 	seenSegments := map[uuid.UUID]bool{}
 	if input.ANN != nil {
 		for _, segment := range input.ANN.Segments {
-			if segment.DocumentID == uuid.Nil || segment.SegmentID == uuid.Nil || segment.SegmentationRunID == uuid.Nil ||
+			if segment.DocumentID == uuid.Nil || segment.SegmentID == uuid.Nil || segment.EmbeddingID == uuid.Nil || segment.SegmentationRunID == uuid.Nil ||
 				segment.EmbeddingRunID == uuid.Nil || segment.FirstSpanID == uuid.Nil || segment.LastSpanID == uuid.Nil || !validDigest(segment.ContentSHA256) ||
 				math.IsNaN(segment.Cosine) || math.IsInf(segment.Cosine, 0) || segment.Cosine < -1.001 || segment.Cosine > 1.001 || seenSegments[segment.SegmentID] {
 				return DiscoveryCandidateFusion{}, ErrInvalidCandidate

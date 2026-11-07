@@ -24,6 +24,7 @@ var ErrANNUnavailable = errors.New("Discovery ANN source unavailable")
 type ANNCandidate struct {
 	DocumentID        uuid.UUID
 	SegmentID         uuid.UUID
+	EmbeddingID       uuid.UUID
 	SegmentationRunID uuid.UUID
 	EmbeddingRunID    uuid.UUID
 	FirstSpanID       uuid.UUID
@@ -115,7 +116,7 @@ func (s PostgresANNCandidates) FindANN(ctx context.Context, user uuid.UUID, q AN
 	if _, err = tx.Exec(ctx, `SET LOCAL hnsw.iterative_scan = 'strict_order'`); err != nil {
 		return ANNWindow{}, diagnostics.At(err)
 	}
-	query := fmt.Sprintf(`SELECT document.id,segment.id,segmentation.id,run.id,
+	query := fmt.Sprintf(`SELECT document.id,segment.id,e.id,segmentation.id,run.id,
           segment.first_span_id,segment.last_span_id,e.content_sha256,
           1-((e.embedding::%[1]s) <=> $7::%[1]s) AS similarity
         FROM segment_embeddings e
@@ -159,12 +160,12 @@ func (s PostgresANNCandidates) FindANN(ctx context.Context, user uuid.UUID, q AN
 	seen := map[uuid.UUID]bool{}
 	for rows.Next() {
 		var candidate ANNCandidate
-		if err := rows.Scan(&candidate.DocumentID, &candidate.SegmentID, &candidate.SegmentationRunID, &candidate.EmbeddingRunID,
+		if err := rows.Scan(&candidate.DocumentID, &candidate.SegmentID, &candidate.EmbeddingID, &candidate.SegmentationRunID, &candidate.EmbeddingRunID,
 			&candidate.FirstSpanID, &candidate.LastSpanID, &candidate.ContentSHA256, &candidate.Cosine); err != nil {
 			rows.Close()
 			return ANNWindow{}, diagnostics.At(err)
 		}
-		if candidate.DocumentID == uuid.Nil || candidate.SegmentID == uuid.Nil || seen[candidate.SegmentID] ||
+		if candidate.DocumentID == uuid.Nil || candidate.SegmentID == uuid.Nil || candidate.EmbeddingID == uuid.Nil || seen[candidate.SegmentID] ||
 			math.IsNaN(candidate.Cosine) || math.IsInf(candidate.Cosine, 0) || candidate.Cosine < -1.001 || candidate.Cosine > 1.001 {
 			rows.Close()
 			return ANNWindow{}, ErrANNUnavailable

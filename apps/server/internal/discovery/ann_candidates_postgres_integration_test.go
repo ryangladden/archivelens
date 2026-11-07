@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -80,6 +81,23 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	got, err := store.FindANN(ctx, user, q)
 	if err != nil || got.Limited || len(got.Segments) != 1 || got.Segments[0].DocumentID != visible || got.Segments[0].SegmentID != selected || got.Segments[0].Cosine < 0.79 || got.Segments[0].Cosine > 0.81 {
 		t.Fatalf("hidden/high-similarity, stale revision/hash, or audio displaced accessible current passage: %+v %v", got, err)
+	}
+	fused, err := ShapeDiscoveryCandidateFusion(DiscoveryFusionInput{ANNRequested: true, ANN: &got})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores := DiscoveryFusionStores{Evidence: &fusedEvidenceStub{}, Revalidator: windowRecheckStub{}, ANN: store}
+	if _, err := stores.RecheckFusedCandidates(ctx, user, fused, &q); err != nil {
+		t.Fatal("current ANN segment rejected at handoff", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_embeddings SET is_current=false WHERE segment_id=$1`, selected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stores.RecheckFusedCandidates(ctx, user, fused, &q); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("inactive embedding was not revoked between ANN and fused reads", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_embeddings SET is_current=true WHERE segment_id=$1`, selected); err != nil {
+		t.Fatal(err)
 	}
 	// More than the entire ANN cap of closer private segments cannot displace
 	// a lower-similarity permitted segment before authorization.

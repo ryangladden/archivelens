@@ -10,7 +10,7 @@ import (
 )
 
 func fakeANNCandidate(doc uuid.UUID) ANNCandidate {
-	return ANNCandidate{DocumentID: doc, SegmentID: uuid.New(), SegmentationRunID: uuid.New(), EmbeddingRunID: uuid.New(),
+	return ANNCandidate{DocumentID: doc, SegmentID: uuid.New(), EmbeddingID: uuid.New(), SegmentationRunID: uuid.New(), EmbeddingRunID: uuid.New(),
 		FirstSpanID: uuid.New(), LastSpanID: uuid.New(), ContentSHA256: strings.Repeat("a", 64), Cosine: 0.7}
 }
 

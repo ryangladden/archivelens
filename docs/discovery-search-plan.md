@@ -47,7 +47,12 @@ An additional pure internal candidate-fusion helper reserves independent
 structured/ANN document quotas, collapses the same document across lanes, and
 marks per-document passage and per-lane truncation or degradation. This only
 shapes IDs and raw segment references; it does **not** prove passage overlap,
-refresh permissions, rank hits, or deliver results. The sources still need
+refresh permissions, rank hits, or deliver results. A separate internal handoff
+reloads all selected authorized documents, rereads active ANN embeddings/profile
+and segment hashes for selected references, then repeats document/Person/edge
+snapshot checks; observed revocation or revision changes fail closed. Private
+aliases, classification evidence, citations and the eventual HTTP response
+still need their own rechecks; these sequential reads are **not atomic**. The sources still need
 current authorized evidence fusion, verified span-overlap deduplication,
 profile-specific calibration, stable pagination, response/cursor rechecks and
 the agreed five-calendar-year soft-date fallback. These diagnostics are **not**
