@@ -136,6 +136,45 @@ func (s StructuredWindowStores) PrepareStructuredDelivery(ctx context.Context, u
 			return StructuredPreparedDelivery{}, fmt.Errorf("passage text recheck: %w", ErrStructuredEvidenceChanged)
 		}
 	}
+	// The final source reads must follow excerpt construction: a Person alias
+	// can be revoked while pages are read, or a complete run can be superseded.
+	if q.Taxonomy != nil && !w.ClassificationUnavailable && len(ids) > 0 {
+		query := ClassificationEvidenceQuery{DocumentIDs: ids, Emotions: q.Taxonomy.Emotions, Themes: q.Taxonomy.Themes}
+		status, err := s.Status.LoadClassificationStatus(ctx, user, query)
+		if err != nil {
+			return StructuredPreparedDelivery{}, err
+		}
+		byID := map[uuid.UUID]string{}
+		expectedStatus := map[uuid.UUID]string{}
+		for _, item := range w.Classification {
+			expectedStatus[item.DocumentID] = item.Status
+		}
+		for _, item := range status {
+			if byID[item.DocumentID] != "" || expectedStatus[item.DocumentID] == "" {
+				return StructuredPreparedDelivery{}, ErrStructuredEvidenceChanged
+			}
+			byID[item.DocumentID] = item.Status
+		}
+		if len(byID) != len(expectedStatus) || !reflect.DeepEqual(byID, expectedStatus) {
+			return StructuredPreparedDelivery{}, ErrStructuredEvidenceChanged
+		}
+		criteria, err := s.Criteria.LoadClassificationCriteria(ctx, user, query)
+		if err != nil {
+			return StructuredPreparedDelivery{}, err
+		}
+		checked, err := checkClassificationCriteria(ids, *q.Taxonomy, byID, criteria)
+		if err != nil || !sameClassificationCriteria(checked, w.Criteria) {
+			return StructuredPreparedDelivery{}, ErrStructuredEvidenceChanged
+		}
+	}
+	if len(ids) > 0 {
+		if err := s.Revalidator.RevalidateStructuredEvidence(ctx, user, w.Evidence); err != nil {
+			return StructuredPreparedDelivery{}, err
+		}
+	}
+	if err := s.recheckAllSelectedPersons(ctx, user, q); err != nil {
+		return StructuredPreparedDelivery{}, err
+	}
 	byDocument := map[uuid.UUID][]StructuredPassageText{}
 	metadata := map[uuid.UUID]StructuredEvidence{}
 	for _, e := range w.Evidence {

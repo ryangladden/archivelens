@@ -151,6 +151,27 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			t.Fatal("unknown classification supplied a snippet", doc)
 		}
 	}
+	if _, err := db.Exec(ctx, `INSERT INTO pages (id,document_id,page_number) SELECT gen_random_uuid(),$1,generate_series(1000,1500)`, classDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO page_spans SELECT id,$2,0 FROM pages WHERE document_id=$1 AND page_number BETWEEN 1000 AND 1500`, classDoc, result.Passages[0].Segments[0].LastSpanID); err != nil {
+		t.Fatal(err)
+	}
+	capped, err := store.PrepareStructuredDelivery(ctx, user, query, result)
+	if err != nil {
+		t.Fatal("actual 501st linked page failed bounded delivery", err)
+	}
+	for _, doc := range capped.Documents {
+		if doc.DocumentID == classDoc && (len(doc.Passages) != 1 || !doc.Passages[0].PagesLimited || len(doc.Passages[0].Pages) != MaxMatchingPages || !doc.PageCoverage.Truncated) {
+			t.Fatal("page over-cap was hidden or invented", doc.PageCoverage, err)
+		}
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM page_spans WHERE page_id IN (SELECT id FROM pages WHERE document_id=$1 AND page_number BETWEEN 1000 AND 1500)`, classDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM pages WHERE document_id=$1 AND page_number BETWEEN 1000 AND 1500`, classDoc); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, classDoc, user); err != nil {
 		t.Fatal(err)
 	}

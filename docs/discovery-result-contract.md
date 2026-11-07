@@ -14,8 +14,11 @@ missing/stale classification in one SQL statement; a bounded-input filter
 retains matched candidates only within its supplied document set. A distinct,
 independently bounded SQL candidate source can now find complete, authorized,
 current taxonomy matches outside metadata candidate windows; it is internal,
-unranked, and not a public API. Public delivery must reauthorize and recheck
-revisions at response time. This
+unranked, and not a public API. A bounded, internal normalized-segment
+excerpt/page-link reader and delivery handoff now recheck current authorized
+passage, Person, classification and page evidence; neither provides a score,
+public response, or atomicity across a future HTTP write. Public delivery must
+still define and test reauthorization/revision behavior at its response boundary. This
 contract does not authorize exposing a route. The existing exact/semantic
 `POST /api/v1/search` response is unchanged. The principles and delivery gates
 in [Discovery search](discovery-search-plan.md) still require authorization

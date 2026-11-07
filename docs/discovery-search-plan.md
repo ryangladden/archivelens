@@ -697,7 +697,10 @@ first-person author cue and current Person permission; no relationship called
   delivery handoff repeats document/Person, selected-alias, classification
   run/label/passage, and excerpt/citation reads before returning any assembled
   output. An isolated PostgreSQL fixture checks nonconsecutive pages, a
-  revoked document, and a changed segment hash. This is not a public route,
+  revoked document, a changed segment hash, a 501st linked-page cap, and
+  degraded one-source delivery. Final alias/coverage checks follow the
+  excerpt read; a two-session test also revokes document access during
+  internal delivery. This is not a public route,
   scored result, or atomic HTTP response guarantee: a later public response
   still needs an explicitly tested response-boundary strategy.
   Representative EXPLAIN plans, page citations, and
