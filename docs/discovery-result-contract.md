@@ -196,9 +196,10 @@ segment or matching Person. Proposed fields (nullable fields are explicit when
 important; field names are not yet a published API):
 
 - `document`: `id`, accessible `title`, `document_type`, and `date` with
-  `value` and `precision` (`day`, `year`, `unknown`). The current database stores
-  day-precision or null; `year` is reserved for future explicitly represented
-  partial dates, **not** inferred from a missing day. Optional metadata is
+  `value` and `precision` (`day`, `year`, `unknown`). Migration `000033` stores
+  explicitly edited year precision and marks earlier populated dates as `day`;
+  `year` is **not** inferred from a missing day. Existing databases must apply
+  that migration before running updated code. Optional metadata is
   subject to document authorization. A document navigation target always exists.
 - `relevance`: integer `percentage` in 0–100, `score_version`, `author_tier`
   (`preferred`, `ordinary`, `not_applicable`), `topic_tier`
