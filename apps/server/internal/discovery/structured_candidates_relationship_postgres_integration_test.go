@@ -8,7 +8,7 @@ import (
 
 func TestStructuredCandidateRelationshipClassAndMentionDirection(t *testing.T) {
 	ctx, db := candidateTestDB(t)
-	user, self, author, otherAuthor, mention := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	user, other, self, author, otherAuthor, mention := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	first, second := uuid.New(), uuid.New()
 	for _, entry := range []struct {
 		sql  string
@@ -47,6 +47,31 @@ func TestStructuredCandidateRelationshipClassAndMentionDirection(t *testing.T) {
 				t.Fatalf("wrong role/direction/order for %+v: %+v", test.q, result)
 			}
 		}
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO user_person_relationships VALUES ($1,$2,'sister'),($3,$4,'wife'),($1,$5,'mother')`, user, author, other, otherAuthor, mention); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		q    StructuredCandidateQuery
+		want []uuid.UUID
+	}{
+		{StructuredCandidateQuery{AuthorRelationship: "wife"}, nil}, // explicit sister overrides self's wife edge
+		{StructuredCandidateQuery{AuthorRelationship: "sister"}, []uuid.UUID{first}},
+		{StructuredCandidateQuery{MentionRelationshipToUser: "daughter"}, nil},
+		{StructuredCandidateQuery{MentionRelationshipToUser: "mother"}, []uuid.UUID{second, first}},
+	} {
+		got, err := store.FindStructuredCandidates(ctx, user, test.q)
+		if err != nil || len(got.Items) != len(test.want) {
+			t.Fatalf("direct relationship scope/precedence: %+v %+v %v", test.q, got, err)
+		}
+		for index, id := range test.want {
+			if got.Items[index] != id {
+				t.Fatalf("private relationship from another user or conflicting self edge leaked: %+v", got)
+			}
+		}
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM user_person_relationships`); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE person_id=$1 AND user_id=$2`, mention, user); err != nil {
 		t.Fatal(err)

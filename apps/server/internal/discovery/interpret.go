@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+	"github.com/ryangladden/archivelens/apps/server/internal/persons"
 )
 
 const InterpretationVersion = "discovery-interpretation-v8"
@@ -164,10 +165,13 @@ func validPerson(p PersonIntent, isAuthor bool) bool {
 			for _, phrase := range group.phrases {
 				found = found || phrase == mapping.Raw
 			}
-			// A mapping is a proposal, never a novel Person or relationship:
-			// only the independently recognized Go value is accepted.
+			// Known terms cannot be silently remapped. Unknown quoted terms
+			// may carry a bounded, canonical MODEL proposal, never an edge.
 			normalized := NormalizeRelationship(mapping.Raw, group.direction)
-			if !found || normalized.Status != "exact" && normalized.Status != "class" || normalized.Value != mapping.Value {
+			canonical, allowed := persons.CanonicalRelationshipTerm(mapping.Value)
+			if !found || normalized.Status == "direction_conflict" ||
+				(normalized.Status == "exact" || normalized.Status == "class") && normalized.Value != mapping.Value ||
+				normalized.Status == "unresolved" && (!allowed || canonical != mapping.Value) {
 				return false
 			}
 		}

@@ -118,12 +118,19 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
         JOIN person_permissions person_access ON person_access.person_id=a.person_id AND person_access.user_id=$1
         WHERE a.document_id=ANY($2::uuid[])
     ), visible_edges AS (
+        SELECT a.document_id,'00000000-0000-0000-0000-000000000000'::uuid AS source_id,
+               a.person_id AS target_id,direct.relationship::text AS relationship,'to_user_direct'::text AS scope
+        FROM permitted a
+        JOIN user_person_relationships direct ON direct.user_id=$1 AND direct.person_id=a.person_id
+        UNION ALL
         SELECT a.document_id,self.person_id AS source_id,a.person_id AS target_id,
                edge.relationship::text AS relationship,'to_user'::text AS scope
         FROM permitted a
         JOIN user_self_persons self ON self.user_id=$1
         JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
         JOIN person_person_relationships edge ON edge.from_person_id=self.person_id AND edge.to_person_id=a.person_id
+        WHERE NOT EXISTS (SELECT 1 FROM user_person_relationships direct
+                          WHERE direct.user_id=$1 AND direct.person_id=a.person_id)
         UNION ALL
         SELECT mention.document_id,author.person_id,mention.person_id,
                edge.relationship::text,'to_author'::text

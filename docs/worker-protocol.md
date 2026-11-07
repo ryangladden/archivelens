@@ -37,9 +37,10 @@ Go supplies the complete sorted public relationship vocabulary from the
 current Persons implementation (never stored edges, private aliases or Person
 candidates) and captures that UTC date once. Both reach the focused model
 prompt. The v8 model preserves quoted relationship phrases and may separately
-propose canonical mappings; Go independently validates source, direction and
-an explicitly versioned normalization/synonym before considering any mapping.
-An unsupported or wrong proposal never becomes a Person identity or search grant. The model quotes relative date phrases instead
+propose canonical mappings; Go independently validates source, direction, canonical vocabulary and
+conflicts with explicitly versioned normalization/synonyms. An unfamiliar
+phrase may carry a visible `proposed` mapping, but it is unresolved review
+intent, never a confirmed edge, Person identity or search grant. The model quotes relative date phrases instead
 of inventing absolute bounds. Go alone may derive review-only intervals for
 `last year` or `last month` against the captured date; other phrases remain
 unresolved. This endpoint never receives archive documents or private Person

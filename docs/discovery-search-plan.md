@@ -16,11 +16,15 @@ The **undeployed** v8 interpreter receives the complete public relationship
 vocabulary directly from Go, quotes original phrases and may propose a
 separate canonical mapping. Go checks mapping values against its own versioned
 normalization (v3), including narrowly approved `grandpa` → `grandfather` and
-`grandma` → `grandmother` spellings. An arbitrary model-proposed translation
-is invalid, not a new search value. This is still review-only, not a public
-Discovery search route; current internal to-user retrieval uses confirmed
-self-Person edges and does not yet include a user's direct `relationship_to_you`
-selection.
+`grandma` → `grandmother` spellings. An unfamiliar quoted relationship may
+carry a canonical, role-anchored **model proposal**, explicitly marked
+`proposed` and unresolved; it cannot silently become a verified search filter
+or a Person identity. The internal Phase 2 to-user readers now use an explicit,
+private user-to-Person relationship selection first and a permitted, directed
+self-Person edge only when no direct selection exists for that Person. Direct
+selections remain distinct evidence (`to_user_direct`), not fabricated
+Person-to-Person edges. Changes/revocations are rechecked on later reads.
+There is still no public Discovery search route or atomic HTTP response grant.
 This interpretation alone never confirms a Person or a relationship. The
 [Phase 0 search-result contract](discovery-result-contract.md) now proposes a
 response/evidence shape, partial-failure semantics, draft request/cursor

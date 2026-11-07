@@ -5,8 +5,9 @@ Go and emits separate quoted-source mapping proposals. **The existing direct
 probe does not supply these Go labels** and must not be used as evidence of
 production v8 behavior; a future independent v8 evaluation must exercise the
 same Go→worker vocabulary and annotated proposed mappings before any
-quality claims. Direct user-to-Person labels are not yet an internal Discovery
-relationship retrieval source. Prior v7 probes remain spent.
+quality claims. Internal Phase 2 to-user retrieval now checks user-owned direct
+labels as well as current, permitted self-Person edges (direct labels take
+precedence for the same Person); this is not a public search grant. Prior v7 probes remain spent.
 
 The [Discovery plan](discovery-search-plan.md) controls whether Phase 1 is
 accepted. This document prevents small, prompt-visible development probes from

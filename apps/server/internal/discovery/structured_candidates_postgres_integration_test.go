@@ -42,6 +42,7 @@ func candidateTestDBWithTracer(t *testing.T, tracer pgx.QueryTracer) (context.Co
 		`CREATE TEMP TABLE person_aliases (user_id uuid,person_id uuid,alias text)`,
 		`CREATE TEMP TABLE persons_documents (document_id uuid,person_id uuid,role person_document_role)`,
 		`CREATE TEMP TABLE user_self_persons (user_id uuid PRIMARY KEY,person_id uuid)`,
+		`CREATE TEMP TABLE user_person_relationships (user_id uuid,person_id uuid,relationship person_relationship_type, PRIMARY KEY (user_id,person_id))`,
 		`CREATE TEMP TABLE person_person_relationships (from_person_id uuid,to_person_id uuid,relationship person_relationship_type)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {

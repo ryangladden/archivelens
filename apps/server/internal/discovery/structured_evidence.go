@@ -33,7 +33,7 @@ type ConfirmedEdge struct {
 	FromPersonID uuid.UUID
 	ToPersonID   uuid.UUID
 	Relationship string
-	Scope        string // to_user (self -> associated Person) or to_author (associated author -> mention)
+	Scope        string // to_user (self edge), to_user_direct (user-owned label), or to_author (author edge); direct has nil FromPersonID
 }
 
 const maxStructuredPeoplePerDocument = 32

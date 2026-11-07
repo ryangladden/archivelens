@@ -22,11 +22,14 @@ export type DiscoveryInterpretation = {
   themes: { requested_term: string; label: string; match: 'exact' | 'adjacent'; reason: string }[];
   semantic_query: string;
 };
+export type RelationshipHint = { raw: string; value?: string; status: 'exact' | 'class' | 'proposed' | 'unresolved' | 'direction_conflict' };
 export type DiscoveryPreview = {
   interpretation_version: string;
   reference_date: string;
   interpretation: DiscoveryInterpretation;
   author_match?: { status: string; person_id?: string; name: string };
+  author_relationships?: { to_user: RelationshipHint[]; to_author: RelationshipHint[] };
+  mention_relationships: { to_user: RelationshipHint[]; to_author: RelationshipHint[] }[];
   mention_matches: { status: string; person_id?: string; name: string }[];
   resolved_time_suggestions: { phrase: string; calendar_period: string }[];
   clarifications: { code: string }[];

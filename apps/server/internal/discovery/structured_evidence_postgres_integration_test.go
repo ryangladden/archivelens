@@ -35,6 +35,7 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 		`CREATE TEMP TABLE person_permissions (person_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE persons_documents (document_id uuid,person_id uuid,role person_document_role)`,
 		`CREATE TEMP TABLE user_self_persons (user_id uuid PRIMARY KEY,person_id uuid)`,
+		`CREATE TEMP TABLE user_person_relationships (user_id uuid,person_id uuid,relationship person_relationship_type, PRIMARY KEY (user_id,person_id))`,
 		`CREATE TEMP TABLE person_person_relationships (from_person_id uuid,to_person_id uuid,relationship person_relationship_type)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
@@ -100,6 +101,34 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 	}
 	if err := store.RevalidateStructuredEvidence(ctx, user, got); err != nil {
 		t.Fatal("unchanged snapshot rejected", err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO user_person_relationships VALUES ($1,$2,'sister')`, user, author); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevalidateStructuredEvidence(ctx, user, got); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("private direct-label change was not rechecked", err)
+	}
+	changed, err := store.LoadStructuredEvidence(ctx, user, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var direct StructuredEvidence
+	for _, item := range changed {
+		if item.DocumentID == visibleDoc {
+			direct = item
+		}
+	}
+	if len(direct.Edges) != 2 || !hasStructuredEdge(direct, "to_user", uuid.Nil, author, "sister") || hasStructuredEdge(direct, "to_user", uuid.Nil, author, "wife") {
+		t.Fatalf("direct relationship did not override self edge: %+v", direct.Edges)
+	}
+	if direct.Edges[1].Scope != "to_user_direct" && direct.Edges[0].Scope != "to_user_direct" {
+		t.Fatal("direct user label lost its provenance")
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM user_person_relationships WHERE user_id=$1 AND person_id=$2`, user, author); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevalidateStructuredEvidence(ctx, user, changed); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("deleted private direct label was not rechecked", err)
 	}
 	if _, err := db.Exec(ctx, `UPDATE documents SET title='Revised',updated_at=updated_at+interval '1 second' WHERE id=$1`, visibleDoc); err != nil {
 		t.Fatal(err)

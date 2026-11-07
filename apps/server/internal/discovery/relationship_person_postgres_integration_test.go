@@ -31,6 +31,7 @@ func TestRelationshipCandidateUsesCurrentSelfEdgeAndBothPermissions(t *testing.T
 		`CREATE TEMP TABLE persons (id uuid PRIMARY KEY, first_name text, last_name text)`,
 		`CREATE TEMP TABLE person_permissions (person_id uuid, user_id uuid)`,
 		`CREATE TEMP TABLE user_self_persons (user_id uuid PRIMARY KEY, person_id uuid)`,
+		`CREATE TEMP TABLE user_person_relationships (user_id uuid,person_id uuid,relationship person_relationship_type, PRIMARY KEY (user_id,person_id))`,
 		`CREATE TEMP TABLE person_person_relationships (from_person_id uuid, to_person_id uuid, relationship person_relationship_type)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
@@ -61,6 +62,17 @@ func TestRelationshipCandidateUsesCurrentSelfEdgeAndBothPermissions(t *testing.T
 	}
 	check(user, "resolved", wife)
 	check(other, "unresolved", uuid.Nil)
+	if _, err := db.Exec(ctx, `INSERT INTO user_person_relationships VALUES ($1,$2,'sister')`, user, wife); err != nil {
+		t.Fatal(err)
+	}
+	check(user, "unresolved", uuid.Nil) // explicit private label overrides a conflicting self edge
+	label, err := store.RelationshipPerson(ctx, user, "sister", "my sister")
+	if err != nil || label.Status != "resolved" || *label.PersonID != wife {
+		t.Fatalf("direct label not offered: %v %+v", err, label)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM user_person_relationships WHERE user_id=$1 AND person_id=$2`, user, wife); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'wife')`, self, second); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +82,14 @@ func TestRelationshipCandidateUsesCurrentSelfEdgeAndBothPermissions(t *testing.T
 	}
 	check(user, "resolved", wife)
 	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE person_id=$1 AND user_id=$2`, self, user); err != nil {
+		t.Fatal(err)
+	}
+	check(user, "unresolved", uuid.Nil)
+	if _, err := db.Exec(ctx, `INSERT INTO user_person_relationships VALUES ($1,$2,'wife')`, user, wife); err != nil {
+		t.Fatal(err)
+	}
+	check(user, "resolved", wife) // direct selection does not require a self designation
+	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE person_id=$1 AND user_id=$2`, wife, user); err != nil {
 		t.Fatal(err)
 	}
 	check(user, "unresolved", uuid.Nil)

@@ -218,6 +218,22 @@
           <details class="review-panel" aria-label="Model suggestions"><summary>What the model suggested (optional details)</summary>
             <p>These are guesses, not confirmed facts. If a section has no suggestion, you can still add your own choice.</p>
             <ul>{#each preview.review_checklist as item}<li>{names[item.criterion]}: {item.status === 'proposal_present' ? 'a suggestion to check' : 'no suggestion'}</li>{/each}</ul>
+            {#if preview.author_relationships?.to_user?.length || preview.mention_relationships?.length}
+              <p>Relationship interpretations (not proof of a Person or document match):</p>
+              <ul>
+                {#each preview.author_relationships?.to_user ?? [] as relation}
+                  <li>Author: “{relation.raw}” → {relation.value || 'unresolved'} ({relation.status === 'proposed' ? 'model proposal; not confirmed' : relation.status})</li>
+                {/each}
+                {#each preview.mention_relationships ?? [] as mention, index}
+                  {#each mention.to_user as relation}
+                    <li>Mention {index + 1} to you: “{relation.raw}” → {relation.value || 'unresolved'} ({relation.status === 'proposed' ? 'model proposal; not confirmed' : relation.status})</li>
+                  {/each}
+                  {#each mention.to_author as relation}
+                    <li>Mention {index + 1} to author: “{relation.raw}” → {relation.value || 'unresolved'} ({relation.status === 'proposed' ? 'model proposal; not confirmed' : relation.status})</li>
+                  {/each}
+                {/each}
+              </ul>
+            {/if}
             {#if preview.resolved_time_suggestions.length}<p>Calendar ideas to check: {preview.resolved_time_suggestions.map((item) => `${item.phrase} → ${item.calendar_period}`).join('; ')}.</p>{/if}
           </details>
         {/if}

@@ -292,7 +292,7 @@ func interpretationClarifications(result Result) []Clarification {
 	checkRelations := func(relationships PersonRelationships) {
 		for _, relation := range append(append([]RelationshipTerm{}, relationships.ToUser...), relationships.ToAuthor...) {
 			switch relation.Status {
-			case "unresolved":
+			case "unresolved", "proposed":
 				if isSelfRelation(relation.Raw) && selfCandidate {
 					continue // self is a Person identity, never a relationship term
 				}

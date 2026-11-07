@@ -44,12 +44,18 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
             WHERE author_assoc.document_id=d.id AND author_assoc.role='author'
               AND (NOT $4::boolean OR author_assoc.person_id IN (SELECT id FROM selected_author))
               AND (NOT $5::boolean OR EXISTS (
-                SELECT 1 FROM user_self_persons self
-                JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
-                JOIN person_person_relationships edge ON edge.from_person_id=self.person_id
-                  AND edge.to_person_id=author_assoc.person_id AND edge.relationship::text=ANY($6::text[])
-                WHERE self.user_id=$1
-              ))
+                SELECT 1 FROM user_person_relationships direct
+                WHERE direct.user_id=$1 AND direct.person_id=author_assoc.person_id
+                  AND direct.relationship::text=ANY($6::text[])
+              ) OR (NOT EXISTS (SELECT 1 FROM user_person_relationships direct
+                    WHERE direct.user_id=$1 AND direct.person_id=author_assoc.person_id)
+                AND EXISTS (
+                  SELECT 1 FROM user_self_persons self
+                  JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
+                  JOIN person_person_relationships edge ON edge.from_person_id=self.person_id
+                    AND edge.to_person_id=author_assoc.person_id AND edge.relationship::text=ANY($6::text[])
+                  WHERE self.user_id=$1
+                )))
           )) AS preferred,
           ((d.document_type::text=ANY($7::text[])) OR
             ($8::boolean AND EXISTS (
@@ -58,12 +64,18 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
               WHERE mention_assoc.document_id=d.id AND mention_assoc.role='mention'
                 AND (NOT $9::boolean OR mention_assoc.person_id IN (SELECT id FROM selected_mention))
                 AND (NOT $11::boolean OR EXISTS (
+                    SELECT 1 FROM user_person_relationships direct
+                    WHERE direct.user_id=$1 AND direct.person_id=mention_assoc.person_id
+                      AND direct.relationship::text=ANY($12::text[])
+                ) OR (NOT EXISTS (SELECT 1 FROM user_person_relationships direct
+                      WHERE direct.user_id=$1 AND direct.person_id=mention_assoc.person_id)
+                  AND EXISTS (
                     SELECT 1 FROM user_self_persons self
                     JOIN person_permissions self_access ON self_access.person_id=self.person_id AND self_access.user_id=$1
                     JOIN person_person_relationships to_user ON to_user.from_person_id=self.person_id
                       AND to_user.to_person_id=mention_assoc.person_id AND to_user.relationship::text=ANY($12::text[])
                     WHERE self.user_id=$1
-                ))
+                )))
                 AND (NOT $13::boolean OR EXISTS (
                     SELECT 1 FROM persons_documents author_assoc
                     JOIN person_permissions author_access ON author_access.person_id=author_assoc.person_id AND author_access.user_id=$1

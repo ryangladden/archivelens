@@ -33,18 +33,27 @@ func (s PostgresPersons) SelfPerson(ctx context.Context, userID uuid.UUID) (*Per
 	return &match, nil
 }
 
-// RelationshipPerson offers a unique, currently accessible Person only when
-// the user explicitly designated an accessible self Person and a confirmed,
-// directed one-hop edge has exactly the supported relationship value. Two
-// candidates are enough to detect ambiguity; never pick a first match.
+// RelationshipPerson offers a unique, currently accessible Person from the
+// user's explicit relationship-to-you label, or (when no direct label exists
+// for that Person) a confirmed directed one-hop edge from a permitted self
+// Person. Two different People are ambiguous; never pick the first match.
 func (s PostgresPersons) RelationshipPerson(ctx context.Context, userID uuid.UUID, relationship, phrase string) (*PersonMatch, error) {
-	rows, err := s.DB.Query(ctx, `SELECT target.id, concat_ws(' ',target.first_name,target.last_name)
-		FROM user_self_persons self
+	rows, err := s.DB.Query(ctx, `WITH candidates AS (
+		SELECT direct.person_id FROM user_person_relationships direct
+		WHERE direct.user_id=$1 AND direct.relationship::text=$2
+		UNION ALL
+		SELECT edge.to_person_id FROM user_self_persons self
 		JOIN person_permissions source_access ON source_access.user_id=$1 AND source_access.person_id=self.person_id
-		JOIN person_person_relationships edge ON edge.from_person_id=self.person_id AND edge.relationship=$2::person_relationship_type
-		JOIN persons target ON target.id=edge.to_person_id
+		JOIN person_person_relationships edge ON edge.from_person_id=self.person_id AND edge.relationship::text=$2
+		WHERE self.user_id=$1 AND NOT EXISTS (
+			SELECT 1 FROM user_person_relationships direct
+			WHERE direct.user_id=$1 AND direct.person_id=edge.to_person_id)
+		)
+		SELECT target.id, concat_ws(' ',target.first_name,target.last_name)
+		FROM candidates candidate
+		JOIN persons target ON target.id=candidate.person_id
 		JOIN person_permissions target_access ON target_access.user_id=$1 AND target_access.person_id=target.id
-		WHERE self.user_id=$1 ORDER BY target.id LIMIT 2`, userID, relationship)
+		ORDER BY target.id LIMIT 2`, userID, relationship)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

@@ -107,7 +107,8 @@ func hasStructuredEdge(e StructuredEvidence, scope string, from, to uuid.UUID, r
 func hasStructuredEdgeAny(e StructuredEvidence, scope string, from, to uuid.UUID, requested []string) bool {
 	options := candidateRelationshipOptionsFor(requested)
 	for _, edge := range e.Edges {
-		if edge.Scope != scope || edge.ToPersonID != to || from != uuid.Nil && edge.FromPersonID != from {
+		if (edge.Scope != scope && !(scope == "to_user" && edge.Scope == "to_user_direct" && from == uuid.Nil)) ||
+			edge.ToPersonID != to || from != uuid.Nil && edge.FromPersonID != from {
 			continue
 		}
 		for _, term := range options {

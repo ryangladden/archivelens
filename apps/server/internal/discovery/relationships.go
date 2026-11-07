@@ -28,7 +28,7 @@ var familyRelationships = func() []string {
 
 type RelationshipTerm struct {
 	Raw     string   `json:"raw"`
-	Status  string   `json:"status"` // exact, class, direction_conflict, unresolved
+	Status  string   `json:"status"` // exact, class, proposed (unverified model intent), direction_conflict, unresolved
 	Value   string   `json:"value,omitempty"`
 	Options []string `json:"options,omitempty"`
 }
@@ -81,11 +81,27 @@ func NormalizeRelationship(raw, direction string) RelationshipTerm {
 
 func resolveRelationships(intent PersonIntent) PersonRelationships {
 	result := PersonRelationships{ToUser: []RelationshipTerm{}, ToAuthor: []RelationshipTerm{}}
-	for _, raw := range intent.RelationshipToUser {
-		result.ToUser = append(result.ToUser, NormalizeRelationship(raw, "to_user"))
-	}
-	for _, raw := range intent.RelationshipToAuthor {
-		result.ToAuthor = append(result.ToAuthor, NormalizeRelationship(raw, "to_author"))
+	for _, group := range []struct {
+		phrases   []string
+		mappings  []RelationshipMapping
+		terms     *[]RelationshipTerm
+		direction string
+	}{
+		{intent.RelationshipToUser, intent.RelationshipToUserMappings, &result.ToUser, "to_user"},
+		{intent.RelationshipToAuthor, intent.RelationshipToAuthorMappings, &result.ToAuthor, "to_author"},
+	} {
+		for _, raw := range group.phrases {
+			term := NormalizeRelationship(raw, group.direction)
+			if term.Status == "unresolved" {
+				for _, mapping := range group.mappings {
+					if mapping.Raw == raw {
+						term.Status, term.Value = "proposed", mapping.Value
+						break
+					}
+				}
+			}
+			*group.terms = append(*group.terms, term)
+		}
 	}
 	return result
 }

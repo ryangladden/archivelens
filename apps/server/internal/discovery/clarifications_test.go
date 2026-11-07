@@ -267,10 +267,18 @@ func TestPhase1DoesNotNormalizeModelInventedRelationship(t *testing.T) {
 	if !errors.Is(Validate(parsed), ErrInvalidInterpretation) {
 		t.Fatal("model mapping invented an unquoted source phrase")
 	}
-	parsed.Interpretation.Author.RelationshipToUserMappings[0].Raw = "my grandpa"
+	parsed.Interpretation.Author.RelationshipToUserMappings[0].Raw = "my cousin"
 	parsed.Interpretation.Author.RelationshipToUser[0] = "my cousin"
+	result, err = (Service{Parser: &parserStub{result: parsed}, Persons: &personStub{}}).
+		Interpret(context.Background(), uuid.New(), "letters from my cousin")
+	if err != nil || result.AuthorRelationships.ToUser[0].Status != "proposed" ||
+		result.AuthorRelationships.ToUser[0].Value != "grandfather" ||
+		!hasClarification(result.Clarifications, "unresolved_relationship") || result.SearchReady {
+		t.Fatal("unknown colloquial mapping became confirmed evidence instead of a visible model proposal", err)
+	}
+	parsed.Interpretation.Author.RelationshipToUserMappings[0].Value = "not_a_relationship"
 	if !errors.Is(Validate(parsed), ErrInvalidInterpretation) {
-		t.Fatal("model-proposed unsupported mapping was accepted")
+		t.Fatal("unknown relationship value was accepted")
 	}
 }
 
