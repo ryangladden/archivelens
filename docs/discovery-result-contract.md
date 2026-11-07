@@ -344,6 +344,19 @@ versioned `discovery-score-v2` (replacing the unshipped v1's 50% adjacent credit
 its weights and ANN profile calibration
 still require representative verification before release.
 
+For several explicitly reviewed People in either role, interpret each role
+as **OR**: one currently permitted confirmed author or mention satisfies that
+role; additional matches are separately explained. A document satisfying at
+least one requested author **and** at least one requested mention should lead
+among comparably topical documents. More matched People within a role may
+break a tie *after* coherent-passage topical strength and normal score, but
+must not add score points, override a stronger relevant alternative, or turn
+an unverified Person/edge into a match. If context is unavailable, do not
+pretend that semantic relevance was checked; exact compatible emotion/theme
+evidence can still establish structured topical support. Never combine one
+requested Person's alias with another's edge, or count hidden associations.
+This is a reviewed ordering policy, not a calibrated or released ranker.
+
 For a requested author/author-to-user relationship, a **verified** permitted
 association with substantive topical support enters `preferred`; the other
 results remain `ordinary` and visible. With no topical criterion, a verified

@@ -653,9 +653,12 @@ first-person author cue and current Person permission; no relationship called
   selected-Person source cannot be silently dropped: if taxonomy retrieval
   survives, all affected Person criteria stay unavailable and every selected
   alias is still rechecked before any other evidence is returned. This does
-  not assert
-  that all mentioned Persons must appear in one document or infer an AND/OR
-  preference beyond bounded candidate inclusion. Multiple explicitly
+  not assert that all mentioned Persons must appear in one document. The
+  reviewed product rule now explicitly makes selected People **OR within
+  each role**. A later ranker must put coherent topical relevance first,
+  prioritize documents with at least one matched author and mention among
+  comparably topical results, and use extra permitted matches only as a
+  tie-breaker, never additive score or invented semantic evidence. Multiple explicitly
   reviewed relationship terms **for the same author or mention** now remain
   alternatives within their original direction; to-user and to-author
   requirements stay separate. SQL and metadata evidence require a current
