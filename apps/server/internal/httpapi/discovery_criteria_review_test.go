@@ -21,7 +21,7 @@ func TestDiscoveryOmittedTypeCanBeEditedWithoutRepeatingModelOrGrantingSearch(t 
 		if r.Header.Get("Authorization") != "Bearer worker-secret" {
 			t.Error("unauthenticated query reached worker")
 		}
-		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"semantic_query":"politics"}}`))
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"semantic_query":"politics"}}`))
 	}))
 	defer worker.Close()
 	service := discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "worker-secret"),

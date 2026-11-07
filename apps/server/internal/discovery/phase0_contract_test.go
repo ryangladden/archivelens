@@ -34,10 +34,13 @@ func TestPhase0ExamplesUseDeployedVocabularyAndPreserveAmbiguity(t *testing.T) {
 			t.Fatalf("example relationship %q no longer supported", relation)
 		}
 	}
-	for _, raw := range []string{"my grandpa", "self", "cousin"} {
+	for _, raw := range []string{"self", "cousin", "my pops"} {
 		if got := NormalizeRelationship(raw, "to_user"); got.Status != "unresolved" || got.Value != "" {
 			t.Fatalf("unconfirmed/unsupported phrase %q gained an automatic filter: %#v", raw, got)
 		}
+	}
+	if got := NormalizeRelationship("my grandpa", "to_user"); got.Status != "exact" || got.Value != "grandfather" {
+		t.Fatalf("explicit colloquial relationship lost its versioned mapping: %#v", got)
 	}
 	if a, b := NormalizeRelationship("relative", "to_user"), NormalizeRelationship("family member", "to_user"); a.Status != "class" || b.Status != "class" || a.Value != b.Value || len(a.Options) != len(b.Options) {
 		t.Fatal("general family phrases silently diverged")

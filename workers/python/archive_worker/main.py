@@ -83,6 +83,7 @@ class DiscoveryInterpretRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=1, max_length=200)
     reference_date: date  # Go-captured UTC date, not a date extracted from query
+    relationship_options: list[str] = Field(min_length=1, max_length=128)
 
 
 async def authenticate(authorization: str | None = Header(default=None)) -> None:
@@ -330,7 +331,8 @@ async def interpret_discovery_query(request: DiscoveryInterpretRequest) -> dict:
                                                  decision_api_key=decision_key,
                                                  gate_threshold=(settings.jev_classification_yes_threshold
                                                                  if settings.discovery_decision_provider == "jev" else 0.5),
-                                                 reference_date=request.reference_date.isoformat())
+                                                 reference_date=request.reference_date.isoformat(),
+                                                 relationship_options=request.relationship_options)
     except Exception as error:
         logger.error("Discovery interpretation failed: %s", _safe_log_summary(error))
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

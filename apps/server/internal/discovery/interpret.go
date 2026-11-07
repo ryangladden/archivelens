@@ -13,17 +13,26 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
-const InterpretationVersion = "discovery-interpretation-v7"
+const InterpretationVersion = "discovery-interpretation-v8"
 
 var jevServingVersion = regexp.MustCompile(`^jev-[0-9]+\.[0-9]+\.[0-9]+$`)
 
 var ErrInvalidInterpretation = errors.New("invalid Discovery interpretation")
 var ErrInvalidQuery = errors.New("invalid Discovery query")
 
+// RelationshipMapping is only a worker proposal. Go independently checks the
+// source phrase, role/direction and its own versioned normalization vocabulary.
+type RelationshipMapping struct {
+	Raw   string `json:"raw"`
+	Value string `json:"value"`
+}
+
 type PersonIntent struct {
-	Name                 *string  `json:"name"`
-	RelationshipToUser   []string `json:"relationship_to_user"`
-	RelationshipToAuthor []string `json:"relationship_to_author"`
+	Name                         *string               `json:"name"`
+	RelationshipToUser           []string              `json:"relationship_to_user"`
+	RelationshipToAuthor         []string              `json:"relationship_to_author"`
+	RelationshipToUserMappings   []RelationshipMapping `json:"relationship_to_user_mappings,omitempty"`
+	RelationshipToAuthorMappings []RelationshipMapping `json:"relationship_to_author_mappings,omitempty"`
 }
 
 type TaxonomyIntent struct {
@@ -129,9 +138,38 @@ func validPerson(p PersonIntent, isAuthor bool) bool {
 	if p.Name == nil && len(p.RelationshipToUser) == 0 && len(p.RelationshipToAuthor) == 0 {
 		return false
 	}
-	for _, relation := range append(append([]string{}, p.RelationshipToUser...), p.RelationshipToAuthor...) {
-		if !validText(relation, 100) || relation == "" {
+	for _, group := range []struct {
+		phrases   []string
+		mappings  []RelationshipMapping
+		direction string
+	}{
+		{p.RelationshipToUser, p.RelationshipToUserMappings, "to_user"},
+		{p.RelationshipToAuthor, p.RelationshipToAuthorMappings, "to_author"},
+	} {
+		if len(group.mappings) > len(group.phrases) {
 			return false
+		}
+		for _, phrase := range group.phrases {
+			if !validText(phrase, 100) || phrase == "" {
+				return false
+			}
+		}
+		seen := map[string]bool{}
+		for _, mapping := range group.mappings {
+			if !validText(mapping.Raw, 100) || !validText(mapping.Value, 80) || seen[mapping.Raw] {
+				return false
+			}
+			seen[mapping.Raw] = true
+			found := false
+			for _, phrase := range group.phrases {
+				found = found || phrase == mapping.Raw
+			}
+			// A mapping is a proposal, never a novel Person or relationship:
+			// only the independently recognized Go value is accepted.
+			normalized := NormalizeRelationship(mapping.Raw, group.direction)
+			if !found || normalized.Status != "exact" && normalized.Status != "class" || normalized.Value != mapping.Value {
+				return false
+			}
 		}
 	}
 	return true

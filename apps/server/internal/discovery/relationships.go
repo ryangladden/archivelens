@@ -7,7 +7,7 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/persons"
 )
 
-const RelationshipNormalizationVersion = "relationship-normalization-v2"
+const RelationshipNormalizationVersion = "relationship-normalization-v3"
 const RelationshipClassVersion = "family-relationships-v1"
 
 // "Relative" and "family member" intentionally mean the same broad family
@@ -63,6 +63,14 @@ func NormalizeRelationship(raw, direction string) RelationshipTerm {
 		result.Value = "family"
 		result.Options = append([]string(nil), familyRelationships...)
 		return result
+	}
+	// Only explicit, versioned, unambiguous colloquial spellings may become
+	// canonical values. A model proposal alone never establishes this mapping.
+	if synonym, ok := map[string]string{
+		"grandpa": "grandfather", "granddad": "grandfather", "grandad": "grandfather",
+		"grandma": "grandmother", "grandmom": "grandmother", "grandmum": "grandmother", "granny": "grandmother",
+	}[term]; ok {
+		term = synonym
 	}
 	if value, ok := persons.CanonicalRelationshipTerm(term); ok {
 		result.Status = "exact"

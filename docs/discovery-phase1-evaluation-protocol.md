@@ -1,5 +1,13 @@
 # Phase 1 evaluation protocol (draft; gate not approved)
 
+The v8 interpretation worker now receives all public relationship labels from
+Go and emits separate quoted-source mapping proposals. **The existing direct
+probe does not supply these Go labels** and must not be used as evidence of
+production v8 behavior; a future independent v8 evaluation must exercise the
+same Go→worker vocabulary and annotated proposed mappings before any
+quality claims. Direct user-to-Person labels are not yet an internal Discovery
+relationship retrieval source. Prior v7 probes remain spent.
+
 The [Discovery plan](discovery-search-plan.md) controls whether Phase 1 is
 accepted. This document prevents small, prompt-visible development probes from
 being mistaken for evidence that interpretations are complete or search-ready.

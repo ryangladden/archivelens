@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/ryangladden/archivelens/apps/server/internal/persons"
 )
 
 var ErrWorkerUnavailable = errors.New("Discovery interpretation worker unavailable")
@@ -31,9 +33,10 @@ func (w *WorkerParser) Parse(ctx context.Context, query, referenceDate string) (
 		return WorkerResult{}, ErrInvalidInterpretation
 	}
 	body, err := json.Marshal(struct {
-		Query         string `json:"query"`
-		ReferenceDate string `json:"reference_date"`
-	}{query, referenceDate})
+		Query         string   `json:"query"`
+		ReferenceDate string   `json:"reference_date"`
+		Relationships []string `json:"relationship_options"`
+	}{query, referenceDate, persons.SupportedRelationshipTerms()})
 	if err != nil {
 		return WorkerResult{}, ErrWorkerUnavailable
 	}

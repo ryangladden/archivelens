@@ -1,5 +1,12 @@
 # Discovery Phase 1 interpretation probe (not a release gate)
 
+**v8 not evaluated:** these historical probes (including v7 date results) predate
+the v8 worker's Go-supplied public relationship vocabulary and separate mapping
+proposals. Existing fixtures are spent, and no live v8 model, permission-scoped
+relationship lookup or representative quality finding is claimed by the v8
+unit tests. The opt-in direct evaluator does not yet inject the Go-supplied
+relationship vocabulary; do not treat its output as a production v8 evaluation.
+
 A bounded, **synthetic** live-model probe ran against the Phase 0 example queries
 on 2026-11-06. It used the current, uncommitted worker prompt and direct
 service-side interpretation code; it did **not** enable the public preview,

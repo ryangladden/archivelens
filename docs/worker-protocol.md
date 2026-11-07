@@ -32,8 +32,14 @@ POST /v1/transcribe/line
 ```
 
 The authenticated Discovery interpretation request is `{ "query": "...",
-"reference_date": "YYYY-MM-DD" }`; Go captures that UTC date once and includes
-it in the focused model prompt. The model quotes relative date phrases instead
+"reference_date": "YYYY-MM-DD", "relationship_options": ["..."] }`;
+Go supplies the complete sorted public relationship vocabulary from the
+current Persons implementation (never stored edges, private aliases or Person
+candidates) and captures that UTC date once. Both reach the focused model
+prompt. The v8 model preserves quoted relationship phrases and may separately
+propose canonical mappings; Go independently validates source, direction and
+an explicitly versioned normalization/synonym before considering any mapping.
+An unsupported or wrong proposal never becomes a Person identity or search grant. The model quotes relative date phrases instead
 of inventing absolute bounds. Go alone may derive review-only intervals for
 `last year` or `last month` against the captured date; other phrases remain
 unresolved. This endpoint never receives archive documents or private Person

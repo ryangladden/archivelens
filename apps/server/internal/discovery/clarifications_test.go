@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -251,10 +252,25 @@ func TestPhase1DoesNotNormalizeModelInventedRelationship(t *testing.T) {
 		t.Fatal("model-translated grandpa into unquoted grandfather", err)
 	}
 	parsed.Interpretation.Author.RelationshipToUser = []string{"my grandpa"}
+	parsed.Interpretation.Author.RelationshipToUserMappings = []RelationshipMapping{{Raw: "my grandpa", Value: "grandfather"}}
 	result, err = (Service{Parser: &parserStub{result: parsed}, Persons: &personStub{}}).
 		Interpret(context.Background(), uuid.New(), "letters from my grandpa")
-	if err != nil || result.AuthorRelationships.ToUser[0].Status != "unresolved" {
-		t.Fatal("unmapped colloquial relation was normalized", err)
+	if err != nil || result.AuthorRelationships.ToUser[0].Status != "exact" || result.AuthorRelationships.ToUser[0].Value != "grandfather" || result.SearchReady {
+		t.Fatal("quoted grandpa did not map safely to the supported relationship as a review-only proposal", err)
+	}
+	parsed.Interpretation.Author.RelationshipToUserMappings[0].Value = "father"
+	if !errors.Is(Validate(parsed), ErrInvalidInterpretation) {
+		t.Fatal("model-proposed wrong grandfather mapping was accepted")
+	}
+	parsed.Interpretation.Author.RelationshipToUserMappings[0].Value = "grandfather"
+	parsed.Interpretation.Author.RelationshipToUserMappings[0].Raw = "my wife"
+	if !errors.Is(Validate(parsed), ErrInvalidInterpretation) {
+		t.Fatal("model mapping invented an unquoted source phrase")
+	}
+	parsed.Interpretation.Author.RelationshipToUserMappings[0].Raw = "my grandpa"
+	parsed.Interpretation.Author.RelationshipToUser[0] = "my cousin"
+	if !errors.Is(Validate(parsed), ErrInvalidInterpretation) {
+		t.Fatal("model-proposed unsupported mapping was accepted")
 	}
 }
 
@@ -362,7 +378,7 @@ func TestPhase1NeverResolvesNamesNotQuotedInTheUserQuery(t *testing.T) {
 	}
 }
 
-func TestPhase1PreviewDoesNotGuessSelfOrColloquialRelationships(t *testing.T) {
+func TestPhase1PreviewDoesNotGuessSelfOrUnsupportedRelationships(t *testing.T) {
 	parsed := sample()
 	parsed.Interpretation.Author.Name = nil
 	parsed.Interpretation.Author.RelationshipToUser = []string{"self"}
@@ -372,11 +388,11 @@ func TestPhase1PreviewDoesNotGuessSelfOrColloquialRelationships(t *testing.T) {
 		!hasClarification(result.Clarifications, "unresolved_relationship") {
 		t.Fatal("unsupported self identity was silently resolved", err)
 	}
-	parsed.Interpretation.Author.RelationshipToUser = []string{"my grandpa"}
-	result, err = (Service{Parser: &parserStub{result: parsed}, Persons: &personStub{}}).Interpret(context.Background(), uuid.New(), "letters from my grandpa")
+	parsed.Interpretation.Author.RelationshipToUser = []string{"my pops"}
+	result, err = (Service{Parser: &parserStub{result: parsed}, Persons: &personStub{}}).Interpret(context.Background(), uuid.New(), "letters from my pops")
 	if err != nil || !result.ClarificationRequired || result.AuthorRelationships.ToUser[0].Value != "" ||
 		!hasClarification(result.Clarifications, "unresolved_relationship") {
-		t.Fatal("colloquial relationship was guessed", err)
+		t.Fatal("ambiguous colloquial relationship was guessed", err)
 	}
 }
 

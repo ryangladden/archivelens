@@ -12,6 +12,15 @@ preview was explicitly enabled for experimental review after the UI build;
 default configuration remains disabled. Go recognizes exact supported
 relationship terms with explicit direction and expands `relative`, `relatives`,
 `family`, and `family member(s)` into **one identical**, versioned family class.
+The **undeployed** v8 interpreter receives the complete public relationship
+vocabulary directly from Go, quotes original phrases and may propose a
+separate canonical mapping. Go checks mapping values against its own versioned
+normalization (v3), including narrowly approved `grandpa` → `grandfather` and
+`grandma` → `grandmother` spellings. An arbitrary model-proposed translation
+is invalid, not a new search value. This is still review-only, not a public
+Discovery search route; current internal to-user retrieval uses confirmed
+self-Person edges and does not yet include a user's direct `relationship_to_you`
+selection.
 This interpretation alone never confirms a Person or a relationship. The
 [Phase 0 search-result contract](discovery-result-contract.md) now proposes a
 response/evidence shape, partial-failure semantics, draft request/cursor

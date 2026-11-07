@@ -40,7 +40,7 @@ func TestRelationshipReviewNormalizesOnlyExplicitSupportedIntent(t *testing.T) {
 		{"mentioned", "to_user", "author's wife"},
 		{"mentioned", "to_author", "my wife"},
 		{"author", "to_user", "brother or sister"},
-		{"author", "to_user", "grandpa"},
+		{"author", "to_user", "pops"},
 		{"author", "to_user", "former_spouse or wife"},
 	} {
 		input.Role, input.Direction, input.Term = tc.role, tc.direction, tc.term

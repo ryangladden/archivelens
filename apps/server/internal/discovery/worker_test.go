@@ -37,15 +37,16 @@ func TestWorkerParserAuthenticatesAndBoundsResponses(t *testing.T) {
 			t.Error("unsafe worker request")
 		}
 		var requestBody struct {
-			Query         string `json:"query"`
-			ReferenceDate string `json:"reference_date"`
+			Query         string   `json:"query"`
+			ReferenceDate string   `json:"reference_date"`
+			Relationships []string `json:"relationship_options"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&requestBody); err != nil ||
-			requestBody.Query != "west" || requestBody.ReferenceDate != "2026-11-06" {
+			requestBody.Query != "west" || requestBody.ReferenceDate != "2026-11-06" || len(requestBody.Relationships) < 60 || !strings.Contains(strings.Join(requestBody.Relationships, ","), "grandfather") {
 			t.Error("Go did not send the same captured UTC query date to the worker")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision_model":"test-decision","decision_model_version":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","gate_yes_threshold":0.5,"interpretation":{"semantic_query":"west"}}`))
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision_model":"test-decision","decision_model_version":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","gate_yes_threshold":0.5,"interpretation":{"semantic_query":"west"}}`))
 	}))
 	defer server.Close()
 	result, err := NewWorkerParser(server.URL+"/", "service-secret").Parse(context.Background(), "west", "2026-11-06")

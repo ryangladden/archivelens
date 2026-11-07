@@ -33,6 +33,17 @@ func TestRelationshipPersonPreviewRequiresExactRoleAndDirection(t *testing.T) {
 	if err != nil || result.AuthorMatch == nil || result.AuthorMatch.PersonID == nil || *result.AuthorMatch.PersonID != wife || result.SearchReady || result.CriterionCoverage != "unverified" || len(people.calls) != 1 {
 		t.Fatalf("confirmed wife not offered for explicit author review: %v %+v", err, result.AuthorMatch)
 	}
+	worker.Interpretation = Interpretation{Author: &PersonIntent{
+		RelationshipToUser:         []string{"my grandpa"},
+		RelationshipToUserMappings: []RelationshipMapping{{Raw: "my grandpa", Value: "grandfather"}},
+	}}
+	beforeGrandpa := len(people.calls)
+	result, err = run("letters from my grandpa")
+	if err != nil || result.SearchReady || len(people.calls) != beforeGrandpa+1 || people.calls[beforeGrandpa] != "grandfather:my grandpa" {
+		t.Fatalf("approved colloquial author phrase did not use the exact supported directed edge: %v %+v", err, people.calls)
+	}
+	people.calls = people.calls[:beforeGrandpa]
+	worker.Interpretation = Interpretation{Author: &PersonIntent{RelationshipToUser: []string{"my wife"}}}
 	for _, query := range []string{"letters mentioning my wife", "letters about my wife"} {
 		before := len(people.calls)
 		result, err = run(query)

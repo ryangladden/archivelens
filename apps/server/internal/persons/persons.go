@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -339,6 +340,18 @@ func validGender(value string) bool {
 	return false
 }
 func validRelationship(value string) bool { _, ok := relationshipLabels[value]; return ok }
+
+// SupportedRelationshipTerms is the public, non-user-specific vocabulary
+// shared with the service-only Discovery interpreter. It contains no Persons,
+// private aliases, stored edges, or permission-scoped candidates.
+func SupportedRelationshipTerms() []string {
+	terms := make([]string, 0, len(relationshipLabels))
+	for value := range relationshipLabels {
+		terms = append(terms, value)
+	}
+	sort.Strings(terms)
+	return terms
+}
 
 // CanonicalRelationshipTerm accepts an exact supported relationship label in
 // display spelling or snake_case. It does not infer classes or Person identity.

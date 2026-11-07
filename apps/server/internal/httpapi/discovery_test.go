@@ -82,7 +82,7 @@ func TestDiscoveryPreviewRequiresSessionAndValidatesWorkerBeforeIdentity(t *test
 			return
 		}
 		if workerResponse == "clean" {
-			_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"document_types":["letter"]}}`))
+			_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"document_types":["letter"]}}`))
 			return
 		}
 		if workerResponse == "typed" || workerResponse == "invented_hint" {
@@ -90,10 +90,10 @@ func TestDiscoveryPreviewRequiresSessionAndValidatesWorkerBeforeIdentity(t *test
 			if workerResponse == "invented_hint" {
 				phrase = "unquoted interview"
 			}
-			_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"openai","decision_model_provider":"jev","model":"gpt-6-luna","model_version":"unavailable","decision_model":"jev-latest","decision_model_version":"jev-1.14.0","gate_yes_threshold":0.5,"interpretation":{"unsupported_medium_phrases":["` + phrase + `"],"unresolved_time_phrases":["last year"]}}`))
+			_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"openai","decision_model_provider":"jev","model":"gpt-6-luna","model_version":"unavailable","decision_model":"jev-latest","decision_model_version":"jev-1.14.0","gate_yes_threshold":0.5,"interpretation":{"unsupported_medium_phrases":["` + phrase + `"],"unresolved_time_phrases":["last year"]}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"author":{"name":"Ada","relationship_to_user":["family member"],"relationship_to_author":[]},"mentioned":[{"name":"Hidden","relationship_to_user":[],"relationship_to_author":["wife"]}],"semantic_query":"letters"}}`))
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"author":{"name":"Ada","relationship_to_user":["family member"],"relationship_to_author":[]},"mentioned":[{"name":"Hidden","relationship_to_user":[],"relationship_to_author":["wife"]}],"semantic_query":"letters"}}`))
 	}))
 	defer worker.Close()
 	service := discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "worker-secret"), Persons: discoveryPeople{owner: userID, id: personID},
@@ -255,7 +255,7 @@ func TestDiscoveryPreviewPrivateAliasRequiresCurrentUsersPersonPermission(t *tes
 		}
 	}
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v7","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"author":{"name":"private alias","relationship_to_user":[],"relationship_to_author":[]},"mentioned":[{"name":"Hidden Smith","relationship_to_user":[],"relationship_to_author":[]}]}}`))
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"` + strings.Repeat("a", 64) + `","decision_model":"test-decision","decision_model_version":"` + strings.Repeat("b", 64) + `","gate_yes_threshold":0.5,"interpretation":{"author":{"name":"private alias","relationship_to_user":[],"relationship_to_author":[]},"mentioned":[{"name":"Hidden Smith","relationship_to_user":[],"relationship_to_author":[]}]}}`))
 	}))
 	defer worker.Close()
 	service := discovery.Service{Parser: discovery.NewWorkerParser(worker.URL, "secret"), Persons: discovery.PostgresPersons{DB: pool}}
