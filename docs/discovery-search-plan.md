@@ -641,9 +641,13 @@ first-person author cue and current Person permission; no relationship called
   cardinalities, truncation, and source limitations; synthetic timings are
   not representative archive latency or model-quality evidence. Add a new
   ordered index migration only for an observed bottleneck and rerun the plan.
-  Test real two-session revocation and revision changes during loading, and
-  verify the final internal window fails closed or marks one-source failure
-  without disclosing stale identity or classification evidence. Then verify
+  An opt-in, isolated-schema, two-session PostgreSQL test now pauses an
+  internal window between reads and commits a document-permission revocation
+  or private-alias revocation on a separate backend; the window fails closed
+  and the test removes its schema. Still test real concurrent classification
+  revision changes, one-source failure/cap behavior, and an eventual public
+  response path without disclosing stale identity or classification evidence.
+  Then verify
   year-only boundary/missing-date behavior on an explicitly migrated test
   schema, not by relying on a Compose mount for existing volumes.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
