@@ -10,7 +10,8 @@ import (
 type ClassificationCandidateQuery struct {
 	Emotions []string
 	Themes   []string
-	Date     *DateIntent // optional hard exclusion applied before the source limit
+	Mappings []StructuredTaxonomyMapping // optional reviewed phrase/match provenance; never SQL evidence
+	Date     *DateIntent                 // optional hard exclusion applied before the source limit
 }
 
 const classificationCandidateSQL = classificationStatusRelation + `
@@ -24,7 +25,7 @@ func (s PostgresClassifiedEvidence) FindClassificationCandidates(ctx context.Con
 	if user == uuid.Nil {
 		return CandidateSelection[uuid.UUID]{}, ErrInvalidCandidate
 	}
-	if err := validateClassificationLabels(q.Emotions, q.Themes); err != nil {
+	if err := q.validate(); err != nil {
 		return CandidateSelection[uuid.UUID]{}, err
 	}
 	hard, before, after, dateErr := structuredHardDateBounds(q.Date)

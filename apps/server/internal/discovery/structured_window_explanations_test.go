@@ -57,6 +57,33 @@ func TestExplainStructuredWindowKeepsUnknownFailureAndCompleteNonmatchSeparate(t
 	}
 }
 
+func TestExplainStructuredWindowNeverMakesAdjacentPhraseExact(t *testing.T) {
+	q := ClassificationCandidateQuery{Emotions: []string{"joy"}, Mappings: []StructuredTaxonomyMapping{
+		{Criterion: ScoreEmotion, RequestedTerm: "happy", Label: "joy", Match: "adjacent"},
+		{Criterion: ScoreEmotion, RequestedTerm: "joy", Label: "joy", Match: "exact"},
+	}}
+	if err := q.validate(); err != nil {
+		t.Fatal(err)
+	}
+	matched := explainTaxonomyMappings(q, []ClassificationCriterionStatus{{Criterion: ScoreEmotion, Label: "joy", Status: "matched"}}, false)
+	if len(matched) != 2 || matched[0].Status != "near" || matched[0].RequestedTerm != "happy" ||
+		matched[0].ReasonCode != "adjacent_label_current_match" || matched[1].Status != "verified" || matched[1].RequestedTerm != "joy" {
+		t.Fatal("reviewed adjacent phrase became an exact match or was dropped", matched)
+	}
+	absent := explainTaxonomyMappings(q, []ClassificationCriterionStatus{{Criterion: ScoreEmotion, Label: "joy", Status: "not_matched"}}, false)
+	if absent[0].Status != "unknown" || absent[1].Status != "not_matched" {
+		t.Fatal("mapped label absence became proof about a different phrase", absent)
+	}
+	failed := explainTaxonomyMappings(q, nil, true)
+	if failed[0].Status != "unavailable" || failed[1].Status != "unavailable" {
+		t.Fatal("source failure became a nonmatch", failed)
+	}
+	q.Mappings[1].RequestedTerm = "happy"
+	if !errors.Is(q.validate(), ErrInvalidCandidate) {
+		t.Fatal("same phrase/label with contradictory match accepted")
+	}
+}
+
 func TestExplainStructuredWindowKeepsCappedPassagePreviewDistinctFromFullCoverage(t *testing.T) {
 	doc, run, segRun := uuid.New(), uuid.New(), uuid.New()
 	q := StructuredWindowRequest{Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy", "sadness"}}}

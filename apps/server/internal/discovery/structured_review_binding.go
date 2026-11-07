@@ -38,13 +38,6 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 	if len(input.Mentioned) > 1 {
 		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
 	}
-	for _, group := range [][]ReviewedLabel{input.Emotions, input.Themes} {
-		for _, item := range group {
-			if item.Match != "exact" {
-				return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
-			}
-		}
-	}
 	metadata := StructuredCandidateQuery{}
 	if len(input.DocumentTypes) == 1 {
 		metadata.DocumentType = input.DocumentTypes[0]
@@ -127,18 +120,20 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 		taxonomy := ClassificationCandidateQuery{Date: metadata.Date, Emotions: []string{}, Themes: []string{}}
 		seenEmotions, seenThemes := map[string]bool{}, map[string]bool{}
 		for _, item := range input.Emotions {
+			taxonomy.Mappings = append(taxonomy.Mappings, StructuredTaxonomyMapping{Criterion: ScoreEmotion, RequestedTerm: item.RequestedTerm, Label: item.Label, Match: item.Match})
 			if !seenEmotions[item.Label] {
 				taxonomy.Emotions = append(taxonomy.Emotions, item.Label)
 				seenEmotions[item.Label] = true
 			}
 		}
 		for _, item := range input.Themes {
+			taxonomy.Mappings = append(taxonomy.Mappings, StructuredTaxonomyMapping{Criterion: ScoreTheme, RequestedTerm: item.RequestedTerm, Label: item.Label, Match: item.Match})
 			if !seenThemes[item.Label] {
 				taxonomy.Themes = append(taxonomy.Themes, item.Label)
 				seenThemes[item.Label] = true
 			}
 		}
-		if err := validateClassificationLabels(taxonomy.Emotions, taxonomy.Themes); err != nil {
+		if err := taxonomy.validate(); err != nil {
 			return StructuredWindowRequest{}, err
 		}
 		result.Taxonomy = &taxonomy

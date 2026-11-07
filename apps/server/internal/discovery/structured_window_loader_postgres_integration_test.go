@@ -220,6 +220,32 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			t.Fatal("reviewed types did not remain one explainable criterion", doc)
 		}
 	}
+	reviewAdjacent := reviewBoth
+	reviewAdjacent.Emotions = []ReviewedLabel{{RequestedTerm: "happy", Label: "joy", Match: "adjacent"}, {RequestedTerm: "joy", Label: "joy", Match: "exact"}}
+	adjacentQuery, err := BindReviewedStructuredIntent(ctx, user, PostgresPersons{DB: db}, reviewAdjacent)
+	if err != nil || adjacentQuery.Taxonomy == nil || len(adjacentQuery.Taxonomy.Mappings) != 2 {
+		t.Fatalf("reviewed adjacent intent was lost: %+v %v", adjacentQuery, err)
+	}
+	adjacentWindow, err := store.Load(ctx, user, adjacentQuery)
+	if err != nil || len(adjacentWindow.Criteria) != 3 {
+		t.Fatalf("adjacent label did not use current per-label coverage: %+v %v", adjacentWindow, err)
+	}
+	adjacentExplanation, err := ExplainStructuredWindow(adjacentQuery, adjacentWindow)
+	if err != nil || len(adjacentExplanation.Documents) != 3 {
+		t.Fatalf("adjacent explanation failed: %+v %v", adjacentExplanation, err)
+	}
+	for _, doc := range adjacentExplanation.Documents {
+		if len(doc.Criteria) != 5 {
+			t.Fatal("two reviewed phrases did not remain distinct", doc)
+		}
+		if doc.DocumentID == classDoc && (doc.Criteria[3].RequestedTerm != "happy" || doc.Criteria[3].Status != "near" ||
+			doc.Criteria[4].RequestedTerm != "joy" || doc.Criteria[4].Status != "verified") {
+			t.Fatal("adjacent mapping promoted to exact document evidence", doc)
+		}
+		if doc.DocumentID != classDoc && (doc.Criteria[3].Status != "unknown" || doc.Criteria[4].Status != "unknown") {
+			t.Fatal("stale or absent classification proved a mapped term", doc)
+		}
+	}
 	// Only the failed source is unavailable. The surviving source must still
 	// recheck the selected private alias, hard date, current classification,
 	// and per-document permissions before its internal explanations exist.

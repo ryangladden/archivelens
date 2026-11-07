@@ -69,10 +69,7 @@ func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q Stru
 		}
 	}
 	if q.Taxonomy != nil {
-		if err := validateClassificationLabels(q.Taxonomy.Emotions, q.Taxonomy.Themes); err != nil {
-			return StructuredWindow{}, err
-		}
-		if _, _, _, err := structuredHardDateBounds(q.Taxonomy.Date); err != nil {
+		if err := q.Taxonomy.validate(); err != nil {
 			return StructuredWindow{}, err
 		}
 	}

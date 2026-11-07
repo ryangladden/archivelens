@@ -626,9 +626,14 @@ first-person author cue and current Person permission; no relationship called
   and checks every selected Person name/ID/alias again. It converts only
   supported single author/mention, either or both reviewed document types
   (one OR criterion), absolute date, exact taxonomy, and directed/versioned
-  relationship criteria; it refuses (rather than drops) semantic context,
-  adjacent label mappings, review-only relative-date suggestions, and plural
-  Person/relationship values not represented by the current SQL source.
+  relationship criteria. Adjacent taxonomy mappings now retain the user's
+  reviewed phrase and deployed label separately: a current matching label is
+  explained as `near`, never `verified` for the original phrase; absence of
+  that mapped label does not prove the original phrase absent. Multiple terms
+  sharing one label use one underlying classification read, not multiple
+  document matches. The binder still refuses (rather than drops) semantic
+  context, review-only relative-date suggestions, and plural Person/relationship
+  values not represented by the current SQL source.
   PostgreSQL tests exercise binding a current private alias, a reviewed
   letter-or-journal disjunction, and date/taxonomy through the internal window,
   then revoking that alias. The type OR is checked inside permission-scoped SQL

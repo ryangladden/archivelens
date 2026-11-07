@@ -69,6 +69,23 @@ func TestBindReviewedStructuredIntentPreservesTwoReviewedTypes(t *testing.T) {
 	}
 }
 
+func TestBindReviewedStructuredIntentPreservesAdjacentReviewedTerms(t *testing.T) {
+	user, author := uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
+	input := assembledFixture(author)
+	input.Emotions = []ReviewedLabel{{RequestedTerm: "happy", Label: "joy", Match: "adjacent"}, {RequestedTerm: "joy", Label: "joy", Match: "exact"}}
+	selectedReview(&input, "emotion")
+	q, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || q.Taxonomy == nil || len(q.Taxonomy.Emotions) != 1 || q.Taxonomy.Emotions[0] != "joy" || len(q.Taxonomy.Mappings) != 2 ||
+		q.Taxonomy.Mappings[0].RequestedTerm != "happy" || q.Taxonomy.Mappings[0].Match != "adjacent" || q.Taxonomy.Mappings[1].Match != "exact" {
+		t.Fatalf("adjacent phrase silently became an exact label: %+v %v", q, err)
+	}
+	input.Emotions[0].RequestedTerm = "changed"
+	if q.Taxonomy.Mappings[0].RequestedTerm != "happy" {
+		t.Fatal("reviewed label aliases mutable input")
+	}
+}
+
 func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testing.T) {
 	user, author := uuid.New(), uuid.New()
 	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
@@ -78,10 +95,6 @@ func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testi
 		"semantic": func(a *AssemblyRequest) {
 			a.SemanticQuery = "around the farmhouse"
 			selectedReview(a, "semantic_context")
-		},
-		"adjacent": func(a *AssemblyRequest) {
-			a.Emotions = []ReviewedLabel{{RequestedTerm: "happy", Label: "joy", Match: "adjacent"}}
-			selectedReview(a, "emotion")
 		},
 		"multiple mentions": func(a *AssemblyRequest) {
 			a.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"wife"}}, {RelationshipToAuthor: []string{"author's sister"}}}

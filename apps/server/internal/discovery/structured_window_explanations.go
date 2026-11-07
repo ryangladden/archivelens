@@ -27,10 +27,11 @@ type StructuredDocumentExplanation struct {
 }
 
 type StructuredCriterionExplanation struct {
-	Criterion  ScoreCriterion
-	Label      string // deployed label only; empty for document metadata
-	Status     string // verified, near, unknown, unavailable, not_matched
-	ReasonCode string // stable, Go-owned; never provider-supplied prose
+	Criterion     ScoreCriterion
+	Label         string // deployed label only; empty for document metadata
+	RequestedTerm string // user-reviewed term, never provider-supplied evidence
+	Status        string // verified, near, unknown, unavailable, not_matched
+	ReasonCode    string // stable, Go-owned; never provider-supplied prose
 }
 
 // ExplainStructuredWindow refuses contradictory or partial window data. It
@@ -41,7 +42,7 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 	out := StructuredWindowExplanations{Documents: []StructuredDocumentExplanation{}, CandidateLimited: w.CandidateLimited,
 		MetadataUnavailable: w.MetadataUnavailable, ClassificationUnavailable: w.ClassificationUnavailable}
 	if q.Metadata == nil && q.Taxonomy == nil || q.Metadata == nil && w.MetadataUnavailable || q.Taxonomy == nil && w.ClassificationUnavailable ||
-		q.Metadata != nil && q.Metadata.validate() != nil || q.Taxonomy != nil && validateTaxonomyExplanationRequest(q.Taxonomy) != nil ||
+		q.Metadata != nil && q.Metadata.validate() != nil || q.Taxonomy != nil && q.Taxonomy.validate() != nil ||
 		q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) || len(w.Evidence) > MaxStructuredDocuments {
 		return StructuredWindowExplanations{}, ErrInvalidCandidate
 	}
@@ -127,35 +128,52 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 		for _, item := range metadataByDoc[e.DocumentID] {
 			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: item.Criterion, Status: item.Status, ReasonCode: metadataReason(item)})
 		}
-		if w.ClassificationUnavailable && q.Taxonomy != nil {
-			for _, label := range q.Taxonomy.Emotions {
-				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreEmotion, Label: label, Status: "unavailable", ReasonCode: "classification_source_unavailable"})
-			}
-			for _, label := range q.Taxonomy.Themes {
-				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreTheme, Label: label, Status: "unavailable", ReasonCode: "classification_source_unavailable"})
-			}
-		}
-		for _, item := range labelsByDoc[e.DocumentID] {
-			status, reason := "unknown", "classification_coverage_unknown"
-			switch item.Status {
-			case "matched":
-				status, reason = "verified", "complete_current_classification_match"
-			case "not_matched":
-				status, reason = "not_matched", "complete_current_classification_nonmatch"
-			}
-			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: item.Criterion, Label: item.Label, Status: status, ReasonCode: reason})
+		if q.Taxonomy != nil {
+			doc.Criteria = append(doc.Criteria, explainTaxonomyMappings(*q.Taxonomy, labelsByDoc[e.DocumentID], w.ClassificationUnavailable)...)
 		}
 		out.Documents = append(out.Documents, doc)
 	}
 	return out, nil
 }
 
-func validateTaxonomyExplanationRequest(q *ClassificationCandidateQuery) error {
-	if err := validateClassificationLabels(q.Emotions, q.Themes); err != nil {
-		return err
+// Each reviewed phrase stays distinct, even if several phrases share one
+// deployed label. This is not a score: a later score must collapse duplicate
+// label evidence and cap adjacent credit separately.
+func explainTaxonomyMappings(q ClassificationCandidateQuery, rows []ClassificationCriterionStatus, unavailable bool) []StructuredCriterionExplanation {
+	mappings := q.Mappings
+	if len(mappings) == 0 {
+		for _, label := range q.Emotions {
+			mappings = append(mappings, StructuredTaxonomyMapping{Criterion: ScoreEmotion, Label: label, Match: "exact"})
+		}
+		for _, label := range q.Themes {
+			mappings = append(mappings, StructuredTaxonomyMapping{Criterion: ScoreTheme, Label: label, Match: "exact"})
+		}
 	}
-	_, _, _, err := structuredHardDateBounds(q.Date)
-	return err
+	byLabel := map[classificationCriterionKey]string{}
+	for _, row := range rows {
+		byLabel[classificationCriterionKey{Criterion: row.Criterion, Label: row.Label}] = row.Status
+	}
+	out := make([]StructuredCriterionExplanation, 0, len(mappings))
+	for _, mapping := range mappings {
+		item := StructuredCriterionExplanation{Criterion: mapping.Criterion, Label: mapping.Label, RequestedTerm: mapping.RequestedTerm}
+		status := byLabel[classificationCriterionKey{Criterion: mapping.Criterion, Label: mapping.Label}]
+		switch {
+		case unavailable:
+			item.Status, item.ReasonCode = "unavailable", "classification_source_unavailable"
+		case status == "matched" && mapping.Match == "adjacent":
+			item.Status, item.ReasonCode = "near", "adjacent_label_current_match"
+		case status == "matched":
+			item.Status, item.ReasonCode = "verified", "complete_current_classification_match"
+		case status == "not_matched" && mapping.Match == "adjacent":
+			item.Status, item.ReasonCode = "unknown", "adjacent_label_absence_not_proof"
+		case status == "not_matched":
+			item.Status, item.ReasonCode = "not_matched", "complete_current_classification_nonmatch"
+		default:
+			item.Status, item.ReasonCode = "unknown", "classification_coverage_unknown"
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func requestedMetadataCriteria(q *StructuredCandidateQuery) []ScoreCriterion {
