@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -28,20 +29,23 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 		if decision.Status == "needs_review" {
 			return StructuredWindowRequest{}, ErrStructuredReviewIncomplete
 		}
-		if decision.Criterion == "semantic_context" && decision.Status == "selected" {
-			return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported // ANN lane is not wired
-		}
 	}
+	var pendingRelative *ResolvedRelativeDate
 	if input.Date != nil && input.Date.Phrase != "" {
-		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
-	} // display-only relative date
+		frozen, _ := time.Parse("2006-01-02", input.ReferenceDate) // validated above
+		proposal, err := ResolveRelativeDate(input.Date.Phrase, frozen)
+		if err != nil {
+			return StructuredWindowRequest{}, ErrInvalidAssembly
+		}
+		pendingRelative = &proposal // display only, never applied as a filter
+	}
 	metadata := StructuredCandidateQuery{}
 	if len(input.DocumentTypes) == 1 {
 		metadata.DocumentType = input.DocumentTypes[0]
 	} else if len(input.DocumentTypes) == 2 {
 		metadata.DocumentTypes = append([]string(nil), input.DocumentTypes...)
 	}
-	if input.Date != nil {
+	if input.Date != nil && input.Date.Phrase == "" {
 		before, after := input.Date.Before, input.Date.After
 		interval := DateIntent{Hard: *input.Date.Hard}
 		if before != "" {
@@ -122,7 +126,7 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 			return StructuredWindowRequest{}, err
 		}
 	}
-	result := StructuredWindowRequest{}
+	result := StructuredWindowRequest{UnservedSemantic: input.SemanticQuery, UnservedRelative: pendingRelative}
 	for index, person := range input.Mentioned {
 		if index == 0 {
 			continue
@@ -181,7 +185,13 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 		}
 		result.Taxonomy = &taxonomy
 	}
+	if err := validateUnservedStructuredIntent(result); err != nil {
+		return StructuredWindowRequest{}, err
+	}
 	if result.Metadata == nil && result.Taxonomy == nil {
+		if result.UnservedSemantic != "" || result.UnservedRelative != nil {
+			return StructuredWindowRequest{}, ErrStructuredEvidenceUnavailable
+		}
 		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
 	}
 	return result, nil

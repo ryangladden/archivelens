@@ -632,7 +632,15 @@ first-person author cue and current Person permission; no relationship called
   that mapped label does not prove the original phrase absent. Multiple terms
   sharing one label use one underlying classification read, not multiple
   document matches. The binder still refuses (rather than drops) semantic
-  context and review-only relative-date suggestions. A frozen UTC `last year`
+  context and review-only relative-date suggestions as **evidence**. When
+  either appears alongside a supported structured criterion, the internal
+  request now retains it and each document explanation says `unavailable`:
+  semantic content is not retrieved, and an unaccepted relative suggestion
+  is not used as a filter. The latter is rederived from the frozen UTC date,
+  never a client-supplied interval. A semantic-only or unaccepted-date-only
+  request fails explicitly rather than returning a misleading empty result.
+  This is partial-lane accounting, **not** semantic-search implementation or
+  relative-date acceptance. A frozen UTC `last year`
   suggestion can already enter this internal lane after the reviewer explicitly
   replaces the phrase with validated absolute soft/hard bounds; a test checks
   the accepted 2026 reference yields `after=2024`, `before=2026`. A bare

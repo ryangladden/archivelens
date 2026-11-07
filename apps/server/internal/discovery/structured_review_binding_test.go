@@ -133,8 +133,9 @@ func TestBindReviewedRelativeDateAfterExplicitAbsoluteReview(t *testing.T) {
 	input.Query = "letters by Ada last year"
 	input.Date = &ReviewedDate{Phrase: "last year"}
 	selectedReview(&input, "date_or_time")
-	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredCriterionUnsupported) {
-		t.Fatal("display-only relative suggestion silently became a filter", err)
+	pending, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || pending.Metadata == nil || pending.Metadata.Date != nil || pending.UnservedRelative == nil || pending.UnservedRelative.Phrase != "last year" {
+		t.Fatalf("display-only relative date was filtered or discarded: %+v %v", pending, err)
 	}
 	frozen, _ := time.Parse("2006-01-02", input.ReferenceDate)
 	proposal, err := ResolveRelativeDate(input.Date.Phrase, frozen)
@@ -148,7 +149,7 @@ func TestBindReviewedRelativeDateAfterExplicitAbsoluteReview(t *testing.T) {
 	}
 }
 
-func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testing.T) {
+func TestBindReviewedStructuredIntentKeepsUnavailableIntentExplicit(t *testing.T) {
 	user, author := uuid.New(), uuid.New()
 	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
 	base := assembledFixture(author)
@@ -174,8 +175,9 @@ func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testi
 			if err := ValidateAssembly(input); err != nil {
 				t.Fatal("test case is not an otherwise valid review", err)
 			}
-			if result, err := BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredCriterionUnsupported) || result.Metadata != nil || result.Taxonomy != nil {
-				t.Fatalf("active criterion silently dropped: %+v %v", result, err)
+			result, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+			if err != nil || result.Metadata == nil || result.Metadata.Date != nil || result.UnservedSemantic == "" && result.UnservedRelative == nil {
+				t.Fatalf("unserved criterion silently dropped or applied: %+v %v", result, err)
 			}
 		})
 	}
@@ -187,6 +189,19 @@ func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testi
 	}
 	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, unresolved); !errors.Is(err, ErrStructuredReviewIncomplete) {
 		t.Fatal("unresolved review was treated as search-ready", err)
+	}
+	bare := assembledFixture(author)
+	bare.Author = nil
+	bare.DocumentTypes = []string{}
+	bare.SemanticQuery = "farmhouse"
+	selectedReview(&bare, "semantic_context")
+	for i := range bare.Decisions {
+		if bare.Decisions[i].Criterion == "author" || bare.Decisions[i].Criterion == "document_type" {
+			bare.Decisions[i].Status = "not_requested"
+		}
+	}
+	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, bare); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+		t.Fatal("semantic-only request returned empty structured results", err)
 	}
 	if _, err := BindReviewedStructuredIntent(context.Background(), uuid.Nil, selector, base); !errors.Is(err, ErrInvalidAssembly) {
 		t.Fatal("missing user bound review", err)

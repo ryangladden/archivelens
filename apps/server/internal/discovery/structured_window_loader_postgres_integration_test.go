@@ -340,6 +340,44 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Private Cy')`, user, cy); err != nil {
 		t.Fatal(err)
 	}
+	unservedReview := review
+	unservedReview.Query = "letters by Dad last year around the farmhouse"
+	unservedReview.Date = &ReviewedDate{Phrase: "last year"}
+	unservedReview.SemanticQuery = "around the farmhouse"
+	unservedReview.Decisions = append([]ReviewDecision(nil), review.Decisions...)
+	selectedReview(&unservedReview, "semantic_context")
+	unservedQuery, err := BindReviewedStructuredIntent(ctx, user, PostgresPersons{DB: db}, unservedReview)
+	if err != nil || unservedQuery.UnservedRelative == nil || unservedQuery.UnservedSemantic == "" || unservedQuery.Metadata == nil || unservedQuery.Metadata.Date != nil || unservedQuery.Taxonomy == nil || unservedQuery.Taxonomy.Date != nil {
+		t.Fatalf("unconfirmed date or context silently applied or dropped: %+v %v", unservedQuery, err)
+	}
+	unservedWindow, err := store.Load(ctx, user, unservedQuery)
+	if err != nil || len(unservedWindow.Evidence) != 2 {
+		t.Fatalf("unserved date improperly excluded authorized old documents: %+v %v", unservedWindow, err)
+	}
+	unservedExplanation, err := ExplainStructuredWindow(unservedQuery, unservedWindow)
+	if err != nil || len(unservedExplanation.Documents) != 2 {
+		t.Fatal("unserved criteria did not explain", err)
+	}
+	for _, doc := range unservedExplanation.Documents {
+		date, context := 0, 0
+		for _, criterion := range doc.Criteria {
+			if criterion.Criterion == ScoreDate {
+				date++
+				if criterion.Status != "unavailable" {
+					t.Fatal("unaccepted date became a filter", doc)
+				}
+			}
+			if criterion.Criterion == ScoreContext {
+				context++
+				if criterion.Status != "unavailable" {
+					t.Fatal("unretrieved semantic wording became a match", doc)
+				}
+			}
+		}
+		if date != 1 || context != 1 {
+			t.Fatal("unserved criterion silently dropped", doc)
+		}
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1`, user); err != nil {
 		t.Fatal(err)
 	}

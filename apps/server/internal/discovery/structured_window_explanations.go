@@ -43,7 +43,7 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 	out := StructuredWindowExplanations{Documents: []StructuredDocumentExplanation{}, CandidateLimited: w.CandidateLimited,
 		MetadataUnavailable: w.MetadataUnavailable, ClassificationUnavailable: w.ClassificationUnavailable}
 	if q.Metadata == nil && q.Taxonomy == nil || q.Metadata == nil && w.MetadataUnavailable || q.Taxonomy == nil && w.ClassificationUnavailable ||
-		q.Metadata != nil && q.Metadata.validate() != nil || validateMentionAlternatives(q) != nil || q.Taxonomy != nil && q.Taxonomy.validate() != nil ||
+		q.Metadata != nil && q.Metadata.validate() != nil || validateMentionAlternatives(q) != nil || validateUnservedStructuredIntent(q) != nil || q.Taxonomy != nil && q.Taxonomy.validate() != nil ||
 		q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) || len(w.Evidence) > MaxStructuredDocuments {
 		return StructuredWindowExplanations{}, ErrInvalidCandidate
 	}
@@ -148,6 +148,12 @@ func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (Str
 		}
 		if q.Taxonomy != nil {
 			doc.Criteria = append(doc.Criteria, explainTaxonomyMappings(*q.Taxonomy, labelsByDoc[e.DocumentID], w.ClassificationUnavailable)...)
+		}
+		if q.UnservedRelative != nil {
+			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreDate, RequestedTerm: q.UnservedRelative.Phrase, Status: "unavailable", ReasonCode: "relative_date_bounds_not_accepted"})
+		}
+		if q.UnservedSemantic != "" {
+			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreContext, Status: "unavailable", ReasonCode: "semantic_lane_not_integrated"})
 		}
 		out.Documents = append(out.Documents, doc)
 	}

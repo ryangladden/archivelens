@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -54,6 +55,35 @@ func TestExplainStructuredWindowKeepsUnknownFailureAndCompleteNonmatchSeparate(t
 	if err != nil || !out.ClassificationUnavailable || len(out.Documents) != 1 || out.Documents[0].Criteria[0].Status != "unknown" ||
 		out.Documents[0].Criteria[1].Status != "unavailable" || out.Documents[0].Criteria[2].Status != "unavailable" {
 		t.Fatalf("taxonomy failure misreported as negative evidence: %+v %v", out, err)
+	}
+}
+
+func TestExplainStructuredWindowRetainsUnavailableSemanticAndRelativeIntent(t *testing.T) {
+	user, doc := uuid.New(), uuid.New()
+	frozen, _ := time.Parse("2006-01-02", "2026-11-06")
+	proposal, err := ResolveRelativeDate("last year", frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{DocumentType: "letter"}, UnservedSemantic: "around the farmhouse", UnservedRelative: &proposal}
+	stores := StructuredWindowStores{Metadata: windowMetadataStub{ids: []uuid.UUID{doc}}, Evidence: windowEvidenceStub{}, Revalidator: windowRecheckStub{}}
+	window, err := stores.Load(context.Background(), user, q)
+	if err != nil || len(window.Evidence) != 1 || len(window.MetadataCriteria) != 1 {
+		t.Fatalf("unserved context changed the structured window: %+v %v", window, err)
+	}
+	out, err := ExplainStructuredWindow(q, window)
+	if err != nil || len(out.Documents) != 1 || len(out.Documents[0].Criteria) != 3 ||
+		out.Documents[0].Criteria[1].Criterion != ScoreDate || out.Documents[0].Criteria[1].Status != "unavailable" ||
+		out.Documents[0].Criteria[2].Criterion != ScoreContext || out.Documents[0].Criteria[2].Status != "unavailable" {
+		t.Fatalf("unserved criteria were hidden or called evidence: %+v %v", out, err)
+	}
+	q.UnservedRelative = &ResolvedRelativeDate{Phrase: "last year", ReferenceDate: "2026-11-06"}
+	if _, err := stores.Load(context.Background(), user, q); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("forged relative bounds accepted", err)
+	}
+	q = StructuredWindowRequest{UnservedSemantic: "only this subject"}
+	if _, err := stores.Load(context.Background(), user, q); !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+		t.Fatal("semantic-only input returned a misleading empty window", err)
 	}
 }
 

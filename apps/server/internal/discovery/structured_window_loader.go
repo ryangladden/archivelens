@@ -19,6 +19,10 @@ type StructuredWindowRequest struct {
 	// selected Person's alias or directed edges with another's.
 	MentionAlternatives []StructuredCandidateQuery
 	Taxonomy            *ClassificationCandidateQuery
+	// Explicitly reviewed but not served by this structured lane. Never use
+	// either as a filter, score, semantic hit, or evidence of nonmatching.
+	UnservedSemantic string
+	UnservedRelative *ResolvedRelativeDate
 }
 
 type StructuredWindow struct {
@@ -64,7 +68,16 @@ func NewPostgresStructuredWindowStores(db *pgxpool.Pool) StructuredWindowStores 
 }
 
 func (s StructuredWindowStores) Load(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) (StructuredWindow, error) {
-	if user == uuid.Nil || q.Metadata == nil && q.Taxonomy == nil {
+	if user == uuid.Nil {
+		return StructuredWindow{}, ErrInvalidCandidate
+	}
+	if err := validateUnservedStructuredIntent(q); err != nil {
+		return StructuredWindow{}, err
+	}
+	if q.Metadata == nil && q.Taxonomy == nil {
+		if q.UnservedSemantic != "" || q.UnservedRelative != nil {
+			return StructuredWindow{}, ErrStructuredEvidenceUnavailable
+		}
 		return StructuredWindow{}, ErrInvalidCandidate
 	}
 	if q.Metadata != nil {
