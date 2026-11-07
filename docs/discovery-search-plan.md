@@ -661,8 +661,11 @@ first-person author cue and current Person permission; no relationship called
   **actual metadata source SQL and arguments** and runs indexed EXPLAIN at
   265 and 2,265 synthetic documents, checking preferred/general row bounds
   and that newer hidden documents cannot consume a slot. Neither probe is a
-  pass threshold or archive latency claim. Per-label and evidence/recheck
-  plans, and additional taxonomy cardinalities, are still outstanding. Add a new
+  pass threshold or archive latency claim. The same indexed taxonomy fixture
+  now traces the actual per-label completeness SQL over 200 authorized
+  documents (joy matched, sadness proved nonmatched by the complete current
+  run) and records its top-400 EXPLAIN/buffer plan. Evidence/recheck plans and
+  additional taxonomy cardinalities are still outstanding. Add a new
   ordered index migration only for an observed bottleneck and rerun the plan.
   An opt-in, isolated-schema, two-session PostgreSQL test now pauses an
   internal window between reads and commits a document-permission revocation,

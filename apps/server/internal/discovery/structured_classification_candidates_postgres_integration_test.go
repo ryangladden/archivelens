@@ -23,6 +23,10 @@ func TestIndependentClassificationCandidatesAuthorizeAndValidateBeforeLimit(t *t
 		t.Fatal(err)
 	}
 	cfg.MaxConns = 1
+	tracer := &candidatePlanTracer{}
+	if os.Getenv("ARCHIVELENS_TEST_QUERY_PLAN") == "1" {
+		cfg.ConnConfig.Tracer = tracer
+	}
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -113,13 +117,13 @@ func TestIndependentClassificationCandidatesAuthorizeAndValidateBeforeLimit(t *t
 		t.Fatalf("revoked candidate still visible: %v", err)
 	}
 	if os.Getenv("ARCHIVELENS_TEST_QUERY_PLAN") == "1" {
-		profileIndependentClassificationPlan(t, ctx, db, user)
+		profileIndependentClassificationPlan(t, ctx, db, user, tracer)
 	}
 }
 
 // A reproducible, opt-in synthetic profile. This is a plan/regression probe,
 // NOT a representative production latency or model-accuracy measurement.
-func profileIndependentClassificationPlan(t *testing.T, ctx context.Context, db *pgxpool.Pool, user uuid.UUID) {
+func profileIndependentClassificationPlan(t *testing.T, ctx context.Context, db *pgxpool.Pool, user uuid.UUID, tracer *candidatePlanTracer) {
 	t.Helper()
 	_, err := db.Exec(ctx, `INSERT INTO test_rows
 		SELECT number,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),$1::uuid
@@ -173,4 +177,39 @@ func profileIndependentClassificationPlan(t *testing.T, ctx context.Context, db 
 		t.Fatalf("unexpected bounded synthetic query plan: %v %+v", err, plan)
 	}
 	t.Logf("synthetic indexed taxonomy source: 2,235 documents (204 current + 1 revoked initial, 2,000 older authorized, 30 hidden), 6,235 segments, top %d, execution %.1f ms, local hits %d, local reads %d; not production latency", MaxStructuredDocuments+1, plan[0].ExecutionTime, plan[0].Plan.LocalHitBlocks, plan[0].Plan.LocalReadBlocks)
+	// Profile the actual per-label coverage SQL over the bounded authorized
+	// window, not a copied approximation. An excerpt cap cannot supply the
+	// negative evidence for the second label.
+	store := PostgresClassifiedEvidence{DB: db}
+	window, err := store.FindClassificationCandidates(ctx, user, ClassificationCandidateQuery{Emotions: []string{"joy"}})
+	if err != nil || len(window.Items) != MaxStructuredDocuments {
+		t.Fatalf("synthetic authorized taxonomy window failed: %+v %v", window, err)
+	}
+	criteria, err := store.LoadClassificationCriteria(ctx, user, ClassificationEvidenceQuery{DocumentIDs: window.Items, Emotions: []string{"joy", "sadness"}})
+	if err != nil || len(criteria) != 2*MaxStructuredDocuments {
+		t.Fatalf("per-label completeness not bounded: %d %v", len(criteria), err)
+	}
+	query, args := tracer.sql, append([]any(nil), tracer.args...)
+	matched, nonmatched := 0, 0
+	for _, criterion := range criteria {
+		if criterion.Criterion != ScoreEmotion {
+			t.Fatal("unexpected criterion in indexed profile")
+		}
+		if criterion.Label == "joy" && criterion.Status == "matched" {
+			matched++
+		}
+		if criterion.Label == "sadness" && criterion.Status == "not_matched" {
+			nonmatched++
+		}
+	}
+	if matched != MaxStructuredDocuments || nonmatched != MaxStructuredDocuments {
+		t.Fatalf("missing/hidden/stale classification became proof: %d %d", matched, nonmatched)
+	}
+	if err := db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+query, args...).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil || len(plan) != 1 || plan[0].Plan.ActualRows != 2*MaxStructuredDocuments {
+		t.Fatalf("unexpected per-label query plan: %+v %v", plan, err)
+	}
+	t.Logf("synthetic indexed per-label coverage: %d documents, joy matched and sadness complete-run nonmatched, %d rows, %.1f ms, local hits %d, local reads %d; not production latency", MaxStructuredDocuments, int(plan[0].Plan.ActualRows), plan[0].ExecutionTime, plan[0].Plan.LocalHitBlocks, plan[0].Plan.LocalReadBlocks)
 }
