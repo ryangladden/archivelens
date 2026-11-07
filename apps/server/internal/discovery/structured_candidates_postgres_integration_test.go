@@ -29,7 +29,7 @@ func candidateTestDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 	}
 	t.Cleanup(db.Close)
 	for _, sql := range []string{
-		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,document_type text,upload_state text,medium text,updated_at timestamptz)`,
+		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,document_type text,upload_state text,medium text,updated_at timestamptz,document_date date)`,
 		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE person_permissions (person_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE persons_documents (document_id uuid,person_id uuid,role person_document_role)`,

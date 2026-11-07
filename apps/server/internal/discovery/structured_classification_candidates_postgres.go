@@ -10,6 +10,7 @@ import (
 type ClassificationCandidateQuery struct {
 	Emotions []string
 	Themes   []string
+	Date     *DateIntent // optional hard exclusion applied before the source limit
 }
 
 // FindClassificationCandidates is an independent taxonomy-only source. Its
@@ -22,13 +23,17 @@ func (s PostgresClassifiedEvidence) FindClassificationCandidates(ctx context.Con
 	if err := validateClassificationLabels(q.Emotions, q.Themes); err != nil {
 		return CandidateSelection[uuid.UUID]{}, err
 	}
+	hard, before, after, dateErr := structuredHardDateBounds(q.Date)
+	if dateErr != nil {
+		return CandidateSelection[uuid.UUID]{}, dateErr
+	}
 	if s.DB == nil {
 		return CandidateSelection[uuid.UUID]{}, ErrStructuredEvidenceUnavailable
 	}
 	rows, err := s.DB.Query(ctx, classificationStatusRelation+`
         SELECT id FROM status_relation WHERE status='matched'
         ORDER BY updated_at DESC,id DESC LIMIT $8`,
-		user, []uuid.UUID{}, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, true, MaxStructuredDocuments+1)
+		user, []uuid.UUID{}, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, true, MaxStructuredDocuments+1, hard, before, after)
 	if err != nil {
 		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
 	}

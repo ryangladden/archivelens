@@ -25,6 +25,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
 	hasID := query.AuthorID != uuid.Nil
 	hasRelation := query.AuthorRelationship != ""
 	hasMention := query.MentionID != uuid.Nil || query.MentionRelationshipToUser != "" || query.MentionRelationshipToAuthor != ""
+	hard, before, after, _ := structuredHardDateBounds(query.Date) // validated above
 	rows, err := s.DB.Query(ctx, `WITH eligible AS (
         SELECT d.id,d.updated_at,
           ($2::boolean AND EXISTS (
@@ -61,9 +62,12 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
                     WHERE author_assoc.document_id=d.id AND author_assoc.role='author'
                       AND (NOT $4::boolean OR author_assoc.person_id=$3::uuid)
                 ))
-            ))) AS general
+            )) OR $16::boolean) AS general
         FROM documents d JOIN document_permissions doc_access ON doc_access.document_id=d.id AND doc_access.user_id=$1
         WHERE d.upload_state='uploaded' AND d.medium='visual'
+          AND (NOT $17::boolean OR (d.document_date IS NOT NULL
+            AND ($18::date IS NULL OR d.document_date < $18::date)
+            AND ($19::date IS NULL OR d.document_date > $19::date)))
     ), preferred_pool AS (
         SELECT id,updated_at FROM eligible WHERE preferred ORDER BY updated_at DESC,id DESC LIMIT $15
     ), general_pool AS (
@@ -75,7 +79,8 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
     ) pools ORDER BY source DESC,updated_at DESC,id DESC`, user, hasAuthor, query.AuthorID, hasID, hasRelation, candidateRelationshipOptions(query.AuthorRelationship),
 		query.DocumentType, hasMention, query.MentionID != uuid.Nil, query.MentionID,
 		query.MentionRelationshipToUser != "", candidateRelationshipOptions(query.MentionRelationshipToUser),
-		query.MentionRelationshipToAuthor != "", candidateRelationshipOptions(query.MentionRelationshipToAuthor), MaxStructuredDocuments+1)
+		query.MentionRelationshipToAuthor != "", candidateRelationshipOptions(query.MentionRelationshipToAuthor), MaxStructuredDocuments+1,
+		query.Date != nil, hard, before, after)
 	if err != nil {
 		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
 	}

@@ -79,6 +79,9 @@ const classificationStatusRelation = `WITH status_relation AS (
         WHERE seg.segmentation_run_id=segmentation.id
       ) stats ON true
       WHERE ($7::boolean OR d.id=ANY($2::uuid[])) AND d.upload_state='uploaded' AND d.medium='visual'
+        AND (NOT $9::boolean OR (d.document_date IS NOT NULL
+          AND ($10::date IS NULL OR d.document_date < $10::date)
+          AND ($11::date IS NULL OR d.document_date > $11::date)))
     )`
 
 // LoadClassificationStatus distinguishes a complete, currently classified
@@ -95,8 +98,8 @@ func (s PostgresClassifiedEvidence) LoadClassificationStatus(ctx context.Context
 		return nil, ErrStructuredEvidenceUnavailable
 	}
 	rows, err := s.DB.Query(ctx, classificationStatusRelation+`
-        SELECT id,status FROM status_relation ORDER BY id LIMIT 200`,
-		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, false)
+        SELECT id,status FROM status_relation ORDER BY id LIMIT $8`,
+		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, false, MaxStructuredDocuments, false, nil, nil)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

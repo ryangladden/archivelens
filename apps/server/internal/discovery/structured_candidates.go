@@ -19,11 +19,12 @@ type StructuredCandidateQuery struct {
 	MentionRelationshipToAuthor string // edge from an actual associated author to an associated mention
 	RelationshipClassVersion    string // required for "family", empty otherwise
 	DocumentType                string
+	Date                        *DateIntent // hard bounds must be applied in SQL before source limits
 }
 
 func (q StructuredCandidateQuery) validate() error {
 	if q.AuthorID == uuid.Nil && q.AuthorRelationship == "" && q.MentionID == uuid.Nil &&
-		q.MentionRelationshipToUser == "" && q.MentionRelationshipToAuthor == "" && q.DocumentType == "" {
+		q.MentionRelationshipToUser == "" && q.MentionRelationshipToAuthor == "" && q.DocumentType == "" && q.Date == nil {
 		return ErrInvalidCandidate
 	}
 	if q.DocumentType != "" && q.DocumentType != "letter" && q.DocumentType != "journal" {
@@ -46,7 +47,8 @@ func (q StructuredCandidateQuery) validate() error {
 		q.RelationshipClassVersion != "" && q.RelationshipClassVersion != RelationshipClassVersion {
 		return ErrInvalidCandidate
 	}
-	return nil
+	_, _, _, err := structuredHardDateBounds(q.Date)
+	return err
 }
 
 func candidateRelationshipOptions(value string) []string {
