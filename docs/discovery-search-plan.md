@@ -569,6 +569,13 @@ first-person author cue and current Person permission; no relationship called
   updated API and web were separately authorized, rebuilt, and deployed to
   development after that migration; the existing Python worker and backing
   services were not rebuilt. This did not expose Phase 2 document search.
+  After `1fd57fd`, the committed API and web (including the manually reviewed
+  additional-author UI and unused internal Phase 2 evidence handoff) were
+  explicitly rebuilt and deployed to the same development stack with its
+  existing interpretation-preview toggle preserved. The worker and backing
+  services were not rebuilt or restarted. Readiness and unauthenticated 401
+  checks passed; the unregistered Discovery document-search route returned
+  404. This is not a Discovery document-search release.
   Both source SQL hard bounds compare the entire stored year interval, while the
   permission-scoped metadata assessment reports year overlap as `unknown`
   rather than inventing January 1 evidence. The document editor requires an
