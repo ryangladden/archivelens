@@ -51,7 +51,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
                 WHERE self.user_id=$1
               ))
           )) AS preferred,
-          (($7::text<>'' AND d.document_type::text=$7::text) OR
+          ((d.document_type::text=ANY($7::text[])) OR
             ($8::boolean AND EXISTS (
               SELECT 1 FROM persons_documents mention_assoc
               JOIN person_permissions mention_access ON mention_access.person_id=mention_assoc.person_id AND mention_access.user_id=$1
@@ -88,7 +88,7 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
         SELECT id,updated_at,'preferred'::text AS source FROM preferred_pool
         UNION ALL SELECT id,updated_at,'general'::text FROM general_pool
     ) pools ORDER BY source DESC,updated_at DESC,id DESC`, user, hasAuthor, query.AuthorID, hasID, hasRelation, candidateRelationshipOptions(query.AuthorRelationship),
-		query.DocumentType, hasMention, query.MentionID != uuid.Nil, query.MentionID,
+		query.selectedDocumentTypes(), hasMention, query.MentionID != uuid.Nil, query.MentionID,
 		query.MentionRelationshipToUser != "", candidateRelationshipOptions(query.MentionRelationshipToUser),
 		query.MentionRelationshipToAuthor != "", candidateRelationshipOptions(query.MentionRelationshipToAuthor), MaxStructuredDocuments+1,
 		query.Date != nil, hard, before, after, query.AuthorName, query.MentionName)

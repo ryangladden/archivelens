@@ -624,12 +624,16 @@ first-person author cue and current Person permission; no relationship called
   An internal, fail-closed review-to-structured binder now requires the
   explicit eight-category assembly inventory, rejects unresolved decisions,
   and checks every selected Person name/ID/alias again. It converts only
-  supported single author/mention/type, absolute date, exact taxonomy, and
-  directed/versioned relationship criteria; it refuses (rather than drops)
-  semantic context, adjacent label mappings, review-only relative-date
-  suggestions, and multiple values not represented by the current SQL source.
-  A PostgreSQL test exercises binding a current private alias and reviewed
-  date/taxonomy through the internal window, then revoking that alias. This
+  supported single author/mention, either or both reviewed document types
+  (one OR criterion), absolute date, exact taxonomy, and directed/versioned
+  relationship criteria; it refuses (rather than drops) semantic context,
+  adjacent label mappings, review-only relative-date suggestions, and plural
+  Person/relationship values not represented by the current SQL source.
+  PostgreSQL tests exercise binding a current private alias, a reviewed
+  letter-or-journal disjunction, and date/taxonomy through the internal window,
+  then revoking that alias. The type OR is checked inside permission-scoped SQL
+  before source limits and explained once per document, without an inferred
+  type or a duplicate score component. This
   binder is not an API, a saved-search grant, or Phase 1 search readiness.
   A separate internal explanation shape now lists every requested document
   criterion with a Go-owned reason code and keeps verified, near, unknown,

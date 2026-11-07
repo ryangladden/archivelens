@@ -53,6 +53,22 @@ func TestBindReviewedStructuredIntentRechecksSelectionsAndPreservesOnlySupported
 	}
 }
 
+func TestBindReviewedStructuredIntentPreservesTwoReviewedTypes(t *testing.T) {
+	user, author := uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
+	input := assembledFixture(author)
+	input.DocumentTypes = []string{"letter", "journal"}
+	bound, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || bound.Metadata == nil || bound.Metadata.DocumentType != "" || len(bound.Metadata.DocumentTypes) != 2 ||
+		bound.Metadata.DocumentTypes[0] != "letter" || bound.Metadata.DocumentTypes[1] != "journal" {
+		t.Fatalf("reviewed disjunction was dropped: %+v %v", bound, err)
+	}
+	input.DocumentTypes[0] = "journal"
+	if bound.Metadata.DocumentTypes[0] != "letter" {
+		t.Fatal("reviewed type list aliases mutable input")
+	}
+}
+
 func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testing.T) {
 	user, author := uuid.New(), uuid.New()
 	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
@@ -67,7 +83,6 @@ func TestBindReviewedStructuredIntentNeverDropsAnUnrepresentedSelection(t *testi
 			a.Emotions = []ReviewedLabel{{RequestedTerm: "happy", Label: "joy", Match: "adjacent"}}
 			selectedReview(a, "emotion")
 		},
-		"multiple types": func(a *AssemblyRequest) { a.DocumentTypes = []string{"letter", "journal"} },
 		"multiple mentions": func(a *AssemblyRequest) {
 			a.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"wife"}}, {RelationshipToAuthor: []string{"author's sister"}}}
 			selectedReview(a, "mentioned_people")

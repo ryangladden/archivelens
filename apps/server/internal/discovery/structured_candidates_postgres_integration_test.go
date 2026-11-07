@@ -76,6 +76,10 @@ func TestStructuredCandidatePoolsScopePermissionRoleAndRelationshipBeforeLimit(t
 			t.Fatal("inaccessible or unprocessed document leaked")
 		}
 	}
+	plural, err := store.FindStructuredCandidates(ctx, user, StructuredCandidateQuery{DocumentTypes: []string{"letter", "journal"}})
+	if err != nil || len(plural.Items) != 4 || !containsUUID(plural.Items, mentionDoc) || containsUUID(plural.Items, otherDoc) || containsUUID(plural.Items, audioDoc) || containsUUID(plural.Items, pendingDoc) {
+		t.Fatalf("reviewed two-type OR failed to scope permission/medium: %+v %v", plural, err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE user_id=$1 AND person_id=$2`, user, wife); err != nil {
 		t.Fatal(err)
 	}

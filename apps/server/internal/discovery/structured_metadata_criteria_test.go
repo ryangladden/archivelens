@@ -61,6 +61,20 @@ func TestStructuredMetadataCriteriaRequireSameConfirmedRoleAndDirectedEdge(t *te
 	}
 }
 
+func TestStructuredMetadataTwoReviewedTypesAreOneBoundedCriterion(t *testing.T) {
+	q := &StructuredCandidateQuery{DocumentTypes: []string{"letter", "journal"}}
+	for _, kind := range []string{"letter", "journal"} {
+		got, err := EvaluateStructuredMetadata(StructuredEvidence{DocumentID: uuid.New(), DocumentType: kind}, q, nil)
+		if err != nil || len(got) != 1 || got[0].Criterion != ScoreType || got[0].Status != "verified" {
+			t.Fatalf("one reviewed type was lost: %s %+v %v", kind, got, err)
+		}
+	}
+	got, err := EvaluateStructuredMetadata(StructuredEvidence{DocumentID: uuid.New(), DocumentType: "unknown"}, q, nil)
+	if err != nil || len(got) != 1 || got[0].Status != "unknown" {
+		t.Fatal("unsupported stored type became a proven negative", got, err)
+	}
+}
+
 func TestStructuredMetadataUnknownAssociationsDoNotProveAbsence(t *testing.T) {
 	e := StructuredEvidence{DocumentID: uuid.New(), DocumentType: "journal"}
 	q := &StructuredCandidateQuery{AuthorRelationship: "wife", MentionRelationshipToAuthor: "sister", DocumentType: "letter"}

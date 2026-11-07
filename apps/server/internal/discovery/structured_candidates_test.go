@@ -11,6 +11,9 @@ import (
 func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.T) {
 	for _, query := range []StructuredCandidateQuery{
 		{}, {DocumentType: "audio"}, {DocumentType: "book"},
+		{DocumentTypes: []string{}}, {DocumentTypes: []string{"audio"}},
+		{DocumentTypes: []string{"letter", "letter"}}, {DocumentTypes: []string{"letter", "journal", "letter"}},
+		{DocumentType: "letter", DocumentTypes: []string{"journal"}},
 		{AuthorRelationship: "self"}, {AuthorRelationship: "family"},
 		{AuthorRelationship: "My Wife"},
 		{AuthorRelationship: "wife", RelationshipClassVersion: RelationshipClassVersion},
@@ -23,7 +26,7 @@ func TestStructuredCandidateInputRejectsUnsupportedOrUnboundedIntent(t *testing.
 		}
 	}
 	for _, query := range []StructuredCandidateQuery{
-		{DocumentType: "letter"}, {AuthorID: uuid.New(), AuthorName: "Author"}, {AuthorRelationship: "wife"}, {MentionID: uuid.New(), MentionName: "Mention"},
+		{DocumentType: "letter"}, {DocumentTypes: []string{"letter", "journal"}}, {AuthorID: uuid.New(), AuthorName: "Author"}, {AuthorRelationship: "wife"}, {MentionID: uuid.New(), MentionName: "Mention"},
 		{AuthorRelationship: "family", RelationshipClassVersion: RelationshipClassVersion},
 		{MentionRelationshipToAuthor: "family", RelationshipClassVersion: RelationshipClassVersion},
 		{MentionRelationshipToUser: "sister"},

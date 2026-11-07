@@ -35,7 +35,7 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 	if input.Date != nil && input.Date.Phrase != "" {
 		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
 	} // display-only relative date
-	if len(input.DocumentTypes) > 1 || len(input.Mentioned) > 1 {
+	if len(input.Mentioned) > 1 {
 		return StructuredWindowRequest{}, ErrStructuredCriterionUnsupported
 	}
 	for _, group := range [][]ReviewedLabel{input.Emotions, input.Themes} {
@@ -48,6 +48,8 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 	metadata := StructuredCandidateQuery{}
 	if len(input.DocumentTypes) == 1 {
 		metadata.DocumentType = input.DocumentTypes[0]
+	} else if len(input.DocumentTypes) == 2 {
+		metadata.DocumentTypes = append([]string(nil), input.DocumentTypes...)
 	}
 	if input.Date != nil {
 		before, after := input.Date.Before, input.Date.After
@@ -115,7 +117,7 @@ func BindReviewedStructuredIntent(ctx context.Context, user uuid.UUID, selector 
 	}
 	result := StructuredWindowRequest{}
 	if metadata.AuthorID != uuid.Nil || metadata.AuthorRelationship != "" || metadata.MentionID != uuid.Nil ||
-		metadata.MentionRelationshipToUser != "" || metadata.MentionRelationshipToAuthor != "" || metadata.DocumentType != "" || metadata.Date != nil {
+		metadata.MentionRelationshipToUser != "" || metadata.MentionRelationshipToAuthor != "" || metadata.DocumentType != "" || len(metadata.DocumentTypes) > 0 || metadata.Date != nil {
 		if err := metadata.validate(); err != nil {
 			return StructuredWindowRequest{}, err
 		}

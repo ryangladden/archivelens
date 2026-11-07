@@ -18,23 +18,32 @@ type StructuredCandidateQuery struct {
 	MentionID                   uuid.UUID
 	MentionName                 string // selected canonical name or current private alias, required with ID
 	MentionRelationshipToUser   string
-	MentionRelationshipToAuthor string // edge from an actual associated author to an associated mention
-	RelationshipClassVersion    string // required for "family", empty otherwise
-	DocumentType                string
+	MentionRelationshipToAuthor string      // edge from an actual associated author to an associated mention
+	RelationshipClassVersion    string      // required for "family", empty otherwise
+	DocumentType                string      // one selected type; mutually exclusive with DocumentTypes
+	DocumentTypes               []string    // explicitly reviewed OR across letter/journal, maximum two
 	Date                        *DateIntent // hard bounds must be applied in SQL before source limits
 }
 
 func (q StructuredCandidateQuery) validate() error {
 	if q.AuthorID == uuid.Nil && q.AuthorRelationship == "" && q.MentionID == uuid.Nil &&
-		q.MentionRelationshipToUser == "" && q.MentionRelationshipToAuthor == "" && q.DocumentType == "" && q.Date == nil {
+		q.MentionRelationshipToUser == "" && q.MentionRelationshipToAuthor == "" && q.DocumentType == "" && len(q.DocumentTypes) == 0 && q.Date == nil {
 		return ErrInvalidCandidate
 	}
 	if (q.AuthorID == uuid.Nil) != (q.AuthorName == "") || (q.MentionID == uuid.Nil) != (q.MentionName == "") ||
 		q.AuthorName != "" && !validText(q.AuthorName, 200) || q.MentionName != "" && !validText(q.MentionName, 200) {
 		return ErrInvalidCandidate
 	}
-	if q.DocumentType != "" && q.DocumentType != "letter" && q.DocumentType != "journal" {
+	if q.DocumentType != "" && q.DocumentType != "letter" && q.DocumentType != "journal" ||
+		q.DocumentTypes != nil && (q.DocumentType != "" || len(q.DocumentTypes) == 0 || len(q.DocumentTypes) > 2) {
 		return ErrInvalidCandidate
+	}
+	seenTypes := map[string]bool{}
+	for _, kind := range q.DocumentTypes {
+		if kind != "letter" && kind != "journal" || seenTypes[kind] {
+			return ErrInvalidCandidate
+		}
+		seenTypes[kind] = true
 	}
 	classRequested := false
 	for _, value := range []string{q.AuthorRelationship, q.MentionRelationshipToUser, q.MentionRelationshipToAuthor} {
@@ -55,6 +64,13 @@ func (q StructuredCandidateQuery) validate() error {
 	}
 	_, _, _, err := structuredHardDateBounds(q.Date)
 	return err
+}
+
+func (q StructuredCandidateQuery) selectedDocumentTypes() []string {
+	if q.DocumentType != "" {
+		return []string{q.DocumentType}
+	}
+	return q.DocumentTypes
 }
 
 func candidateRelationshipOptions(value string) []string {

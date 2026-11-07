@@ -189,6 +189,37 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			t.Fatal("missing/stale data became a proven match or nonmatch", doc)
 		}
 	}
+	reviewBoth := review
+	reviewBoth.Query = "letters or journals by Dad before 1970"
+	reviewBoth.DocumentTypes = []string{"letter", "journal"}
+	reviewBoth.Decisions = append([]ReviewDecision(nil), review.Decisions...)
+	selectedReview(&reviewBoth, "document_type")
+	boundBoth, err := BindReviewedStructuredIntent(ctx, user, PostgresPersons{DB: db}, reviewBoth)
+	if err != nil || boundBoth.Metadata == nil || len(boundBoth.Metadata.DocumentTypes) != 2 {
+		t.Fatalf("two reviewed document types failed binding: %+v %v", boundBoth, err)
+	}
+	windowBoth, err := store.Load(ctx, user, boundBoth)
+	if err != nil || len(windowBoth.Evidence) != 3 {
+		t.Fatalf("authorized two-type candidate window failed: %+v %v", windowBoth, err)
+	}
+	explainedBoth, err := ExplainStructuredWindow(boundBoth, windowBoth)
+	if err != nil || len(explainedBoth.Documents) != 3 {
+		t.Fatalf("two-type window explanation failed: %+v %v", explainedBoth, err)
+	}
+	for _, doc := range explainedBoth.Documents {
+		typeCount := 0
+		for _, criterion := range doc.Criteria {
+			if criterion.Criterion == ScoreType {
+				typeCount++
+				if criterion.Status != "verified" {
+					t.Fatal("one of the reviewed document types was dropped", doc)
+				}
+			}
+		}
+		if len(doc.Criteria) != 4 || typeCount != 1 {
+			t.Fatal("reviewed types did not remain one explainable criterion", doc)
+		}
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1`, user); err != nil {
 		t.Fatal(err)
 	}

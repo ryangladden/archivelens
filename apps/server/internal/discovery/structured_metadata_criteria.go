@@ -3,6 +3,7 @@ package discovery
 import (
 	"github.com/google/uuid"
 	"reflect"
+	"slices"
 )
 
 // StructuredMetadataCriterion is a document-level assessment from CURRENT
@@ -63,9 +64,9 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 			}
 			result = append(result, StructuredMetadataCriterion{e.DocumentID, ScoreMention, status})
 		}
-		if q.DocumentType != "" {
+		if len(q.selectedDocumentTypes()) > 0 {
 			status := "unknown"
-			if e.DocumentType == q.DocumentType {
+			if slices.Contains(q.selectedDocumentTypes(), e.DocumentType) {
 				status = "verified"
 			} else if e.DocumentType == "letter" || e.DocumentType == "journal" {
 				status = "not_matched"

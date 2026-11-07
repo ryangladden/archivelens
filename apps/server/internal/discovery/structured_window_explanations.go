@@ -166,7 +166,7 @@ func requestedMetadataCriteria(q *StructuredCandidateQuery) []ScoreCriterion {
 	if q.MentionID != uuid.Nil || q.MentionRelationshipToUser != "" || q.MentionRelationshipToAuthor != "" {
 		result = append(result, ScoreMention)
 	}
-	if q.DocumentType != "" {
+	if len(q.selectedDocumentTypes()) > 0 {
 		result = append(result, ScoreType)
 	}
 	return result
