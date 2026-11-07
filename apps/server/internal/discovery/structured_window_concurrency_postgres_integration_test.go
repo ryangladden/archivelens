@@ -14,9 +14,9 @@ import (
 
 // Opt-in: this test creates a uniquely named, isolated PostgreSQL schema and
 // needs CREATE SCHEMA permission. It never changes public documents or users.
-// Two distinct pool connections expose a real committed permission revocation
-// between the evidence snapshot and its final reauthorization.
-func TestStructuredWindowRejectsConcurrentDocumentRevocation(t *testing.T) {
+// Two distinct pool connections commit revocations or a new classification
+// revision between internal reads; the window must reject obsolete evidence.
+func TestStructuredWindowRejectsConcurrentRevocationsAndClassificationRevision(t *testing.T) {
 	url := os.Getenv("ARCHIVELENS_TEST_DATABASE_URL")
 	if url == "" || os.Getenv("ARCHIVELENS_TEST_CONCURRENCY_SCHEMA") != "1" {
 		t.Skip("isolated PostgreSQL concurrency test is opt-in")
@@ -66,6 +66,12 @@ func TestStructuredWindowRejectsConcurrentDocumentRevocation(t *testing.T) {
 		`CREATE TABLE person_aliases (person_id uuid,user_id uuid,alias text)`,
 		`CREATE TABLE user_self_persons (user_id uuid,person_id uuid)`,
 		`CREATE TABLE person_person_relationships (from_person_id uuid,to_person_id uuid,relationship public.person_relationship_type)`,
+		`CREATE TABLE transcription_versions (id uuid,document_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE normalization_versions (id uuid,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE segmentation_runs (id uuid,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
+		`CREATE TABLE classification_runs (id uuid,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text)`,
+		`CREATE TABLE document_segments (id uuid,segmentation_run_id uuid,content text,ordinal integer,first_span_id uuid,last_span_id uuid)`,
+		`CREATE TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
 	} {
 		if _, err := reader.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
@@ -157,6 +163,83 @@ func TestStructuredWindowRejectsConcurrentDocumentRevocation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("concurrent private-alias revocation did not terminate")
 	}
+	// Commit a NEW successful classification revision after the first
+	// per-label read but before the final read. An earlier joy match must
+	// not survive a complete current run that matches only sadness.
+	trans, norm, segRun, oldRun, segment := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-01-01')`, []any{trans, doc}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{norm, doc, trans}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1)`, []any{segRun, doc, norm}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1,'emotions-v2','themes-v2')`, []any{oldRun, doc, segRun}},
+		{`INSERT INTO document_segments VALUES ($1,$2,'matched passage',1,$3,$4)`, []any{segment, segRun, uuid.New(), uuid.New()}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('matched passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb)`, []any{oldRun, segment}},
+	} {
+		if _, err := reader.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	classificationReached, classificationRelease := make(chan struct{}), make(chan struct{})
+	stores = NewPostgresStructuredWindowStores(reader)
+	stores.Criteria = &pausingSecondClassificationCheck{inner: PostgresClassifiedEvidence{DB: reader}, reached: classificationReached, release: classificationRelease}
+	go func() {
+		_, err := stores.Load(ctx, user, StructuredWindowRequest{Metadata: &StructuredCandidateQuery{DocumentType: "letter"}, Taxonomy: &ClassificationCandidateQuery{Emotions: []string{"joy"}}})
+		complete <- err
+	}()
+	select {
+	case <-classificationReached:
+	case <-ctx.Done():
+		close(classificationRelease)
+		t.Fatal("current classification was not reread")
+	}
+	newRun := uuid.New()
+	tx, err := revoker.Begin(ctx)
+	if err != nil {
+		close(classificationRelease)
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(ctx, `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-11-05',1,'emotions-v2','themes-v2')`, newRun, doc, segRun); err == nil {
+		_, err = tx.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('matched passage','UTF8')),'hex'),'["sadness"]'::jsonb,'','[]'::jsonb)`, newRun, segment)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		close(classificationRelease)
+		t.Fatal(err)
+	}
+	close(classificationRelease)
+	select {
+	case err := <-complete:
+		if !errors.Is(err, ErrStructuredEvidenceChanged) {
+			t.Fatal("obsolete classification survived committed revision", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("classification revision did not terminate")
+	}
+}
+
+type pausingSecondClassificationCheck struct {
+	inner            PostgresClassifiedEvidence
+	reached, release chan struct{}
+	calls            int
+}
+
+func (s *pausingSecondClassificationCheck) LoadClassificationCriteria(ctx context.Context, user uuid.UUID, q ClassificationEvidenceQuery) ([]ClassificationCriterionStatus, error) {
+	s.calls++
+	if s.calls == 2 {
+		close(s.reached)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.inner.LoadClassificationCriteria(ctx, user, q)
 }
 
 type pausingSecondPersonCheck struct {

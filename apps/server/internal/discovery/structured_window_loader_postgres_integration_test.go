@@ -168,6 +168,27 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if matches != 1 || unknown != 2 {
 		t.Fatal("unknown metadata classification misrepresented as nonmatch", result.Classification)
 	}
+	explained, err := ExplainStructuredWindow(query, result)
+	if err != nil || len(explained.Documents) != 3 || explained.MetadataUnavailable || explained.ClassificationUnavailable {
+		t.Fatalf("reviewed PostgreSQL window did not explain safely: %+v %v", explained, err)
+	}
+	for _, doc := range explained.Documents {
+		if len(doc.Criteria) != 3 {
+			t.Fatal("requested criterion missing", doc)
+		}
+		byCriterion := map[ScoreCriterion]StructuredCriterionExplanation{}
+		for _, criterion := range doc.Criteria {
+			byCriterion[criterion.Criterion] = criterion
+		}
+		if byCriterion[ScoreDate].Status != "verified" {
+			t.Fatal("stored date lost its verified boundary", doc)
+		}
+		if doc.DocumentID == metaDoc && (byCriterion[ScoreAuthor].Status != "verified" || byCriterion[ScoreEmotion].Status != "unknown") ||
+			doc.DocumentID == classDoc && (byCriterion[ScoreAuthor].Status != "unknown" || byCriterion[ScoreEmotion].Status != "verified") ||
+			doc.DocumentID == stale && byCriterion[ScoreEmotion].Status != "unknown" {
+			t.Fatal("missing/stale data became a proven match or nonmatch", doc)
+		}
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1`, user); err != nil {
 		t.Fatal(err)
 	}

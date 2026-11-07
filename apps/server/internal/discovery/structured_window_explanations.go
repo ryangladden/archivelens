@@ -1,0 +1,208 @@
+package discovery
+
+import (
+	"reflect"
+
+	"github.com/google/uuid"
+)
+
+// StructuredWindowExplanations is an INTERNAL diagnostic assembled only from
+// a freshly loaded, permission-scoped StructuredWindow. It has no score,
+// private Person fields, snippets, page citations, or public serialization
+// contract. In particular, constructing this shape is not response-time
+// authorization; a future HTTP response must recheck access before delivery.
+type StructuredWindowExplanations struct {
+	Documents                 []StructuredDocumentExplanation
+	CandidateLimited          bool
+	MetadataUnavailable       bool
+	ClassificationUnavailable bool
+}
+
+type StructuredDocumentExplanation struct {
+	DocumentID uuid.UUID
+	Criteria   []StructuredCriterionExplanation
+	// Segment references are in the original checked window, not in this
+	// explanation. A capped preview cannot change a complete-run nonmatch.
+	PassagePreviewLimited bool
+}
+
+type StructuredCriterionExplanation struct {
+	Criterion  ScoreCriterion
+	Label      string // deployed label only; empty for document metadata
+	Status     string // verified, near, unknown, unavailable, not_matched
+	ReasonCode string // stable, Go-owned; never provider-supplied prose
+}
+
+// ExplainStructuredWindow refuses contradictory or partial window data. It
+// does not itself read permissions and MUST NOT be used on a saved window or
+// directly as a public search response. Source failures remain explicit even
+// when the other independent source returned authorized documents.
+func ExplainStructuredWindow(q StructuredWindowRequest, w StructuredWindow) (StructuredWindowExplanations, error) {
+	out := StructuredWindowExplanations{Documents: []StructuredDocumentExplanation{}, CandidateLimited: w.CandidateLimited,
+		MetadataUnavailable: w.MetadataUnavailable, ClassificationUnavailable: w.ClassificationUnavailable}
+	if q.Metadata == nil && q.Taxonomy == nil || q.Metadata == nil && w.MetadataUnavailable || q.Taxonomy == nil && w.ClassificationUnavailable ||
+		q.Metadata != nil && q.Metadata.validate() != nil || q.Taxonomy != nil && validateTaxonomyExplanationRequest(q.Taxonomy) != nil ||
+		q.Metadata != nil && q.Taxonomy != nil && !reflect.DeepEqual(q.Metadata.Date, q.Taxonomy.Date) || len(w.Evidence) > MaxStructuredDocuments {
+		return StructuredWindowExplanations{}, ErrInvalidCandidate
+	}
+	date := (*DateIntent)(nil)
+	metadata := q.Metadata
+	if q.Metadata != nil {
+		date = q.Metadata.Date
+	}
+	if q.Taxonomy != nil {
+		date = q.Taxonomy.Date
+	}
+	// If metadata candidate discovery failed, the loader does not claim
+	// author/type/mention matches from the alternative taxonomy window.
+	if w.MetadataUnavailable {
+		metadata = nil
+	}
+	expectedMetadata := []StructuredMetadataCriterion{}
+	ids := []uuid.UUID{}
+	seen := map[uuid.UUID]bool{}
+	for _, e := range w.Evidence {
+		if e.DocumentID == uuid.Nil || seen[e.DocumentID] {
+			return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
+		}
+		seen[e.DocumentID] = true
+		ids = append(ids, e.DocumentID)
+		assessed, err := EvaluateStructuredMetadata(e, metadata, date)
+		if err != nil {
+			return StructuredWindowExplanations{}, err
+		}
+		expectedMetadata = append(expectedMetadata, assessed...)
+	}
+	if !reflect.DeepEqual(expectedMetadata, w.MetadataCriteria) {
+		return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
+	}
+	if q.Taxonomy == nil || w.ClassificationUnavailable {
+		if len(w.Criteria) > 0 || len(w.Classification) > 0 || len(w.Passages) > 0 {
+			return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
+		}
+	} else {
+		overall := make(map[uuid.UUID]string, len(ids))
+		if len(w.Classification) != len(ids) {
+			return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
+		}
+		for _, item := range w.Classification {
+			if !seen[item.DocumentID] || overall[item.DocumentID] != "" {
+				return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
+			}
+			overall[item.DocumentID] = item.Status
+		}
+		checked, err := checkClassificationCriteria(ids, *q.Taxonomy, overall, w.Criteria)
+		// The evidence reader orders by document ID; the criterion reader
+		// retains the merged candidate order. Completeness, membership and
+		// uniqueness are checked above; ordering is not evidence.
+		if err != nil || len(checked) != len(w.Criteria) {
+			return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
+		}
+		passages, err := checkClassifiedPassages(w.Criteria, w.Classification, w.Passages)
+		if err != nil || !reflect.DeepEqual(passages, w.Passages) {
+			return StructuredWindowExplanations{}, ErrStructuredEvidenceChanged
+		}
+	}
+	metadataByDoc := map[uuid.UUID][]StructuredMetadataCriterion{}
+	for _, criterion := range w.MetadataCriteria {
+		metadataByDoc[criterion.DocumentID] = append(metadataByDoc[criterion.DocumentID], criterion)
+	}
+	labelsByDoc := map[uuid.UUID][]ClassificationCriterionStatus{}
+	for _, criterion := range w.Criteria {
+		labelsByDoc[criterion.DocumentID] = append(labelsByDoc[criterion.DocumentID], criterion)
+	}
+	limitedByDoc := map[uuid.UUID]bool{}
+	for _, doc := range w.Passages {
+		limitedByDoc[doc.DocumentID] = doc.Limited
+	}
+	for _, e := range w.Evidence {
+		doc := StructuredDocumentExplanation{DocumentID: e.DocumentID, Criteria: []StructuredCriterionExplanation{}, PassagePreviewLimited: limitedByDoc[e.DocumentID]}
+		// Keep requested-but-unavailable metadata explicit. There is no
+		// negative Person inference from absent/capped associations.
+		if w.MetadataUnavailable && q.Metadata != nil {
+			for _, criterion := range requestedMetadataCriteria(q.Metadata) {
+				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: criterion, Status: "unavailable", ReasonCode: "metadata_source_unavailable"})
+			}
+		}
+		for _, item := range metadataByDoc[e.DocumentID] {
+			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: item.Criterion, Status: item.Status, ReasonCode: metadataReason(item)})
+		}
+		if w.ClassificationUnavailable && q.Taxonomy != nil {
+			for _, label := range q.Taxonomy.Emotions {
+				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreEmotion, Label: label, Status: "unavailable", ReasonCode: "classification_source_unavailable"})
+			}
+			for _, label := range q.Taxonomy.Themes {
+				doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: ScoreTheme, Label: label, Status: "unavailable", ReasonCode: "classification_source_unavailable"})
+			}
+		}
+		for _, item := range labelsByDoc[e.DocumentID] {
+			status, reason := "unknown", "classification_coverage_unknown"
+			switch item.Status {
+			case "matched":
+				status, reason = "verified", "complete_current_classification_match"
+			case "not_matched":
+				status, reason = "not_matched", "complete_current_classification_nonmatch"
+			}
+			doc.Criteria = append(doc.Criteria, StructuredCriterionExplanation{Criterion: item.Criterion, Label: item.Label, Status: status, ReasonCode: reason})
+		}
+		out.Documents = append(out.Documents, doc)
+	}
+	return out, nil
+}
+
+func validateTaxonomyExplanationRequest(q *ClassificationCandidateQuery) error {
+	if err := validateClassificationLabels(q.Emotions, q.Themes); err != nil {
+		return err
+	}
+	_, _, _, err := structuredHardDateBounds(q.Date)
+	return err
+}
+
+func requestedMetadataCriteria(q *StructuredCandidateQuery) []ScoreCriterion {
+	result := []ScoreCriterion{}
+	if q.AuthorID != uuid.Nil || q.AuthorRelationship != "" {
+		result = append(result, ScoreAuthor)
+	}
+	if q.MentionID != uuid.Nil || q.MentionRelationshipToUser != "" || q.MentionRelationshipToAuthor != "" {
+		result = append(result, ScoreMention)
+	}
+	if q.DocumentType != "" {
+		result = append(result, ScoreType)
+	}
+	return result
+}
+
+func metadataReason(item StructuredMetadataCriterion) string {
+	switch item.Criterion {
+	case ScoreAuthor:
+		if item.Status == "verified" {
+			return "confirmed_permitted_author"
+		}
+		return "author_evidence_unknown"
+	case ScoreMention:
+		if item.Status == "verified" {
+			return "confirmed_permitted_mention"
+		}
+		return "mention_evidence_unknown"
+	case ScoreType:
+		if item.Status == "verified" {
+			return "document_type_match"
+		}
+		if item.Status == "not_matched" {
+			return "document_type_nonmatch"
+		}
+		return "document_type_unknown"
+	case ScoreDate:
+		if item.Status == "verified" {
+			return "stored_date_match"
+		}
+		if item.Status == "near" {
+			return "stored_date_near"
+		}
+		if item.Status == "not_matched" {
+			return "stored_date_nonmatch"
+		}
+		return "stored_date_unknown"
+	}
+	return "criterion_unknown"
+}

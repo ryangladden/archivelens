@@ -631,6 +631,14 @@ first-person author cue and current Person permission; no relationship called
   A PostgreSQL test exercises binding a current private alias and reviewed
   date/taxonomy through the internal window, then revoking that alias. This
   binder is not an API, a saved-search grant, or Phase 1 search readiness.
+  A separate internal explanation shape now lists every requested document
+  criterion with a Go-owned reason code and keeps verified, near, unknown,
+  unavailable, and complete-run nonmatch distinct. It refuses inconsistent
+  window data, retains independent source failures, and marks capped passage
+  previews without making them proof of absence. The reviewed private-alias,
+  date, and taxonomy PostgreSQL fixture exercises this handoff. It carries
+  no score, private Person fields, snippet, page citation, or HTTP response
+  authorization; a later public response still needs an atomicity strategy.
   Representative EXPLAIN plans, page citations, and
   concurrent HTTP response-time guarantees remain outstanding. The internal
   window now repeats document/Person evidence and selected-alias checks after
@@ -650,13 +658,13 @@ first-person author cue and current Person permission; no relationship called
   cardinalities are still outstanding. Add a new
   ordered index migration only for an observed bottleneck and rerun the plan.
   An opt-in, isolated-schema, two-session PostgreSQL test now pauses an
-  internal window between reads and commits a document-permission revocation
-  or private-alias revocation on a separate backend; the window fails closed
-  and the test removes its schema. Still test real concurrent classification
-  revision changes, one-source failure/cap behavior, and an eventual public
-  response path without disclosing stale identity or classification evidence.
-  Then verify
-  year-only boundary/missing-date behavior on an explicitly migrated test
+  internal window between reads and commits a document-permission revocation,
+  private-alias revocation, or a new complete classification revision on a
+  separate backend; the window fails closed and the test removes its schema.
+  Still test the eventual public response path under concurrent changes and
+  one-source failure/cap behavior without disclosing stale identity or
+  classification evidence. Then verify year-only boundary/missing-date
+  behavior on an explicitly migrated test
   schema, not by relying on a Compose mount for existing volumes.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
