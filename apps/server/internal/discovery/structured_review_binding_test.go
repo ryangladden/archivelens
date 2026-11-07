@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -122,6 +123,28 @@ func TestBindReviewedStructuredIntentKeepsMultipleSelectedMentionsSeparate(t *te
 	selector.people["Private Cy"] = nil
 	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredIdentityChanged) {
 		t.Fatal("second private alias survived binding", err)
+	}
+}
+
+func TestBindReviewedRelativeDateAfterExplicitAbsoluteReview(t *testing.T) {
+	user, author := uuid.New(), uuid.New()
+	selector := &personStub{people: map[string][]uuid.UUID{"Ada": {author}}}
+	input := assembledFixture(author)
+	input.Query = "letters by Ada last year"
+	input.Date = &ReviewedDate{Phrase: "last year"}
+	selectedReview(&input, "date_or_time")
+	if _, err := BindReviewedStructuredIntent(context.Background(), user, selector, input); !errors.Is(err, ErrStructuredCriterionUnsupported) {
+		t.Fatal("display-only relative suggestion silently became a filter", err)
+	}
+	frozen, _ := time.Parse("2006-01-02", input.ReferenceDate)
+	proposal, err := ResolveRelativeDate(input.Date.Phrase, frozen)
+	if err != nil || proposal.Intent.After == nil || proposal.Intent.Before == nil {
+		t.Fatal("frozen UTC suggestion not available for explicit correction", err)
+	}
+	input.Date = &ReviewedDate{Before: *proposal.Intent.Before, After: *proposal.Intent.After, Hard: boolPointer(false)}
+	q, err := BindReviewedStructuredIntent(context.Background(), user, selector, input)
+	if err != nil || q.Metadata == nil || q.Metadata.Date == nil || q.Metadata.Date.Hard || *q.Metadata.Date.After != "2024" || *q.Metadata.Date.Before != "2026" {
+		t.Fatalf("explicitly reviewed calendar bounds did not enter structured retrieval: %+v %v", q, err)
 	}
 }
 
