@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { formatDocumentDate, saveDocumentDate, saveDocumentLocation, saveDocumentType } from '../src/lib/document-metadata-presenter.ts';
+import { formatDocumentDate, saveDocumentDate, saveDocumentYear, saveDocumentLocation, saveDocumentType } from '../src/lib/document-metadata-presenter.ts';
 
 const document = { id: 'document-1', date: undefined, location: undefined };
 
 test('metadata presenter formats calendar dates in UTC', () => {
   assert.equal(formatDocumentDate('1960-01-02'), 'Jan 2, 1960');
+  assert.equal(formatDocumentDate('1960-01-01', 'year'), '1960'); // do not imply a known January 1
 });
 
 test('metadata presenter saves date and returns an updated document without mutating the input', async () => {
@@ -14,8 +15,18 @@ test('metadata presenter saves date and returns an updated document without muta
   const result = await saveDocumentDate(document, '1960-01-02', true, async (...args) => calls.push(args));
 
   assert.deepEqual(calls, [['document-1', '1960-01-02']]);
-  assert.deepEqual(result, { status: 'saved', document: { ...document, date: '1960-01-02' } });
+  assert.deepEqual(result, { status: 'saved', document: { ...document, date: '1960-01-02', date_precision: 'day' } });
   assert.equal(document.date, undefined);
+});
+
+test('metadata presenter saves explicit year precision without guessing a day', async () => {
+  const calls=[];
+  const result=await saveDocumentYear(document,'1960',true,async (...args)=>calls.push(args));
+  assert.deepEqual(calls,[['document-1','1960']]);
+  assert.deepEqual(result,{ status:'saved',document:{...document,date:'1960-01-01',date_precision:'year'} });
+  assert.equal(formatDocumentDate(result.document.date,result.document.date_precision),'1960');
+  assert.equal((await saveDocumentYear(document,'1960-01-01',true,async()=>{throw new Error('called')})).status,'failed');
+  assert.equal((await saveDocumentYear(document,'0000',true,async()=>{throw new Error('called')})).status,'failed');
 });
 
 test('metadata presenter saves supported document types without mutating the input', async () => {

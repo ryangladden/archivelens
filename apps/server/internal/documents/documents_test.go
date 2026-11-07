@@ -67,6 +67,8 @@ type paginationStore struct {
 	dateUser             uuid.UUID
 	dateValue            time.Time
 	dateCalls            int
+	yearCalls            int
+	yearValue            int
 	dateErr              error
 	locationUser         uuid.UUID
 	locationValue        string
@@ -112,6 +114,14 @@ func (s *paginationStore) SetDate(_ context.Context, userID, _ uuid.UUID, date t
 		return s.dateErr
 	}
 	s.dateUser, s.dateValue = userID, date
+	return nil
+}
+func (s *paginationStore) SetYearDate(_ context.Context, userID, _ uuid.UUID, year int) error {
+	s.yearCalls++
+	if s.dateErr != nil {
+		return s.dateErr
+	}
+	s.dateUser, s.yearValue = userID, year
 	return nil
 }
 func (s *paginationStore) SetType(_ context.Context, userID, _ uuid.UUID, documentType string) error {
@@ -262,6 +272,24 @@ func TestSetDateRequiresValidDateAndPreservesAuthorizationFailure(t *testing.T) 
 	store.dateErr = ErrNotFound
 	if err := service.SetDate(context.Background(), outsider, documentID, date); !errors.Is(err, ErrNotFound) || store.dateValue != date {
 		t.Fatalf("unauthorized date update: err=%v date=%s", err, store.dateValue)
+	}
+}
+
+func TestExplicitDocumentYearPreservesAuthorization(t *testing.T) {
+	owner, outsider, documentID := uuid.New(), uuid.New(), uuid.New()
+	store := &paginationStore{}
+	service := NewService(store, nil, nil, 0)
+	for _, year := range []int{0, -1, 10000} {
+		if err := service.SetYearDate(context.Background(), owner, documentID, year); !errors.Is(err, ErrInvalidDate) || store.yearCalls != 0 {
+			t.Fatalf("invalid year persisted: %d %v", year, err)
+		}
+	}
+	if err := service.SetYearDate(context.Background(), owner, documentID, 1942); err != nil || store.yearValue != 1942 || store.dateUser != owner {
+		t.Fatalf("explicit year lost: %d %v", store.yearValue, err)
+	}
+	store.dateErr = ErrNotFound
+	if err := service.SetYearDate(context.Background(), outsider, documentID, 1960); !errors.Is(err, ErrNotFound) || store.yearValue != 1942 {
+		t.Fatalf("forbidden year overwrite: %v", err)
 	}
 }
 

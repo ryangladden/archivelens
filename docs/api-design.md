@@ -34,12 +34,18 @@ association requires `edit`, `share`, or `own` permission on both the Document a
 Person; changing a Person-to-Person relationship requires the same permission on
 both Persons.
 
-`PATCH /documents/{document_id}` accepts exactly one of `{"date":"YYYY-MM-DD"}`
-or `{"location":"place"}` and requires edit, share, or own permission. Empty
-locations, dates outside the calendar, oversized locations (over 255 characters),
-and additional fields are rejected; a document outside the user's edit scope is
-returned as not found. Viewer-only date and location suggestion controls are
-currently inactive.
+`PATCH /documents/{document_id}` accepts one metadata operation: a day date
+`{"date":"YYYY-MM-DD"}`, an **explicit** year-only date
+`{"date":"YYYY","date_precision":"year"}`, a location, or a document type.
+Dates cannot be silently promoted from a January 1 day to year precision.
+Updates require edit/share/own permission for date/location (type requires
+edit/own); malformed dates, unknown fields, or precision without a date are
+rejected. A document outside the user's edit scope is returned as not found.
+`GET` and list responses expose `date_precision` for populated dates; a year
+is stored as January 1 but displayed only as `YYYY`. Migration 000033 must be
+applied before the updated API runs on an existing database; it has **not**
+been applied to the existing development database. Viewer-only date and
+location suggestion controls remain inactive.
 
 The implemented public surface is:
 

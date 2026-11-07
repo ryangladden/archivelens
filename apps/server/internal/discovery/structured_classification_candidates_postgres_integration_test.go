@@ -28,7 +28,7 @@ func TestIndependentClassificationCandidatesAuthorizeAndValidateBeforeLimit(t *t
 	}
 	defer db.Close()
 	for _, sql := range []string{
-		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,upload_state text,medium text,updated_at timestamptz,document_date date)`,
+		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,upload_state text,medium text,updated_at timestamptz,document_date date,document_date_precision text)`,
 		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
@@ -51,7 +51,7 @@ func TestIndependentClassificationCandidatesAuthorizeAndValidateBeforeLimit(t *t
 		t.Fatal(err)
 	}
 	for _, sql := range []string{
-		`INSERT INTO documents SELECT document_id,'uploaded','visual','2026-01-01'::timestamptz+number*interval '1 minute',CASE WHEN number<=202 THEN '1965-04-12'::date ELSE '1975-04-12'::date END FROM test_rows`,
+		`INSERT INTO documents SELECT document_id,'uploaded','visual','2026-01-01'::timestamptz+number*interval '1 minute',CASE WHEN number=202 THEN '1969-01-01'::date WHEN number<202 THEN '1965-04-12'::date ELSE '1975-04-12'::date END,CASE WHEN number=202 THEN 'year' ELSE 'day' END FROM test_rows`,
 		`INSERT INTO document_permissions SELECT document_id,owner_id FROM test_rows`,
 		`INSERT INTO transcription_versions SELECT trans_id,document_id,'succeeded','2026-01-01' FROM test_rows`,
 		`INSERT INTO normalization_versions SELECT norm_id,document_id,trans_id,'succeeded','2026-01-01' FROM test_rows`,
@@ -90,6 +90,11 @@ func TestIndependentClassificationCandidatesAuthorizeAndValidateBeforeLimit(t *t
 	withHard, err := store.FindClassificationCandidates(ctx, user, ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: &DateIntent{Before: &boundary, Hard: true}})
 	if err != nil || len(withHard.Items) != MaxStructuredDocuments || withHard.Items[0] != expected || !withHard.CandidateLimited {
 		t.Fatalf("hard taxonomy date applied after source limit: %v %+v", err, withHard)
+	}
+	earlier := "1969"
+	older, err := store.FindClassificationCandidates(ctx, user, ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: &DateIntent{Before: &earlier, Hard: true}})
+	if err != nil || len(older.Items) != MaxStructuredDocuments || older.Items[0] == expected {
+		t.Fatalf("year precision escaped hard taxonomy bound: %v %+v", err, older)
 	}
 	noMatches, err := store.FindClassificationCandidates(ctx, user, ClassificationCandidateQuery{Emotions: []string{"joy"}, Date: &DateIntent{After: &boundary, Hard: true}})
 	if err != nil || len(noMatches.Items) != 0 {

@@ -38,7 +38,7 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 		return nil, diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT d.id,d.title,d.document_type,d.document_date,d.updated_at
+	rows, err := tx.Query(ctx, `SELECT d.id,d.title,d.document_type,d.document_date,coalesce(d.document_date_precision,''),d.updated_at
         FROM documents d
         JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$1
         WHERE d.id=ANY($2::uuid[]) AND d.upload_state='uploaded' AND d.medium='visual'
@@ -50,7 +50,7 @@ func (s PostgresStructuredEvidence) LoadStructuredEvidence(ctx context.Context, 
 	byID := map[uuid.UUID]int{}
 	for rows.Next() {
 		var item StructuredEvidence
-		if err := rows.Scan(&item.DocumentID, &item.Title, &item.DocumentType, &item.DocumentDate, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.DocumentID, &item.Title, &item.DocumentType, &item.DocumentDate, &item.DatePrecision, &item.UpdatedAt); err != nil {
 			rows.Close()
 			return nil, diagnostics.At(err)
 		}

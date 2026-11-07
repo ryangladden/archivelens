@@ -14,7 +14,8 @@ type StructuredEvidence struct {
 	DocumentID    uuid.UUID
 	Title         string
 	DocumentType  string
-	DocumentDate  *time.Time // database day precision only; nil means unknown
+	DocumentDate  *time.Time // start of explicitly stored day or year; nil means unknown
+	DatePrecision string     // day, year, or empty when undated
 	UpdatedAt     time.Time  // revision check only; never a relevance signal
 	People        []ConfirmedAssociation
 	Edges         []ConfirmedEdge

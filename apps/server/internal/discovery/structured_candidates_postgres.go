@@ -76,7 +76,8 @@ func (s PostgresStructuredCandidates) FindStructuredCandidates(ctx context.Conte
         FROM documents d JOIN document_permissions doc_access ON doc_access.document_id=d.id AND doc_access.user_id=$1
         WHERE d.upload_state='uploaded' AND d.medium='visual'
           AND (NOT $17::boolean OR (d.document_date IS NOT NULL
-            AND ($18::date IS NULL OR d.document_date < $18::date)
+            AND ($18::date IS NULL OR (CASE WHEN d.document_date_precision='year'
+                THEN make_date(extract(year FROM d.document_date)::int,12,31) ELSE d.document_date END) < $18::date)
             AND ($19::date IS NULL OR d.document_date > $19::date)))
     ), preferred_pool AS (
         SELECT id,updated_at FROM eligible WHERE preferred ORDER BY updated_at DESC,id DESC LIMIT $15

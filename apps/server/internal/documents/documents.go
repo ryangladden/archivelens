@@ -39,6 +39,7 @@ type Document struct {
 	DocumentType                  string           `json:"document_type"`
 	Medium                        string           `json:"medium"`
 	Date                          *time.Time       `json:"date,omitempty"`
+	DatePrecision                 string           `json:"date_precision,omitempty"` // day or explicit year; absent when undated
 	Location                      *string          `json:"location,omitempty"`
 	OriginalFilename              string           `json:"original_filename"`
 	DeclaredMIMEType              string           `json:"declared_mime_type"`
@@ -242,6 +243,7 @@ type Store interface {
 	Search(context.Context, uuid.UUID, string, bool, int, int) ([]SearchResult, int, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (Document, error)
 	SetDate(context.Context, uuid.UUID, uuid.UUID, time.Time) error
+	SetYearDate(context.Context, uuid.UUID, uuid.UUID, int) error
 	SetLocation(context.Context, uuid.UUID, uuid.UUID, string) error
 	SetType(context.Context, uuid.UUID, uuid.UUID, string) error
 	CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error)
@@ -413,6 +415,15 @@ func (s *Service) SetDate(ctx context.Context, userID, documentID uuid.UUID, dat
 		return ErrInvalidDate
 	}
 	return s.store.SetDate(ctx, userID, documentID, date)
+}
+
+// SetYearDate records user-confirmed year precision. It cannot be inferred
+// from January 1, from OCR, or from a model-proposed interval.
+func (s *Service) SetYearDate(ctx context.Context, userID, documentID uuid.UUID, year int) error {
+	if year < 1 || year > 9999 {
+		return ErrInvalidDate
+	}
+	return s.store.SetYearDate(ctx, userID, documentID, year)
 }
 
 func (s *Service) SetType(ctx context.Context, userID, documentID uuid.UUID, documentType string) error {

@@ -55,7 +55,8 @@ documents
 - title
 - document_type (letter | journal; PostgreSQL enum)
 - medium (audio | visual)
-- document_date (exposed as `date` in the API)
+- document_date (exposed as `date` in the API; January 1 is a storage start, not an inferred day for an explicit year)
+- document_date_precision (nullable `day` | `year`, exposed as `date_precision`; null iff no date)
 - location
 - original_filename
 - declared_mime_type
@@ -69,6 +70,13 @@ documents
 - created_at
 - updated_at
 ```
+
+Migration `000033_document_date_precision` backfills **existing non-null dates as day precision**;
+no January 1 date is retroactively interpreted as a whole year. A year-only date
+is accepted only from an explicit `YYYY` plus `date_precision: "year"` edit and
+stored as January 1 with an explicit year marker. Both date and precision must
+be null when undated. This migration is committed but **not applied to the
+existing development database**; apply it before running the updated API.
 
 The schema can represent `audio` or `visual` media, but current document creation accepts
 visual documents only. Processing state is the current stage summary. Durable job attempts,

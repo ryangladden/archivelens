@@ -315,9 +315,13 @@ awarding proximity. An undated document under a **soft** date stays eligible as
 bound only if its **entire possible interval** satisfies every bound. The
 unused Go `EvaluateDate` / `ParseDocumentDate` contract tests day/year
 intervals, exclusive boundaries, hard exclusion, missing dates, and
-ambiguous partial dates. The current database stores only day or null;
-`year` inputs cannot be produced by document retrieval until their precision
-is explicitly stored in a future schema. An empty date criterion is rejected
+ambiguous partial dates. The committed, **unapplied-on-existing-development-DB** migration 000033 adds
+explicit day/year precision; it backfills prior populated dates as `day` and
+requires a distinct user edit for `year`. A year-only date is stored as January 1
+with `date_precision: "year"`, but its evidence interval covers the whole year.
+The internal Phase 2 metadata reader and both hard-date candidate sources use
+that explicit precision. Neither this migration nor the internal reader releases
+public Discovery results. An empty date criterion is rejected
 by both the worker and Go, rather than becoming a misleading hard filter.
 
 The *topical* components (`context`, `emotion`, `theme`) must come from **one

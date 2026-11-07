@@ -35,10 +35,10 @@ func (s *PostgresStore) Create(ctx context.Context, ownerID uuid.UUID, input Cre
 	document := Document{ID: uuid.New()}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO documents (
-			id, title, document_type, medium, document_date, location,
+			id, title, document_type, medium, document_date, document_date_precision, location,
 			original_filename, declared_mime_type
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-		RETURNING id, title, document_type, medium, document_date, location,
+		) VALUES ($1,$2,$3,$4,$5,CASE WHEN $5::date IS NULL THEN NULL ELSE 'day' END,$6,$7,$8)
+		RETURNING id, title, document_type, medium, document_date, coalesce(document_date_precision,''), location,
 			original_filename, declared_mime_type, upload_state,
 			artifact_processing_state, transcription_processing_state,
 			normalization_processing_state, segmentation_processing_state,
@@ -79,7 +79,7 @@ func (s *PostgresStore) List(ctx context.Context, userID uuid.UUID, limit, offse
 		return nil, 0, diagnostics.At(err)
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT d.id, d.title, d.document_type, d.medium, d.document_date, d.location,
+		SELECT d.id, d.title, d.document_type, d.medium, d.document_date, coalesce(d.document_date_precision,''), d.location,
 			d.original_filename, d.declared_mime_type, d.upload_state,
 			d.artifact_processing_state, d.transcription_processing_state,
 			d.normalization_processing_state, d.segmentation_processing_state,
@@ -332,7 +332,7 @@ func (s *PostgresStore) loadAuthors(ctx context.Context, userID uuid.UUID, docum
 func (s *PostgresStore) Get(ctx context.Context, userID, documentID uuid.UUID) (Document, error) {
 	var document Document
 	err := s.db.QueryRow(ctx, `
-		SELECT d.id, d.title, d.document_type, d.medium, d.document_date, d.location,
+		SELECT d.id, d.title, d.document_type, d.medium, d.document_date, coalesce(d.document_date_precision,''), d.location,
 			d.original_filename, d.declared_mime_type, d.upload_state,
 			d.artifact_processing_state, d.transcription_processing_state,
 			d.normalization_processing_state, d.segmentation_processing_state,
@@ -386,11 +386,19 @@ func (s *PostgresStore) CanEdit(ctx context.Context, userID, documentID uuid.UUI
 }
 
 func (s *PostgresStore) SetDate(ctx context.Context, userID, documentID uuid.UUID, date time.Time) error {
+	return s.setDateWithPrecision(ctx, userID, documentID, date, "day")
+}
+
+func (s *PostgresStore) SetYearDate(ctx context.Context, userID, documentID uuid.UUID, year int) error {
+	return s.setDateWithPrecision(ctx, userID, documentID, time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC), "year")
+}
+
+func (s *PostgresStore) setDateWithPrecision(ctx context.Context, userID, documentID uuid.UUID, date time.Time, precision string) error {
 	result, err := s.db.Exec(ctx, `
-		UPDATE documents document SET document_date=$3, updated_at=now()
+		UPDATE documents document SET document_date=$3,document_date_precision=$4,updated_at=now()
 		FROM document_permissions access
 		WHERE document.id=$1 AND access.document_id=document.id AND access.user_id=$2
-			AND access.permission IN ('edit','share','own')`, documentID, userID, date)
+			AND access.permission IN ('edit','share','own')`, documentID, userID, date, precision)
 	if err != nil {
 		return diagnostics.At(err)
 	}
@@ -741,7 +749,7 @@ func (s *PostgresStore) Suggestions(ctx context.Context, userID, documentID uuid
 
 func documentScan(document *Document) []any {
 	return []any{&document.ID, &document.Title, &document.DocumentType, &document.Medium,
-		&document.Date, &document.Location, &document.OriginalFilename, &document.DeclaredMIMEType,
+		&document.Date, &document.DatePrecision, &document.Location, &document.OriginalFilename, &document.DeclaredMIMEType,
 		&document.UploadState, &document.ArtifactProcessingState,
 		&document.TranscriptionProcessingState, &document.NormalizationProcessingState,
 		&document.SegmentationProcessingState, &document.ClassificationProcessingState,

@@ -556,15 +556,19 @@ first-person author cue and current Person permission; no relationship called
   `family-relationships-v1` class (never an unversioned substring match) and
   directed mention-to-user or mention-to-associated-author edges, requiring
   permission on every Person and an actual document role. PostgreSQL tests
-  cover reversed edges and revoked endpoints. Still add safe cross-source
-  fusion, persisted year-precision dates, final
-  pre-response reauthorization, and representative EXPLAIN/performance tests.
+  cover reversed edges and revoked endpoints. Still add result-level semantic
+  fusion, final public response/cursor reauthorization, and representative
+  EXPLAIN/performance tests.
   Both structured candidate sources now validate reviewed date bounds and
   apply **hard**, exclusive UTC day/year boundaries inside SQL before source
   limits; unknown stored dates fail a hard filter. Soft bounds never exclude
-  candidates, and the existing Go date evaluator reports verified/near/unknown
-  evidence for authorized day-precision metadata. `YYYY` stored precision is
-  supported by that evaluator but **not** by the current database schema.
+  candidates. Committed migration `000033_document_date_precision` explicitly
+  stores user-selected year-only dates (and backfills existing populated dates
+  as `day`); it is **not applied to the existing development database**. Both
+  source SQL hard bounds compare the entire stored year interval, while the
+  permission-scoped metadata assessment reports year overlap as `unknown`
+  rather than inventing January 1 evidence. The document editor requires an
+  explicit year-only selection and displays just the year.
   The metadata candidate SQL now requires the reviewed exact selected name
   alongside each explicit Person ID, and rechecks canonical name or the
   viewer's current private alias and Person permission in the **same**
@@ -613,7 +617,7 @@ first-person author cue and current Person permission; no relationship called
   a verified nonmatch. Known document types can prove type nonmatches, while
   soft dates preserve near/unknown and hard dates fail closed on a changed or
   missing stored date. These are not public explanations or calibrated scores.
-  Representative EXPLAIN plans, stored year precision, page citations, and
+  Representative EXPLAIN plans, page citations, and
   concurrent HTTP response-time guarantees remain outstanding. The internal
   window now repeats document/Person evidence and selected-alias checks after
   taxonomy/passage reads; stub interleavings fail closed on a revocation

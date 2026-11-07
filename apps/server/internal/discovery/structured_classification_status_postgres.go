@@ -80,7 +80,8 @@ const classificationStatusRelation = `WITH status_relation AS (
       ) stats ON true
       WHERE ($7::boolean OR d.id=ANY($2::uuid[])) AND d.upload_state='uploaded' AND d.medium='visual'
         AND (NOT $9::boolean OR (d.document_date IS NOT NULL
-          AND ($10::date IS NULL OR d.document_date < $10::date)
+          AND ($10::date IS NULL OR (CASE WHEN d.document_date_precision='year'
+            THEN make_date(extract(year FROM d.document_date)::int,12,31) ELSE d.document_date END) < $10::date)
           AND ($11::date IS NULL OR d.document_date > $11::date)))
     )`
 

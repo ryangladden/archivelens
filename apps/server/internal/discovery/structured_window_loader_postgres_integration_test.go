@@ -29,7 +29,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	defer db.Close()
 	for _, sql := range []string{
-		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,upload_state text,medium text,updated_at timestamptz)`,
+		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,upload_state text,medium text,updated_at timestamptz,document_date_precision text)`,
 		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE persons (id uuid PRIMARY KEY,first_name text,last_name text)`,
 		`CREATE TEMP TABLE person_permissions (person_id uuid,user_id uuid)`,
@@ -63,6 +63,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := db.Exec(ctx, `UPDATE documents SET document_date_precision='day' WHERE document_date IS NOT NULL`); err != nil {
+		t.Fatal(err)
 	}
 	for _, doc := range []uuid.UUID{classDoc, hidden, stale} {
 		trans, norm, segRun, classRun, segment := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()

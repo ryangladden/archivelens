@@ -16,6 +16,7 @@ export type Document = {
   document_type: string;
   medium: string;
   date?: string;
+  date_precision?: 'day' | 'year';
   location?: string;
   original_filename: string;
   declared_mime_type: string;
@@ -464,6 +465,10 @@ export function setDocumentType(documentId: string, documentType: 'letter' | 'jo
 
 export function setDocumentDate(documentId: string, date: string) {
   return request<void>(`/api/v1/documents/${documentId}`, { method: 'PATCH', body: JSON.stringify({ date }) });
+}
+
+export function setDocumentYear(documentId: string, year: string) {
+  return request<void>(`/api/v1/documents/${documentId}`, { method: 'PATCH', body: JSON.stringify({ date: year, date_precision: 'year' }) });
 }
 
 export function setDocumentLocation(documentId: string, location: string) {

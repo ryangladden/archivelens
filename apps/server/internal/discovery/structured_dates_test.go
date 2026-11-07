@@ -45,4 +45,20 @@ func TestStructuredDateHardAndSoftPrecision(t *testing.T) {
 	if err != nil || got.Status != "verified" {
 		t.Fatalf("explicit year imprecisely compared: %+v %v", got, err)
 	}
+	storedYear := time.Date(1969, 1, 1, 0, 0, 0, 0, time.UTC)
+	overlapping := "1969-10-10"
+	got, err = EvaluateStoredDateWithPrecision(&DateIntent{Before: &overlapping, Hard: true}, &storedYear, "year")
+	if err != nil || got.Status != "unknown" || got.Eligible {
+		t.Fatalf("overlapping year guessed a day: %+v %v", got, err)
+	}
+	got, err = EvaluateStoredDateWithPrecision(&DateIntent{Before: &before, Hard: true}, &storedYear, "year")
+	if err != nil || got.Status != "verified" {
+		t.Fatalf("full year excluded incorrectly: %+v %v", got, err)
+	}
+	if _, err = EvaluateStoredDateWithPrecision(nil, &date, ""); !errors.Is(err, ErrInvalidScoreInput) {
+		t.Fatal("unmarked stored day accepted", err)
+	}
+	if _, err = EvaluateStoredDateWithPrecision(nil, nil, "year"); !errors.Is(err, ErrInvalidScoreInput) {
+		t.Fatal("missing stored year accepted", err)
+	}
 }

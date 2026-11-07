@@ -30,10 +30,33 @@ func structuredHardDateBounds(intent *DateIntent) (bool, *time.Time, *time.Time,
 // EvaluateStoredDate never guesses a partial date from a missing day. The
 // caller must supply authorized stored metadata, not a model-proposed date.
 func EvaluateStoredDate(intent *DateIntent, stored *time.Time) (DateMatch, error) {
+	precision := "day"
 	if stored == nil {
+		precision = ""
+	}
+	return EvaluateStoredDateWithPrecision(intent, stored, precision)
+}
+
+func EvaluateStoredDateWithPrecision(intent *DateIntent, stored *time.Time, precision string) (DateMatch, error) {
+	if stored == nil {
+		if precision != "" {
+			return DateMatch{}, ErrInvalidScoreInput
+		}
 		return EvaluateDate(intent, nil)
 	}
-	interval, err := ParseDocumentDate(stored.UTC().Format("2006-01-02"))
+	var value string
+	switch precision {
+	case "day":
+		value = stored.UTC().Format("2006-01-02")
+	case "year":
+		if stored.UTC().Month() != time.January || stored.UTC().Day() != 1 {
+			return DateMatch{}, ErrInvalidScoreInput
+		}
+		value = stored.UTC().Format("2006")
+	default:
+		return DateMatch{}, ErrInvalidScoreInput
+	}
+	interval, err := ParseDocumentDate(value)
 	if err != nil {
 		return DateMatch{}, err
 	}

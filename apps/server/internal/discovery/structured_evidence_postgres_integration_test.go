@@ -29,7 +29,7 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 	}
 	defer db.Close()
 	for _, sql := range []string{
-		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,upload_state text,medium text,updated_at timestamptz DEFAULT now())`,
+		`CREATE TEMP TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,upload_state text,medium text,updated_at timestamptz DEFAULT now(),document_date_precision text)`,
 		`CREATE TEMP TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TEMP TABLE persons (id uuid PRIMARY KEY,first_name text,last_name text)`,
 		`CREATE TEMP TABLE person_permissions (person_id uuid,user_id uuid)`,
@@ -58,6 +58,9 @@ func TestStructuredEvidenceRequiresCurrentDocumentAndPersonPermissions(t *testin
 		if _, err := db.Exec(ctx, item.sql, item.args...); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := db.Exec(ctx, `UPDATE documents SET document_date_precision='day' WHERE document_date IS NOT NULL`); err != nil {
+		t.Fatal(err)
 	}
 	// More hidden associations than the per-document cap must not consume
 	// authorized slots or influence the visible truncation flag.

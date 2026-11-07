@@ -212,9 +212,10 @@ func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Date         json.RawMessage `json:"date"`
-		Location     json.RawMessage `json:"location"`
-		DocumentType json.RawMessage `json:"document_type"`
+		Date          json.RawMessage `json:"date"`
+		DatePrecision json.RawMessage `json:"date_precision"`
+		Location      json.RawMessage `json:"location"`
+		DocumentType  json.RawMessage `json:"document_type"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	decoder := json.NewDecoder(c.Request.Body)
@@ -234,7 +235,7 @@ func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 			provided++
 		}
 	}
-	if provided != 1 {
+	if provided != 1 || len(input.DatePrecision) > 0 && len(input.Date) == 0 {
 		writeValidationError(c, map[string]string{"body": "Provide exactly one date, location, or document type update."})
 		return
 	}
@@ -245,13 +246,27 @@ func (h *DocumentHandler) UpdateMetadata(c *gin.Context) {
 			writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
 			return
 		}
-		var date time.Time
-		date, err = time.Parse("2006-01-02", dateString)
-		if err != nil || date.Format("2006-01-02") != dateString {
-			writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD format."})
+		precision := "day"
+		if len(input.DatePrecision) > 0 {
+			if err := json.Unmarshal(input.DatePrecision, &precision); err != nil || string(input.DatePrecision) == "null" || precision != "day" && precision != "year" {
+				writeValidationError(c, map[string]string{"date_precision": "Choose day or year precision."})
+				return
+			}
+		}
+		layout := "2006-01-02"
+		if precision == "year" {
+			layout = "2006"
+		}
+		date, parseErr := time.Parse(layout, dateString)
+		if parseErr != nil || date.Format(layout) != dateString || date.Year() < 1 {
+			writeValidationError(c, map[string]string{"date": "Use YYYY-MM-DD for a day or YYYY with explicit year precision."})
 			return
 		}
-		err = h.service.SetDate(c.Request.Context(), authenticatedUser(c).ID, documentID, date)
+		if precision == "year" {
+			err = h.service.SetYearDate(c.Request.Context(), authenticatedUser(c).ID, documentID, date.Year())
+		} else {
+			err = h.service.SetDate(c.Request.Context(), authenticatedUser(c).ID, documentID, date)
+		}
 	} else if len(input.Location) > 0 {
 		var location string
 		if err := json.Unmarshal(input.Location, &location); err != nil || string(input.Location) == "null" {

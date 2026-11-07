@@ -1,7 +1,7 @@
 <script lang="ts">
   import CalendarDateInput from '#lib/CalendarDateInput.svelte';
   import type { Document } from '#lib/api.ts';
-  import { formatDocumentDate, saveDocumentDate, saveDocumentLocation, saveDocumentType } from '#lib/document-metadata-presenter.ts';
+  import { formatDocumentDate, saveDocumentDate, saveDocumentYear, saveDocumentLocation, saveDocumentType } from '#lib/document-metadata-presenter.ts';
 
   let { document, canEdit, onDocumentChange }: {
     document: Document;
@@ -14,6 +14,7 @@
   let error = $state('');
   let typeDraft = $state<'letter' | 'journal'>('letter');
   let dateDraft = $state('');
+  let datePrecisionDraft = $state<'day' | 'year'>('day');
   let locationDraft = $state('');
 
   function typeLabel(type: string) {
@@ -24,7 +25,8 @@
 
   function beginEdit() {
     typeDraft = document.document_type === 'journal' ? 'journal' : 'letter';
-    dateDraft = document.date?.slice(0, 10) ?? '';
+    datePrecisionDraft = document.date_precision === 'year' ? 'year' : 'day';
+    dateDraft = document.date?.slice(0, datePrecisionDraft === 'year' ? 4 : 10) ?? '';
     locationDraft = document.location ?? '';
     error = '';
     editing = true;
@@ -46,8 +48,11 @@
         if (result.status === 'failed') { error = result.message; return; }
         if (result.status === 'saved') { current = result.document; onDocumentChange(current); }
       }
-      if (dateDraft && dateDraft !== current.date?.slice(0, 10)) {
-        const result = await saveDocumentDate(current, dateDraft, canEdit);
+      if (dateDraft && (dateDraft !== current.date?.slice(0, datePrecisionDraft === 'year' ? 4 : 10) ||
+          datePrecisionDraft !== (current.date_precision ?? 'day'))) {
+        const result = datePrecisionDraft === 'year'
+          ? await saveDocumentYear(current, dateDraft, canEdit)
+          : await saveDocumentDate(current, dateDraft, canEdit);
         if (result.status === 'failed') { error = result.message; return; }
         if (result.status === 'saved') { current = result.document; onDocumentChange(current); }
       }
@@ -69,7 +74,12 @@
   {#if editing}
     <form class="metadata-edit-form" onsubmit={(event) => { event.preventDefault(); void save(); }}>
       <label><span>Type</span><select bind:value={typeDraft} disabled={saving}><option value="letter">Letter or correspondence</option><option value="journal">Journal page</option></select></label>
-      <label><span>Date</span><CalendarDateInput id="viewer-document-date" label="Document date" bind:value={dateDraft} disabled={saving} compact /></label>
+      <label><span>Date precision</span><select bind:value={datePrecisionDraft} disabled={saving} onchange={() => { dateDraft = ''; }}><option value="day">Exact day</option><option value="year">Year only (day unknown)</option></select></label>
+      {#if datePrecisionDraft === 'year'}
+        <label><span>Year</span><input aria-label="Document year" bind:value={dateDraft} inputmode="numeric" pattern="[0-9]{4}" maxlength="4" disabled={saving} placeholder="YYYY" /></label>
+      {:else}
+        <label><span>Date</span><CalendarDateInput id="viewer-document-date" label="Document date" bind:value={dateDraft} disabled={saving} compact /></label>
+      {/if}
       <label><span>Location</span><input aria-label="Document location" bind:value={locationDraft} maxlength="255" disabled={saving} placeholder="Location" /></label>
       {#if error}<p class="form-message error" role="alert">{error}</p>{/if}
       <div class="metadata-edit-actions"><button class="button primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button></div>
@@ -77,7 +87,7 @@
   {:else}
     <dl class="viewer-document-meta">
       <div class="meta-row"><dt>Type</dt><dd class="document-type">{typeLabel(document.document_type)}</dd></div>
-      <div class="meta-row"><dt>Date</dt><dd>{#if document.date}{formatDocumentDate(document.date)}{:else}<span class="meta-empty">Not specified</span>{/if}</dd></div>
+      <div class="meta-row"><dt>Date</dt><dd>{#if document.date}{formatDocumentDate(document.date, document.date_precision)}{:else}<span class="meta-empty">Not specified</span>{/if}</dd></div>
       <div class="meta-row"><dt>Location</dt><dd>{#if document.location}{document.location}{:else}<span class="meta-empty">Not specified</span>{/if}</dd></div>
     </dl>
   {/if}

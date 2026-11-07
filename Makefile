@@ -117,7 +117,10 @@ resegment-existing-documents:
 migrate-user-self-person:
 	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000032_user_self_person.up.sql
 
-migrate-up: migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts migrate-retranscription-line-policy migrate-suggestion-options migrate-segment-classification migrate-person-suggestion-references migrate-segment-embeddings migrate-embedding-metric migrate-segment-embedding-hnsw migrate-active-segment-embeddings migrate-bge-m3-hnsw migrate-person-user-context migrate-discovery-review-drafts migrate-user-self-person
+migrate-document-date-precision:
+	psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f apps/server/migrations/000033_document_date_precision.up.sql
+
+migrate-up: migrate-initial migrate-transcription migrate-document-types migrate-document-type-enum migrate-transcription-attempts migrate-persons migrate-person-portrait-webp migrate-optional-person-portraits migrate-user-management migrate-person-gender-relationships migrate-remove-nonbinary-person-gender migrate-normalization-segmentation migrate-multi-page-documents migrate-normalized-pdf-artifact migrate-tika-text-artifact migrate-continuous-html-artifact migrate-reviewable-document-suggestions migrate-user-document-suggestions migrate-recovered-document-lines migrate-line-ocr-drafts migrate-retranscription-line-policy migrate-suggestion-options migrate-segment-classification migrate-person-suggestion-references migrate-segment-embeddings migrate-embedding-metric migrate-segment-embedding-hnsw migrate-active-segment-embeddings migrate-bge-m3-hnsw migrate-person-user-context migrate-discovery-review-drafts migrate-user-self-person migrate-document-date-precision
 
 create-user:
 	cd apps/server && go run ./cmd/archivelens-user $(ARGS)

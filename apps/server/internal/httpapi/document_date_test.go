@@ -18,6 +18,8 @@ type dateUpdateStore struct {
 	documents.Store
 	userID        uuid.UUID
 	date          time.Time
+	year          int
+	yearCalls     int
 	calls         int
 	err           error
 	location      string
@@ -32,6 +34,15 @@ func (s *dateUpdateStore) SetDate(_ context.Context, userID, _ uuid.UUID, date t
 		return s.err
 	}
 	s.userID, s.date = userID, date
+	return nil
+}
+
+func (s *dateUpdateStore) SetYearDate(_ context.Context, userID, _ uuid.UUID, year int) error {
+	s.yearCalls++
+	if s.err != nil {
+		return s.err
+	}
+	s.userID, s.year = userID, year
 	return nil
 }
 
@@ -79,6 +90,29 @@ func TestSetDocumentDateChecksEditScopeAndUpdatesDate(t *testing.T) {
 	}
 }
 
+func TestSetDocumentYearRequiresExplicitPrecisionAndEditPermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	owner, documentID := uuid.New(), uuid.New()
+	store := &dateUpdateStore{}
+	router := gin.New()
+	router.Use(RequestID(), func(c *gin.Context) { c.Set(userKey, auth.User{ID: owner}); c.Next() })
+	router.PATCH("/documents/:document_id", NewDocumentHandler(documents.NewService(store, nil, nil, 0), nil, nil).UpdateMetadata)
+	request := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		incoming := httptest.NewRequest(http.MethodPatch, "/documents/"+documentID.String(), strings.NewReader(`{"date":"1942","date_precision":"year"}`))
+		incoming.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, incoming)
+		return recorder
+	}
+	if got := request(); got.Code != http.StatusNoContent || store.year != 1942 || store.yearCalls != 1 || store.userID != owner {
+		t.Fatalf("explicit year failed: %d %+v", got.Code, store)
+	}
+	store.err = documents.ErrNotFound
+	if got := request(); got.Code != http.StatusNotFound || store.yearCalls != 2 || store.year != 1942 {
+		t.Fatalf("revoked year update: %d %+v", got.Code, store)
+	}
+}
+
 func TestSetDocumentDateRejectsInvalidBodiesBeforeMutation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -88,6 +122,13 @@ func TestSetDocumentDateRejectsInvalidBodiesBeforeMutation(t *testing.T) {
 		`{}`,
 		`{"date":"2026-02-30"}`,
 		`{"date":"2026-1-2"}`,
+		`{"date":"2026"}`,
+		`{"date":"0000","date_precision":"year"}`,
+		`{"date":"2026-02-03","date_precision":"year"}`,
+		`{"date":"2026","date_precision":"day"}`,
+		`{"date":"2026","date_precision":null}`,
+		`{"date_precision":"year"}`,
+		`{"date":"2026","date_precision":"century"}`,
 		`{"date":"2026-01-02","title":"unexpected"}`,
 		`{"date":"2026-01-02"}{"date":"2027-01-02"}`,
 		`{"location":""}`,

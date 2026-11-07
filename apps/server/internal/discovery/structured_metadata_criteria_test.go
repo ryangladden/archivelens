@@ -13,7 +13,7 @@ func TestStructuredMetadataCriteriaRequireSameConfirmedRoleAndDirectedEdge(t *te
 	date := time.Date(1965, 5, 2, 0, 0, 0, 0, time.UTC)
 	before := "1970"
 	intent := &DateIntent{Before: &before}
-	evidence := StructuredEvidence{DocumentID: doc, DocumentType: "letter", DocumentDate: &date,
+	evidence := StructuredEvidence{DocumentID: doc, DocumentType: "letter", DocumentDate: &date, DatePrecision: "day",
 		People: []ConfirmedAssociation{{PersonID: writer, Role: "author"}, {PersonID: otherAuthor, Role: "author"}, {PersonID: mention, Role: "mention"}},
 		Edges: []ConfirmedEdge{{FromPersonID: self, ToPersonID: writer, Relationship: "wife", Scope: "to_user"},
 			{FromPersonID: self, ToPersonID: mention, Relationship: "daughter", Scope: "to_user"},
@@ -36,6 +36,7 @@ func TestStructuredMetadataCriteriaRequireSameConfirmedRoleAndDirectedEdge(t *te
 		t.Fatal("truncated associations became a verified nonmatch", result, err)
 	}
 	evidence.DocumentDate = nil
+	evidence.DatePrecision = ""
 	result, err = EvaluateStructuredMetadata(evidence, q, intent)
 	if err != nil || result[3].Status != "unknown" {
 		t.Fatal("unknown soft date treated as verified", result, err)
@@ -44,6 +45,19 @@ func TestStructuredMetadataCriteriaRequireSameConfirmedRoleAndDirectedEdge(t *te
 	q.Date = hard
 	if _, err = EvaluateStructuredMetadata(evidence, q, hard); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("missing hard date slipped past candidate filter", err)
+	}
+	storedYear := time.Date(1969, 1, 1, 0, 0, 0, 0, time.UTC)
+	evidence.DocumentDate = &storedYear
+	evidence.DatePrecision = "year"
+	overlap := "1969-10-10"
+	q.Date = &DateIntent{Before: &overlap}
+	result, err = EvaluateStructuredMetadata(evidence, q, q.Date)
+	if err != nil || result[3].Status != "unknown" {
+		t.Fatalf("year overlap was mistaken for a known day: %+v %v", result, err)
+	}
+	q.Date = &DateIntent{Before: &overlap, Hard: true}
+	if _, err = EvaluateStructuredMetadata(evidence, q, q.Date); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("hard date accepted partially overlapping year", err)
 	}
 }
 

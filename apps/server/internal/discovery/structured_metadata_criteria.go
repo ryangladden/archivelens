@@ -74,7 +74,7 @@ func EvaluateStructuredMetadata(e StructuredEvidence, q *StructuredCandidateQuer
 		}
 	}
 	if date != nil {
-		match, err := EvaluateStoredDate(date, e.DocumentDate)
+		match, err := EvaluateStoredDateWithPrecision(date, e.DocumentDate, e.DatePrecision)
 		if err != nil {
 			return nil, err
 		}

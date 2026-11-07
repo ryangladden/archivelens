@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentLocation, setDocumentType, searchDocuments, tagDocumentPerson, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentYear, setDocumentLocation, setDocumentType, searchDocuments, tagDocumentPerson, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
@@ -65,6 +65,16 @@ test('document date update sends only the date and reports permission denial', a
   assert.equal(await setDocumentDate(documentId, '1942-03-17'), undefined);
   allowed = false;
   await assert.rejects(setDocumentDate(documentId, '1942-03-17'), (error) => error instanceof ApiError && error.status === 404);
+});
+
+test('explicit document year submits precision and does not imply a day', async (t) => {
+  t.mock.method(globalThis,'fetch',async (path,init)=>{
+    assert.equal(path,`/api/v1/documents/${documentId}`);
+    assert.equal(init.method,'PATCH');
+    assert.deepEqual(JSON.parse(init.body),{date:'1942',date_precision:'year'});
+    return new Response(null,{status:204});
+  });
+  await setDocumentYear(documentId,'1942');
 });
 
 test('document type update sends only the selected type', async (t) => {
