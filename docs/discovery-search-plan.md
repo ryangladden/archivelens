@@ -639,7 +639,12 @@ first-person author cue and current Person permission; no relationship called
   capture `EXPLAIN (ANALYZE, BUFFERS)` for both independent candidate queries,
   the per-label status query, and final evidence/recheck reads. Record sizes,
   cardinalities, truncation, and source limitations; synthetic timings are
-  not representative archive latency or model-quality evidence. Add a new
+  not representative archive latency or model-quality evidence. An opt-in
+  temporary-table profile now records the **taxonomy-only candidate query's**
+  actual top-201 plan, time, and local buffer counts with indexed synthetic
+  2,235-document/6,235-segment input; it is not a pass threshold or archive
+  latency claim. Metadata, per-label, and evidence/recheck plans and multiple
+  cardinalities are still outstanding. Add a new
   ordered index migration only for an observed bottleneck and rerun the plan.
   An opt-in, isolated-schema, two-session PostgreSQL test now pauses an
   internal window between reads and commits a document-permission revocation

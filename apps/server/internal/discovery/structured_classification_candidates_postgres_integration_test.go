@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -111,4 +112,65 @@ func TestIndependentClassificationCandidatesAuthorizeAndValidateBeforeLimit(t *t
 	if err != nil || len(result.Items) != MaxStructuredDocuments || result.Items[0] == expected {
 		t.Fatalf("revoked candidate still visible: %v", err)
 	}
+	if os.Getenv("ARCHIVELENS_TEST_QUERY_PLAN") == "1" {
+		profileIndependentClassificationPlan(t, ctx, db, user)
+	}
+}
+
+// A reproducible, opt-in synthetic profile. This is a plan/regression probe,
+// NOT a representative production latency or model-accuracy measurement.
+func profileIndependentClassificationPlan(t *testing.T, ctx context.Context, db *pgxpool.Pool, user uuid.UUID) {
+	t.Helper()
+	_, err := db.Exec(ctx, `INSERT INTO test_rows
+		SELECT number,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),$1::uuid
+		FROM generate_series(236,2235) AS number`, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		`INSERT INTO documents SELECT document_id,'uploaded','visual','2025-01-01'::timestamptz+number*interval '1 second','1965-04-12'::date,'day' FROM test_rows WHERE number>235`,
+		`INSERT INTO document_permissions SELECT document_id,owner_id FROM test_rows WHERE number>235`,
+		`INSERT INTO transcription_versions SELECT trans_id,document_id,'succeeded','2026-01-01' FROM test_rows WHERE number>235`,
+		`INSERT INTO normalization_versions SELECT norm_id,document_id,trans_id,'succeeded','2026-01-01' FROM test_rows WHERE number>235`,
+		`INSERT INTO segmentation_runs SELECT seg_run_id,document_id,norm_id,'succeeded','2026-01-01',3 FROM test_rows WHERE number>235`,
+		`INSERT INTO classification_runs SELECT class_id,document_id,seg_run_id,'succeeded','2026-01-01',3,'emotions-v2','themes-v2' FROM test_rows WHERE number>235`,
+		`CREATE TEMP TABLE extra_segments AS SELECT f.class_id,f.seg_run_id,gen_random_uuid() AS segment_id FROM test_rows f CROSS JOIN generate_series(1,2) WHERE f.number>235`,
+		`INSERT INTO document_segments SELECT seg_id,seg_run_id,'matched passage' FROM test_rows WHERE number>235`,
+		`INSERT INTO document_segments SELECT segment_id,seg_run_id,'matched passage' FROM extra_segments`,
+		`INSERT INTO segment_classifications SELECT f.class_id,f.seg_id,encode(sha256(convert_to('matched passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb FROM test_rows f WHERE f.number>235`,
+		`INSERT INTO segment_classifications SELECT class_id,segment_id,encode(sha256(convert_to('matched passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb FROM extra_segments`,
+		`CREATE UNIQUE INDEX ON document_permissions(user_id,document_id)`,
+		`CREATE INDEX ON transcription_versions(document_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON normalization_versions(document_id,transcription_version_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON segmentation_runs(document_id,normalization_version_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON classification_runs(document_id,segmentation_run_id,updated_at DESC,id DESC)`,
+		`CREATE INDEX ON document_segments(segmentation_run_id)`,
+		`CREATE UNIQUE INDEX ON segment_classifications(classification_run_id,segment_id)`,
+		`ANALYZE documents`, `ANALYZE document_permissions`, `ANALYZE transcription_versions`,
+		`ANALYZE normalization_versions`, `ANALYZE segmentation_runs`, `ANALYZE classification_runs`,
+		`ANALYZE document_segments`, `ANALYZE segment_classifications`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var raw []byte
+	err = db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+classificationCandidateSQL,
+		user, []uuid.UUID{}, true, []string{"joy"}, false, []string{}, true, MaxStructuredDocuments+1, false, nil, nil).Scan(&raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan []struct {
+		Plan struct {
+			NodeType        string  `json:"Node Type"`
+			ActualRows      float64 `json:"Actual Rows"`
+			LocalHitBlocks  int64   `json:"Local Hit Blocks"`
+			LocalReadBlocks int64   `json:"Local Read Blocks"`
+		} `json:"Plan"`
+		ExecutionTime float64 `json:"Execution Time"`
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil || len(plan) != 1 || plan[0].Plan.ActualRows != MaxStructuredDocuments+1 {
+		t.Fatalf("unexpected bounded synthetic query plan: %v %+v", err, plan)
+	}
+	t.Logf("synthetic indexed taxonomy source: 2,235 documents (204 current + 1 revoked initial, 2,000 older authorized, 30 hidden), 6,235 segments, top %d, execution %.1f ms, local hits %d, local reads %d; not production latency", MaxStructuredDocuments+1, plan[0].ExecutionTime, plan[0].Plan.LocalHitBlocks, plan[0].Plan.LocalReadBlocks)
 }

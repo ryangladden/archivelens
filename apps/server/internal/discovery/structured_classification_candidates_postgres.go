@@ -13,6 +13,10 @@ type ClassificationCandidateQuery struct {
 	Date     *DateIntent // optional hard exclusion applied before the source limit
 }
 
+const classificationCandidateSQL = classificationStatusRelation + `
+        SELECT id FROM status_relation WHERE status='matched'
+        ORDER BY updated_at DESC,id DESC LIMIT $8`
+
 // FindClassificationCandidates is an independent taxonomy-only source. Its
 // SQL applies document authorization and full current-run completeness BEFORE
 // limiting results. This internal source is not a public search or score.
@@ -30,9 +34,7 @@ func (s PostgresClassifiedEvidence) FindClassificationCandidates(ctx context.Con
 	if s.DB == nil {
 		return CandidateSelection[uuid.UUID]{}, ErrStructuredEvidenceUnavailable
 	}
-	rows, err := s.DB.Query(ctx, classificationStatusRelation+`
-        SELECT id FROM status_relation WHERE status='matched'
-        ORDER BY updated_at DESC,id DESC LIMIT $8`,
+	rows, err := s.DB.Query(ctx, classificationCandidateSQL,
 		user, []uuid.UUID{}, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, true, MaxStructuredDocuments+1, hard, before, after)
 	if err != nil {
 		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
