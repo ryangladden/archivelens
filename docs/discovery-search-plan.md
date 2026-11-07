@@ -565,8 +565,11 @@ first-person author cue and current Person permission; no relationship called
   candidates. Committed migration `000033_document_date_precision` explicitly
   stores user-selected year-only dates (and backfills existing populated dates
   as `day`); it has been applied to the existing development database only.
-  Other existing databases must apply it before the updated API runs. Both
-  source SQL hard bounds compare the entire stored year interval, while the
+  Other existing databases must apply it before the updated API runs. The
+  updated API and web were separately authorized, rebuilt, and deployed to
+  development after that migration; the existing Python worker and backing
+  services were not rebuilt. This did not expose Phase 2 document search.
+  Both source SQL hard bounds compare the entire stored year interval, while the
   permission-scoped metadata assessment reports year overlap as `unknown`
   rather than inventing January 1 evidence. The document editor requires an
   explicit year-only selection and displays just the year.
