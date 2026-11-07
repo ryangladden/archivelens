@@ -83,6 +83,41 @@ func TestAssemblyRejectsIncompleteInventedCriteriaAndRechecksIdentity(t *testing
 		t.Fatal("old assembly crossed midnight")
 	}
 }
+func TestAssemblyRechecksEveryOptionalReviewedAuthorAndRetainsLegacyDrafts(t *testing.T) {
+	user, ada, bea, cy := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	people := &personStub{people: map[string][]uuid.UUID{"Ada": {ada}, "Private Bea": {bea}, "Private Cy": {cy}}}
+	service := Service{Parser: &parserStub{}, Persons: people, Now: func() time.Time { return time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC) }}
+	input := assembledFixture(ada)
+	input.AuthorAlternatives = []ReviewedPerson{{Name: "Private Bea", PersonID: bea.String()}, {Name: "Private Cy", PersonID: cy.String()}}
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseAssemblyRequest(encoded)
+	if err != nil || len(parsed.AuthorAlternatives) != 2 {
+		t.Fatal("strict parser discarded optional author edits", err)
+	}
+	result, err := service.AssembleReview(context.Background(), user, parsed)
+	if err != nil || result.SearchReady || len(people.selected) != 3 {
+		t.Fatal("not every selected author was authorized", err)
+	}
+	people.people["Private Cy"] = nil
+	if _, err := service.AssembleReview(context.Background(), user, parsed); !errors.Is(err, ErrInvalidAssembly) {
+		t.Fatal("revoked second author survived review", err)
+	}
+	parsed.AuthorAlternatives[1].PersonID = bea.String()
+	if !errors.Is(ValidateAssembly(parsed), ErrInvalidAssembly) {
+		t.Fatal("duplicate selected author identity accepted")
+	}
+	legacy, err := json.Marshal(assembledFixture(ada))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := ParseAssemblyRequest(legacy); err != nil || len(reopened.AuthorAlternatives) != 0 {
+		t.Fatal("legacy review draft format was broken", err)
+	}
+}
+
 func TestAssemblyRejectsEmptyAttestationButKeepsUnsupportedOnlyDraftUnresolved(t *testing.T) {
 	input := assembledFixture(uuid.New())
 	input.Author = nil

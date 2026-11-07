@@ -654,7 +654,10 @@ first-person author cue and current Person permission; no relationship called
   survives, all affected Person criteria stay unavailable and every selected
   alias is still rechecked before any other evidence is returned. This does
   not assert that all mentioned Persons must appear in one document. The
-  reviewed product rule now explicitly makes selected People **OR within
+  review assembly now also accepts optional extra, individually permission-
+  rechecked author selections without breaking existing single-author
+  JSON/drafts; their internal candidate/evidence wiring is still pending.
+  The reviewed product rule now explicitly makes selected People **OR within
   each role**. A later ranker must put coherent topical relevance first,
   prioritize documents with at least one matched author and mention among
   comparably topical results, and use extra permitted matches only as a

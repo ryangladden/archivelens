@@ -50,18 +50,19 @@ type ReviewedLabel struct {
 // The whole inventory is explicit. No response or ID from a previous preview
 // is a grant; values here are user-owned edits and must be checked again.
 type AssemblyRequest struct {
-	Query             string           `json:"query"`
-	ReferenceDate     string           `json:"reference_date"`
-	Decisions         []ReviewDecision `json:"decisions"`
-	Author            *ReviewedPerson  `json:"author"`
-	Mentioned         []ReviewedPerson `json:"mentioned"`
-	DocumentTypes     []string         `json:"document_types"`
-	Date              *ReviewedDate    `json:"date"`
-	Medium            *ReviewedMedium  `json:"medium"`
-	Emotions          []ReviewedLabel  `json:"emotions"`
-	Themes            []ReviewedLabel  `json:"themes"`
-	SemanticQuery     string           `json:"semantic_query"`
-	ConfirmUserReview bool             `json:"confirm_user_review"`
+	Query              string           `json:"query"`
+	ReferenceDate      string           `json:"reference_date"`
+	Decisions          []ReviewDecision `json:"decisions"`
+	Author             *ReviewedPerson  `json:"author"`
+	AuthorAlternatives []ReviewedPerson `json:"author_alternatives,omitempty"` // optional extra user-selected authors; old drafts remain valid
+	Mentioned          []ReviewedPerson `json:"mentioned"`
+	DocumentTypes      []string         `json:"document_types"`
+	Date               *ReviewedDate    `json:"date"`
+	Medium             *ReviewedMedium  `json:"medium"`
+	Emotions           []ReviewedLabel  `json:"emotions"`
+	Themes             []ReviewedLabel  `json:"themes"`
+	SemanticQuery      string           `json:"semantic_query"`
+	ConfirmUserReview  bool             `json:"confirm_user_review"`
 }
 
 type AssemblyResult struct {
@@ -80,7 +81,7 @@ func ParseAssemblyRequest(data []byte) (AssemblyRequest, error) {
 		return AssemblyRequest{}, ErrInvalidAssembly
 	}
 	keys, err := rejectDuplicateKeys(data)
-	if err != nil || len(keys) != 12 {
+	if err != nil || (len(keys) != 12 && len(keys) != 13) || len(keys) == 13 && !keys["author_alternatives"] {
 		return AssemblyRequest{}, ErrInvalidAssembly
 	}
 	for _, key := range []string{"query", "reference_date", "decisions", "author", "mentioned", "document_types", "date", "medium", "emotions", "themes", "semantic_query", "confirm_user_review"} {
@@ -93,23 +94,28 @@ func ParseAssemblyRequest(data []byte) (AssemblyRequest, error) {
 	// Pointers distinguish required collections/strings/bools from nulls. Optional
 	// author/date/medium are allowed to be null, never inferred from the worker.
 	var raw struct {
-		Query             *string           `json:"query"`
-		ReferenceDate     *string           `json:"reference_date"`
-		Decisions         *[]ReviewDecision `json:"decisions"`
-		Author            *ReviewedPerson   `json:"author"`
-		Mentioned         *[]ReviewedPerson `json:"mentioned"`
-		DocumentTypes     *[]string         `json:"document_types"`
-		Date              *ReviewedDate     `json:"date"`
-		Medium            *ReviewedMedium   `json:"medium"`
-		Emotions          *[]ReviewedLabel  `json:"emotions"`
-		Themes            *[]ReviewedLabel  `json:"themes"`
-		SemanticQuery     *string           `json:"semantic_query"`
-		ConfirmUserReview *bool             `json:"confirm_user_review"`
+		Query              *string           `json:"query"`
+		ReferenceDate      *string           `json:"reference_date"`
+		Decisions          *[]ReviewDecision `json:"decisions"`
+		Author             *ReviewedPerson   `json:"author"`
+		AuthorAlternatives *[]ReviewedPerson `json:"author_alternatives"`
+		Mentioned          *[]ReviewedPerson `json:"mentioned"`
+		DocumentTypes      *[]string         `json:"document_types"`
+		Date               *ReviewedDate     `json:"date"`
+		Medium             *ReviewedMedium   `json:"medium"`
+		Emotions           *[]ReviewedLabel  `json:"emotions"`
+		Themes             *[]ReviewedLabel  `json:"themes"`
+		SemanticQuery      *string           `json:"semantic_query"`
+		ConfirmUserReview  *bool             `json:"confirm_user_review"`
 	}
-	if decoder.Decode(&raw) != nil || decoder.Decode(new(any)) != io.EOF || raw.Query == nil || raw.ReferenceDate == nil || raw.Decisions == nil || raw.Mentioned == nil || raw.DocumentTypes == nil || raw.Emotions == nil || raw.Themes == nil || raw.SemanticQuery == nil || raw.ConfirmUserReview == nil {
+	if decoder.Decode(&raw) != nil || decoder.Decode(new(any)) != io.EOF || raw.Query == nil || raw.ReferenceDate == nil || raw.Decisions == nil || raw.Mentioned == nil || raw.DocumentTypes == nil || raw.Emotions == nil || raw.Themes == nil || raw.SemanticQuery == nil || raw.ConfirmUserReview == nil || keys["author_alternatives"] && raw.AuthorAlternatives == nil {
 		return AssemblyRequest{}, ErrInvalidAssembly
 	}
-	return AssemblyRequest{Query: *raw.Query, ReferenceDate: *raw.ReferenceDate, Decisions: *raw.Decisions, Author: raw.Author,
+	authors := []ReviewedPerson(nil)
+	if raw.AuthorAlternatives != nil {
+		authors = *raw.AuthorAlternatives
+	}
+	return AssemblyRequest{Query: *raw.Query, ReferenceDate: *raw.ReferenceDate, Decisions: *raw.Decisions, Author: raw.Author, AuthorAlternatives: authors,
 		Mentioned: *raw.Mentioned, DocumentTypes: *raw.DocumentTypes, Date: raw.Date, Medium: raw.Medium,
 		Emotions: *raw.Emotions, Themes: *raw.Themes, SemanticQuery: *raw.SemanticQuery,
 		ConfirmUserReview: *raw.ConfirmUserReview}, nil
@@ -121,7 +127,7 @@ func ParseAssemblyRequest(data []byte) (AssemblyRequest, error) {
 func ValidateAssembly(input AssemblyRequest) error {
 	if !validText(input.Query, 200) || input.Query == "" || !input.ConfirmUserReview ||
 		!validText(input.SemanticQuery, 200) || len(input.Decisions) != 8 || input.Mentioned == nil || input.DocumentTypes == nil || input.Emotions == nil || input.Themes == nil ||
-		len(input.Mentioned) > 12 || len(input.Emotions) > 12 || len(input.Themes) > 16 {
+		len(input.Mentioned) > 12 || len(input.AuthorAlternatives) > 11 || len(input.AuthorAlternatives) > 0 && input.Author == nil || len(input.Emotions) > 12 || len(input.Themes) > 16 {
 		return ErrInvalidAssembly
 	}
 	day, err := time.Parse("2006-01-02", input.ReferenceDate)
@@ -214,9 +220,22 @@ func ValidateAssembly(input AssemblyRequest) error {
 	if input.Author != nil && !person(*input.Author, true) {
 		return ErrInvalidAssembly
 	}
+	for _, p := range input.AuthorAlternatives {
+		if !person(p, true) {
+			return ErrInvalidAssembly
+		}
+	}
 	seen := map[string]bool{}
 	if input.Author != nil && input.Author.PersonID != "" {
 		seen[input.Author.PersonID] = true
+	}
+	for _, p := range input.AuthorAlternatives {
+		if p.PersonID != "" && seen[p.PersonID] {
+			return ErrInvalidAssembly
+		}
+		if p.PersonID != "" {
+			seen[p.PersonID] = true
+		}
 	}
 	for _, p := range input.Mentioned {
 		if !person(p, false) || p.PersonID != "" && seen[p.PersonID] {
@@ -294,6 +313,7 @@ func (s Service) validateAssemblyForUser(ctx context.Context, user uuid.UUID, in
 	}
 	selector, ok := s.Persons.(PersonSelector)
 	people := append([]ReviewedPerson{}, input.Mentioned...)
+	people = append(people, input.AuthorAlternatives...)
 	if input.Author != nil {
 		people = append(people, *input.Author)
 	}
