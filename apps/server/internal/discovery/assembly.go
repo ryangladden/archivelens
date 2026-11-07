@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -205,14 +207,16 @@ func ValidateAssembly(input AssemblyRequest) error {
 			terms     []string
 			direction string
 		}{{p.RelationshipToUser, "to_user"}, {p.RelationshipToAuthor, "to_author"}} {
+			seenTerms := map[string]bool{}
 			for _, term := range group.terms {
 				if !validText(term, 80) || term == "" {
 					return false
 				}
 				value := NormalizeRelationship(term, group.direction)
-				if value.Status != "exact" && value.Status != "class" {
+				if value.Status != "exact" && value.Status != "class" || seenTerms[value.Value] {
 					return false
 				}
+				seenTerms[value.Value] = true
 			}
 		}
 		return true
@@ -223,6 +227,49 @@ func ValidateAssembly(input AssemblyRequest) error {
 	for _, p := range input.AuthorAlternatives {
 		if !person(p, true) {
 			return ErrInvalidAssembly
+		}
+	}
+	// Relationship-only alternatives without a selected Person cannot claim
+	// distinct identities merely by repeating a synonym or reordering terms.
+	// Direction stays part of the signature; no edge is inferred here.
+	relationSignature := func(p ReviewedPerson) string {
+		if p.PersonID != "" {
+			return ""
+		}
+		groups := [][]string{append([]string(nil), p.RelationshipToUser...), append([]string(nil), p.RelationshipToAuthor...)}
+		for index := range groups {
+			direction := "to_user"
+			if index == 1 {
+				direction = "to_author"
+			}
+			for term := range groups[index] {
+				groups[index][term] = NormalizeRelationship(groups[index][term], direction).Value
+			}
+			sort.Strings(groups[index])
+		}
+		return strings.Join(groups[0], "\x00") + "\x01" + strings.Join(groups[1], "\x00")
+	}
+	seenAuthorTerms := map[string]bool{}
+	if input.Author != nil {
+		if signature := relationSignature(*input.Author); signature != "" {
+			seenAuthorTerms[signature] = true
+		}
+	}
+	for _, p := range input.AuthorAlternatives {
+		if signature := relationSignature(p); signature != "" {
+			if seenAuthorTerms[signature] {
+				return ErrInvalidAssembly
+			}
+			seenAuthorTerms[signature] = true
+		}
+	}
+	seenMentionTerms := map[string]bool{}
+	for _, p := range input.Mentioned {
+		if signature := relationSignature(p); signature != "" {
+			if seenMentionTerms[signature] {
+				return ErrInvalidAssembly
+			}
+			seenMentionTerms[signature] = true
 		}
 	}
 	seen := map[string]bool{}

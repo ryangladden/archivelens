@@ -247,6 +247,9 @@
                   <div class="review-item"><p>Your confirmed Person link suggests <strong>{preview.author_match.name}</strong> for this relationship. It does not confirm who wrote any document.</p>
                     <button type="button" class="button" onclick={() => useRelatedCandidate('author')} disabled={busy}>Choose this Person as author</button></div>
                 {/if}
+                {#if category === 'author'}
+                  <p>The interpreter can propose only one author. If you requested several, choose “Yes, use my choices below” and add each other author yourself; a chosen Person is not evidence that they wrote a document.</p>
+                {/if}
                 {#if category === 'author' && editor.decisions.author === 'selected' && editor.author}
                   <label>Author name (choose a Person below, or leave blank if you only know a relationship)
                     <input bind:value={editor.author.name} maxlength="160" disabled={busy} />

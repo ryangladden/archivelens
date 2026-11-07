@@ -7,7 +7,9 @@ being mistaken for evidence that interpretations are complete or search-ready.
 ## Freeze a genuinely independent corpus before evaluating it
 
 - Collect representative, consented or synthetic queries across explicit and
-  absent author/mention roles, private aliases, kinship direction, document
+  absent author/mention roles, **multiple requested authors/mentions** (the
+  v7 interpreter proposes only one author; extra authors require explicit
+  manual review), private aliases, kinship direction, document
   type, media-as-target versus media-as-topic, absolute/relative/decade dates,
   hard/soft date exclusions, themes, emotions, residual subject, paraphrases,
   mixed criteria, prompt injection, and deliberately unsupported requests.

@@ -484,6 +484,12 @@ release is authorized by that acceptance alone.
   only through user-scoped Person permissions; ambiguity remains unresolved.
   Preview-level PostgreSQL tests recheck both permission and private-alias
   revocation on a subsequent request; this is not document retrieval authorization.
+  The v7 worker can propose only one author; the review-only browser now makes
+  this limitation explicit and lets the reviewer manually add extra selected
+  authors. Review assembly rejects repeated canonical relationship terms or
+  indistinguishable relationship-only alternatives within the same role,
+  while preserving different directions and selections. None of this infers
+  an omitted author from a query or establishes document evidence.
   Go also distinguishes exact supported relationship terms, unresolved phrases,
   direction conflicts, and the versioned broad family class without turning any
   of them into Person IDs. Names must occur in the user's query before a Person

@@ -83,6 +83,32 @@ func TestAssemblyRejectsIncompleteInventedCriteriaAndRechecksIdentity(t *testing
 		t.Fatal("old assembly crossed midnight")
 	}
 }
+func TestAssemblyRejectsDuplicateRelationshipOnlyAlternativesWithoutConflatingDirections(t *testing.T) {
+	input := assembledFixture(uuid.New())
+	input.Author.RelationshipToUser = []string{"wife", "my wife"}
+	if !errors.Is(ValidateAssembly(input), ErrInvalidAssembly) {
+		t.Fatal("synonyms gave one selected author two identical relationships")
+	}
+	input.Author = &ReviewedPerson{RelationshipToUser: []string{"wife"}}
+	input.AuthorAlternatives = []ReviewedPerson{{RelationshipToUser: []string{"my wife"}}}
+	if !errors.Is(ValidateAssembly(input), ErrInvalidAssembly) {
+		t.Fatal("duplicate relationship-only authors became separate alternatives")
+	}
+	input.AuthorAlternatives = []ReviewedPerson{{RelationshipToUser: []string{"family member"}}}
+	if err := ValidateAssembly(input); err != nil {
+		t.Fatal("different reviewed author alternatives were dropped", err)
+	}
+	input.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"wife"}}, {RelationshipToUser: []string{"my wife"}}}
+	selectedReview(&input, "mentioned_people")
+	if !errors.Is(ValidateAssembly(input), ErrInvalidAssembly) {
+		t.Fatal("duplicate relationship-only mentions became separate alternatives")
+	}
+	input.Mentioned = []ReviewedPerson{{RelationshipToUser: []string{"my wife"}, RelationshipToAuthor: []string{"author's wife"}}}
+	if err := ValidateAssembly(input); err != nil {
+		t.Fatal("two explicitly different relationship directions were conflated", err)
+	}
+}
+
 func TestAssemblyRechecksEveryOptionalReviewedAuthorAndRetainsLegacyDrafts(t *testing.T) {
 	user, ada, bea, cy := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	people := &personStub{people: map[string][]uuid.UUID{"Ada": {ada}, "Private Bea": {bea}, "Private Cy": {cy}}}
