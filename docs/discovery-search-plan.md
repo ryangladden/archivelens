@@ -575,7 +575,13 @@ first-person author cue and current Person permission; no relationship called
   permission-scoped snapshot and rejects changed documents, visible identities,
   or edges before they could be returned. A future response must also recheck
   selected aliases and classification status after cross-source assembly;
-  no route invokes these methods or grants access from a review draft.
+  no route invokes these methods or grants access from a review draft. An
+  unused, deterministic window merge now reserves 100 slots for metadata
+  (including its author preference), 50 for independent taxonomy candidates,
+  deduplicates both sources, backfills up to the 200-document cap, and reports
+  either source's truncation. It takes already-authorized bounded IDs only;
+  it does not join evidence, perform response-time alias/classification checks,
+  or produce a relevance score.
 - [ ] **3. ANN + document fusion.** Reuse profile-matched query embedding and
   authorized ANN SQL. Add bounded candidates from both lanes, overlapping-chunk
   deduplication, best-chunk scoring, page union/range formatting, tiered author
