@@ -42,7 +42,7 @@
   let drafts: DraftPage['drafts'] = [];
   let nextCursor = '';
   let selectedDraft = '';
-  let personRole: 'author' | number | null = null;
+  let personRole: 'author' | `author:${number}` | number | null = null;
   let personSearch = '';
   let people: Person[] = [];
   let peopleBusy = false;
@@ -137,7 +137,7 @@
     person[direction] = (event.currentTarget as HTMLInputElement).value.split(',').map((part) => part.trim()).filter(Boolean);
     reviewed = null;
   }
-  async function findPeople(role: 'author' | number) {
+  async function findPeople(role: 'author' | `author:${number}` | number) {
     personRole = role; people = []; peopleError = ''; peopleBusy = true;
     try { people = (await listPersons(1, 20, personSearch.trim())).items; }
     catch (cause) { peopleError = formatApiError(cause, 'People could not be loaded.'); }
@@ -181,7 +181,8 @@
   }
   function choosePerson(person: Person) {
     if (!editor || personRole === null) return;
-    const selection = personRole === 'author' ? editor.author : editor.mentioned[personRole];
+    const selection = personRole === 'author' ? editor.author : typeof personRole === 'string' ?
+      editor.author_alternatives[Number(personRole.slice('author:'.length))] : editor.mentioned[personRole];
     if (!selection) return;
     selection.name = [person.first_name, person.last_name].filter(Boolean).join(' ');
     selection.person_id = person.id;
@@ -254,6 +255,18 @@
                   <button type="button" class="button" onclick={() => findPeople('author')} disabled={busy}>Choose a Person</button>
                   <button type="button" class="text-button" onclick={() => { if (editor?.author) { editor.author.name = ''; editor.author.person_id = ''; } }} disabled={busy}>Clear Person selection</button>
                   <label>How is the author related to you? (optional; use words like “wife” or “brother,” not “self”)<input value={relationText(editor.author, 'relationship_to_user')} oninput={(event) => setRelations(editor!.author!, 'relationship_to_user', event)} disabled={busy} /></label>
+                  {#each editor.author_alternatives as author, index (index)}
+                    <div class="review-item">
+                      <label>Additional author {index + 2} (either author can match)<input bind:value={author.name} maxlength="160" disabled={busy} /></label>
+                      <p>{author.person_id ? 'Selected ID is rechecked on every open.' : 'No Person selected; use a supported relationship only.'}</p>
+                      <button class="button" type="button" onclick={() => findPeople(`author:${index}`)} disabled={busy}>Choose accessible Person</button>
+                      <button class="text-button" type="button" onclick={() => { author.name = ''; author.person_id = ''; reviewed = null; }} disabled={busy}>Clear Person selection</button>
+                      <label>Relationship to you<input value={relationText(author, 'relationship_to_user')} oninput={(event) => setRelations(author, 'relationship_to_user', event)} disabled={busy} /></label>
+                      <button class="text-button" type="button" onclick={() => { editor!.author_alternatives.splice(index, 1); personRole = null; reviewed = null; }} disabled={busy}>Remove author</button>
+                    </div>
+                  {/each}
+                  <button class="button" type="button" onclick={() => { editor!.author_alternatives.push(newReviewedPerson()); reviewed = null; }} disabled={busy || editor.author_alternatives.length >= 11}>Add another author or relationship</button>
+                  <p>Requested authors are alternatives. A document can match any one; extra confirmed authors only break ties after topical relevance.</p>
                 {/if}
                 {#if category === 'mentioned_people' && editor.decisions.mentioned_people === 'selected'}
                   {#each editor.mentioned as person, index (index)}
@@ -311,7 +324,7 @@
                 {#if category === 'semantic_context' && editor.decisions.semantic_context === 'selected'}
                   <label>What is this about? Use your own words<input bind:value={editor.semantic_query} maxlength="200" disabled={busy} /></label>
                 {/if}
-                {#if personRole !== null && (category === 'author' && personRole === 'author' || category === 'mentioned_people' && typeof personRole === 'number')}
+                {#if personRole !== null && (category === 'author' && typeof personRole === 'string' || category === 'mentioned_people' && typeof personRole === 'number')}
                   <div class="review-item" role="region" aria-label="Accessible Person picker">
                     <h3>Choose a Person you can access</h3>
                     <label>Search by name<input bind:value={personSearch} maxlength="160" /></label>

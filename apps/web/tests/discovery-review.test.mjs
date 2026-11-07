@@ -48,6 +48,28 @@ test('model proposals never become selected criteria without an explicit reviewe
   assert.throws(() => buildAssembly(editor), /Unsupported media/);
 });
 
+test('additional authors are explicit OR choices, preserved in drafts and never inferred from proposals', () => {
+  const editor = fromPreview('letters by Ada or Bea mentioning Cy', preview());
+  assert.deepEqual(editor.author_alternatives, []);
+  editor.decisions.author = 'selected';
+  editor.author.person_id = personId;
+  assert.equal('author_alternatives' in buildAssembly(editor), false); // older review bodies remain valid
+  editor.author_alternatives.push({ ...newReviewedPerson(), name: 'Bea' });
+  assert.throws(() => buildAssembly(editor), /Choose an accessible Person/);
+  editor.author_alternatives[0].person_id = draftId;
+  const built = buildAssembly(editor);
+  assert.deepEqual(built.author_alternatives.map((person) => person.person_id), [draftId]);
+  assert.deepEqual(fromSaved(built).author_alternatives, built.author_alternatives);
+  assert.deepEqual(fromSaved({ ...built, author_alternatives: undefined }).author_alternatives, []);
+  editor.decisions.mentioned_people = 'selected';
+  editor.mentioned.push({ ...newReviewedPerson(), name: 'Cy', person_id: draftId });
+  assert.throws(() => buildAssembly(editor), /only once/);
+  editor.mentioned[0].person_id = '00000000-0000-4000-8000-000000000003';
+  assert.equal(buildAssembly(editor).mentioned.length, 1);
+  editor.decisions.author = 'not_requested';
+  assert.equal('author_alternatives' in buildAssembly(editor), false);
+});
+
 test('self proposal stays unselected until the reviewer chooses their Person', () => {
   const proposal = preview();
   proposal.interpretation.author = { name: 'me', relationship_to_user: ['self'] };

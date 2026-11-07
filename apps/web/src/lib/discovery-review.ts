@@ -39,6 +39,7 @@ export type AssemblyInput = {
   reference_date: string;
   decisions: ReviewDecision[];
   author: ReviewedPerson | null;
+  author_alternatives?: ReviewedPerson[]; // optional for existing saved review drafts
   mentioned: ReviewedPerson[];
   document_types: string[];
   date: ReviewedDate | null;
@@ -62,6 +63,7 @@ export type DraftPage = { drafts: { id: string; created_at: string }[]; next_cur
 export type TaxonomyOptions = { emotion_version: string; theme_version: string; emotions: string[]; themes: string[] };
 
 export type ReviewEditor = Omit<AssemblyInput, 'decisions' | 'confirm_user_review'> & {
+  author_alternatives: ReviewedPerson[];
   decisions: Record<DiscoveryCategory, ReviewStatus>;
   dateMode: 'absolute' | 'relative';
 };
@@ -81,6 +83,7 @@ export function fromPreview(query: string, preview: DiscoveryPreview): ReviewEdi
       name: q.author.name ?? '', person_id: '', // a model-resolved candidate is never an explicit user selection
       relationship_to_user: [...(q.author.relationship_to_user ?? [])], relationship_to_author: []
     } : null,
+    author_alternatives: [], // an additional author is never inferred from a model suggestion
     mentioned: (q.mentioned ?? []).map((person) => ({
       name: person.name ?? '', person_id: '', // require a deliberate accessible-Person choice
       relationship_to_user: [...(person.relationship_to_user ?? [])], relationship_to_author: [...(person.relationship_to_author ?? [])]
@@ -98,6 +101,7 @@ export function fromPreview(query: string, preview: DiscoveryPreview): ReviewEdi
 export function fromSaved(input: AssemblyInput): ReviewEditor {
   return {
     ...input,
+    author_alternatives: input.author_alternatives ?? [],
     decisions: Object.fromEntries(input.decisions.map(({ criterion, status }) => [criterion, status])) as Record<DiscoveryCategory, ReviewStatus>,
     dateMode: input.date?.phrase ? 'relative' : 'absolute'
   };
@@ -132,11 +136,18 @@ export function buildAssembly(editor: ReviewEditor): AssemblyInput {
   if (status('author') === 'selected') {
     if (!editor.author) throw new Error('Choose an author or a supported relationship.');
     validPerson(editor.author);
+    if (editor.author_alternatives.length > 11) throw new Error('Choose no more than 12 authors.');
+    editor.author_alternatives.forEach(validPerson);
   }
   if (status('mentioned_people') === 'selected') {
     if (!editor.mentioned.length) throw new Error('Add a mentioned Person or relationship.');
     editor.mentioned.forEach(validPerson);
   }
+  const ids = [status('author') === 'selected' ? editor.author : null,
+    ...(status('author') === 'selected' ? editor.author_alternatives : []),
+    ...(status('mentioned_people') === 'selected' ? editor.mentioned : [])]
+    .map((person) => person?.person_id).filter((id): id is string => !!id);
+  if (new Set(ids).size !== ids.length) throw new Error('Select each Person only once across authors and mentions.');
   if (status('document_type') === 'selected' && !editor.document_types.length ||
       status('date_or_time') === 'selected' && !date ||
       status('emotion') === 'selected' && !editor.emotions.length ||
@@ -148,6 +159,7 @@ export function buildAssembly(editor: ReviewEditor): AssemblyInput {
     query: editor.query, reference_date: editor.reference_date,
     decisions: discoveryCategories.map((criterion) => ({ criterion, status: status(criterion) })),
     author: status('author') === 'selected' ? editor.author : null,
+    ...(status('author') === 'selected' && editor.author_alternatives.length ? { author_alternatives: editor.author_alternatives } : {}),
     mentioned: status('mentioned_people') === 'selected' ? editor.mentioned : [],
     document_types: status('document_type') === 'selected' ? editor.document_types : [],
     date: date ? editor.dateMode === 'relative'

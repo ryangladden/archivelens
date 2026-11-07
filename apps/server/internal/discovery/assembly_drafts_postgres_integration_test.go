@@ -90,6 +90,37 @@ func TestPostgresAssemblyDraftScopesUserAndRechecksPrivateAliasOnOpen(t *testing
 	if _, err := service.OpenAssembly(ctx, user, saved.ID); err != nil {
 		t.Fatal("owner could not open review", err)
 	}
+	bea := uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO persons VALUES ($1,'Bea','')`, []any{bea}},
+		{`INSERT INTO person_permissions VALUES ($1,$2)`, []any{bea, user}},
+		{`INSERT INTO person_aliases VALUES ($1,$2,'private Bea')`, []any{bea, user}},
+	} {
+		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plural := input
+	plural.AuthorAlternatives = []ReviewedPerson{{Name: "private Bea", PersonID: bea.String()}}
+	pluralSaved, err := service.SaveAssembly(ctx, user, plural)
+	if err != nil {
+		t.Fatal("second private author could not be saved", err)
+	}
+	if opened, err := service.OpenAssembly(ctx, user, pluralSaved.ID); err != nil || len(opened.Input.AuthorAlternatives) != 1 {
+		t.Fatal("extra reviewed author lost on draft open", err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE person_id=$1 AND user_id=$2`, bea, user); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := service.OpenAssembly(ctx, user, pluralSaved.ID); !errors.Is(err, ErrAssemblyDraftRequiresReview) || len(opened.Input.AuthorAlternatives) != 0 {
+		t.Fatal("revoked additional author leaked from saved review", err)
+	}
+	if err := service.DeleteAssembly(ctx, user, pluralSaved.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE person_id=$1 AND user_id=$2`, id, user); err != nil {
 		t.Fatal(err)
 	}

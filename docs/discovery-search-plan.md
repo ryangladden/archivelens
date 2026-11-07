@@ -656,7 +656,9 @@ first-person author cue and current Person permission; no relationship called
   not assert that all mentioned Persons must appear in one document. The
   review assembly now also accepts optional extra, individually permission-
   rechecked author selections without breaking existing single-author
-  JSON/drafts. Each selected author and mention now receives an independently
+  JSON/drafts. The experimental review-only browser can manually add and
+  reopen these selections; model proposals do not populate extra authors and
+  no document search is enabled. Each selected author and mention now receives an independently
   bounded, permission-filtered metadata source, positional evidence and a
   final alias recheck; a directed mention-to-author edge can verify only
   against a selected author associated with that same document.
