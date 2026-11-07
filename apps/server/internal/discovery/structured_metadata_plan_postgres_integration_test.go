@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -11,12 +12,20 @@ import (
 )
 
 type candidatePlanTracer struct {
+	sql   string
+	args  []any
+	reads []candidateTracedRead
+}
+type candidateTracedRead struct {
 	sql  string
 	args []any
 }
 
 func (p *candidatePlanTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	p.sql, p.args = data.SQL, append([]any(nil), data.Args...)
+	if strings.HasPrefix(data.SQL, "SELECT ") || strings.HasPrefix(data.SQL, "WITH ") {
+		p.reads = append(p.reads, candidateTracedRead{data.SQL, append([]any(nil), data.Args...)})
+	}
 	return ctx
 }
 func (*candidatePlanTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}

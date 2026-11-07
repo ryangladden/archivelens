@@ -664,8 +664,14 @@ first-person author cue and current Person permission; no relationship called
   pass threshold or archive latency claim. The same indexed taxonomy fixture
   now traces the actual per-label completeness SQL over 200 authorized
   documents (joy matched, sadness proved nonmatched by the complete current
-  run) and records its top-400 EXPLAIN/buffer plan. Evidence/recheck plans and
-  additional taxonomy cardinalities are still outstanding. Add a new
+  run) and records its top-400 EXPLAIN/buffer plan. A separate opt-in probe
+  traces the actual document metadata, permitted association, and directed
+  edge SQL for both the initial evidence read and repeated revalidation at
+  230 and 2,230 synthetic documents (200 authorized, two associations and two
+  edges per included document); it also checks a revoked document fails the
+  recheck. These are still not representative archive timings or an atomic
+  public response guarantee. Additional taxonomy cardinalities and
+  representative plan review remain outstanding. Add a new
   ordered index migration only for an observed bottleneck and rerun the plan.
   An opt-in, isolated-schema, two-session PostgreSQL test now pauses an
   internal window between reads and commits a document-permission revocation,
