@@ -7,10 +7,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func candidateTestDB(t *testing.T) (context.Context, *pgxpool.Pool) {
+	return candidateTestDBWithTracer(t, nil)
+}
+
+func candidateTestDBWithTracer(t *testing.T, tracer pgx.QueryTracer) (context.Context, *pgxpool.Pool) {
 	t.Helper()
 	url := os.Getenv("ARCHIVELENS_TEST_DATABASE_URL")
 	if url == "" {
@@ -23,6 +28,7 @@ func candidateTestDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	cfg.MaxConns = 1
+	cfg.ConnConfig.Tracer = tracer
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
