@@ -67,6 +67,52 @@ func TestPostgresAutomaticWindowOwnerTicketAndExpiry(t *testing.T) {
 	}
 }
 
+func TestPostgresAutomaticWindowNextTicketIsIdempotentAndOwnerScoped(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	user, other := uuid.New(), uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1),($2)`, user, other); err != nil {
+		t.Fatal(err)
+	}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
+	refs := privateTestWindowRefs(user)
+	refs.items = append(refs.items, automaticWindowItemRef{documentID: uuid.New(), excerptStatus: "metadata_only"})
+	first, err := store.Create(ctx, refs, privateTestPlan(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.issueNextTicket(ctx, user, first)
+	if err != nil || second == first || len(second) != 43 {
+		t.Fatal("next private position was not issued", second, err)
+	}
+	repeated, err := store.issueNextTicket(ctx, user, first)
+	if err != nil || repeated != second {
+		t.Fatal("same cursor did not return the same next ticket", repeated, err)
+	}
+	page, err := store.Lookup(ctx, user, second)
+	if err != nil || page.consumed != 2 || len(page.items) != 3 {
+		t.Fatal("next ticket changed ordered references", page, err)
+	}
+	end, err := store.issueNextTicket(ctx, user, second)
+	if err != nil || end != "" {
+		t.Fatal("bounded end issued another cursor", end, err)
+	}
+	if foreign, err := store.issueNextTicket(ctx, other, first); !errors.Is(err, ErrAutomaticWindowInvalid) || foreign != "" {
+		t.Fatal("another user advanced a private cursor", foreign, err)
+	}
+	rotated := store
+	rotated.FingerprintKey = bytes.Repeat([]byte{8}, 32)
+	if rejected, err := rotated.Lookup(ctx, user, first); !errors.Is(err, ErrAutomaticWindowInvalid) || len(rejected.items) != 0 {
+		t.Fatal("changed deployment key reopened old cursor references", rejected, err)
+	}
+	if changed, err := rotated.issueNextTicket(ctx, user, first); !errors.Is(err, ErrAutomaticWindowInvalid) || changed != "" {
+		t.Fatal("rotated deployment key silently replaced the previous cursor", changed, err)
+	}
+	var count int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors`).Scan(&count); err != nil || count != 2 {
+		t.Fatal("cursor replay created duplicate stored hashes", count, err)
+	}
+}
+
 func TestPostgresAutomaticWindowEvictionAndAccountDeletion(t *testing.T) {
 	ctx, db := discoveryWindowTestDB(t)
 	user, other := uuid.New(), uuid.New()

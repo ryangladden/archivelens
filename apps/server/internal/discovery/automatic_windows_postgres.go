@@ -1,12 +1,15 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +36,8 @@ type automaticStoredWindow struct {
 	candidateLimited, semanticApproximate bool
 	structuredStatus, semanticStatus      string
 	profileFingerprint                    []byte
+	cursorNonce                           []byte // random per-window input, not a browser ticket
+	expiresAt                             time.Time
 	items                                 []automaticWindowItemRef // only ordered IDs, selected segment and evidence kind
 }
 
@@ -106,12 +111,17 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 		return "", diagnostics.At(err)
 	}
 	windowID := uuid.New()
-	_, err = tx.Exec(ctx, `INSERT INTO discovery_result_windows
-  (id,user_id,query_fingerprint,score_version,order_version,profile_fingerprint,page_size,item_count,
+	nonce := make([]byte, 32)
+	if _, err = rand.Read(nonce); err != nil {
+		return "", diagnostics.At(err)
+	}
+	var expiresAt time.Time
+	err = tx.QueryRow(ctx, `INSERT INTO discovery_result_windows
+  (id,user_id,query_fingerprint,cursor_nonce,score_version,order_version,profile_fingerprint,page_size,item_count,
    structured_status,semantic_status,candidate_limited,semantic_approximate,expires_at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '15 minutes')`,
-		windowID, owner, queryFingerprint, refs.scoreVersion, refs.orderVersion, profile, pageSize, len(refs.items),
-		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()+interval '15 minutes') RETURNING expires_at`,
+		windowID, owner, queryFingerprint, nonce, refs.scoreVersion, refs.orderVersion, profile, pageSize, len(refs.items),
+		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate).Scan(&expiresAt)
 	if err != nil {
 		return "", diagnostics.At(err)
 	}
@@ -127,11 +137,12 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 	}
 	ticket := ""
 	if len(refs.items) > pageSize {
-		secret := make([]byte, 32)
-		if _, err = rand.Read(secret); err != nil {
-			return "", diagnostics.At(err)
+		ticket, err = deriveAutomaticWindowTicket(s.FingerprintKey, nonce, owner, windowID, pageSize, pageSize, expiresAt,
+			queryFingerprint, profile, refs.scoreVersion, refs.orderVersion)
+		if err != nil {
+			return "", err
 		}
-		ticket = base64.RawURLEncoding.EncodeToString(secret)
+		secret, _ := base64.RawURLEncoding.DecodeString(ticket)
 		hash := sha256.Sum256(secret)
 		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_cursors(token_hash,window_id,consumed)
    VALUES ($1,$2,$3)`, hash[:], windowID, pageSize); err != nil {
@@ -142,6 +153,68 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 		return "", diagnostics.At(err)
 	}
 	return ticket, nil
+}
+
+// issueNextTicket is an internal idempotent position advance only. It does
+// NOT authorize the next page's documents or Person/ranking evidence and must
+// not be called by an HTTP handler before transaction-bound page delivery.
+func (s PostgresAutomaticWindows) issueNextTicket(ctx context.Context, user uuid.UUID, ticket string) (string, error) {
+	window, err := s.Lookup(ctx, user, ticket)
+	if err != nil {
+		return "", err
+	}
+	next := window.consumed + window.pageSize
+	if next >= len(window.items) {
+		return "", nil // end of bounded window, NOT proof of archive completeness
+	}
+	issued, err := deriveAutomaticWindowTicket(s.FingerprintKey, window.cursorNonce, user, window.id, next, window.pageSize,
+		window.expiresAt, window.queryFingerprint, window.profileFingerprint, window.scoreVersion, window.orderVersion)
+	if err != nil {
+		return "", err
+	}
+	secret, _ := base64.RawURLEncoding.DecodeString(issued)
+	hash := sha256.Sum256(secret)
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return "", diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+	var id uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT id FROM discovery_result_windows
+		WHERE id=$1 AND user_id=$2 AND query_fingerprint=$3 AND cursor_nonce=$4
+		AND expires_at=$5 AND expires_at>now() AND page_size=$6 AND item_count=$7
+		AND score_version=$8 AND order_version=$9 AND profile_fingerprint IS NOT DISTINCT FROM $10
+		AND structured_status=$11 AND semantic_status=$12 AND candidate_limited=$13 AND semantic_approximate=$14 FOR UPDATE`, window.id, user,
+		window.queryFingerprint, window.cursorNonce, window.expiresAt, window.pageSize, len(window.items),
+		window.scoreVersion, window.orderVersion, window.profileFingerprint, window.structuredStatus, window.semanticStatus,
+		window.candidateLimited, window.semanticApproximate).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrAutomaticWindowInvalid
+	}
+	if err != nil {
+		return "", diagnostics.At(err)
+	}
+	result, err := tx.Exec(ctx, `INSERT INTO discovery_result_window_cursors(token_hash,window_id,consumed)
+		VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, hash[:], id, next)
+	if err != nil {
+		return "", diagnostics.At(err)
+	}
+	if result.RowsAffected() == 0 {
+		var existing []byte
+		if err = tx.QueryRow(ctx, `SELECT token_hash FROM discovery_result_window_cursors
+			WHERE window_id=$1 AND consumed=$2`, id, next).Scan(&existing); errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrAutomaticWindowInvalid
+		} else if err != nil {
+			return "", diagnostics.At(err)
+		}
+		if !bytes.Equal(existing, hash[:]) {
+			return "", ErrAutomaticWindowInvalid // e.g. a rotated deployment key
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return "", diagnostics.At(err)
+	}
+	return issued, nil
 }
 
 // PurgeExpired deletes a bounded number of expired owner windows and cascades
@@ -179,11 +252,11 @@ func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ti
 	defer tx.Rollback(ctx)
 	window := automaticStoredWindow{owner: user, items: []automaticWindowItemRef{}}
 	var count int
-	err = tx.QueryRow(ctx, `SELECT w.id,c.consumed,w.page_size,w.item_count,w.query_fingerprint,w.score_version,w.order_version,
+	err = tx.QueryRow(ctx, `SELECT w.id,c.consumed,w.page_size,w.item_count,w.query_fingerprint,w.cursor_nonce,w.expires_at,w.score_version,w.order_version,
   w.profile_fingerprint,w.structured_status,w.semantic_status,w.candidate_limited,w.semantic_approximate
   FROM discovery_result_window_cursors c JOIN discovery_result_windows w ON w.id=c.window_id
   WHERE c.token_hash=$1 AND w.user_id=$2 AND w.expires_at>now()`, hash[:], user).
-		Scan(&window.id, &window.consumed, &window.pageSize, &count, &window.queryFingerprint, &window.scoreVersion,
+		Scan(&window.id, &window.consumed, &window.pageSize, &count, &window.queryFingerprint, &window.cursorNonce, &window.expiresAt, &window.scoreVersion,
 			&window.orderVersion, &window.profileFingerprint, &window.structuredStatus, &window.semanticStatus,
 			&window.candidateLimited, &window.semanticApproximate)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -194,7 +267,16 @@ func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ti
 	}
 	if count < 0 || count > MaxStructuredDocuments || window.consumed < 0 || window.consumed > count ||
 		window.pageSize < 1 || window.pageSize > MaxResultPageSize || window.scoreVersion != ScoreVersion || window.orderVersion != AutomaticOrderVersion ||
-		len(window.queryFingerprint) != 32 || (window.semanticStatus == "ok") != (len(window.profileFingerprint) == 32) {
+		len(window.queryFingerprint) != 32 || len(window.cursorNonce) != 32 || (window.semanticStatus == "ok") != (len(window.profileFingerprint) == 32) {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	expectedTicket, err := deriveAutomaticWindowTicket(s.FingerprintKey, window.cursorNonce, user, window.id, window.consumed,
+		window.pageSize, window.expiresAt, window.queryFingerprint, window.profileFingerprint, window.scoreVersion, window.orderVersion)
+	if err != nil {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	expectedSecret, _ := base64.RawURLEncoding.DecodeString(expectedTicket)
+	if subtle.ConstantTimeCompare(secret, expectedSecret) != 1 {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
 	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,best_segment_id,excerpt_status FROM discovery_result_window_items

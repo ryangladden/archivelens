@@ -5,6 +5,7 @@ CREATE TABLE discovery_result_windows (
     id uuid PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     query_fingerprint bytea NOT NULL CHECK (octet_length(query_fingerprint) = 32),
+    cursor_nonce bytea NOT NULL CHECK (octet_length(cursor_nonce) = 32),
     score_version text NOT NULL CHECK (length(score_version) BETWEEN 1 AND 80),
     order_version text NOT NULL CHECK (length(order_version) BETWEEN 1 AND 80),
     profile_fingerprint bytea CHECK (profile_fingerprint IS NULL OR octet_length(profile_fingerprint) = 32),
