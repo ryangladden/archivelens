@@ -1,0 +1,176 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/documents"
+)
+
+// ErrAutomaticCriteriaUnserved means the effective plan cannot be executed in
+// full by this narrow internal path. A future public request needs an explicit
+// partial-search choice rather than silently dropping these clauses.
+var ErrAutomaticCriteriaUnserved = errors.New("Discovery automatic criteria not fully served")
+
+// AutomaticTopicWindow is an INTERNAL single bounded page, not a public result,
+// calibrated score, exhaustive ANN nonmatch, cursor or response-time grant.
+// Source status and caps must survive even when one lane supplied candidates.
+type AutomaticTopicWindow struct {
+	Emotions            []AutomaticTaxonomyCriterion
+	Themes              []AutomaticTaxonomyCriterion
+	SemanticQuery       string
+	Items               []FusedBestExcerpt
+	StructuredStatus    string // ok, failed, not_requested
+	SemanticStatus      string // ok, failed, not_requested
+	StructuredLimited   bool
+	ANNLimited          bool
+	SemanticApproximate bool  // ANN is approximate even when its window is not full
+	structuredCause     error // internal only; never returned in a public response/log
+	semanticCause       error
+}
+
+func (w AutomaticTopicWindow) SourceCauses() (structured, semantic error) {
+	return w.structuredCause, w.semanticCause
+}
+
+type AutomaticTopicStores struct {
+	Structured StructuredWindowStores
+	ANN        ANNCandidateStore
+	ANNText    ANNPassageTextStore
+	Embedder   documents.QueryEmbedder
+	SpanRanges CurrentSpanRangeStore
+}
+
+// AutomaticTopicWindow supports only exact/adjacent deployed taxonomy labels
+// and query-only residual semantic wording. People, types, dates, scope caps,
+// and unresolved clauses require an explicit future partial-search decision.
+// It never interprets the query, trusts a browser-selected Person, invents a
+// percentage or exposes documents through HTTP. A pre-validated internal plan
+// from PlanAutomaticCriteria is required; the validator below is defense in
+// depth, not an independent interpretation of the user's original wording.
+func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan AutomaticCriteriaPlan) (AutomaticTopicWindow, error) {
+	if user == uuid.Nil || !validText(plan.Query, 200) || plan.Query == "" {
+		return AutomaticTopicWindow{}, ErrInvalidCandidate
+	}
+	if plan.ScopeLimited || len(plan.People) > 0 || len(plan.DocumentTypes) > 0 || plan.Date != nil {
+		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
+	}
+	requestedANN := plan.SemanticQuery != ""
+	if requestedANN && (!validText(plan.SemanticQuery, 200) || !hasUnservedCode(plan.Unserved, "semantic_lane_unavailable")) ||
+		!requestedANN && hasUnservedCode(plan.Unserved, "semantic_lane_unavailable") {
+		return AutomaticTopicWindow{}, ErrInvalidCandidate
+	}
+	for _, code := range plan.Unserved {
+		if code != "semantic_lane_unavailable" {
+			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
+		}
+	}
+	out := AutomaticTopicWindow{Emotions: append([]AutomaticTaxonomyCriterion(nil), plan.Emotions...),
+		Themes: append([]AutomaticTaxonomyCriterion(nil), plan.Themes...), SemanticQuery: plan.SemanticQuery,
+		Items: []FusedBestExcerpt{}, StructuredStatus: "not_requested", SemanticStatus: "not_requested", SemanticApproximate: requestedANN}
+	q := StructuredWindowRequest{}
+	if len(plan.Emotions)+len(plan.Themes) > 0 {
+		class := ClassificationCandidateQuery{}
+		seenEmotion, seenTheme := map[string]bool{}, map[string]bool{}
+		for _, item := range plan.Emotions {
+			if !seenEmotion[item.Label] {
+				class.Emotions = append(class.Emotions, item.Label)
+				seenEmotion[item.Label] = true
+			}
+			class.Mappings = append(class.Mappings, StructuredTaxonomyMapping{Criterion: ScoreEmotion, RequestedTerm: item.RequestedTerm, Label: item.Label, Match: item.Match})
+		}
+		for _, item := range plan.Themes {
+			if !seenTheme[item.Label] {
+				class.Themes = append(class.Themes, item.Label)
+				seenTheme[item.Label] = true
+			}
+			class.Mappings = append(class.Mappings, StructuredTaxonomyMapping{Criterion: ScoreTheme, RequestedTerm: item.RequestedTerm, Label: item.Label, Match: item.Match})
+		}
+		if err := class.validate(); err != nil {
+			return AutomaticTopicWindow{}, err
+		}
+		q.Taxonomy = &class
+	}
+	if q.Taxonomy == nil && !requestedANN {
+		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
+	}
+	w := StructuredWindow{}
+	if q.Taxonomy != nil {
+		var err error
+		w, err = s.Structured.Load(ctx, user, q)
+		if err != nil {
+			if !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+				return AutomaticTopicWindow{}, err
+			}
+			out.StructuredStatus = "failed"
+			out.structuredCause = err
+			w = StructuredWindow{Evidence: []StructuredEvidence{}, MetadataCriteria: []StructuredMetadataCriterion{},
+				ClassificationUnavailable: true}
+		} else {
+			out.StructuredStatus = "ok"
+		}
+	}
+	var ann ANNWindow
+	var annQuery *ANNQuery
+	if requestedANN {
+		if s.Embedder == nil || s.ANN == nil {
+			out.SemanticStatus = "failed"
+			out.semanticCause = ErrANNUnavailable
+		} else {
+			window, query, err := RetrieveDiscoveryANN(ctx, user, plan, s.Embedder, s.ANN)
+			if err != nil {
+				if !errors.Is(err, ErrANNUnavailable) {
+					return AutomaticTopicWindow{}, err
+				}
+				out.SemanticStatus = "failed"
+				out.semanticCause = err
+			} else {
+				ann = window
+				annQuery = &query
+				out.SemanticStatus = "ok"
+			}
+		}
+	}
+	if out.StructuredStatus == "failed" && (out.SemanticStatus == "failed" || out.SemanticStatus == "not_requested") ||
+		out.SemanticStatus == "failed" && out.StructuredStatus == "not_requested" {
+		return AutomaticTopicWindow{}, errors.Join(ErrStructuredEvidenceUnavailable, out.structuredCause, out.semanticCause)
+	}
+	input := DiscoveryFusionInput{StructuredRequested: q.Taxonomy != nil, ANNRequested: requestedANN,
+		StructuredUnavailable: out.StructuredStatus == "failed", ANNUnavailable: out.SemanticStatus == "failed"}
+	if out.StructuredStatus == "ok" {
+		for _, doc := range w.Evidence {
+			input.Structured.Items = append(input.Structured.Items, doc.DocumentID)
+		}
+		input.Structured.CandidateLimited = w.CandidateLimited
+	}
+	if out.SemanticStatus == "ok" {
+		input.ANN = &ann
+	}
+	fusion, err := ShapeDiscoveryCandidateFusion(input)
+	if err != nil {
+		return AutomaticTopicWindow{}, err
+	}
+	out.StructuredLimited, out.ANNLimited = fusion.StructuredLimited, fusion.ANNLimited
+	if len(fusion.Documents) == 0 {
+		return out, nil
+	} // bounded/approximate empty, NOT proof of complete recall
+	checked, err := (DiscoveryFusionStores{Evidence: s.Structured.Evidence, Revalidator: s.Structured.Revalidator, ANN: s.ANN}).
+		RecheckFusedCandidates(ctx, user, fusion, annQuery)
+	if err != nil {
+		return AutomaticTopicWindow{}, err
+	}
+	groups, err := LoadFusedPassageOverlap(ctx, user, checked, w, s.SpanRanges)
+	if err != nil {
+		return AutomaticTopicWindow{}, err
+	}
+	var excerpts *ANNExcerptSource
+	if annQuery != nil && s.ANNText != nil {
+		excerpts = &ANNExcerptSource{Reader: s.ANNText, Query: *annQuery}
+	}
+	out.Items, err = s.Structured.PrepareFusedBestExcerpts(ctx, user, q, w, checked, groups, excerpts)
+	if err != nil {
+		return AutomaticTopicWindow{}, err
+	}
+	return out, nil
+}

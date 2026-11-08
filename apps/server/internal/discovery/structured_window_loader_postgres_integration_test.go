@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,12 +69,14 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		`CREATE TEMP TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
 		`CREATE TEMP TABLE page_spans (page_id uuid,span_id uuid UNIQUE,ordinal_on_page integer)`,
 		`CREATE TEMP TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
+		`CREATE TEMP TABLE embedding_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,provider_type text,model text,model_version text,configuration_version text,dimensions int,metric text)`,
+		`CREATE TEMP TABLE segment_embeddings (id uuid PRIMARY KEY,segment_id uuid,embedding_run_id uuid,content_sha256 text,dimensions int,is_current bool,embedding vector(768))`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
 		}
 	}
-	user, other, author, metaDoc, classDoc, hidden, stale := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	user, other, author, metaDoc, classDoc, hidden, stale, annDoc := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, entry := range []struct {
 		sql  string
 		args []any
@@ -126,6 +129,39 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256='stale' WHERE segment_id=$1`, segment); err != nil {
 				t.Fatal(err)
 			}
+		}
+	}
+	// An accessible ANN-only document lacks any classification run. A real
+	// automatic query must still reach it without claiming a checked emotion.
+	trans, norm, segRun, embeddingRun, segment, first, last := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO documents VALUES ($1,'Semantic','journal','1975-01-06','uploaded','visual','2026-01-03','day')`, []any{annDoc}},
+		{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{annDoc, user}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-01-01')`, []any{trans, annDoc}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{norm, annDoc, trans}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1)`, []any{segRun, annDoc, norm}},
+		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first, last, trans}},
+		{`INSERT INTO document_segments (id,segmentation_run_id,content,first_span_id,last_span_id) VALUES ($1,$2,'semantic passage',$3,$4)`, []any{segment, segRun, first, last}},
+		{`INSERT INTO embedding_runs VALUES ($1,$2,$3,'succeeded','ollama','nomic-embed-text','digest','segment-content-v1',768,'cosine')`, []any{embeddingRun, annDoc, segRun}},
+		{`INSERT INTO segment_embeddings VALUES ($1,$2,$3,encode(sha256(convert_to('semantic passage','UTF8')),'hex'),768,true,$4::vector)`, []any{uuid.New(), segment, embeddingRun, "[1" + strings.Repeat(",0", 767) + "]"}},
+	} {
+		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, page := range []struct {
+		number int
+		span   uuid.UUID
+	}{{7, first}, {9, last}} {
+		id := uuid.New()
+		if _, err := db.Exec(ctx, `INSERT INTO pages VALUES ($1,$2,$3)`, id, annDoc, page.number); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO page_spans VALUES ($1,$2,0)`, id, page.span); err != nil {
+			t.Fatal(err)
 		}
 	}
 	before := "1970"
@@ -200,6 +236,19 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		if doc.DocumentID != classDoc && len(doc.Passages) != 0 {
 			t.Fatal("unknown classification supplied a snippet", doc)
 		}
+	}
+	automatic := AutomaticTopicStores{Structured: store, ANN: PostgresANNCandidates{DB: db}, ANNText: PostgresANNPassageText{DB: db},
+		Embedder: &queryEmbeddingStub{embedding: testANNEmbedding(768)}, SpanRanges: PostgresCurrentSpanRanges{DB: db}}
+	plan := AutomaticCriteriaPlan{Query: "joy about moving", Emotions: []AutomaticTaxonomyCriterion{{RequestedTerm: "joy", Label: "joy", Match: "exact"}},
+		SemanticQuery: "moving", Unserved: []string{"semantic_lane_unavailable"}}
+	live, err := automatic.Load(ctx, user, plan)
+	if err != nil || live.StructuredStatus != "ok" || live.SemanticStatus != "ok" || len(live.Items) != 2 ||
+		live.Items[0].Candidate.DocumentID != classDoc || live.Items[0].Excerpt == nil ||
+		!reflect.DeepEqual(live.Items[0].Excerpt.Pages, []int{2, 5, 20}) ||
+		live.Items[1].Candidate.DocumentID != annDoc || live.Items[1].Candidate.ClassificationStatus != "not_checked" ||
+		live.Items[1].Excerpt == nil || live.Items[1].Excerpt.Snippet != "semantic passage" ||
+		!reflect.DeepEqual(live.Items[1].Excerpt.Pages, []int{7, 9}) {
+		t.Fatalf("real automatic taxonomy+ANN path dropped permitted evidence or invented classification: %+v %v", live, err)
 	}
 	// A page link in the wrong document is not a citation, and no page 1 is
 	// invented for an otherwise valid normalized segment.
