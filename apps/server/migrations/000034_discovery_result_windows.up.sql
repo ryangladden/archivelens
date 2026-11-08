@@ -30,6 +30,7 @@ CREATE TABLE discovery_result_window_items (
     window_id uuid NOT NULL REFERENCES discovery_result_windows(id) ON DELETE CASCADE,
     ordinal smallint NOT NULL CHECK (ordinal BETWEEN 0 AND 199),
     document_id uuid NOT NULL,
+    document_updated_at timestamptz NOT NULL,
     best_segment_id uuid,
     excerpt_status text NOT NULL CHECK (excerpt_status IN ('metadata_only','checked_classification','checked_ann','ann_excerpt_unavailable')),
     PRIMARY KEY (window_id, ordinal),

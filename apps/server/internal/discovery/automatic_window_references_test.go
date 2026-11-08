@@ -25,7 +25,7 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 		t.Fatal("missing private ordered references", refs, err)
 	}
 	for index, ref := range refs.items {
-		if ref.documentID != w.Items[index].Candidate.DocumentID || ref.bestSegmentID != w.Items[index].Candidate.BestSegmentID || ref.excerptStatus != w.Items[index].ExcerptStatus {
+		if ref.documentID != w.Items[index].Candidate.DocumentID || !ref.documentRevision.Equal(w.Items[index].Candidate.DocumentUpdatedAt) || ref.bestSegmentID != w.Items[index].Candidate.BestSegmentID || ref.excerptStatus != w.Items[index].ExcerptStatus {
 			t.Fatal("reference changed checked order or best segment", refs)
 		}
 	}

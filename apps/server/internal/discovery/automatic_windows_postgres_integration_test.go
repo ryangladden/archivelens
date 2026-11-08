@@ -11,9 +11,11 @@ import (
 )
 
 func privateTestWindowRefs(owner uuid.UUID) automaticWindowReferences {
+	revision := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	return automaticWindowReferences{owner: owner, scoreVersion: ScoreVersion, orderVersion: AutomaticOrderVersion,
 		structuredStatus: "ok", semanticStatus: "not_requested", items: []automaticWindowItemRef{
-			{documentID: uuid.New(), excerptStatus: "metadata_only"}, {documentID: uuid.New(), excerptStatus: "metadata_only"},
+			{documentID: uuid.New(), documentRevision: revision, excerptStatus: "metadata_only"},
+			{documentID: uuid.New(), documentRevision: revision, excerptStatus: "metadata_only"},
 		}}
 }
 func privateTestPlan() AutomaticCriteriaPlan {
@@ -75,7 +77,7 @@ func TestPostgresAutomaticWindowNextTicketIsIdempotentAndOwnerScoped(t *testing.
 	}
 	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
 	refs := privateTestWindowRefs(user)
-	refs.items = append(refs.items, automaticWindowItemRef{documentID: uuid.New(), excerptStatus: "metadata_only"})
+	refs.items = append(refs.items, automaticWindowItemRef{documentID: uuid.New(), documentRevision: refs.items[0].documentRevision, excerptStatus: "metadata_only"})
 	first, err := store.Create(ctx, refs, privateTestPlan(), 1)
 	if err != nil {
 		t.Fatal(err)

@@ -81,7 +81,7 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 	}
 	seen := map[uuid.UUID]bool{}
 	for _, ref := range refs.items {
-		if ref.documentID == uuid.Nil || seen[ref.documentID] ||
+		if ref.documentID == uuid.Nil || ref.documentRevision.IsZero() || seen[ref.documentID] ||
 			(ref.excerptStatus == "metadata_only") != (ref.bestSegmentID == uuid.Nil) ||
 			!validAutomaticDocumentStatus(ref.excerptStatus, "metadata_only", "checked_classification", "checked_ann", "ann_excerpt_unavailable") {
 			return "", ErrInvalidCandidate
@@ -131,8 +131,8 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 		if ref.bestSegmentID != uuid.Nil {
 			segment = ref.bestSegmentID
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,best_segment_id,excerpt_status)
-   VALUES ($1,$2,$3,$4,$5)`, windowID, ordinal, ref.documentID, segment, ref.excerptStatus); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,document_updated_at,best_segment_id,excerpt_status)
+   VALUES ($1,$2,$3,$4,$5,$6)`, windowID, ordinal, ref.documentID, ref.documentRevision, segment, ref.excerptStatus); err != nil {
 			return "", diagnostics.At(err)
 		}
 	}
@@ -238,7 +238,29 @@ func (s PostgresAutomaticWindows) PurgeExpired(ctx context.Context, limit int) (
 // revision, excerpt and page still MUST happen in one consistent transaction
 // at actual delivery; this method alone must never build a browser result.
 func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ticket string) (automaticStoredWindow, error) {
-	if s.DB == nil || user == uuid.Nil || len(ticket) != 43 {
+	if s.DB == nil {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return automaticStoredWindow{}, diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+	window, err := s.lookupWindowTx(ctx, tx, user, ticket)
+	if err != nil {
+		return automaticStoredWindow{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return automaticStoredWindow{}, diagnostics.At(err)
+	}
+	return window, nil
+}
+
+// lookupWindowTx shares the SAME snapshot as a subsequent current-evidence
+// read. It only checks the ticket/owner and reference integrity; not access to
+// any document, Person, classification, snippet or page.
+func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, ticket string) (automaticStoredWindow, error) {
+	if tx == nil || user == uuid.Nil || len(ticket) != 43 {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
 	secret, err := base64.RawURLEncoding.DecodeString(ticket)
@@ -246,11 +268,6 @@ func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ti
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
 	hash := sha256.Sum256(secret)
-	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
-	if err != nil {
-		return automaticStoredWindow{}, diagnostics.At(err)
-	}
-	defer tx.Rollback(ctx)
 	window := automaticStoredWindow{owner: user, items: []automaticWindowItemRef{}}
 	var count int
 	err = tx.QueryRow(ctx, `SELECT w.id,c.consumed,w.page_size,w.item_count,w.query_fingerprint,w.cursor_nonce,w.expires_at,w.score_version,w.order_version,
@@ -280,7 +297,7 @@ func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ti
 	if subtle.ConstantTimeCompare(secret, expectedSecret) != 1 {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
-	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,best_segment_id,excerpt_status FROM discovery_result_window_items
+	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,document_updated_at,best_segment_id,excerpt_status FROM discovery_result_window_items
   WHERE window_id=$1 ORDER BY ordinal`, window.id)
 	if err != nil {
 		return automaticStoredWindow{}, diagnostics.At(err)
@@ -289,10 +306,10 @@ func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ti
 		var ordinal int
 		var ref automaticWindowItemRef
 		var segment *uuid.UUID
-		if err = rows.Scan(&ordinal, &ref.documentID, &segment, &ref.excerptStatus); err != nil {
+		if err = rows.Scan(&ordinal, &ref.documentID, &ref.documentRevision, &segment, &ref.excerptStatus); err != nil {
 			break
 		}
-		if ordinal != len(window.items) || ref.documentID == uuid.Nil {
+		if ordinal != len(window.items) || ref.documentID == uuid.Nil || ref.documentRevision.IsZero() {
 			err = ErrAutomaticWindowInvalid
 			break
 		}
@@ -317,9 +334,6 @@ func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ti
 	}
 	if len(window.items) != count {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return automaticStoredWindow{}, diagnostics.At(err)
 	}
 	return window, nil
 }

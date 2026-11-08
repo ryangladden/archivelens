@@ -1,0 +1,73 @@
+package discovery
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	for _, sql := range []string{
+		`CREATE TABLE documents (id uuid PRIMARY KEY,updated_at timestamptz NOT NULL,upload_state text NOT NULL,medium text NOT NULL)`,
+		`CREATE TABLE document_permissions (document_id uuid NOT NULL,user_id uuid NOT NULL,PRIMARY KEY(document_id,user_id))`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user, other := uuid.New(), uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1),($2)`, user, other); err != nil {
+		t.Fatal(err)
+	}
+	refs := privateTestWindowRefs(user)
+	for _, ref := range refs.items {
+		if _, err := db.Exec(ctx, `INSERT INTO documents VALUES ($1,$2,'uploaded','visual')`, ref.documentID, ref.documentRevision); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, ref.documentID, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
+	ticket, err := store.Create(ctx, refs, privateTestPlan(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := store.readCurrentDocumentSlice(ctx, user, ticket)
+	if err != nil || len(checked.refs) != 1 || checked.refs[0].documentID != refs.items[1].documentID || checked.consumed != 1 || checked.end != 2 {
+		t.Fatal("owner's current page-two document was not checked", checked, err)
+	}
+	if foreign, err := store.readCurrentDocumentSlice(ctx, other, ticket); !errors.Is(err, ErrAutomaticWindowInvalid) || len(foreign.refs) != 0 {
+		t.Fatal("other user read document references from a stolen ticket", foreign, err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[1].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {
+		t.Fatal("revoked second-page document yielded partial references", stale, err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, refs.items[1].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE documents SET updated_at=updated_at+interval '1 second' WHERE id=$1`, refs.items[1].documentID); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {
+		t.Fatal("changed document revision was accepted as old rank", stale, err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE documents SET updated_at=$2,medium='audio' WHERE id=$1`, refs.items[1].documentID, refs.items[1].documentRevision); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {
+		t.Fatal("changed medium survived permission scoped read", stale, err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE documents SET medium='visual',upload_state='pending' WHERE id=$1`, refs.items[1].documentID); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {
+		t.Fatal("pending document passed uploaded-only page read", stale, err)
+	}
+}

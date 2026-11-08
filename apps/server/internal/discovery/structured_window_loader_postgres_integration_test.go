@@ -305,7 +305,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	strictOnly, err := automatic.Load(ctx, user, strict)
 	if err != nil || len(strictOnly.Items) != 1 || strictOnly.Items[0].Candidate.DocumentID != metaDoc ||
 		len(strictOnly.DateChecks) != 1 || strictOnly.DateChecks[0].Status != "verified" ||
-		strictOnly.DateFallbackStatus != "not_applicable" || strictOnly.Items[0].Excerpt != nil ||
+		strictOnly.DateFallbackStatus != "not_applicable" || strictOnly.Items[0].Excerpt != nil || strictOnly.Items[0].Candidate.DocumentUpdatedAt.IsZero() ||
 		len(strictOnly.DocumentCriteria) != 1 || len(strictOnly.DocumentCriteria[0].Checks) != 1 || strictOnly.DocumentCriteria[0].Checks[0].Status != "verified" {
 		t.Fatal("explicit hard date-only SQL included an excluded document or invented a passage", strictOnly, err)
 	}

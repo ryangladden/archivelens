@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"reflect"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -17,6 +18,7 @@ const AutomaticOrderVersion = "discovery-internal-order-v1"
 // search result or authorization to disclose document or Person fields.
 type FusedTopicalCandidate struct {
 	DocumentID           uuid.UUID
+	DocumentUpdatedAt    time.Time // current checked document revision, never a ranking input
 	BestSegmentID        uuid.UUID // nil on metadata-only candidates
 	TopicTier            string    // exact, adjacent, semantic_candidate, unsupported
 	TopicReasonCode      string    // Go-owned; never model-provided prose
@@ -121,12 +123,15 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 	}
 	out := make([]FusedTopicalCandidate, 0, len(best))
 	for index, selected := range best {
+		if index >= len(fused.Documents) || index >= len(fused.Candidates.Documents) || fused.Documents[index].DocumentID != selected.DocumentID {
+			return nil, ErrStructuredEvidenceChanged
+		}
 		candidate := fused.Candidates.Documents[index]
 		if !candidate.Structured && !candidate.ANN || candidate.ANN && len(candidate.ANNReferences) == 0 ||
 			!candidate.ANN && len(candidate.ANNReferences) != 0 {
 			return nil, ErrStructuredEvidenceChanged
 		}
-		item := FusedTopicalCandidate{DocumentID: selected.DocumentID, BestSegmentID: selected.SegmentID,
+		item := FusedTopicalCandidate{DocumentID: selected.DocumentID, DocumentUpdatedAt: fused.Documents[index].UpdatedAt, BestSegmentID: selected.SegmentID,
 			AuthorTier: "not_applicable", AuthorStatus: "not_requested", MentionStatus: "not_requested", TypeStatus: "not_requested", DateStatus: "not_requested",
 			TopicTier: selected.TopicTier, ExactCategories: selected.ExactCategories, AdjacentCategories: selected.AdjacentCategories,
 			StructuredSelected: candidate.Structured, ANNSelected: candidate.ANN,

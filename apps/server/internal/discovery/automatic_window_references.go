@@ -1,6 +1,10 @@
 package discovery
 
-import "github.com/google/uuid"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // automaticWindowReferences is a deliberately private ordered reference list.
 // It is NOT persisted, a cursor, a permission grant or a replacement for the
@@ -20,9 +24,10 @@ type automaticWindowReferences struct {
 }
 
 type automaticWindowItemRef struct {
-	documentID    uuid.UUID
-	bestSegmentID uuid.UUID // nil for metadata-only results
-	excerptStatus string    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	documentID       uuid.UUID
+	documentRevision time.Time // checked documents.updated_at; no text or Person field
+	bestSegmentID    uuid.UUID // nil for metadata-only results
+	excerptStatus    string    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
 }
 
 func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowReferences, error) {
@@ -70,7 +75,7 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 		default:
 			return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 		}
-		refs.items = append(refs.items, automaticWindowItemRef{documentID: id, bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus})
+		refs.items = append(refs.items, automaticWindowItemRef{documentID: id, documentRevision: candidate.DocumentUpdatedAt, bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus})
 	}
 	return refs, nil
 }
