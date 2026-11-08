@@ -145,7 +145,7 @@ func (s Service) PlanAutomaticCriteria(ctx context.Context, user uuid.UUID, quer
 		plan.Unserved = append(plan.Unserved, "semantic_lane_unavailable")
 	}
 	for _, clarification := range preview.Clarifications {
-		if clarification.Code == "unresolved_relationship" || clarification.Code == "direction_conflict" || clarification.Code == "unanchored_document_type" || clarification.Code == "unanchored_taxonomy_term" {
+		if clarification.Code == "unresolved_relationship" || clarification.Code == "direction_conflict" || clarification.Code == "unanchored_document_type" || clarification.Code == "unanchored_taxonomy_term" || clarification.Code == "hard_date_requires_confirmation" {
 			plan.Unserved = appendUniqueCode(plan.Unserved, clarification.Code)
 		}
 	}

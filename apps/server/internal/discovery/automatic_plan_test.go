@@ -98,6 +98,27 @@ func TestAutomaticPlanDoesNotApplyUnsupportedModelMappingOrDropSemanticClause(t 
 	}
 }
 
+func TestAutomaticPlanDoesNotSilentlySoftenOrHardFilterConflictingDateIntent(t *testing.T) {
+	worker := sample()
+	worker.Interpretation = Interpretation{DocumentTypes: []string{"letter"}, Date: &DateIntent{Before: str("1970")}}
+	service := Service{Parser: &parserStub{result: worker}, Persons: &personStub{}}
+	store := &automaticPeopleStub{}
+	plan, err := service.PlanAutomaticCriteria(context.Background(), uuid.New(), "only letters before 1970", store)
+	if err != nil || plan.Date == nil || plan.Date.Hard || !containsCode(plan.Unserved, "hard_date_requires_confirmation") {
+		t.Fatal("model soft date hid the user's explicitly strict bound", plan, err)
+	}
+	worker.Interpretation.Date.Hard = true
+	plan, err = service.PlanAutomaticCriteria(context.Background(), uuid.New(), "letters before 1970", store)
+	if err != nil || plan.Date == nil || plan.Date.Hard || !containsCode(plan.Unserved, "hard_date_requires_confirmation") {
+		t.Fatal("model hard date silently became an executable soft preference", plan, err)
+	}
+	worker.Interpretation.Date.Hard = false
+	plan, err = service.PlanAutomaticCriteria(context.Background(), uuid.New(), "letters before 1970", store)
+	if err != nil || plan.Date == nil || plan.Date.Hard || containsCode(plan.Unserved, "hard_date_requires_confirmation") {
+		t.Fatal("ordinary quoted soft bound required a hard confirmation", plan, err)
+	}
+}
+
 func containsCode(items []string, value string) bool {
 	for _, item := range items {
 		if item == value {
