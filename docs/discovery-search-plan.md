@@ -128,7 +128,12 @@ status and full alias rechecks; it does not serve a second dependent clause or
 mix this shape with a selected author. Another as-yet-undeployed internal
 increment keeps two distinct, independently role-cued **unnamed** author-relative
 clauses as separate positional checks and rejects duplicate or unanchored clauses;
-it does not run a selected-author cross-product for them. Sequential rechecks are not an
+it does not run a selected-author cross-product for them. A further internal
+handoff snapshots the API-owned attempted criteria and all permitted selected
+Person alternatives with independent source-failure status, shared structured
+window cap and ANN cap/approximation status only
+after a successful bounded window; it is neither verified overall criterion
+coverage nor permission to disclose private fields. Sequential rechecks are not an
 atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
 interpretation, current permission-scoped Person possibilities, and explicit

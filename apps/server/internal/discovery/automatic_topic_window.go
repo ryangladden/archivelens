@@ -19,8 +19,9 @@ var ErrAutomaticCriteriaUnserved = errors.New("Discovery automatic criteria not 
 // Source status and caps must survive even when one lane supplied candidates.
 type AutomaticTopicWindow struct {
 	DocumentTypes       []string
-	People              []AutomaticPersonCriterion // current scope, NOT a response grant
-	MentionPositions    []int                      // flat MentionCriteria selection index -> requested mentioned clause position
+	People              []AutomaticPersonCriterion    // current scope, NOT a response grant
+	MentionPositions    []int                         // flat MentionCriteria selection index -> requested mentioned clause position
+	EffectiveCriteria   []AutomaticEffectiveCriterion // internal, bounded-source observation; NOT public authorization
 	Emotions            []AutomaticTaxonomyCriterion
 	Themes              []AutomaticTaxonomyCriterion
 	SemanticQuery       string
@@ -52,9 +53,8 @@ type AutomaticTopicStores struct {
 // AutomaticTopicWindow supports only bounded letter/journal OR, deployed
 // exact/adjacent taxonomy labels, and query-only residual semantic wording.
 // At most one author and twelve ordered mentioned alternatives are supported;
-// a single author-to-mention clause may use document-specific directed
-// evidence (named only with an explicitly adjacent apposition and no author
-// alternatives). Other dependent shapes, dates, scope caps and unresolved clauses
+// up to two narrowly supported author-to-mention clauses may use document-
+// specific directed evidence. Other dependent shapes, dates, scope caps and unresolved clauses
 // require a future partial-search decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
@@ -227,6 +227,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 				return AutomaticTopicWindow{}, err
 			}
 		}
+		setAutomaticEffectiveCriteria(&out, plan)
 		return out, nil
 	} // bounded/approximate empty, NOT proof of complete recall
 	checked, err := (DiscoveryFusionStores{Evidence: s.Structured.Evidence, Revalidator: s.Structured.Revalidator, ANN: s.ANN}).
@@ -260,5 +261,6 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 			return AutomaticTopicWindow{}, err
 		}
 	}
+	setAutomaticEffectiveCriteria(&out, plan)
 	return out, nil
 }
