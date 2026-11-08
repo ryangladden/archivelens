@@ -6,7 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
-const MaxAutomaticFirstPageSize = 20
+// Use the versioned Discovery result-contract bound, not an independent size.
+const MaxAutomaticFirstPageSize = MaxResultPageSize
 
 // AutomaticFirstPage is an INTERNAL, unexported-field bounded slice, not a
 // serializable HTTP result, cursor, total, or authorization to read page two.

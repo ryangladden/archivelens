@@ -45,6 +45,11 @@ func TestAutomaticPrivateOrdinalSlicesPreserveCheckedOrderWithoutCursor(t *testi
 		t.Fatal("changed ANN cap silently repaired page two", withheld, err)
 	}
 	source.window.Limited = false
+	stores.Structured.Criteria = windowCriteriaStub{status: "unknown"}
+	if withheld, err := prepareAutomaticBoundedSlice(context.Background(), user, plan, earlier, stores, 1, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(withheld.items) != 0 {
+		t.Fatal("changed classified evidence silently repaired page two", withheld, err)
+	}
+	stores.Structured.Criteria = windowCriteriaStub{status: "matched"}
 	stores.Structured.Revalidator = windowRecheckStub{err: ErrStructuredEvidenceChanged}
 	if withheld, err := prepareAutomaticBoundedSlice(context.Background(), user, plan, earlier, stores, 1, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(withheld.items) != 0 || len(withheld.checks) != 0 {
 		t.Fatal("revocation between slices disclosed old page two", withheld, err)
