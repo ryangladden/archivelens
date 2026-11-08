@@ -55,6 +55,9 @@ func NewRouter(
 	protected.POST("/search", documentHandler.Search)
 	if discoveryPreview != nil {
 		protected.GET("/discovery/status", discoveryPreview.Status)
+		if discoveryPreview.PlanDiagnosticsEnabled() {
+			protected.POST("/discovery/plan-diagnostics", discoveryPreview.PlanDiagnostics)
+		}
 		protected.GET("/discovery/taxonomies", discoveryPreview.TaxonomyOptions)
 		protected.POST("/discovery/interpret", discoveryPreview.Interpret)
 		protected.POST("/discovery/review-date", discoveryPreview.ReviewDate)

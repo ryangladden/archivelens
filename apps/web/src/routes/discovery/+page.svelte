@@ -2,12 +2,12 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
-  import { currentUser, discoveryPreviewAvailable, discoveryTaxonomies, interpretDiscovery, listPersons,
+  import { currentUser, discoveryPreviewStatus, discoveryPlanDiagnostics, discoveryTaxonomies, interpretDiscovery, listPersons,
     assembleDiscoveryReview, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview, deleteDiscoveryReview,
     formatApiError, type Person, type User } from '#lib/api.ts';
   import { buildAssembly, discoveryCategories, fromPreview, fromSaved, newReviewedPerson,
     type DiscoveryCategory, type DiscoveryPreview, type ReviewEditor, type AssemblyStatus, type TaxonomyOptions,
-    type ReviewedPerson, type DraftPage } from '#lib/discovery-review.ts';
+    type ReviewedPerson, type DraftPage, type DiscoveryPlanDiagnostic } from '#lib/discovery-review.ts';
 
   const names: Record<DiscoveryCategory, string> = {
     author: 'Who wrote it?', mentioned_people: 'Who is mentioned?', document_type: 'Letters or journals',
@@ -30,6 +30,10 @@
   };
   let user: User | null = null;
   let available = false;
+  let diagnosticsAvailable = false;
+  let diagnostic: DiscoveryPlanDiagnostic | null = null;
+  let diagnosticError = '';
+  let diagnosticBusy = false;
   let checking = true;
   let error = '';
   let message = '';
@@ -54,7 +58,7 @@
       user = await currentUser();
       if (!user) { await goto('/'); return; }
       if (user.password_reset_required) { await goto('/account'); return; }
-      available = await discoveryPreviewAvailable();
+      ({ available, diagnostics: diagnosticsAvailable } = await discoveryPreviewStatus());
       if (available) {
         [taxonomies] = await Promise.all([discoveryTaxonomies(), loadDrafts(false)]);
       }
@@ -66,10 +70,19 @@
     drafts = append ? [...drafts, ...result.drafts] : result.drafts;
     nextCursor = result.next_cursor ?? '';
   }
+  async function inspectPlan() {
+    if (!diagnosticsAvailable || diagnosticBusy || busy || !query.trim()) return;
+    diagnosticBusy = true; diagnosticError = ''; diagnostic = null;
+    const text = query.trim();
+    try { const result = await discoveryPlanDiagnostics(text); if (query.trim() === text) diagnostic = result; }
+    catch (cause) { if (query.trim() === text) diagnosticError = formatApiError(cause, 'The diagnostic could not be loaded.'); }
+    finally { diagnosticBusy = false; }
+  }
   async function interpret(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || !query.trim()) return;
+    if (busy || diagnosticBusy || !query.trim()) return;
     busy = true; error = ''; message = ''; reviewed = null;
+    diagnostic = null; diagnosticError = '';
     preview = null; editor = null; selectedDraft = '';
     try {
       const text = query.trim();
@@ -99,7 +112,7 @@
   }
   async function openDraft(id: string) {
     if (busy) return;
-    busy = true; error = ''; message = ''; preview = null;
+    busy = true; error = ''; message = ''; preview = null; diagnostic = null; diagnosticError = '';
     try {
       const result = await openDiscoveryReview(id);
       editor = fromSaved(result.input);
@@ -208,9 +221,38 @@
       {:else}
         <form class="review-panel" onsubmit={interpret}>
           <label for="discovery-query">What are you looking for?</label>
-          <textarea id="discovery-query" rows="3" maxlength="200" required bind:value={query} placeholder="For example: letters by Ada about politics last year" disabled={busy}></textarea>
-          <button class="button primary" type="submit" disabled={busy}>{busy ? 'Reading your request…' : 'Review my request (no search)'}</button>
+          <textarea id="discovery-query" rows="3" maxlength="200" required bind:value={query} oninput={() => { diagnostic = null; diagnosticError = ''; }} placeholder="For example: letters by Ada about politics last year" disabled={busy || diagnosticBusy}></textarea>
+          <button class="button primary" type="submit" disabled={busy || diagnosticBusy}>{busy ? 'Reading your request…' : 'Review my request (no search)'}</button>
         </form>
+        {#if diagnosticsAvailable}
+          <section class="review-panel" aria-label="Development plan diagnostic">
+            <h2>Test the automatic plan</h2>
+            <p>This makes a fresh model interpretation and checks your current Person scope. Your query may be sent to configured providers; private People and archive documents are not sent to them. It does not retrieve documents, show matches, or authorize search.</p>
+            <button type="button" class="button" onclick={inspectPlan} disabled={busy || diagnosticBusy || !query.trim()}>{diagnosticBusy ? 'Checking criteria…' : 'Inspect effective criteria (no search)'}</button>
+            {#if diagnosticError}<p role="alert" class="form-message error">{diagnosticError}</p>{/if}
+            {#if diagnostic}
+              <div role="status" class="review-note"><p><strong>Plan only · not search-ready.</strong> Criterion coverage is unverified. No documents, excerpts, rankings, or ANN candidates were read. Scope checks are a snapshot, not a response-time search grant.</p>
+                <p>UTC reference: {diagnostic.reference_date}. Scope {diagnostic.scope_limited ? 'exceeded a bound; do not search a subset' : 'not capped by the Person expansion'}. No result accuracy is claimed.</p>
+                <ul>
+                  <li>Document types: {diagnostic.document_types.join(' OR ') || 'not requested'}</li>
+                  <li>Feelings: {diagnostic.emotions.map((item) => `${item.requested_term} → ${item.label} (${item.match})`).join('; ') || 'not requested'}</li>
+                  <li>Themes: {diagnostic.themes.map((item) => `${item.requested_term} → ${item.label} (${item.match})`).join('; ') || 'not requested'}</li>
+                  <li>Residual topic: {diagnostic.semantic_query || 'not requested'} (not retrieved)</li>
+                  <li>Date: {diagnostic.date ? `${diagnostic.date.after ?? 'any'} to ${diagnostic.date.before ?? 'any'} (${diagnostic.date.hard ? 'strict' : 'soft'}) — not applied` : 'not confirmed'}</li>
+                </ul>
+                {#if diagnostic.people.length}<h3>Current permitted Person possibilities (not document matches)</h3>
+                  {#each diagnostic.people as person}
+                    <p><strong>{person.role === 'author' ? 'Author' : `Mention ${person.position + 1}`}</strong>: {person.name || 'relationship only'} · {person.people.length} currently permitted {person.limited ? '(scope capped; incomplete)' : ''}{person.document_dependent ? ' · needs document-specific evidence' : ''}</p>
+                    {#if person.people.length}<ul>{#each person.people as candidate (candidate.id)}<li>{candidate.name} ({candidate.matched_by.replaceAll('_', ' ')})</li>{/each}</ul>{/if}
+                    {#if person.relationships.length}<ul>{#each person.relationships as relation}<li>“{relation.raw}” → {relation.status === 'proposed' ? 'proposal only' : relation.value || 'unresolved'} ({relation.direction.replaceAll('_', ' ')}, {relation.status})</li>{/each}</ul>{/if}
+                  {/each}
+                {/if}
+                {#if diagnostic.unserved.length}<h3>Unserved or unresolved criteria</h3><ul>{#each diagnostic.unserved as issue}<li>{issue.replaceAll('_', ' ')}</li>{/each}</ul>{/if}
+                <p>Even if no issue is listed, this is not evidence that all intent was found or that a document search is safe to release.</p>
+              </div>
+            {/if}
+          </section>
+        {/if}
         {#if !editor && message}<p role="status" class="form-message">{message}</p>{/if}
         {#if !editor && error}<p role="alert" class="form-message error">{error}</p>{/if}
         {#if preview}

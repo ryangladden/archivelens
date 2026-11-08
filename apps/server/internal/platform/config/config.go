@@ -29,6 +29,7 @@ type Config struct {
 	WorkerURL            string
 	WorkerServiceToken   string
 	DiscoveryPreview     bool
+	DiscoveryDiagnostics bool
 	JobReconcileInterval time.Duration
 }
 
@@ -52,6 +53,7 @@ func Load() (Config, error) {
 		WorkerURL:            env("WORKER_URL", "http://localhost:8000"),
 		WorkerServiceToken:   os.Getenv("WORKER_SERVICE_TOKEN"),
 		DiscoveryPreview:     envBool("DISCOVERY_INTERPRET_PREVIEW", false),
+		DiscoveryDiagnostics: envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
 		JobReconcileInterval: envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
 	}
 

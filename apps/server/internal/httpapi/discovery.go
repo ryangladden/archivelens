@@ -29,12 +29,16 @@ type discoveryInterpreter interface {
 	TaxonomyOptions(context.Context) (discovery.TaxonomyOptions, error)
 }
 
-type DiscoveryHandler struct{ service discoveryInterpreter }
+type DiscoveryHandler struct {
+	service    discoveryInterpreter
+	planner    discoveryPlanService
+	planPeople discovery.AutomaticPeopleStore
+}
 
 // Status is registered only when the operator enabled the guarded Phase 1
 // preview. It exposes no archive contents or search authorization.
 func (h *DiscoveryHandler) Status(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"preview_enabled": true, "search_ready": false})
+	c.JSON(http.StatusOK, gin.H{"preview_enabled": true, "plan_diagnostics_enabled": h.PlanDiagnosticsEnabled(), "search_ready": false})
 }
 
 func NewDiscoveryHandler(service discoveryInterpreter) *DiscoveryHandler {

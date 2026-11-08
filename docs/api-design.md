@@ -330,9 +330,25 @@ response. The selected ID is marked `origin: "user_edit"`, not model evidence;
 no relationship edge, document retrieval or search authorization is created.
 The UTC reference must still be current, and a later review must recheck
 permission after revocation. Guarded `GET /api/v1/discovery/status` reports
-only that the experimental preview is enabled and `search_ready: false`;
+that the experimental preview is enabled, whether the separately gated plan
+diagnostic is enabled, and `search_ready: false`;
 `GET /api/v1/discovery/taxonomies` exposes deployed emotion/theme label names
 for user edits, never archive contents, Person candidates, or model scores.
+The development-only `POST /api/v1/discovery/plan-diagnostics` is registered
+only when both `DISCOVERY_INTERPRET_PREVIEW=true` and
+`DISCOVERY_PLAN_DIAGNOSTICS=true` (both default false). It accepts the same
+strict `{"query":"..."}` body as `/discovery/interpret` and makes a **fresh**
+model interpretation and currently permission-scoped Person expansion. Its
+versioned result shows the API-owned proposed criteria, exact permitted Person
+possibilities, unserved codes and cap status, with
+`criterion_coverage: "unverified"`, `search_ready: false` and
+`document_retrieval_ran: false`. The web panel never calls retrieval. The
+query may be sent to the configured model providers, but archive documents
+and private Person candidates are not sent to them. Sequential Person scope
+rechecks are not an atomic response-time search grant. This endpoint provides
+no result cards, scores, excerpts, search cursor, or authorization to call an
+internal Discovery reader. It does not apply edits to an existing review or
+turn drafts into searches.
 The guarded, stateless `POST /api/v1/discovery/review-taxonomy` accepts
 `{"query":"...","reference_date":"YYYY-MM-DD","kind":"theme","requested_term":"politics","label":"political_civic_life","match":"exact","confirm_user_edit":true}`
 (or `kind: "emotion"`, `match: "adjacent"`). Go checks that the selected

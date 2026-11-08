@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildAssembly, discoveryCategories, fromPreview, fromSaved, newReviewedPerson } from '../src/lib/discovery-review.ts';
-import { ApiError, discoveryPreviewAvailable, interpretDiscovery, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview } from '../src/lib/api.ts';
+import { ApiError, discoveryPreviewAvailable, discoveryPreviewStatus, discoveryPlanDiagnostics, interpretDiscovery, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview } from '../src/lib/api.ts';
 
 const personId = '00000000-0000-4000-8000-000000000001';
 const draftId = '00000000-0000-4000-8000-000000000002';
@@ -156,6 +156,26 @@ test('Discovery API remains review-only and a disabled preview is not a search f
   assert.equal((await listDiscoveryReviews()).drafts[0].id, draftId);
   assert.equal((await openDiscoveryReview(draftId)).id, draftId);
   assert.equal(paths.includes('/api/v1/search'), false);
+});
+
+test('gated plan diagnostics validate no-search shape before showing current permitted People', async (t) => {
+  let invalid = false;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (path === '/api/v1/discovery/status') return Response.json({ preview_enabled: true, plan_diagnostics_enabled: true, search_ready: false });
+    assert.equal(path, '/api/v1/discovery/plan-diagnostics');
+    assert.deepEqual(JSON.parse(init.body), { query: 'mentioning Ada' });
+    const body = { version: 'discovery-plan-diagnostic-v1', reference_date: '2026-11-06',
+      document_types: [], emotions: [], themes: [], semantic_query: '', date: null,
+      people: [{ role: 'mentioned', position: 0, name: 'Ada', name_status: 'quoted', limited: false, document_dependent: false,
+        people: [{ id: draftId, name: 'Ada Example', matched_by: 'private_alias' }], relationships: [] }],
+      scope_limited: false, unserved: [], criterion_coverage: 'unverified', search_ready: false, document_retrieval_ran: false };
+    if (invalid) body.document_retrieval_ran = true;
+    return Response.json(body);
+  });
+  assert.deepEqual(await discoveryPreviewStatus(), { available: true, diagnostics: true });
+  assert.equal((await discoveryPlanDiagnostics('mentioning Ada')).people[0].people[0].name, 'Ada Example');
+  invalid = true;
+  await assert.rejects(discoveryPlanDiagnostics('mentioning Ada'), (error) => error instanceof ApiError && error.code === 'invalid_response');
 });
 
 test('opening a revoked private draft reports the server conflict without disclosing its input', async (t) => {

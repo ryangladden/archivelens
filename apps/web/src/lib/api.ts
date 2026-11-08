@@ -1,4 +1,4 @@
-import type { AssemblyInput, AssemblyStatus, DiscoveryPreview, DraftPage, OpenedAssembly, SavedAssembly, TaxonomyOptions } from './discovery-review.ts';
+import type { AssemblyInput, AssemblyStatus, DiscoveryPlanDiagnostic, DiscoveryPreview, DraftPage, OpenedAssembly, SavedAssembly, TaxonomyOptions } from './discovery-review.ts';
 
 export type User = {
   id: string;
@@ -632,14 +632,46 @@ export function removePersonDocument(personId: string, documentId: string) {
   return request<void>(`/api/v1/persons/${personId}/documents/${documentId}`, { method: 'DELETE' });
 }
 
-export async function discoveryPreviewAvailable(): Promise<boolean> {
+export async function discoveryPreviewStatus(): Promise<{ available: boolean; diagnostics: boolean }> {
   try {
-    const result = await request<{ preview_enabled: boolean; search_ready: boolean }>('/api/v1/discovery/status');
-    return result.preview_enabled === true && result.search_ready === false;
+    const result = await request<{ preview_enabled: boolean; search_ready: boolean; plan_diagnostics_enabled?: boolean }>('/api/v1/discovery/status');
+    const available = result.preview_enabled === true && result.search_ready === false;
+    return { available, diagnostics: available && result.plan_diagnostics_enabled === true };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return false;
+    if (error instanceof ApiError && error.status === 404) return { available: false, diagnostics: false };
     throw error;
   }
+}
+export async function discoveryPreviewAvailable(): Promise<boolean> {
+  return (await discoveryPreviewStatus()).available;
+}
+export function discoveryPlanDiagnostics(query: string): Promise<DiscoveryPlanDiagnostic> {
+  return request<DiscoveryPlanDiagnostic>('/api/v1/discovery/plan-diagnostics', { method: 'POST', body: JSON.stringify({ query }) }, isDiscoveryPlanDiagnostic);
+}
+function isDiscoveryPlanDiagnostic(body: unknown): body is DiscoveryPlanDiagnostic {
+  if (!body || typeof body !== 'object') return false;
+  const value = body as Record<string, unknown>;
+  const texts = (items: unknown) => Array.isArray(items) && items.every((item) => typeof item === 'string');
+  const labels = (items: unknown) => Array.isArray(items) && items.every((item) => item && typeof item === 'object' &&
+    typeof item.requested_term === 'string' && typeof item.label === 'string' && ['exact', 'adjacent'].includes(item.match));
+  const date = value.date as Record<string, unknown> | null;
+  return value.version === 'discovery-plan-diagnostic-v1' && typeof value.reference_date === 'string' &&
+    value.criterion_coverage === 'unverified' && value.search_ready === false && value.document_retrieval_ran === false &&
+    typeof value.semantic_query === 'string' && typeof value.scope_limited === 'boolean' &&
+    texts(value.document_types) && texts(value.unserved) && labels(value.emotions) && labels(value.themes) &&
+    (date === null || !!date && typeof date === 'object' &&
+      (date.before === null || typeof date.before === 'string') &&
+      (date.after === null || typeof date.after === 'string') && typeof date.hard === 'boolean') &&
+    Array.isArray(value.people) && value.people.every((item) => item && typeof item === 'object' &&
+      ['author', 'mentioned'].includes(item.role) && Number.isInteger(item.position) && typeof item.name === 'string' &&
+      typeof item.name_status === 'string' && typeof item.limited === 'boolean' && typeof item.document_dependent === 'boolean' &&
+      Array.isArray(item.people) && item.people.every((person: unknown) => person && typeof person === 'object' &&
+        typeof (person as Record<string, unknown>).id === 'string' && typeof (person as Record<string, unknown>).name === 'string' &&
+        typeof (person as Record<string, unknown>).matched_by === 'string') &&
+      Array.isArray(item.relationships) && item.relationships.every((relation: unknown) => relation && typeof relation === 'object' &&
+        typeof (relation as Record<string, unknown>).raw === 'string' && typeof (relation as Record<string, unknown>).direction === 'string' &&
+        typeof (relation as Record<string, unknown>).value === 'string' && typeof (relation as Record<string, unknown>).status === 'string' &&
+        typeof (relation as Record<string, unknown>).people_count === 'number' && typeof (relation as Record<string, unknown>).limited === 'boolean'));
 }
 export function discoveryTaxonomies(): Promise<TaxonomyOptions> {
   return request<TaxonomyOptions>('/api/v1/discovery/taxonomies');

@@ -64,6 +64,18 @@ export type SavedAssembly = { id: string; review: AssemblyStatus };
 export type OpenedAssembly = { id: string; input: AssemblyInput; review: AssemblyStatus };
 export type DraftPage = { drafts: { id: string; created_at: string }[]; next_cursor?: string };
 export type TaxonomyOptions = { emotion_version: string; theme_version: string; emotions: string[]; themes: string[] };
+// Gated plan-only diagnostic: not a document search or an authorization grant.
+export type DiscoveryPlanDiagnostic = {
+  version: 'discovery-plan-diagnostic-v1'; reference_date: string;
+  document_types: string[]; emotions: ReviewedLabel[]; themes: ReviewedLabel[];
+  semantic_query: string; date: { before: string | null; after: string | null; hard: boolean } | null;
+  people: { role: 'author' | 'mentioned'; position: number; name: string; name_status: string;
+    people: { id: string; name: string; matched_by: string }[];
+    relationships: { raw: string; direction: string; value: string; status: string; people_count: number; limited: boolean }[];
+    limited: boolean; document_dependent: boolean }[];
+  scope_limited: boolean; unserved: string[];
+  criterion_coverage: 'unverified'; search_ready: false; document_retrieval_ran: false;
+};
 
 export type ReviewEditor = Omit<AssemblyInput, 'decisions' | 'confirm_user_review'> & {
   author_alternatives: ReviewedPerson[];

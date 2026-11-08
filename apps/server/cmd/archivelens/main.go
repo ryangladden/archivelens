@@ -74,11 +74,15 @@ func main() {
 
 	var discoveryPreview *httpapi.DiscoveryHandler
 	if cfg.DiscoveryPreview {
-		discoveryPreview = httpapi.NewDiscoveryHandler(discovery.Service{
+		service := discovery.Service{
 			Parser:  discovery.NewWorkerParser(cfg.WorkerURL, cfg.WorkerServiceToken),
 			Persons: discovery.PostgresPersons{DB: db},
 			Drafts:  discovery.PostgresAssemblyDrafts{DB: db},
-		})
+		}
+		discoveryPreview = httpapi.NewDiscoveryHandler(service)
+		if cfg.DiscoveryDiagnostics {
+			discoveryPreview.EnablePlanDiagnostics(service, discovery.PostgresAutomaticPeople{DB: db})
+		}
 	}
 	internalJobHandler := httpapi.NewInternalJobHandler(jobService)
 	internalJobHandler.SetOllamaAdmission(ollamaAdmission)
