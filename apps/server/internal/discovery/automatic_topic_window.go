@@ -13,15 +13,19 @@ import (
 // partial-search choice rather than silently dropping these clauses.
 var ErrAutomaticCriteriaUnserved = errors.New("Discovery automatic criteria not fully served")
 
-// AutomaticTopicWindow is an INTERNAL single bounded page, not a public result,
-// calibrated score, exhaustive ANN nonmatch, cursor or response-time grant.
+// AutomaticTopicWindow is an INTERNAL single bounded page for document types,
+// taxonomy and residual context, not a public result, calibrated score,
+// exhaustive ANN nonmatch, cursor or response-time grant.
 // Source status and caps must survive even when one lane supplied candidates.
 type AutomaticTopicWindow struct {
+	DocumentTypes       []string
 	Emotions            []AutomaticTaxonomyCriterion
 	Themes              []AutomaticTaxonomyCriterion
 	SemanticQuery       string
 	Items               []FusedBestExcerpt
-	StructuredStatus    string // ok, failed, not_requested
+	StructuredStatus    string // ok, partial, failed, not_requested
+	MetadataStatus      string // ok, failed, not_requested
+	TaxonomyStatus      string // ok, failed, not_requested
 	SemanticStatus      string // ok, failed, not_requested
 	StructuredLimited   bool
 	ANNLimited          bool
@@ -42,9 +46,10 @@ type AutomaticTopicStores struct {
 	SpanRanges CurrentSpanRangeStore
 }
 
-// AutomaticTopicWindow supports only exact/adjacent deployed taxonomy labels
-// and query-only residual semantic wording. People, types, dates, scope caps,
-// and unresolved clauses require an explicit future partial-search decision.
+// AutomaticTopicWindow supports only bounded letter/journal OR, deployed
+// exact/adjacent taxonomy labels, and query-only residual semantic wording.
+// People, dates, scope caps and unresolved clauses require an explicit future
+// partial-search decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
 // from PlanAutomaticCriteria is required; the validator below is defense in
@@ -53,7 +58,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	if user == uuid.Nil || !validText(plan.Query, 200) || plan.Query == "" {
 		return AutomaticTopicWindow{}, ErrInvalidCandidate
 	}
-	if plan.ScopeLimited || len(plan.People) > 0 || len(plan.DocumentTypes) > 0 || plan.Date != nil {
+	if plan.ScopeLimited || len(plan.People) > 0 || plan.Date != nil {
 		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 	}
 	requestedANN := plan.SemanticQuery != ""
@@ -66,10 +71,24 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 		}
 	}
-	out := AutomaticTopicWindow{Emotions: append([]AutomaticTaxonomyCriterion(nil), plan.Emotions...),
-		Themes: append([]AutomaticTaxonomyCriterion(nil), plan.Themes...), SemanticQuery: plan.SemanticQuery,
-		Items: []FusedBestExcerpt{}, StructuredStatus: "not_requested", SemanticStatus: "not_requested", SemanticApproximate: requestedANN}
+	out := AutomaticTopicWindow{DocumentTypes: append([]string(nil), plan.DocumentTypes...),
+		Emotions: append([]AutomaticTaxonomyCriterion(nil), plan.Emotions...),
+		Themes:   append([]AutomaticTaxonomyCriterion(nil), plan.Themes...), SemanticQuery: plan.SemanticQuery,
+		Items: []FusedBestExcerpt{}, StructuredStatus: "not_requested", MetadataStatus: "not_requested",
+		TaxonomyStatus: "not_requested", SemanticStatus: "not_requested", SemanticApproximate: requestedANN}
 	q := StructuredWindowRequest{}
+	if len(plan.DocumentTypes) > 0 {
+		metadata := StructuredCandidateQuery{}
+		if len(plan.DocumentTypes) == 1 {
+			metadata.DocumentType = plan.DocumentTypes[0]
+		} else {
+			metadata.DocumentTypes = append([]string(nil), plan.DocumentTypes...)
+		}
+		if err := metadata.validate(); err != nil {
+			return AutomaticTopicWindow{}, err
+		}
+		q.Metadata = &metadata
+	}
 	if len(plan.Emotions)+len(plan.Themes) > 0 {
 		class := ClassificationCandidateQuery{}
 		seenEmotion, seenTheme := map[string]bool{}, map[string]bool{}
@@ -92,11 +111,11 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		}
 		q.Taxonomy = &class
 	}
-	if q.Taxonomy == nil && !requestedANN {
+	if q.Metadata == nil && q.Taxonomy == nil && !requestedANN {
 		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 	}
 	w := StructuredWindow{}
-	if q.Taxonomy != nil {
+	if q.Metadata != nil || q.Taxonomy != nil {
 		var err error
 		w, err = s.Structured.Load(ctx, user, q)
 		if err != nil {
@@ -106,9 +125,25 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 			out.StructuredStatus = "failed"
 			out.structuredCause = err
 			w = StructuredWindow{Evidence: []StructuredEvidence{}, MetadataCriteria: []StructuredMetadataCriterion{},
-				ClassificationUnavailable: true}
+				MetadataUnavailable: q.Metadata != nil, ClassificationUnavailable: q.Taxonomy != nil}
 		} else {
 			out.StructuredStatus = "ok"
+			if w.MetadataUnavailable || w.ClassificationUnavailable {
+				out.StructuredStatus = "partial"
+				out.structuredCause = errors.Join(w.metadataCause, w.classificationCause)
+			}
+		}
+		if q.Metadata != nil {
+			out.MetadataStatus = "ok"
+			if w.MetadataUnavailable {
+				out.MetadataStatus = "failed"
+			}
+		}
+		if q.Taxonomy != nil {
+			out.TaxonomyStatus = "ok"
+			if w.ClassificationUnavailable {
+				out.TaxonomyStatus = "failed"
+			}
 		}
 	}
 	var ann ANNWindow
@@ -136,9 +171,9 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		out.SemanticStatus == "failed" && out.StructuredStatus == "not_requested" {
 		return AutomaticTopicWindow{}, errors.Join(ErrStructuredEvidenceUnavailable, out.structuredCause, out.semanticCause)
 	}
-	input := DiscoveryFusionInput{StructuredRequested: q.Taxonomy != nil, ANNRequested: requestedANN,
+	input := DiscoveryFusionInput{StructuredRequested: q.Metadata != nil || q.Taxonomy != nil, ANNRequested: requestedANN,
 		StructuredUnavailable: out.StructuredStatus == "failed", ANNUnavailable: out.SemanticStatus == "failed"}
-	if out.StructuredStatus == "ok" {
+	if out.StructuredStatus == "ok" || out.StructuredStatus == "partial" {
 		for _, doc := range w.Evidence {
 			input.Structured.Items = append(input.Structured.Items, doc.DocumentID)
 		}

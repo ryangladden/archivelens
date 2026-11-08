@@ -91,7 +91,14 @@ Go increments through `a7d0ca0` were subsequently pushed and rebuilt in the
 development API alone after checking zero active/pending jobs and migrations
 000031–000033. The worker, web and backing services were not recreated.
 Readiness and `/discovery` returned 200, unauthenticated review returned 401,
-and `POST /api/v1/discovery/search` remained 404. The sources still need current authorized **ranking** of document results,
+and `POST /api/v1/discovery/search` remained 404. A subsequent **undeployed**
+internal increment adds validated one/two-type letter/journal OR to that runner:
+it connects permission-scoped metadata candidates, retains independent metadata
+and taxonomy source failures, and labels current document-level type evidence
+(including different-type ANN results) without inventing a passage. PostgreSQL
+fixtures exercise mixed and type-only searches. People, dates and other
+unserved clauses still fail before retrieval; this adds no public grant. The
+sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**

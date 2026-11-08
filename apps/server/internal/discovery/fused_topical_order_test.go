@@ -7,6 +7,28 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestTopicalOrderingPrefersVerifiedTypeOnlyAtComparableTopicalStrength(t *testing.T) {
+	wrong, matched := uuid.New(), uuid.New()
+	q := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{DocumentType: "letter"}}
+	w := StructuredWindow{Evidence: []StructuredEvidence{{DocumentID: wrong, DocumentType: "journal"}, {DocumentID: matched, DocumentType: "letter"}}}
+	for _, doc := range w.Evidence {
+		checks, err := EvaluateStructuredRoleMetadata(doc, q, q.Metadata, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.MetadataCriteria = append(w.MetadataCriteria, checks...)
+	}
+	fused := FusedCandidateEvidence{Documents: w.Evidence, Candidates: DiscoveryCandidateFusion{Documents: []DiscoveryCandidateDocument{
+		{DocumentID: wrong, Structured: true}, {DocumentID: matched, Structured: true},
+	}}}
+	got, err := OrderFusedTopicalCandidates(q, w, fused, nil)
+	if err != nil || len(got) != 2 || got[0].DocumentID != matched || got[0].TypeStatus != "verified" ||
+		got[1].DocumentID != wrong || got[1].TypeStatus != "not_matched" ||
+		got[0].TopicTier != "unsupported" || got[1].TopicTier != "unsupported" {
+		t.Fatal("verified document type was not a tie-breaker or invented topical support", err, got)
+	}
+}
+
 func TestTopicalOrderingKeepsMetadataOnlyTiesAndIgnoresExtraPeople(t *testing.T) {
 	first, second := uuid.New(), uuid.New()
 	q := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{DocumentType: "letter"}}

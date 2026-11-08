@@ -17,6 +17,7 @@ type FusedTopicalCandidate struct {
 	ExactCategories      int       // at most emotion + theme from the SAME segment
 	AdjacentCategories   int
 	ClassificationStatus string // matched, not_matched, unknown, unavailable, not_checked, not_requested
+	TypeStatus           string // verified, unknown, not_matched, unavailable, not_requested
 	StructuredSelected   bool
 	ANNSelected          bool
 	CandidateLimited     bool   // a cap/preview is never evidence of nonmatching
@@ -33,7 +34,8 @@ type FusedTopicalCandidate struct {
 // Verified author/mention roles are consulted ONLY from the checked structured
 // window. Author preference applies after topical strength and only when exact
 // topical evidence exists (or the query is metadata-only). Extra permitted
-// People break comparable ties, never add points. Dates, semantic percentages
+// People break comparable ties, never add points. An independently checked
+// requested document type breaks otherwise comparable ties. Dates, semantic percentages
 // and final response-time authorization are deliberately NOT decided here.
 func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 	fused FusedCandidateEvidence, groups []PassageOverlapGroup) ([]FusedTopicalCandidate, error) {
@@ -93,7 +95,7 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 			return nil, ErrStructuredEvidenceChanged
 		}
 		item := FusedTopicalCandidate{DocumentID: selected.DocumentID, BestSegmentID: selected.SegmentID,
-			AuthorTier: "not_applicable", AuthorStatus: "not_requested", MentionStatus: "not_requested",
+			AuthorTier: "not_applicable", AuthorStatus: "not_requested", MentionStatus: "not_requested", TypeStatus: "not_requested",
 			TopicTier: selected.TopicTier, ExactCategories: selected.ExactCategories, AdjacentCategories: selected.AdjacentCategories,
 			StructuredSelected: candidate.Structured, ANNSelected: candidate.ANN,
 			CandidateLimited: fused.Candidates.Limited || fused.Candidates.StructuredLimited || fused.Candidates.ANNLimited || w.CandidateLimited || candidate.ANNPassagesLimited || previewLimited[selected.DocumentID]}
@@ -134,6 +136,26 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 				return "unknown"
 			}
 		}
+		if q.Metadata != nil && len(q.Metadata.selectedDocumentTypes()) > 0 {
+			item.TypeStatus = "unavailable"
+			if !w.MetadataUnavailable {
+				typeQ := StructuredCandidateQuery{}
+				types := q.Metadata.selectedDocumentTypes()
+				if len(types) == 1 {
+					typeQ.DocumentType = types[0]
+				} else {
+					typeQ.DocumentTypes = append([]string(nil), types...)
+				}
+				checks, err := EvaluateStructuredMetadata(fused.Documents[index], &typeQ, nil)
+				if err != nil {
+					return nil, err
+				}
+				if len(checks) != 1 || checks[0].Criterion != ScoreType {
+					return nil, ErrStructuredEvidenceChanged
+				}
+				item.TypeStatus = checks[0].Status
+			}
+		}
 		item.AuthorStatus = roleStatus(requestedAuthor, item.AuthorMatches)
 		item.MentionStatus = roleStatus(requestedMention, item.MentionMatches)
 		if requestedAuthor {
@@ -171,6 +193,9 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 		}
 		if a.AuthorTier != b.AuthorTier {
 			return a.AuthorTier == "preferred"
+		}
+		if (a.TypeStatus == "verified") != (b.TypeStatus == "verified") {
+			return a.TypeStatus == "verified"
 		}
 		both := func(item FusedTopicalCandidate) bool { return item.AuthorMatches > 0 && item.MentionMatches > 0 }
 		if both(a) != both(b) {

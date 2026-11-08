@@ -250,6 +250,25 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		!reflect.DeepEqual(live.Items[1].Excerpt.Pages, []int{7, 9}) {
 		t.Fatalf("real automatic taxonomy+ANN path dropped permitted evidence or invented classification: %+v %v", live, err)
 	}
+	typedPlan := plan
+	typedPlan.Query = "joy in a letter about moving"
+	typedPlan.DocumentTypes = []string{"letter"}
+	typed, err := automatic.Load(ctx, user, typedPlan)
+	if err != nil || typed.MetadataStatus != "ok" || typed.TaxonomyStatus != "ok" || len(typed.Items) != 3 ||
+		typed.Items[0].Candidate.DocumentID != classDoc || typed.Items[0].Candidate.TypeStatus != "not_matched" ||
+		typed.Items[1].Candidate.DocumentID != annDoc || typed.Items[1].Candidate.TypeStatus != "not_matched" ||
+		typed.Items[2].Candidate.DocumentID != metaDoc || typed.Items[2].Candidate.TypeStatus != "verified" ||
+		typed.Items[2].Excerpt != nil {
+		t.Fatal("mixed type/topic query borrowed a document-level match or hid adjacent alternatives", typed, err)
+	}
+	typedPlan.Emotions = nil
+	typedPlan.SemanticQuery = ""
+	typedPlan.Unserved = nil
+	typeOnly, err := automatic.Load(ctx, user, typedPlan)
+	if err != nil || len(typeOnly.Items) != 1 || typeOnly.Items[0].Candidate.DocumentID != metaDoc ||
+		typeOnly.Items[0].Excerpt != nil || typeOnly.Items[0].ExcerptStatus != "metadata_only" {
+		t.Fatal("metadata-only real SQL produced a passage or included unrelated type", typeOnly, err)
+	}
 	// A page link in the wrong document is not a citation, and no page 1 is
 	// invented for an otherwise valid normalized segment.
 	if _, err := db.Exec(ctx, `UPDATE pages SET document_id=$1 WHERE document_id=$2`, hidden, classDoc); err != nil {

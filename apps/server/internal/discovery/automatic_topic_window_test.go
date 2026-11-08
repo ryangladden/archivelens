@@ -81,7 +81,6 @@ func TestAutomaticTopicWindowNeverSilentlyOmitsUnsupportedClauses(t *testing.T) 
 	stores, plan, _, _, embed, source := automaticTopicFixture()
 	for _, change := range []func(*AutomaticCriteriaPlan){
 		func(p *AutomaticCriteriaPlan) { p.People = []AutomaticPersonCriterion{{Role: "author", Name: "Ada"}} },
-		func(p *AutomaticCriteriaPlan) { p.DocumentTypes = []string{"letter"} },
 		func(p *AutomaticCriteriaPlan) { p.Unserved = append(p.Unserved, "unsupported_medium") },
 		func(p *AutomaticCriteriaPlan) { p.ScopeLimited = true },
 		func(p *AutomaticCriteriaPlan) { before := "1970"; p.Date = &DateIntent{Before: &before} },
