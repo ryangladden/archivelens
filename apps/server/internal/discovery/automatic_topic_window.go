@@ -23,6 +23,7 @@ type AutomaticTopicWindow struct {
 	MentionPositions    []int                         // flat MentionCriteria selection index -> requested mentioned clause position
 	EffectiveCriteria   []AutomaticEffectiveCriterion // internal, bounded-source observation; NOT public authorization
 	DocumentTopicChecks []AutomaticDocumentTopicCheck // best-segment taxonomy checks; not overall document coverage
+	DocumentCriteria    []AutomaticDocumentCriteria   // per-document checked statuses, not overall query coverage
 	DateChecks          []AutomaticDateCheck          // current bounded documents, no proof of no in-range results
 	DateFallbackStatus  string                        // unavailable for soft dates until complete in-range proof exists
 	Emotions            []AutomaticTaxonomyCriterion
@@ -304,6 +305,9 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	}
 	setAutomaticEffectiveCriteria(&out, plan)
 	if err := setAutomaticDocumentTopicChecks(&out, w); err != nil {
+		return AutomaticTopicWindow{}, err
+	}
+	if err := setAutomaticDocumentCriteria(&out); err != nil {
 		return AutomaticTopicWindow{}, err
 	}
 	return out, nil

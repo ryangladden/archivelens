@@ -305,7 +305,8 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	strictOnly, err := automatic.Load(ctx, user, strict)
 	if err != nil || len(strictOnly.Items) != 1 || strictOnly.Items[0].Candidate.DocumentID != metaDoc ||
 		len(strictOnly.DateChecks) != 1 || strictOnly.DateChecks[0].Status != "verified" ||
-		strictOnly.DateFallbackStatus != "not_applicable" || strictOnly.Items[0].Excerpt != nil {
+		strictOnly.DateFallbackStatus != "not_applicable" || strictOnly.Items[0].Excerpt != nil ||
+		len(strictOnly.DocumentCriteria) != 1 || len(strictOnly.DocumentCriteria[0].Checks) != 1 || strictOnly.DocumentCriteria[0].Checks[0].Status != "verified" {
 		t.Fatal("explicit hard date-only SQL included an excluded document or invented a passage", strictOnly, err)
 	}
 	strict.Query = "only before 1970 joy about moving"
@@ -316,7 +317,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	strictBoth, err := automatic.Load(ctx, user, strict)
 	if err != nil || len(strictBoth.Items) != 1 || strictBoth.Items[0].Candidate.DocumentID != classDoc ||
 		strictBoth.Items[0].Candidate.TopicTier != "exact" || strictBoth.DateChecks[0].Status != "verified" ||
-		strictBoth.DateFallbackStatus != "not_applicable" {
+		strictBoth.DateFallbackStatus != "not_applicable" || len(strictBoth.DocumentCriteria) != 1 ||
+		len(strictBoth.DocumentCriteria[0].Checks) != 3 || strictBoth.DocumentCriteria[0].Checks[0].Status != "verified" ||
+		strictBoth.DocumentCriteria[0].Checks[1].Status != "verified" || strictBoth.DocumentCriteria[0].Checks[2].Status != "not_checked" {
 		t.Fatal("strict date was not applied before both independent candidate limits", strictBoth, err)
 	}
 	// A stored year overlapping an exclusive bound is not hard-date eligible.

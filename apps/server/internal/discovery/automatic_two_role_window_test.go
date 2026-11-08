@@ -167,7 +167,9 @@ func TestAutomaticDistinctMentionClausesMayShareOnePermittedPersonWithoutExtraRo
 	got, err := stores.Load(context.Background(), uuid.New(), plan)
 	if err != nil || len(got.Items) != 1 || len(source.queries) != 2 || got.Items[0].Candidate.MentionMatches != 1 ||
 		!slices.Equal(got.MentionPositions, []int{0, 1}) || len(got.Items[0].Candidate.MentionCriteria) != 2 ||
-		got.Items[0].Candidate.MentionCriteria[0].Status != "verified" || got.Items[0].Candidate.MentionCriteria[1].Status != "verified" {
+		got.Items[0].Candidate.MentionCriteria[0].Status != "verified" || got.Items[0].Candidate.MentionCriteria[1].Status != "verified" ||
+		len(got.DocumentCriteria) != 1 || len(got.DocumentCriteria[0].Checks) != 2 ||
+		got.DocumentCriteria[0].Checks[0].Status != "verified" || got.DocumentCriteria[0].Checks[1].Status != "verified" {
 		t.Fatal("distinct exact private alias did not retain both clauses without double-counting the Person", err, got)
 	}
 	scope.calls = map[string]int{}
@@ -209,7 +211,10 @@ func TestAutomaticSeveralMentionCriteriaKeepUnknownAndUnavailableDistinctOnANNOn
 	}
 	got, err := stores.Load(context.Background(), uuid.New(), plan)
 	if err != nil || len(got.Items) != 1 || !slices.Equal(got.MentionPositions, []int{0, 1}) || got.Items[0].Candidate.DocumentID != semantic ||
-		got.Items[0].Candidate.MentionStatus != "not_checked" || len(got.Items[0].Candidate.MentionCriteria) != 2 {
+		got.Items[0].Candidate.MentionStatus != "not_checked" || len(got.Items[0].Candidate.MentionCriteria) != 2 ||
+		len(got.DocumentCriteria) != 1 || len(got.DocumentCriteria[0].Checks) != 3 ||
+		got.DocumentCriteria[0].Checks[0].Status != "not_checked" || got.DocumentCriteria[0].Checks[1].Status != "not_checked" ||
+		got.DocumentCriteria[0].Checks[2].Status != "unverified" {
 		t.Fatal("ANN-only document borrowed checked Person evidence", err, got)
 	}
 	for _, check := range got.Items[0].Candidate.MentionCriteria {
@@ -219,7 +224,8 @@ func TestAutomaticSeveralMentionCriteriaKeepUnknownAndUnavailableDistinctOnANNOn
 	}
 	stores.Structured.Metadata = automaticMentionOutage{}
 	got, err = stores.Load(context.Background(), uuid.New(), plan)
-	if err != nil || len(got.Items) != 1 || got.MetadataStatus != "failed" || got.Items[0].Candidate.MentionStatus != "unavailable" || len(got.Items[0].Candidate.MentionCriteria) != 2 {
+	if err != nil || len(got.Items) != 1 || got.MetadataStatus != "failed" || got.Items[0].Candidate.MentionStatus != "unavailable" || len(got.Items[0].Candidate.MentionCriteria) != 2 ||
+		len(got.DocumentCriteria) != 1 || got.DocumentCriteria[0].Checks[0].Status != "unavailable" || got.DocumentCriteria[0].Checks[1].Status != "unavailable" {
 		t.Fatal("metadata outage was lost in ANN-only mention status", err, got)
 	}
 	for _, check := range got.Items[0].Candidate.MentionCriteria {
