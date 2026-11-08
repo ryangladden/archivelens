@@ -36,8 +36,9 @@ type AutomaticTopicWindow struct {
 	SemanticStatus      string // ok, failed, not_requested
 	StructuredLimited   bool
 	ANNLimited          bool
-	SemanticApproximate bool  // ANN is approximate even when its window is not full
-	structuredCause     error // internal only; never returned in a public response/log
+	SemanticApproximate bool                         // ANN is approximate even when its window is not full
+	SemanticProvenance  *AutomaticSemanticProvenance // exact successful query embedding identity; never a relevance percentage
+	structuredCause     error                        // internal only; never returned in a public response/log
 	semanticCause       error
 }
 
@@ -225,8 +226,13 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 				out.SemanticStatus = "failed"
 				out.semanticCause = err
 			} else {
+				provenance, err := automaticSemanticProvenance(query)
+				if err != nil {
+					return AutomaticTopicWindow{}, err
+				}
 				ann = window
 				annQuery = &query
+				out.SemanticProvenance = &provenance
 				out.SemanticStatus = "ok"
 			}
 		}

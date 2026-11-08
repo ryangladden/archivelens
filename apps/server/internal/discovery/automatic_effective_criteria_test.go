@@ -13,7 +13,8 @@ func TestInternalEffectiveCriteriaKeepIndependentSourceAndApproximationStates(t 
 	stores, plan, _, _, embed, source := automaticTopicFixture()
 	source.window.Limited = true
 	result, err := stores.Load(context.Background(), uuid.New(), plan)
-	if err != nil || len(result.EffectiveCriteria) != 2 {
+	if err != nil || len(result.EffectiveCriteria) != 2 || result.SemanticProvenance == nil ||
+		result.SemanticProvenance.ModelVersion != "digest" || result.SemanticProvenance.QueryVectorSHA256 == "" {
 		t.Fatal("missing attempted taxonomy or semantic source", result, err)
 	}
 	taxonomy, semantic := result.EffectiveCriteria[0], result.EffectiveCriteria[1]
@@ -36,7 +37,7 @@ func TestInternalEffectiveCriteriaKeepIndependentSourceAndApproximationStates(t 
 	if err != nil || len(degraded.EffectiveCriteria) != 2 || degraded.EffectiveCriteria[0].SourceStatus != "ok" ||
 		degraded.EffectiveCriteria[1].SourceStatus != "failed" || !degraded.EffectiveCriteria[1].Approximate ||
 		len(degraded.DocumentCriteria) != 1 || degraded.DocumentCriteria[0].Checks[1].Status != "unavailable" ||
-		!degraded.DocumentCriteria[0].SemanticApproximate {
+		!degraded.DocumentCriteria[0].SemanticApproximate || degraded.SemanticProvenance != nil {
 		t.Fatal("failed semantic source disappeared as a nonmatch", degraded, err)
 	}
 	stores, plan, _, _, _, source = automaticTopicFixture()

@@ -55,6 +55,13 @@ func TestAutomaticInternalDeliveryFailsClosedOnRevisionSourceAndPageChanges(t *t
 	stores.Structured.Revalidator = windowRecheckStub{err: ErrStructuredEvidenceChanged}
 	assertChanged("document revision or permission", stores)
 	stores.Structured.Revalidator = windowRecheckStub{}
-	stores.Embedder.(*queryEmbeddingStub).err = ErrANNUnavailable
+	embed := stores.Embedder.(*queryEmbeddingStub)
+	embed.embedding.ModelVersion = "new-profile"
+	assertChanged("embedding profile", stores)
+	embed.embedding.ModelVersion = "digest"
+	embed.embedding.Embedding[0] = 0.75
+	assertChanged("query vector with identical ANN references", stores)
+	embed.embedding.Embedding[0] = 1
+	embed.err = ErrANNUnavailable
 	assertChanged("semantic source failure", stores)
 }
