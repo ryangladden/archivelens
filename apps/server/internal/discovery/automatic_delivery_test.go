@@ -32,6 +32,30 @@ func TestAutomaticInternalDeliveryRebuildsCurrentExcerptsButDoesNotSerializeAsRe
 		t.Fatal("missing current source passed internal delivery", err)
 	}
 }
+func TestAutomaticInternalDeliveryWithholdsEverythingOnMidReadRevocation(t *testing.T) {
+	stores, plan, _, _, _, _ := automaticTopicFixture()
+	user := uuid.New()
+	first, err := stores.Load(context.Background(), user, plan)
+	if err != nil || len(first.Items) != 2 {
+		t.Fatal("missing prior checked document", first, err)
+	}
+	// The revocation arrives after the first current permission check, while
+	// the other source is still reading the bounded window.
+	stores.Structured.Revalidator = &windowDelayedRecheck{}
+	withheld, err := PrepareAutomaticDelivery(context.Background(), user, plan, first, stores)
+	if !errors.Is(err, ErrStructuredEvidenceChanged) || len(withheld.window.Items) != 0 || len(withheld.window.DocumentCriteria) != 0 {
+		t.Fatal("mid-read permission change leaked the earlier card", withheld, err)
+	}
+	stores.Structured.Revalidator = windowRecheckStub{}
+	// The ANN text source is revoked between its first and second current
+	// excerpt/page read; no other checked document may escape on its own.
+	stores.ANNText = &checkedANNTextStub{revoked: true}
+	withheld, err = PrepareAutomaticDelivery(context.Background(), user, plan, first, stores)
+	if !errors.Is(err, ErrStructuredEvidenceChanged) || len(withheld.window.Items) != 0 {
+		t.Fatal("mid-read cited passage revocation leaked another document", withheld, err)
+	}
+}
+
 func TestAutomaticInternalDeliveryFailsClosedOnRevisionSourceAndPageChanges(t *testing.T) {
 	stores, plan, _, _, _, ann := automaticTopicFixture()
 	user := uuid.New()
