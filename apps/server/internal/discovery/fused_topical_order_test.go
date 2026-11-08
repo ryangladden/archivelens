@@ -29,8 +29,9 @@ func TestTopicalOrderingPrefersVerifiedTypeOnlyAtComparableTopicalStrength(t *te
 	}
 }
 
-func TestTopicalOrderingKeepsMetadataOnlyTiesAndIgnoresExtraPeople(t *testing.T) {
-	first, second := uuid.New(), uuid.New()
+func TestTopicalOrderingUsesStableIDForMetadataOnlyTiesAndIgnoresExtraPeople(t *testing.T) {
+	first := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	second := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	q := StructuredWindowRequest{Metadata: &StructuredCandidateQuery{DocumentType: "letter"}}
 	w := StructuredWindow{Evidence: []StructuredEvidence{{DocumentID: first}, {DocumentID: second, People: []ConfirmedAssociation{
 		{PersonID: uuid.New(), Role: "author"}, {PersonID: uuid.New(), Role: "mention"}}}}, MetadataCriteria: []StructuredMetadataCriterion{}}
@@ -44,10 +45,10 @@ func TestTopicalOrderingKeepsMetadataOnlyTiesAndIgnoresExtraPeople(t *testing.T)
 	fused := FusedCandidateEvidence{Documents: []StructuredEvidence{w.Evidence[0], w.Evidence[1]}, Candidates: DiscoveryCandidateFusion{
 		Documents: []DiscoveryCandidateDocument{{DocumentID: first, Structured: true}, {DocumentID: second, Structured: true}}}}
 	got, err := OrderFusedTopicalCandidates(q, w, fused, nil)
-	if err != nil || len(got) != 2 || got[0].DocumentID != first || got[1].DocumentID != second ||
+	if err != nil || len(got) != 2 || got[0].DocumentID != second || got[1].DocumentID != first ||
 		got[0].BestSegmentID != uuid.Nil || got[1].BestSegmentID != uuid.Nil ||
 		got[0].TopicTier != "unsupported" || got[1].TopicTier != "unsupported" ||
-		got[1].ClassificationStatus != "not_requested" || got[0].TopicReasonCode != "no_verified_topical_passage" {
+		got[0].ClassificationStatus != "not_requested" || got[1].TopicReasonCode != "no_verified_topical_passage" {
 		t.Fatal("extra People changed metadata-only order or invented topical evidence", err, got)
 	}
 	// Two lanes may fail independently, but a declared degraded source is not

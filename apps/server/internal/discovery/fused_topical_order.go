@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"bytes"
 	"reflect"
 	"sort"
 
@@ -239,8 +240,8 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 		}
 		return 0
 	}
-	// Stable sorting retains the permission-checked source candidate order on
-	// complete topical ties. It is not a cursor or a total-recall guarantee.
+	// A deterministic document-ID tie-break avoids source-order changes on
+	// equal checked candidates. This is not a cursor or a recall guarantee.
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if tier(a.TopicTier) != tier(b.TopicTier) {
@@ -283,7 +284,7 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 		if a.AuthorMatches+a.MentionMatches != b.AuthorMatches+b.MentionMatches {
 			return a.AuthorMatches+a.MentionMatches > b.AuthorMatches+b.MentionMatches
 		}
-		return false
+		return bytes.Compare(a.DocumentID[:], b.DocumentID[:]) < 0
 	})
 	return out, nil
 }
