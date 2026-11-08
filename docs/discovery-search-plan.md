@@ -329,6 +329,13 @@ PostgreSQL fixtures), web checks, and Python Discovery worker tests in the
 built image passed. Readiness and `/discovery` returned 200, unauthenticated
 review returned 401, and `/api/v1/discovery/search` remained 404. No live v8
 model-quality finding or public Discovery result route is implied.
+The committed internal Go Phase 3 work through `3862da4` was later rebuilt
+in the development **API alone** after verifying no accepted/running or
+queued/dispatching jobs and confirming migrations 000031–000033. The worker,
+web, PostgreSQL, Valkey and RustFS were not recreated. API readiness and the
+web `/discovery` page returned 200; unauthenticated review returned 401;
+`POST /api/v1/discovery/search` remained 404. This deployment does not
+establish end-to-end search, calibration, provider accuracy or a public grant.
 
 ## Experience and query interpretation
 
