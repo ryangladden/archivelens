@@ -18,9 +18,10 @@ type FusedTopicalCandidate struct {
 	TopicReasonCode      string    // Go-owned; never model-provided prose
 	ExactCategories      int       // at most emotion + theme from the SAME segment
 	AdjacentCategories   int
-	ClassificationStatus string // matched, not_matched, unknown, unavailable, not_checked, not_requested
-	TypeStatus           string // verified, unknown, not_matched, unavailable, not_requested
-	DateStatus           string // verified, near, unknown, not_requested; current stored precision only
+	ClassificationStatus string  // matched, not_matched, unknown, unavailable, not_checked, not_requested
+	TypeStatus           string  // verified, unknown, not_matched, unavailable, not_requested
+	DateStatus           string  // verified, near, unknown, not_requested; current stored precision only
+	DatePreference       float64 // internal soft-date ordering only, NOT a percentage or calibrated relevance
 	StructuredSelected   bool
 	ANNSelected          bool
 	CandidateLimited     bool                             // a cap/preview is never evidence of nonmatching
@@ -193,6 +194,9 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 				return nil, ErrStructuredEvidenceChanged
 			}
 			item.DateStatus = match.Status
+			if !requestedDate.Hard {
+				item.DatePreference = match.Strength
+			}
 		}
 		item.AuthorStatus = roleStatus(requestedAuthor, item.AuthorMatches)
 		item.MentionStatus = roleStatus(requestedMention, item.MentionMatches)
@@ -278,8 +282,13 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 			}
 			return 0
 		}
-		if requestedDate != nil && !requestedDate.Hard && dateTier(a.DateStatus) != dateTier(b.DateStatus) {
-			return dateTier(a.DateStatus) > dateTier(b.DateStatus)
+		if requestedDate != nil && !requestedDate.Hard {
+			if dateTier(a.DateStatus) != dateTier(b.DateStatus) {
+				return dateTier(a.DateStatus) > dateTier(b.DateStatus)
+			}
+			if a.DateStatus == "near" && a.DatePreference != b.DatePreference {
+				return a.DatePreference > b.DatePreference
+			}
 		}
 		if a.AuthorMatches+a.MentionMatches != b.AuthorMatches+b.MentionMatches {
 			return a.AuthorMatches+a.MentionMatches > b.AuthorMatches+b.MentionMatches
