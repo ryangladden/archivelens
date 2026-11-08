@@ -50,8 +50,9 @@ type AutomaticTopicStores struct {
 
 // AutomaticTopicWindow supports only bounded letter/journal OR, deployed
 // exact/adjacent taxonomy labels, and query-only residual semantic wording.
-// Multiple Person roles, >12 alternatives, document-dependent relationships,
-// dates, scope caps and unresolved clauses require a future partial decision.
+// At most one author and one mentioned role are supported, with up to twelve
+// alternatives each. Further roles, document-dependent edges, dates, scope
+// caps and unresolved clauses require a future partial-search decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
 // from PlanAutomaticCriteria is required; the validator below is defense in
@@ -60,7 +61,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	if user == uuid.Nil || !validText(plan.Query, 200) || plan.Query == "" {
 		return AutomaticTopicWindow{}, ErrInvalidCandidate
 	}
-	if plan.ScopeLimited || len(plan.People) > 1 || plan.Date != nil {
+	if plan.ScopeLimited || len(plan.People) > 2 || plan.Date != nil {
 		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 	}
 	requestedANN := plan.SemanticQuery != ""
@@ -94,7 +95,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	}
 	if len(plan.People) > 0 {
 		var err error
-		q, err = bindAutomaticSingleRole(ctx, user, plan, s.People, q)
+		q, err = bindAutomaticRoles(ctx, user, plan, s.People, q)
 		if err != nil {
 			return AutomaticTopicWindow{}, err
 		}
@@ -198,8 +199,8 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	}
 	out.StructuredLimited, out.ANNLimited = fusion.StructuredLimited, fusion.ANNLimited
 	if len(fusion.Documents) == 0 {
-		if len(plan.People) > 0 {
-			if err := recheckAutomaticSingleRole(ctx, user, plan.People[0], s.People); err != nil {
+		for _, criterion := range plan.People {
+			if err := recheckAutomaticSingleRole(ctx, user, criterion, s.People); err != nil {
 				return AutomaticTopicWindow{}, err
 			}
 		}
@@ -222,8 +223,8 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	if err != nil {
 		return AutomaticTopicWindow{}, err
 	}
-	if len(plan.People) > 0 {
-		if err := recheckAutomaticSingleRole(ctx, user, plan.People[0], s.People); err != nil {
+	for _, criterion := range plan.People {
+		if err := recheckAutomaticSingleRole(ctx, user, criterion, s.People); err != nil {
 			return AutomaticTopicWindow{}, err
 		}
 	}

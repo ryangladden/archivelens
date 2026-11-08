@@ -7,15 +7,47 @@ import (
 	"github.com/google/uuid"
 )
 
-// bindAutomaticSingleRole is intentionally narrower than full automatic Person
-// search. Every selected Person is one independent source; the structured
-// reader supports at most twelve OR alternatives per role. Never truncate a
-// larger permission scope or drop a second requested role to fit that bound.
-func bindAutomaticSingleRole(ctx context.Context, user uuid.UUID, plan AutomaticCriteriaPlan, store AutomaticPeopleStore, base StructuredWindowRequest) (StructuredWindowRequest, error) {
-	if store == nil || len(plan.People) != 1 || plan.ScopeLimited {
+// bindAutomaticRoles preserves independent OR alternatives within each of at
+// most two roles. Author-to-mention edges need document-specific cross-role
+// evidence and are deliberately unserved here. Every permitted Person has a
+// bounded source; a larger scope must never be silently truncated.
+func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCriteriaPlan, store AutomaticPeopleStore, base StructuredWindowRequest) (StructuredWindowRequest, error) {
+	if store == nil || plan.ScopeLimited || len(plan.People) == 0 || len(plan.People) > 2 ||
+		len(plan.People) == 2 && (plan.People[0].Role != "author" || plan.People[1].Role != "mentioned") {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
-	criterion := plan.People[0]
+	for _, criterion := range plan.People {
+		var err error
+		base, err = bindOneAutomaticRole(ctx, user, plan.Query, criterion, store, base)
+		if err != nil {
+			return StructuredWindowRequest{}, err
+		}
+	}
+	if len(plan.People) == 2 {
+		// Author alternatives were created before the primary mention was bound.
+		// Give each the SAME mention criterion rather than pairing an alias from
+		// one Person with a different Person's relationship by accident.
+		primary := base.Metadata
+		for i := range base.AuthorAlternatives {
+			alt := &base.AuthorAlternatives[i]
+			alt.MentionID, alt.MentionName = primary.MentionID, primary.MentionName
+			alt.MentionRelationshipToUser = primary.MentionRelationshipToUser
+			alt.MentionRelationshipsToUser = append([]string(nil), primary.MentionRelationshipsToUser...)
+			if primary.RelationshipClassVersion != "" {
+				alt.RelationshipClassVersion = primary.RelationshipClassVersion
+			}
+			if err := alt.validate(); err != nil {
+				return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+			}
+		}
+	}
+	if err := validateMentionAlternatives(base); err != nil {
+		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+	}
+	return base, nil
+}
+
+func bindOneAutomaticRole(ctx context.Context, user uuid.UUID, query string, criterion AutomaticPersonCriterion, store AutomaticPeopleStore, base StructuredWindowRequest) (StructuredWindowRequest, error) {
 	if criterion.Role != "author" && criterion.Role != "mentioned" || criterion.Position != 0 || criterion.Limited || criterion.NameLimited ||
 		criterion.DocumentDependent || len(criterion.People) == 0 || len(criterion.People) > 12 || len(criterion.Relations) > 8 ||
 		criterion.NameStatus != "absent" && criterion.NameStatus != "quoted" ||
@@ -34,7 +66,7 @@ func bindAutomaticSingleRole(ctx context.Context, user uuid.UUID, plan Automatic
 			terms = append(terms, relation.Value)
 		}
 	}
-	if criterion.NameStatus == "quoted" && (criterion.Name == "" || isSelfName(criterion.Name) || !roleNameQuoted(plan.Query, criterion.Name, criterion.Role)) ||
+	if criterion.NameStatus == "quoted" && (criterion.Name == "" || isSelfName(criterion.Name) || !roleNameQuoted(query, criterion.Name, criterion.Role)) ||
 		criterion.NameStatus == "absent" && len(terms) == 0 {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
@@ -79,9 +111,6 @@ func bindAutomaticSingleRole(ctx context.Context, user uuid.UUID, plan Automatic
 		} else {
 			base.MentionAlternatives = append(base.MentionAlternatives, selected)
 		}
-	}
-	if err := validateMentionAlternatives(base); err != nil {
-		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
 	return base, nil
 }

@@ -99,10 +99,13 @@ and taxonomy source failures, and labels current document-level type evidence
 fixtures exercise mixed and type-only searches. A further **undeployed**
 internal increment serves a single author or mentioned role with at most twelve
 currently permitted name/private-alias or to-user relationship alternatives.
-It rechecks the complete Person scope on both sides of retrieval and refuses
-multiple roles, larger/empty scopes, document-dependent edges, dates and other
-unserved clauses without silently using a subset; sequential rechecks are not
-an atomic response-time grant. The
+A subsequent **undeployed** increment composes one author **and** one
+mentioned role with independently bounded OR alternatives (up to twelve each),
+including private aliases. It keeps document-specific role explanations and
+rechecks each complete Person scope on both sides of retrieval. Additional
+mentioned roles, larger/empty scopes, document-dependent author-to-mention
+edges, dates and other unserved clauses still fail instead of silently using a
+subset; sequential rechecks are not an atomic response-time grant. The
 sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date

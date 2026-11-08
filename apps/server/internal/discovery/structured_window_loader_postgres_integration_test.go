@@ -683,6 +683,48 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			t.Fatal(err)
 		}
 	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Family'),($1,$3,'Family')`, user, bea, cy); err != nil {
+		t.Fatal(err)
+	}
+	currentAuthors, err := automatic.People.ByName(ctx, user, "Writer")
+	if err != nil || currentAuthors.Limited || len(currentAuthors.People) != 2 {
+		t.Fatal("current author alternatives missing", currentAuthors, err)
+	}
+	currentMentions, err := automatic.People.ByName(ctx, user, "Family")
+	if err != nil || currentMentions.Limited || len(currentMentions.People) != 2 {
+		t.Fatal("current mentioned alternatives missing", currentMentions, err)
+	}
+	twoRoles := plan
+	twoRoles.Query = "letters by Writer mentioning Family about moving"
+	twoRoles.People = []AutomaticPersonCriterion{
+		{Role: "author", Name: "Writer", NameStatus: "quoted", NamePeople: currentAuthors.People, People: currentAuthors.People},
+		{Role: "mentioned", Name: "Family", NameStatus: "quoted", NamePeople: currentMentions.People, People: currentMentions.People},
+	}
+	twoRoleResults, err := automatic.Load(ctx, user, twoRoles)
+	if err != nil || len(twoRoleResults.Items) < 2 {
+		t.Fatal("two-role SQL search failed", twoRoleResults, err)
+	}
+	foundBoth := map[uuid.UUID]bool{}
+	for _, item := range twoRoleResults.Items {
+		if item.Candidate.DocumentID == metaDoc || item.Candidate.DocumentID == classDoc {
+			foundBoth[item.Candidate.DocumentID] = item.Candidate.AuthorStatus == "verified" && item.Candidate.MentionStatus == "verified"
+		}
+		if item.Candidate.DocumentID == hidden {
+			t.Fatal("private document reached two-role window")
+		}
+	}
+	if !foundBoth[metaDoc] || !foundBoth[classDoc] {
+		t.Fatal("a permitted author or mention alternative was dropped", twoRoleResults)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Family'`, user, cy); err != nil {
+		t.Fatal(err)
+	}
+	if staleScope, err := automatic.Load(ctx, user, twoRoles); !errors.Is(err, ErrStructuredEvidenceChanged) || len(staleScope.Items) != 0 {
+		t.Fatal("revoked second-role alias yielded partial results", staleScope, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Family')`, user, cy); err != nil {
+		t.Fatal(err)
+	}
 	multiAuthorReview := review
 	multiAuthorReview.Decisions = append([]ReviewDecision(nil), review.Decisions...)
 	multiAuthorReview.AuthorAlternatives = []ReviewedPerson{{Name: "Private Other", PersonID: otherAuthor.String()}}

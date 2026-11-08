@@ -20,19 +20,20 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 		len(q.AuthorAlternatives) > 0 && q.Metadata.AuthorID == uuid.Nil && len(q.Metadata.authorTerms()) == 0 {
 		return ErrInvalidCandidate
 	}
-	ids := map[uuid.UUID]bool{q.Metadata.AuthorID: true, q.Metadata.MentionID: true}
+	authors := map[uuid.UUID]bool{q.Metadata.AuthorID: true}
+	mentions := map[uuid.UUID]bool{q.Metadata.MentionID: true}
 	for _, alt := range q.AuthorAlternatives {
 		if err := alt.validate(); err != nil {
 			return err
 		}
-		if alt.AuthorID == uuid.Nil && len(alt.authorTerms()) == 0 || alt.AuthorID != uuid.Nil && ids[alt.AuthorID] ||
+		if alt.AuthorID == uuid.Nil && len(alt.authorTerms()) == 0 || alt.AuthorID != uuid.Nil && authors[alt.AuthorID] ||
 			alt.MentionID != q.Metadata.MentionID || alt.MentionName != q.Metadata.MentionName ||
 			!reflect.DeepEqual(alt.mentionUserTerms(), q.Metadata.mentionUserTerms()) || !reflect.DeepEqual(alt.mentionAuthorTerms(), q.Metadata.mentionAuthorTerms()) ||
 			alt.DocumentType != q.Metadata.DocumentType || !reflect.DeepEqual(alt.DocumentTypes, q.Metadata.DocumentTypes) || !reflect.DeepEqual(alt.Date, q.Metadata.Date) {
 			return ErrInvalidCandidate
 		}
 		if alt.AuthorID != uuid.Nil {
-			ids[alt.AuthorID] = true
+			authors[alt.AuthorID] = true
 		}
 	}
 	for _, alt := range q.MentionAlternatives {
@@ -40,7 +41,7 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 			return err
 		}
 		if alt.MentionID == uuid.Nil && len(alt.mentionUserTerms()) == 0 && len(alt.mentionAuthorTerms()) == 0 ||
-			alt.MentionID != uuid.Nil && ids[alt.MentionID] ||
+			alt.MentionID != uuid.Nil && mentions[alt.MentionID] ||
 			alt.AuthorID != q.Metadata.AuthorID || alt.AuthorName != q.Metadata.AuthorName ||
 			!reflect.DeepEqual(alt.authorTerms(), q.Metadata.authorTerms()) ||
 			alt.DocumentType != q.Metadata.DocumentType || !reflect.DeepEqual(alt.DocumentTypes, q.Metadata.DocumentTypes) ||
@@ -48,7 +49,7 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 			return ErrInvalidCandidate
 		}
 		if alt.MentionID != uuid.Nil {
-			ids[alt.MentionID] = true
+			mentions[alt.MentionID] = true
 		}
 	}
 	return nil
