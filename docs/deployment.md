@@ -171,13 +171,16 @@ The development Compose file mounts all current migrations into PostgreSQL initi
 a fresh volume. This does not migrate an existing volume. Existing installations must apply
 ordered migrations explicitly before starting an incompatible API version. A production
 deployment should use a dedicated migration step rather than relying on initialization mounts.
-The ordered migration set currently ends at `000032_user_self_person.up.sql`. Existing databases
+The ordered migration set currently ends at `000034_discovery_result_windows.up.sql`. Existing databases
 must apply every unapplied migration in order. The later migrations add continuous text, reviewable
 suggestions, recovered lines/drafts, segment classification, durable embeddings, and profile-specific
 HNSW indexes; migration 000031 adds private, preview-gated Discovery review drafts,
 and 000032 adds a private per-user self Person designation. Migration 000032 was applied
 only to the existing development database before the Person-context API/web deployment;
-other existing installations still need it.
+other existing installations still need it. The existing development database has
+received 000033 for explicit date precision, but has **not** received 000034 for
+internal short-lived Discovery result references; apply 000034 explicitly before
+using its store, without treating the new tables as a search release.
 Compose initialization mounts do not migrate an existing volume. Rebuild the Python
 worker when its dependencies or image configuration change.
 

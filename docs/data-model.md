@@ -3,8 +3,13 @@
 This document separates the current relational schema from planned tables. UUIDs identify
 user-facing resources. Discovery's planned authorized segment/document evidence and
 saved-reference shape are described in the [draft search-result contract](discovery-result-contract.md);
-no saved Discovery snapshot table exists yet. The ordered SQL migrations in `apps/server/migrations` remain the
-executable schema source of truth.
+no saved Discovery snapshot table exists yet. Migration `000034` adds **internal, short-lived**
+Discovery candidate-window, ordered-reference and cursor-hash tables (not saved searches or
+public search grants). They hold owner, bounded order/revision references, fingerprints,
+source/cap states and expiry, never document text, Person names/aliases, query text,
+raw vectors, page content or pre-signed URLs. Existing development databases have not
+received 000034; Compose mounts it only on fresh volumes. The ordered SQL migrations
+in `apps/server/migrations` remain the executable schema source of truth.
 
 ## Users
 

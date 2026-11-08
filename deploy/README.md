@@ -59,8 +59,11 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest ordered migration currently is `000033_document_date_precision.up.sql`.
-The existing local development database has received 000033; other existing
+The latest ordered migration currently is `000034_discovery_result_windows.up.sql`.
+The existing local development database has received 000033 but not 000034;
+apply `make migrate-discovery-result-windows` explicitly before using the
+internal result-window store. This new table is not a public Discovery search
+route; do not assume rebuilding the API applies it. Other existing
 databases still need each unapplied migration before running the updated API.
 No existing database is migrated by adding the Compose mount. Do not rerun migrations
 that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
