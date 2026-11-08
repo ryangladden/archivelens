@@ -254,12 +254,34 @@ func TestPostgresAutomaticWindowRejectsInvalidAndChangedReferences(t *testing.T)
 		t.Fatal("duplicate ordered ID entered window", err)
 	}
 	refs = privateTestWindowRefs(user)
+	semanticPlan := privateTestPlan()
+	semanticPlan.SemanticQuery = "moving"
+	if token, err := store.Create(ctx, refs, semanticPlan, 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("semantic request was stored without its lane/profile", token, err)
+	}
+	refs.semanticStatus = "ok"
+	if token, err := store.Create(ctx, refs, semanticPlan, 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("semantic lane was stored without exact embedding provenance", token, err)
+	}
+	refs.semanticProvenance = &AutomaticSemanticProvenance{ProviderType: "ollama", Model: "test-model", ModelVersion: "v1",
+		ConfigurationVersion: "segment-content-v1", Metric: "cosine", Dimensions: 768,
+		QueryVectorSHA256: "fixture-digest"}
+	refs.semanticApproximate = true
+	semanticTicket, err := store.Create(ctx, refs, semanticPlan, 1)
+	if err != nil || semanticTicket == "" {
+		t.Fatal("exact semantic profile could not be retained", err)
+	}
+	semanticWindow, err := store.Lookup(ctx, user, semanticTicket)
+	if err != nil || len(semanticWindow.profileFingerprint) != 32 || !semanticWindow.semanticApproximate {
+		t.Fatal("semantic ticket lost profile or approximate state", semanticWindow, err)
+	}
+	refs = privateTestWindowRefs(user)
 	token, err := store.Create(ctx, refs, privateTestPlan(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var id uuid.UUID
-	if err = db.QueryRow(ctx, `SELECT id FROM discovery_result_windows WHERE user_id=$1`, user).Scan(&id); err != nil {
+	if err = db.QueryRow(ctx, `SELECT id FROM discovery_result_windows WHERE user_id=$1 AND semantic_status='not_requested'`, user).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(ctx, `DELETE FROM discovery_result_window_items WHERE window_id=$1 AND ordinal=0`, id); err != nil {
