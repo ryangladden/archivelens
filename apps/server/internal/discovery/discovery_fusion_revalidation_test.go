@@ -69,6 +69,30 @@ func TestFusedCandidateRechecksEveryDocumentAndANNRevision(t *testing.T) {
 	}
 }
 
+func TestEmptyApproximateANNCanCoexistWithStructuredEvidenceButCannotChangeSilently(t *testing.T) {
+	user, doc := uuid.New(), uuid.New()
+	fusion, err := ShapeDiscoveryCandidateFusion(DiscoveryFusionInput{StructuredRequested: true, Structured: CandidateSelection[uuid.UUID]{Items: []uuid.UUID{doc}},
+		ANNRequested: true, ANN: &ANNWindow{}})
+	if err != nil || len(fusion.Documents) != 1 || fusion.Documents[0].ANN {
+		t.Fatal("empty ANN displaced structured candidate", fusion, err)
+	}
+	ann := &annSourceStub{window: ANNWindow{}}
+	stores := DiscoveryFusionStores{Evidence: &fusedEvidenceStub{}, Revalidator: windowRecheckStub{}, ANN: ann}
+	q := &ANNQuery{Embedding: testANNEmbedding(768)}
+	got, err := stores.RecheckFusedCandidates(context.Background(), user, fusion, q)
+	if err != nil || len(got.Documents) != 1 || got.Documents[0].DocumentID != doc || !ann.called {
+		t.Fatal("empty approximate ANN incorrectly suppressed checked structured evidence", got, err)
+	}
+	ann.window = ANNWindow{Segments: []ANNCandidate{fakeANNCandidate(uuid.New())}}
+	if _, err = stores.RecheckFusedCandidates(context.Background(), user, fusion, q); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("new ANN candidate was silently ignored after an empty window", err)
+	}
+	ann.window = ANNWindow{Limited: true}
+	if _, err = stores.RecheckFusedCandidates(context.Background(), user, fusion, q); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("changed ANN cap state was silently ignored", err)
+	}
+}
+
 func TestFusedCandidateRecheckRejectsForgedCrossDocumentANNReference(t *testing.T) {
 	user, doc, other := uuid.New(), uuid.New(), uuid.New()
 	segment := fakeANNCandidate(doc)

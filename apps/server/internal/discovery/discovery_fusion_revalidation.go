@@ -53,9 +53,6 @@ func (s DiscoveryFusionStores) RecheckFusedCandidates(ctx context.Context, user 
 			annSelected[segment.SegmentID] = segment
 		}
 	}
-	if annQuery != nil && len(annSelected) == 0 {
-		return FusedCandidateEvidence{}, ErrInvalidCandidate
-	}
 	evidence, err := s.Evidence.LoadStructuredEvidence(ctx, user, ids)
 	if err != nil {
 		return FusedCandidateEvidence{}, err
@@ -85,6 +82,12 @@ func (s DiscoveryFusionStores) RecheckFusedCandidates(ctx context.Context, user 
 		fresh, err := s.ANN.FindANN(ctx, user, *annQuery)
 		if err != nil {
 			return FusedCandidateEvidence{}, err
+		}
+		// An empty approximate ANN window may accompany checked structured
+		// candidates. Recheck that it stayed empty; a new ANN hit cannot be
+		// silently ignored as proof of a complete semantic nonmatch.
+		if len(annSelected) == 0 && (len(fresh.Segments) != 0 || fresh.Limited != fusion.ANNLimited) {
+			return FusedCandidateEvidence{}, ErrStructuredEvidenceChanged
 		}
 		current := map[uuid.UUID]ANNCandidate{}
 		for _, segment := range fresh.Segments {
