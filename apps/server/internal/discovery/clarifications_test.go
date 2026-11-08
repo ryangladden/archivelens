@@ -214,6 +214,18 @@ func TestPhase1DateDirectionAndHardExclusionRequireUserCues(t *testing.T) {
 		result.CriterionCoverage != "unverified" || result.SearchReady {
 		t.Fatal("bounded query incorrectly became search-ready or lost its date", err)
 	}
+	parsed.Interpretation.Date.Hard = true
+	result, err = service.Interpret(context.Background(), uuid.New(), "only letters after 1969 and before 1971")
+	if err != nil || result.Interpretation.Date == nil || result.Interpretation.Date.Hard ||
+		!hasClarification(result.Clarifications, "hard_date_requires_confirmation") {
+		t.Fatal("single strict cue hard-filtered both date bounds", result, err)
+	}
+	result, err = service.Interpret(context.Background(), uuid.New(), "only letters after 1969 and only letters before 1971")
+	if err != nil || result.Interpretation.Date == nil || !result.Interpretation.Date.Hard ||
+		hasClarification(result.Clarifications, "hard_date_requires_confirmation") {
+		t.Fatal("two independently strict bounds were dropped", result, err)
+	}
+	parsed.Interpretation.Date.Hard = false
 	parsed.Interpretation.Date.After = nil
 	for _, query := range []string{"letters after 1969 and before 1971", "letters before 1971 after 1969"} {
 		result, err = (Service{Parser: &parserStub{result: parsed}, Persons: &personStub{}}).

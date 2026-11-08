@@ -226,6 +226,7 @@ func explicitHardDateCue(query string, intent *DateIntent) bool {
 	if intent == nil {
 		return false
 	}
+	seen := false
 	for _, term := range []struct {
 		bound     *string
 		direction string
@@ -237,11 +238,14 @@ func explicitHardDateCue(query string, intent *DateIntent) bool {
 		// before 1970" is ambiguous and must not silently become hard.
 		pattern := `(?i)(?:^|[^\p{L}\p{N}])(?:only|strictly|exclusively)\s+(?:(?:letters?|journals?)\s+)?` +
 			term.direction + `\s+` + regexp.QuoteMeta(*term.bound) + `(?:$|[^\p{L}\p{N}/-])`
-		if regexp.MustCompile(pattern).MatchString(query) {
-			return true
+		// Hard applies to the WHOLE interval. A cue on just one of two
+		// bounds cannot exclude on the other bound without confirmation.
+		if !regexp.MustCompile(pattern).MatchString(query) {
+			return false
 		}
+		seen = true
 	}
-	return false
+	return seen
 }
 
 // A worker-quoted self phrase is not enough to decide an author role. Only
