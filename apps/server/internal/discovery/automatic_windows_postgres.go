@@ -1,0 +1,219 @@
+package discovery
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
+)
+
+// Generic for missing, forged, expired and another user's ticket. Never use
+// a distinct public error to confirm another user's window exists.
+var ErrAutomaticWindowInvalid = errors.New("invalid Discovery result window")
+
+type PostgresAutomaticWindows struct{ DB *pgxpool.Pool }
+
+type automaticStoredWindow struct {
+	id                                    uuid.UUID // server-only, never a browser token
+	owner                                 uuid.UUID
+	consumed                              int
+	pageSize                              int
+	queryFingerprint                      []byte // keyed digest from an eventual validated query; no raw query stored
+	scoreVersion, orderVersion            string
+	candidateLimited, semanticApproximate bool
+	structuredStatus, semanticStatus      string
+	profileFingerprint                    []byte
+	items                                 []automaticWindowItemRef // only ordered IDs, selected segment and evidence kind
+}
+
+func automaticProfileFingerprint(p *AutomaticSemanticProvenance) ([]byte, error) {
+	if p == nil {
+		return nil, nil
+	}
+	if p.ProviderType == "" || p.Model == "" || p.ModelVersion == "" || p.QueryVectorSHA256 == "" {
+		return nil, ErrInvalidCandidate
+	}
+	encoded, err := json.Marshal(p)
+	if err != nil {
+		return nil, ErrInvalidCandidate
+	}
+	sum := sha256.Sum256(encoded)
+	return sum[:], nil
+}
+
+// Create is INTERNAL: it persists a bounded, owned reference window and a
+// one-use-position (not single-use) random ticket for the next consumed page.
+// This is not a response grant. Its queryFingerprint MUST be a keyed digest of
+// a validated request; callers must never supply an unsalted hash of query text.
+// No HTTP endpoint calls this store until an atomic current-evidence page
+// reader and cursor failure contract have been tested.
+func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWindowReferences, queryFingerprint []byte, pageSize int) (string, error) {
+	if s.DB == nil || refs.owner == uuid.Nil || len(queryFingerprint) != 32 || pageSize < 1 || pageSize > MaxResultPageSize ||
+		len(refs.items) == 0 || len(refs.items) > MaxStructuredDocuments || refs.scoreVersion != ScoreVersion || refs.orderVersion != AutomaticOrderVersion ||
+		(refs.semanticStatus == "ok") != (refs.semanticProvenance != nil) ||
+		!validAutomaticDocumentStatus(refs.structuredStatus, "ok", "partial", "failed", "not_requested") ||
+		!validAutomaticDocumentStatus(refs.semanticStatus, "ok", "failed", "not_requested") {
+		return "", ErrInvalidCandidate
+	}
+	profile, err := automaticProfileFingerprint(refs.semanticProvenance)
+	if err != nil {
+		return "", err
+	}
+	seen := map[uuid.UUID]bool{}
+	for _, ref := range refs.items {
+		if ref.documentID == uuid.Nil || seen[ref.documentID] ||
+			(ref.excerptStatus == "metadata_only") != (ref.bestSegmentID == uuid.Nil) ||
+			!validAutomaticDocumentStatus(ref.excerptStatus, "metadata_only", "checked_classification", "checked_ann", "ann_excerpt_unavailable") {
+			return "", ErrInvalidCandidate
+		}
+		seen[ref.documentID] = true
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return "", diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+	// Serialize eviction with every other create for the same account, not an
+	// in-memory mutex tied to one API process. Missing owners cannot create rows.
+	var owner uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, refs.owner).Scan(&owner); errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrAutomaticWindowInvalid
+	} else if err != nil {
+		return "", diagnostics.At(err)
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM discovery_result_windows WHERE user_id=$1 AND expires_at<=now()`, owner); err != nil {
+		return "", diagnostics.At(err)
+	}
+	// Keep only four newest windows before inserting the fifth; CASCADE removes
+	// evicted items and cursor hashes. Same-time ties are deterministic.
+	if _, err = tx.Exec(ctx, `DELETE FROM discovery_result_windows WHERE id IN (
+  SELECT id FROM discovery_result_windows WHERE user_id=$1
+  ORDER BY created_at DESC,id DESC OFFSET 4)`, owner); err != nil {
+		return "", diagnostics.At(err)
+	}
+	windowID := uuid.New()
+	_, err = tx.Exec(ctx, `INSERT INTO discovery_result_windows
+  (id,user_id,query_fingerprint,score_version,order_version,profile_fingerprint,page_size,item_count,
+   structured_status,semantic_status,candidate_limited,semantic_approximate,expires_at)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '15 minutes')`,
+		windowID, owner, queryFingerprint, refs.scoreVersion, refs.orderVersion, profile, pageSize, len(refs.items),
+		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate)
+	if err != nil {
+		return "", diagnostics.At(err)
+	}
+	for ordinal, ref := range refs.items {
+		var segment any
+		if ref.bestSegmentID != uuid.Nil {
+			segment = ref.bestSegmentID
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,best_segment_id,excerpt_status)
+   VALUES ($1,$2,$3,$4,$5)`, windowID, ordinal, ref.documentID, segment, ref.excerptStatus); err != nil {
+			return "", diagnostics.At(err)
+		}
+	}
+	ticket := ""
+	if len(refs.items) > pageSize {
+		secret := make([]byte, 32)
+		if _, err = rand.Read(secret); err != nil {
+			return "", diagnostics.At(err)
+		}
+		ticket = base64.RawURLEncoding.EncodeToString(secret)
+		hash := sha256.Sum256(secret)
+		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_cursors(token_hash,window_id,consumed)
+   VALUES ($1,$2,$3)`, hash[:], windowID, pageSize); err != nil {
+			return "", diagnostics.At(err)
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return "", diagnostics.At(err)
+	}
+	return ticket, nil
+}
+
+// Lookup returns references only. Authorization of every document, Person,
+// revision, excerpt and page still MUST happen in one consistent transaction
+// at actual delivery; this method alone must never build a browser result.
+func (s PostgresAutomaticWindows) Lookup(ctx context.Context, user uuid.UUID, ticket string) (automaticStoredWindow, error) {
+	if s.DB == nil || user == uuid.Nil || len(ticket) != 43 {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	secret, err := base64.RawURLEncoding.DecodeString(ticket)
+	if err != nil || len(secret) != 32 {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	hash := sha256.Sum256(secret)
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return automaticStoredWindow{}, diagnostics.At(err)
+	}
+	defer tx.Rollback(ctx)
+	window := automaticStoredWindow{owner: user, items: []automaticWindowItemRef{}}
+	var count int
+	err = tx.QueryRow(ctx, `SELECT w.id,c.consumed,w.page_size,w.item_count,w.query_fingerprint,w.score_version,w.order_version,
+  w.profile_fingerprint,w.structured_status,w.semantic_status,w.candidate_limited,w.semantic_approximate
+  FROM discovery_result_window_cursors c JOIN discovery_result_windows w ON w.id=c.window_id
+  WHERE c.token_hash=$1 AND w.user_id=$2 AND w.expires_at>now()`, hash[:], user).
+		Scan(&window.id, &window.consumed, &window.pageSize, &count, &window.queryFingerprint, &window.scoreVersion,
+			&window.orderVersion, &window.profileFingerprint, &window.structuredStatus, &window.semanticStatus,
+			&window.candidateLimited, &window.semanticApproximate)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	if err != nil {
+		return automaticStoredWindow{}, diagnostics.At(err)
+	}
+	if count < 0 || count > MaxStructuredDocuments || window.consumed < 0 || window.consumed > count ||
+		window.pageSize < 1 || window.pageSize > MaxResultPageSize || window.scoreVersion != ScoreVersion || window.orderVersion != AutomaticOrderVersion ||
+		len(window.queryFingerprint) != 32 || (window.semanticStatus == "ok") != (len(window.profileFingerprint) == 32) {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,best_segment_id,excerpt_status FROM discovery_result_window_items
+  WHERE window_id=$1 ORDER BY ordinal`, window.id)
+	if err != nil {
+		return automaticStoredWindow{}, diagnostics.At(err)
+	}
+	for rows.Next() {
+		var ordinal int
+		var ref automaticWindowItemRef
+		var segment *uuid.UUID
+		if err = rows.Scan(&ordinal, &ref.documentID, &segment, &ref.excerptStatus); err != nil {
+			break
+		}
+		if ordinal != len(window.items) || ref.documentID == uuid.Nil {
+			err = ErrAutomaticWindowInvalid
+			break
+		}
+		if segment != nil {
+			ref.bestSegmentID = *segment
+		}
+		if (ref.excerptStatus == "metadata_only") != (ref.bestSegmentID == uuid.Nil) {
+			err = ErrAutomaticWindowInvalid
+			break
+		}
+		window.items = append(window.items, ref)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		if errors.Is(err, ErrAutomaticWindowInvalid) {
+			return automaticStoredWindow{}, err
+		}
+		return automaticStoredWindow{}, diagnostics.At(err)
+	}
+	if len(window.items) != count {
+		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return automaticStoredWindow{}, diagnostics.At(err)
+	}
+	return window, nil
+}

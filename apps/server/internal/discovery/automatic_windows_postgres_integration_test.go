@@ -1,0 +1,170 @@
+package discovery
+
+import (
+	"bytes"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func privateTestWindowRefs(owner uuid.UUID) automaticWindowReferences {
+	return automaticWindowReferences{owner: owner, scoreVersion: ScoreVersion, orderVersion: AutomaticOrderVersion,
+		structuredStatus: "ok", semanticStatus: "not_requested", items: []automaticWindowItemRef{
+			{documentID: uuid.New(), excerptStatus: "metadata_only"}, {documentID: uuid.New(), excerptStatus: "metadata_only"},
+		}}
+}
+func privateTestFingerprint() []byte { value := make([]byte, 32); value[0] = 7; return value }
+
+func TestPostgresAutomaticWindowOwnerTicketAndExpiry(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	user, other := uuid.New(), uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1),($2)`, user, other); err != nil {
+		t.Fatal(err)
+	}
+	refs := privateTestWindowRefs(user)
+	store := PostgresAutomaticWindows{DB: db}
+	ticket, err := store.Create(ctx, refs, privateTestFingerprint(), 1)
+	if err != nil || len(ticket) != 43 {
+		t.Fatal("owner window did not create opaque next-page ticket", err)
+	}
+	first, err := store.Lookup(ctx, user, ticket)
+	if err != nil || first.owner != user || first.consumed != 1 || first.pageSize != 1 || len(first.items) != 2 ||
+		first.items[0].documentID != refs.items[0].documentID || first.items[1].documentID != refs.items[1].documentID ||
+		!bytes.Equal(first.queryFingerprint, privateTestFingerprint()) || first.scoreVersion != ScoreVersion || first.orderVersion != AutomaticOrderVersion {
+		t.Fatal("owner did not read bounded ordered references", first, err)
+	}
+	again, err := store.Lookup(ctx, user, ticket)
+	if err != nil || again.consumed != first.consumed || again.items[1] != first.items[1] {
+		t.Fatal("repeating a cursor advanced its ordinal", again, err)
+	}
+	for _, entry := range []struct {
+		who   uuid.UUID
+		token string
+	}{{other, ticket}, {user, "forged"}, {other, "forged"}} {
+		hidden, err := store.Lookup(ctx, entry.who, entry.token)
+		if !errors.Is(err, ErrAutomaticWindowInvalid) || len(hidden.items) != 0 {
+			t.Fatal("foreign/forged ticket leaked a window", hidden, err)
+		}
+	}
+	var saved []byte
+	if err = db.QueryRow(ctx, `SELECT token_hash FROM discovery_result_window_cursors WHERE window_id=$1`, first.id).Scan(&saved); err != nil || bytes.Equal(saved, []byte(ticket)) || len(saved) != 32 {
+		t.Fatal("raw browser token was persisted", err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE discovery_result_windows SET created_at=now()-interval '16 minutes',expires_at=now()-interval '1 minute' WHERE id=$1`, first.id); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := store.Lookup(ctx, user, ticket); !errors.Is(err, ErrAutomaticWindowInvalid) || len(old.items) != 0 {
+		t.Fatal("expired window was a read grant", old, err)
+	}
+}
+
+func TestPostgresAutomaticWindowEvictionAndAccountDeletion(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	user, other := uuid.New(), uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1),($2)`, user, other); err != nil {
+		t.Fatal(err)
+	}
+	store := PostgresAutomaticWindows{DB: db}
+	oldest := ""
+	for i := 0; i < 6; i++ {
+		ticket, err := store.Create(ctx, privateTestWindowRefs(user), privateTestFingerprint(), 1)
+		if err != nil {
+			t.Fatal("could not create bounded window", err)
+		}
+		if i == 0 {
+			oldest = ticket
+		}
+		time.Sleep(time.Millisecond) // distinguish creation times under PostgreSQL timestamp precision
+	}
+	var count int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE user_id=$1`, user).Scan(&count); err != nil || count != 5 {
+		t.Fatal("sixth search did not evict the oldest owned window", count, err)
+	}
+	if lost, err := store.Lookup(ctx, user, oldest); !errors.Is(err, ErrAutomaticWindowInvalid) || len(lost.items) != 0 {
+		t.Fatal("evicted cursor survived", lost, err)
+	}
+	otherTicket, err := store.Create(ctx, privateTestWindowRefs(other), privateTestFingerprint(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM users WHERE id=$1`, user); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE user_id=$1`, user).Scan(&count); err != nil || count != 0 {
+		t.Fatal("deleted user still owns a window", count, err)
+	}
+	for _, table := range []string{"discovery_result_window_items", "discovery_result_window_cursors"} {
+		if err = db.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE window_id NOT IN (SELECT id FROM discovery_result_windows)`).Scan(&count); err != nil || count != 0 {
+			t.Fatal("deleted user left orphaned window references", table, count, err)
+		}
+	}
+	if still, err := store.Lookup(ctx, other, otherTicket); err != nil || still.owner != other {
+		t.Fatal("evicting/deleting one user harmed another", still, err)
+	}
+}
+
+func TestPostgresAutomaticWindowConcurrentCreatesKeepFive(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	user := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	store := PostgresAutomaticWindows{DB: db}
+	const workers = 8
+	results := make(chan error, workers)
+	var group sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			_, err := store.Create(ctx, privateTestWindowRefs(user), privateTestFingerprint(), 1)
+			results <- err
+		}()
+	}
+	group.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Fatal("parallel owner creation failed", err)
+		}
+	}
+	var count int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE user_id=$1`, user).Scan(&count); err != nil || count != 5 {
+		t.Fatal("parallel creates bypassed per-owner eviction lock", count, err)
+	}
+}
+
+func TestPostgresAutomaticWindowRejectsInvalidAndChangedReferences(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	user := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	store := PostgresAutomaticWindows{DB: db}
+	refs := privateTestWindowRefs(user)
+	if token, err := store.Create(ctx, refs, []byte("raw query"), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("raw query entered fingerprint column", err)
+	}
+	refs.items[1].documentID = refs.items[0].documentID
+	if token, err := store.Create(ctx, refs, privateTestFingerprint(), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("duplicate ordered ID entered window", err)
+	}
+	refs = privateTestWindowRefs(user)
+	token, err := store.Create(ctx, refs, privateTestFingerprint(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id uuid.UUID
+	if err = db.QueryRow(ctx, `SELECT id FROM discovery_result_windows WHERE user_id=$1`, user).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM discovery_result_window_items WHERE window_id=$1 AND ordinal=0`, id); err != nil {
+		t.Fatal(err)
+	}
+	if corrupted, err := store.Lookup(ctx, user, token); !errors.Is(err, ErrAutomaticWindowInvalid) || len(corrupted.items) != 0 {
+		t.Fatal("missing ordered reference disclosed another position", corrupted, err)
+	}
+}
