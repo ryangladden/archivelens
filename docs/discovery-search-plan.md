@@ -79,15 +79,19 @@ active segment hash, hard date and actual span-linked pages before showing an
 ANN best passage; the handoff rereads it and rechecks earlier classified
 coverage. Without a configured ANN reader, that excerpt stays explicitly
 unavailable; metadata-only candidates have no invented passage. These later
-internal increments are not deployed by the earlier development API build.
+internal increments were not deployed by the earlier development API build.
 A narrow internal automatic taxonomy/residual-semantic runner now wires a
 validated plan into both bounded lanes, checked fusion, span grouping and
 best excerpts with one reused query embedding. It refuses People, types, dates,
 limited Person scopes and all other unserved clauses instead of silently
 searching a weaker interpretation. Lane failures and approximate/capped ANN
 status remain explicit. This is **not** a complete automatic query shape,
-model-quality finding, HTTP response grant or public search. The sources still
-need current authorized **ranking** of document results,
+model-quality finding, HTTP response grant or public search. These committed
+Go increments through `a7d0ca0` were subsequently pushed and rebuilt in the
+development API alone after checking zero active/pending jobs and migrations
+000031–000033. The worker, web and backing services were not recreated.
+Readiness and `/discovery` returned 200, unauthenticated review returned 401,
+and `POST /api/v1/discovery/search` remained 404. The sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**
