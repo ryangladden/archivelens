@@ -159,6 +159,35 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if coverage, err := SummarizeMatchingPages([][]int{texts[0].Pages}); err != nil || !reflect.DeepEqual(coverage.Ranges, []PageRange{{First: 2, Last: 2}, {First: 5, Last: 5}, {First: 20, Last: 20}}) {
 		t.Fatal("nonconsecutive pages were fabricated into a range", coverage, err)
 	}
+	fused := FusedCandidateEvidence{Documents: append([]StructuredEvidence(nil), result.Evidence...), Candidates: DiscoveryCandidateFusion{Documents: make([]DiscoveryCandidateDocument, 0, len(result.Evidence))}}
+	for _, doc := range result.Evidence {
+		fused.Candidates.Documents = append(fused.Candidates.Documents, DiscoveryCandidateDocument{DocumentID: doc.DocumentID, Structured: true})
+	}
+	refs, err := ReferencesForFusedPassages(fused, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentRanges, err := (PostgresCurrentSpanRanges{DB: db}).LoadCurrentSegmentSpanRanges(ctx, user, refs)
+	if err != nil {
+		t.Fatal("classified excerpt had no current span geometry", err)
+	}
+	groups, err := GroupCurrentPassageRanges(refs, currentRanges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bestExcerpts, err := store.PrepareFusedBestClassifiedExcerpts(ctx, user, query, result, fused, groups)
+	if err != nil || len(bestExcerpts) != 3 {
+		t.Fatal("classified best excerpt handoff failed", err)
+	}
+	for _, doc := range bestExcerpts {
+		if doc.Candidate.DocumentID == classDoc && (doc.Excerpt == nil || doc.Excerpt.Snippet != "verified passage" ||
+			!reflect.DeepEqual(doc.Excerpt.Pages, []int{2, 5, 20}) || doc.ExcerptStatus != "checked_classification") {
+			t.Fatal("best classified excerpt lost truthful linked pages", doc)
+		}
+		if doc.Candidate.DocumentID != classDoc && doc.Excerpt != nil {
+			t.Fatal("document-level criterion invented a passage", doc)
+		}
+	}
 	prepared, err := store.PrepareStructuredDelivery(ctx, user, query, result)
 	if err != nil || len(prepared.Documents) != 3 {
 		t.Fatal("structured excerpt delivery failed", err)
@@ -246,6 +275,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	if leaked, err := store.PrepareStructuredDelivery(ctx, user, query, result); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.Documents) != 0 {
 		t.Fatal("revoked document survived delivery recheck", leaked, err)
+	}
+	if leaked, err := store.PrepareFusedBestClassifiedExcerpts(ctx, user, query, result, fused, groups); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("revoked classified snippet escaped fused best-passage handoff", leaked, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, classDoc, user); err != nil {
 		t.Fatal(err)
