@@ -91,6 +91,23 @@ func TestFusedBestPassageUsesOneCheckedSegmentNotOverlappingLabelsOrHitCounts(t 
 		best[2].SegmentID != annOnly.SegmentID || best[2].TopicTier != "semantic_candidate" {
 		t.Fatalf("cross-segment label pooling or raw cosine overrode verified category: %+v %v", best, err)
 	}
+	// Reverse the lane candidate order: verified exact and adjacent support
+	// must outrank an ANN-only candidate even with a higher raw cosine.
+	unordered := fused
+	unordered.Documents = []StructuredEvidence{fused.Documents[2], fused.Documents[1], fused.Documents[0]}
+	unordered.Candidates.Documents = []DiscoveryCandidateDocument{
+		fused.Candidates.Documents[2], fused.Candidates.Documents[1], fused.Candidates.Documents[0],
+	}
+	unordered.Candidates.ANNLimited = true
+	ordered, err := OrderFusedTopicalCandidates(q, w, unordered, groups)
+	if err != nil || len(ordered) != 3 || ordered[0].DocumentID != first || ordered[0].ExactCategories != 2 ||
+		ordered[0].TopicReasonCode != "single_segment_exact_classification" || ordered[0].ClassificationStatus != "matched" ||
+		ordered[1].DocumentID != second || ordered[1].TopicTier != "adjacent" ||
+		ordered[1].TopicReasonCode != "single_segment_adjacent_classification" ||
+		ordered[2].DocumentID != semantic || ordered[2].TopicTier != "semantic_candidate" ||
+		ordered[2].ClassificationStatus != "not_checked" || !ordered[0].CandidateLimited || !ordered[2].ANNSelected {
+		t.Fatalf("bounded topic ordering falsely promoted raw ANN or forgot missing classification: %+v %v", ordered, err)
+	}
 	store := &spanRangeStub{read: read}
 	viaStore, err := LoadAndSelectFusedBestPassages(context.Background(), uuid.New(), q, w, fused, store)
 	if err != nil || !store.called || len(viaStore) != 3 || viaStore[0].SegmentID != coherent.SegmentID {

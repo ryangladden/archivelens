@@ -22,6 +22,19 @@ func TestFusedBestPassageLeavesFailedTaxonomyUnverifiedForANNOnlyCandidate(t *te
 		!fused.Candidates.ANNLimited || !fused.Candidates.StructuredUnavailable {
 		t.Fatal("failed taxonomy became a verified match or its lane status was erased", err, got)
 	}
+	refs, err := ReferencesForFusedPassages(fused, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err := GroupCurrentPassageRanges(refs, store.read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordered, err := OrderFusedTopicalCandidates(q, w, fused, groups)
+	if err != nil || len(ordered) != 1 || ordered[0].ClassificationStatus != "unavailable" ||
+		ordered[0].TopicReasonCode != "uncalibrated_semantic_candidate" || !ordered[0].CandidateLimited {
+		t.Fatal("degraded structured classification was silently scored or cap hidden", err, ordered)
+	}
 	store.err = ErrStructuredEvidenceChanged
 	if _, err = LoadAndSelectFusedBestPassages(context.Background(), user, q, w, fused, store); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("revoked ANN span returned an ordinary empty result", err)

@@ -63,8 +63,12 @@ deduplication hint, not ranked or response-authorized evidence. An internal
 best-segment handoff now checks the structured classification window against
 fusion and overlap groups, preferring exact verified categories over adjacent
 support and leaving uncalibrated ANN evidence as a semantic candidate. It
-selects one segment per document, not a final document order or score. The
-sources still need current authorized **ranking** of document results,
+selects one segment per document. A second internal topical-only ordering
+places verified exact support before adjacent and uncalibrated semantic
+candidates, with Go-owned reason codes and explicit failure/cap states;
+ties retain checked candidate order. Neither helper produces final author/date
+ordering or a calibrated score. The sources still need current authorized
+**ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**
