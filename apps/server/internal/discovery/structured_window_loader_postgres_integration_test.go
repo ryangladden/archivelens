@@ -716,6 +716,45 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if !foundBoth[metaDoc] || !foundBoth[classDoc] {
 		t.Fatal("a permitted author or mention alternative was dropped", twoRoleResults)
 	}
+	beaScope, err := automatic.People.ByName(ctx, user, "Private Bea")
+	if err != nil || len(beaScope.People) != 1 || beaScope.People[0].ID != bea {
+		t.Fatal("first distinct mention scope missing", beaScope, err)
+	}
+	cyScope, err := automatic.People.ByName(ctx, user, "Private Cy")
+	if err != nil || len(cyScope.People) != 1 || cyScope.People[0].ID != cy {
+		t.Fatal("second distinct mention scope missing", cyScope, err)
+	}
+	severalMentions := plan
+	severalMentions.Query = "letters by Writer mentioning Private Bea and mentioning Private Cy about moving"
+	severalMentions.People = []AutomaticPersonCriterion{
+		{Role: "author", Name: "Writer", NameStatus: "quoted", NamePeople: currentAuthors.People, People: currentAuthors.People},
+		{Role: "mentioned", Name: "Private Bea", NameStatus: "quoted", NamePeople: beaScope.People, People: beaScope.People},
+		{Role: "mentioned", Position: 1, Name: "Private Cy", NameStatus: "quoted", NamePeople: cyScope.People, People: cyScope.People},
+	}
+	positioned, err := automatic.Load(ctx, user, severalMentions)
+	if err != nil || len(positioned.Items) < 2 || !reflect.DeepEqual(positioned.MentionPositions, []int{0, 1}) {
+		t.Fatal("multiple mentioned clauses not served in SQL", positioned, err)
+	}
+	positions := map[uuid.UUID][]StructuredCriterionExplanation{}
+	for _, item := range positioned.Items {
+		positions[item.Candidate.DocumentID] = item.Candidate.MentionCriteria
+	}
+	for doc, expected := range map[uuid.UUID][2]string{metaDoc: {"verified", "unknown"}, classDoc: {"unknown", "verified"}} {
+		checks := positions[doc]
+		if len(checks) != 2 || checks[0].SelectionIndex != 0 || checks[1].SelectionIndex != 1 ||
+			checks[0].Status != expected[0] || checks[1].Status != expected[1] {
+			t.Fatal("current independent Person positions crossed document boundaries", doc, checks)
+		}
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Private Cy'`, user, cy); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := automatic.Load(ctx, user, severalMentions); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
+		t.Fatal("revoked later mentioned clause exposed earlier matches", stale, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Private Cy')`, user, cy); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Family'`, user, cy); err != nil {
 		t.Fatal(err)
 	}

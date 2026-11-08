@@ -20,6 +20,7 @@ var ErrAutomaticCriteriaUnserved = errors.New("Discovery automatic criteria not 
 type AutomaticTopicWindow struct {
 	DocumentTypes       []string
 	People              []AutomaticPersonCriterion // current scope, NOT a response grant
+	MentionPositions    []int                      // flat MentionCriteria selection index -> requested mentioned clause position
 	Emotions            []AutomaticTaxonomyCriterion
 	Themes              []AutomaticTaxonomyCriterion
 	SemanticQuery       string
@@ -50,8 +51,8 @@ type AutomaticTopicStores struct {
 
 // AutomaticTopicWindow supports only bounded letter/journal OR, deployed
 // exact/adjacent taxonomy labels, and query-only residual semantic wording.
-// At most one author and one mentioned role are supported, with up to twelve
-// alternatives each. Further roles, document-dependent edges, dates, scope
+// At most one author and twelve ordered mentioned alternatives are supported.
+// Further roles, document-dependent edges, dates, scope
 // caps and unresolved clauses require a future partial-search decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
@@ -61,7 +62,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	if user == uuid.Nil || !validText(plan.Query, 200) || plan.Query == "" {
 		return AutomaticTopicWindow{}, ErrInvalidCandidate
 	}
-	if plan.ScopeLimited || len(plan.People) > 2 || plan.Date != nil {
+	if plan.ScopeLimited || len(plan.People) > 13 || plan.Date != nil {
 		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 	}
 	requestedANN := plan.SemanticQuery != ""
@@ -80,6 +81,13 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		Themes:   append([]AutomaticTaxonomyCriterion(nil), plan.Themes...), SemanticQuery: plan.SemanticQuery,
 		Items: []FusedBestExcerpt{}, StructuredStatus: "not_requested", MetadataStatus: "not_requested",
 		TaxonomyStatus: "not_requested", SemanticStatus: "not_requested", SemanticApproximate: requestedANN}
+	for _, criterion := range plan.People {
+		if criterion.Role == "mentioned" {
+			for range criterion.People {
+				out.MentionPositions = append(out.MentionPositions, criterion.Position)
+			}
+		}
+	}
 	q := StructuredWindowRequest{}
 	if len(plan.DocumentTypes) > 0 {
 		metadata := StructuredCandidateQuery{}

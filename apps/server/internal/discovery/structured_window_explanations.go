@@ -31,7 +31,7 @@ type StructuredCriterionExplanation struct {
 	SelectionIndex int    // zero for first mentioned criterion; remaining positions follow review
 	Label          string // deployed label only; empty for document metadata
 	RequestedTerm  string // user-reviewed term, never provider-supplied evidence
-	Status         string // verified, near, unknown, unavailable, not_matched
+	Status         string // verified, near, unknown, unavailable, not_matched; fused ANN-only diagnostics may say not_checked
 	ReasonCode     string // stable, Go-owned; never provider-supplied prose
 }
 

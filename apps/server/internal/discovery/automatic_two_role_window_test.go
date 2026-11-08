@@ -10,9 +10,10 @@ import (
 )
 
 type automaticTwoScopes struct {
-	byName map[string][]ScopedPerson
-	calls  map[string]int
-	change string
+	byName     map[string][]ScopedPerson
+	byRelation map[string][]ScopedPerson
+	calls      map[string]int
+	change     string
 }
 
 func (s *automaticTwoScopes) ByName(_ context.Context, _ uuid.UUID, name string) (ScopedPeople, error) {
@@ -22,8 +23,9 @@ func (s *automaticTwoScopes) ByName(_ context.Context, _ uuid.UUID, name string)
 	}
 	return ScopedPeople{People: s.byName[name]}, nil
 }
-func (*automaticTwoScopes) ByUserRelationship(context.Context, uuid.UUID, string) (ScopedPeople, error) {
-	return ScopedPeople{}, ErrInvalidAutomaticPeople
+func (s *automaticTwoScopes) ByUserRelationship(_ context.Context, _ uuid.UUID, term string) (ScopedPeople, error) {
+	s.calls[term]++
+	return ScopedPeople{People: s.byRelation[term]}, nil
 }
 
 type automaticTwoRoleSource struct {
@@ -85,6 +87,130 @@ func TestAutomaticTwoRolesPreserveEveryScopedAlternativeAndBothExplanations(t *t
 	scope.change = "Bob"
 	if got, err = stores.Load(context.Background(), uuid.New(), plan); !errors.Is(err, ErrStructuredEvidenceChanged) || len(got.Items) != 0 {
 		t.Fatal("changed mentioned scope disclosed the unchanged author half", err, got)
+	}
+}
+
+func TestAutomaticSeveralMentionClausesKeepEachNameAndRelationship(t *testing.T) {
+	a, b, m, n, c := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	x, y, z := uuid.New(), uuid.New(), uuid.New()
+	authors := []ScopedPerson{{ID: a, Name: "Ann A", MatchedBy: "first_name"}, {ID: b, Name: "Bea B", MatchedBy: "private_alias"}}
+	bob := []ScopedPerson{{ID: m, Name: "Bob M", MatchedBy: "first_name"}, {ID: n, Name: "Nora N", MatchedBy: "private_alias"}}
+	cal := []ScopedPerson{{ID: c, Name: "Cal C", MatchedBy: "first_name"}}
+	scope := &automaticTwoScopes{byName: map[string][]ScopedPerson{"Ann": authors, "Bob": bob, "Cal": cal}, byRelation: map[string][]ScopedPerson{"sister": bob}, calls: map[string]int{}}
+	source := &automaticTwoRoleSource{docs: []StructuredEvidence{
+		{DocumentID: x, People: []ConfirmedAssociation{{PersonID: a, Role: "author"}, {PersonID: m, Role: "mention"}}, Edges: []ConfirmedEdge{{Scope: "to_user_direct", ToPersonID: m, Relationship: "sister"}}},
+		{DocumentID: y, People: []ConfirmedAssociation{{PersonID: b, Role: "author"}, {PersonID: n, Role: "mention"}}, Edges: []ConfirmedEdge{{Scope: "to_user_direct", ToPersonID: n, Relationship: "sister"}}},
+		{DocumentID: z, People: []ConfirmedAssociation{{PersonID: b, Role: "author"}, {PersonID: c, Role: "mention"}}},
+	}}
+	evidence := map[uuid.UUID]StructuredEvidence{}
+	for _, doc := range source.docs {
+		evidence[doc.DocumentID] = doc
+	}
+	stores := AutomaticTopicStores{People: scope, SpanRanges: automaticRangeStub{}, Structured: StructuredWindowStores{Metadata: source,
+		Evidence: automaticRoleEvidence{byDoc: evidence}, Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true}}}
+	plan := AutomaticCriteriaPlan{Query: "letters by Ann mentioning Bob and mentioning Cal", People: []AutomaticPersonCriterion{
+		{Role: "author", Name: "Ann", NameStatus: "quoted", NamePeople: authors, People: authors},
+		{Role: "mentioned", Name: "Bob", NameStatus: "quoted", NamePeople: bob, People: bob,
+			Relations: []AutomaticRelationCriterion{{Direction: "to_user", Status: "exact", Value: "sister", People: bob}}},
+		{Role: "mentioned", Position: 1, Name: "Cal", NameStatus: "quoted", NamePeople: cal, People: cal},
+	}}
+	got, err := stores.Load(context.Background(), uuid.New(), plan)
+	if err != nil || len(got.Items) != 3 || !slices.Equal(got.MentionPositions, []int{0, 0, 1}) || len(source.queries) != 4 || scope.calls["Ann"] != 2 || scope.calls["Bob"] != 2 || scope.calls["Cal"] != 2 || scope.calls["sister"] != 2 {
+		t.Fatal("one requested mention was lost or not rechecked", err, got, source.queries, scope.calls)
+	}
+	for _, q := range source.queries {
+		if q.MentionID == c && (q.MentionRelationshipToUser != "" || len(q.MentionRelationshipsToUser) != 0) {
+			t.Fatal("first mentioned Person's private relationship was borrowed by the next", q)
+		}
+	}
+	for _, item := range got.Items {
+		checks := item.Candidate.MentionCriteria
+		if len(checks) != 3 {
+			t.Fatal("positional mention checks were lost", item)
+		}
+		want := map[uuid.UUID]int{x: 0, y: 1, z: 2}[item.Candidate.DocumentID]
+		for i, check := range checks {
+			status := "unknown"
+			if i == want {
+				status = "verified"
+			}
+			if check.SelectionIndex != i || check.Status != status {
+				t.Fatal("one mentioned clause borrowed another's Person evidence", item)
+			}
+		}
+		if item.Candidate.DocumentID == z && (item.Candidate.MentionStatus != "verified" || item.Candidate.AuthorStatus != "verified") {
+			t.Fatal("second mentioned clause was not verified on its own document", item)
+		}
+	}
+	plan.People[2].Position = 2
+	source.queries = nil
+	scope.calls = map[string]int{}
+	if rejected, err := stores.Load(context.Background(), uuid.New(), plan); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(rejected.Items) != 0 || len(source.queries) != 0 || len(scope.calls) != 0 {
+		t.Fatal("a missing mentioned position was silently searched", rejected, err)
+	}
+}
+
+type automaticMentionOutage struct{}
+
+func (automaticMentionOutage) FindStructuredCandidates(context.Context, uuid.UUID, StructuredCandidateQuery) (CandidateSelection[uuid.UUID], error) {
+	return CandidateSelection[uuid.UUID]{}, ErrStructuredEvidenceUnavailable
+}
+
+func TestAutomaticSeveralMentionCriteriaKeepUnknownAndUnavailableDistinctOnANNOnly(t *testing.T) {
+	stores, plan, _, semantic, _, _ := automaticTopicFixture()
+	bob := []ScopedPerson{{ID: uuid.New(), Name: "Bob", MatchedBy: "first_name"}}
+	cal := []ScopedPerson{{ID: uuid.New(), Name: "Cal", MatchedBy: "first_name"}}
+	scope := &automaticTwoScopes{byName: map[string][]ScopedPerson{"Bob": bob, "Cal": cal}, calls: map[string]int{}}
+	stores.People = scope
+	stores.Structured.Persons = windowPersonStub{allowed: true}
+	stores.Structured.Metadata = &automaticTwoRoleSource{}
+	plan.Query = "mentioning Bob and mentioning Cal about moving"
+	plan.Emotions = nil
+	plan.People = []AutomaticPersonCriterion{
+		{Role: "mentioned", Name: "Bob", NameStatus: "quoted", NamePeople: bob, People: bob},
+		{Role: "mentioned", Position: 1, Name: "Cal", NameStatus: "quoted", NamePeople: cal, People: cal},
+	}
+	got, err := stores.Load(context.Background(), uuid.New(), plan)
+	if err != nil || len(got.Items) != 1 || !slices.Equal(got.MentionPositions, []int{0, 1}) || got.Items[0].Candidate.DocumentID != semantic ||
+		got.Items[0].Candidate.MentionStatus != "not_checked" || len(got.Items[0].Candidate.MentionCriteria) != 2 {
+		t.Fatal("ANN-only document borrowed checked Person evidence", err, got)
+	}
+	for _, check := range got.Items[0].Candidate.MentionCriteria {
+		if check.Status != "not_checked" {
+			t.Fatal("ANN-only mention was treated as a nonmatch", check)
+		}
+	}
+	stores.Structured.Metadata = automaticMentionOutage{}
+	got, err = stores.Load(context.Background(), uuid.New(), plan)
+	if err != nil || len(got.Items) != 1 || got.MetadataStatus != "failed" || got.Items[0].Candidate.MentionStatus != "unavailable" || len(got.Items[0].Candidate.MentionCriteria) != 2 {
+		t.Fatal("metadata outage was lost in ANN-only mention status", err, got)
+	}
+	for _, check := range got.Items[0].Candidate.MentionCriteria {
+		if check.Status != "unavailable" {
+			t.Fatal("failed mention lane became not_checked or a negative", check)
+		}
+	}
+}
+
+func TestAutomaticAggregateMentionCapFailsBeforeAnyScopeOrCandidateRead(t *testing.T) {
+	makePeople := func(count int) []ScopedPerson {
+		out := make([]ScopedPerson, 0, count)
+		for i := 0; i < count; i++ {
+			out = append(out, ScopedPerson{ID: uuid.New(), Name: "Scoped", MatchedBy: "private_alias"})
+		}
+		return out
+	}
+	first, second := makePeople(6), makePeople(7)
+	scope := &automaticTwoScopes{byName: map[string][]ScopedPerson{"Bob": first, "Cal": second}, calls: map[string]int{}}
+	source := &automaticTwoRoleSource{}
+	stores := AutomaticTopicStores{People: scope, Structured: StructuredWindowStores{Metadata: source}}
+	plan := AutomaticCriteriaPlan{Query: "mentioning Bob and mentioning Cal", People: []AutomaticPersonCriterion{
+		{Role: "mentioned", Name: "Bob", NameStatus: "quoted", NamePeople: first, People: first},
+		{Role: "mentioned", Position: 1, Name: "Cal", NameStatus: "quoted", NamePeople: second, People: second},
+	}}
+	got, err := stores.Load(context.Background(), uuid.New(), plan)
+	if !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(got.Items) != 0 || len(scope.calls) != 0 || len(source.queries) != 0 {
+		t.Fatal("thirteenth permitted mentioned Person was silently truncated", err, got)
 	}
 }
 

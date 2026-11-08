@@ -20,11 +20,12 @@ type FusedTopicalCandidate struct {
 	TypeStatus           string // verified, unknown, not_matched, unavailable, not_requested
 	StructuredSelected   bool
 	ANNSelected          bool
-	CandidateLimited     bool   // a cap/preview is never evidence of nonmatching
-	AuthorTier           string // preferred only for a checked author plus exact topic or metadata-only query
-	AuthorStatus         string // verified, unknown, unavailable, not_checked, not_requested
-	MentionStatus        string // verified, unknown, unavailable, not_checked, not_requested
-	AuthorMatches        int    // checked distinct permitted People; ties only, never additive points
+	CandidateLimited     bool                             // a cap/preview is never evidence of nonmatching
+	AuthorTier           string                           // preferred only for a checked author plus exact topic or metadata-only query
+	AuthorStatus         string                           // verified, unknown, unavailable, not_checked, not_requested
+	MentionStatus        string                           // verified, unknown, unavailable, not_checked, not_requested
+	MentionCriteria      []StructuredCriterionExplanation // checked positional alternatives; no inferred Person identity
+	AuthorMatches        int                              // checked distinct permitted People; ties only, never additive points
 	MentionMatches       int
 }
 
@@ -44,6 +45,7 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 		return nil, err
 	}
 	roles := map[uuid.UUID]StructuredRolePriority{}
+	roleChecks := map[uuid.UUID][]StructuredCriterionExplanation{}
 	if q.Metadata != nil {
 		explained, err := ExplainStructuredWindow(q, w)
 		if err != nil {
@@ -55,6 +57,13 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 		}
 		for _, item := range checked {
 			roles[item.DocumentID] = item
+		}
+		for _, doc := range explained.Documents {
+			for _, criterion := range doc.Criteria {
+				if criterion.Criterion == ScoreMention {
+					roleChecks[doc.DocumentID] = append(roleChecks[doc.DocumentID], criterion)
+				}
+			}
 		}
 	}
 	requestedAuthor, requestedMention := len(q.AuthorAlternatives) > 0, len(q.MentionAlternatives) > 0
@@ -158,6 +167,30 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 		}
 		item.AuthorStatus = roleStatus(requestedAuthor, item.AuthorMatches)
 		item.MentionStatus = roleStatus(requestedMention, item.MentionMatches)
+		if requestedMention {
+			count := 1 + len(q.MentionAlternatives)
+			if _, ok := roles[selected.DocumentID]; ok {
+				checks := roleChecks[selected.DocumentID]
+				if len(checks) != count {
+					return nil, ErrStructuredEvidenceChanged
+				}
+				for position, check := range checks {
+					if check.SelectionIndex != position {
+						return nil, ErrStructuredEvidenceChanged
+					}
+				}
+				item.MentionCriteria = append([]StructuredCriterionExplanation(nil), checks...)
+			} else {
+				status, reason := "not_checked", "outside_bounded_structured_window"
+				if w.MetadataUnavailable {
+					status, reason = "unavailable", "metadata_source_unavailable"
+				}
+				for position := 0; position < count; position++ {
+					item.MentionCriteria = append(item.MentionCriteria, StructuredCriterionExplanation{
+						Criterion: ScoreMention, SelectionIndex: position, Status: status, ReasonCode: reason})
+				}
+			}
+		}
 		if requestedAuthor {
 			item.AuthorTier = "ordinary"
 			if item.AuthorStatus == "verified" &&
