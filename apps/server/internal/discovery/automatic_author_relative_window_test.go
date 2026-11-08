@@ -38,6 +38,70 @@ func TestAutomaticPlanPreservesQuotedAuthorDependentMentionWithoutInventingPerso
 	}
 }
 
+func TestAutomaticPlanRetainsNamedAuthorRelativeAndAllPermittedNames(t *testing.T) {
+	worker := sample()
+	worker.Interpretation = Interpretation{Mentioned: []PersonIntent{{Name: str("Family"), RelationshipToAuthor: []string{"author's sister"}}}}
+	people := []ScopedPerson{{ID: uuid.New(), Name: "Bea One", MatchedBy: "private_alias"}, {ID: uuid.New(), Name: "Cy Two", MatchedBy: "last_name"}}
+	store := &automaticPeopleStub{names: map[string]ScopedPeople{"Family": {People: people}}}
+	service := Service{Parser: &parserStub{result: worker}, Persons: &personStub{}}
+	plan, err := service.PlanAutomaticCriteria(context.Background(), uuid.New(), "letters mentioning Family, the author's sister", store)
+	if err != nil || len(plan.Unserved) != 0 || len(plan.People) != 1 || !plan.People[0].DocumentDependent ||
+		!slices.Equal(plan.People[0].NamePeople, people) || !slices.Equal(plan.People[0].People, people) ||
+		store.nameCalls["Family"] != 2 || len(store.relationCalls) != 0 {
+		t.Fatal("automatic planner lost permitted aliases or invented a relation-to-user scope", plan, err)
+	}
+}
+
+func TestAutomaticNamedAuthorRelativePreservesPermittedAlternativesAndTheirOwnEdges(t *testing.T) {
+	author, other, m, n, docM, docN, decoy := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	people := []ScopedPerson{{ID: m, Name: "M One", MatchedBy: "first_name"}, {ID: n, Name: "N Two", MatchedBy: "private_alias"}}
+	scope := &automaticTwoScopes{byName: map[string][]ScopedPerson{"Family": people}, calls: map[string]int{}}
+	docs := []StructuredEvidence{
+		{DocumentID: docM, People: []ConfirmedAssociation{{PersonID: author, Role: "author"}, {PersonID: m, Role: "mention"}}, Edges: []ConfirmedEdge{{FromPersonID: author, ToPersonID: m, Scope: "to_author", Relationship: "sister"}}},
+		{DocumentID: docN, People: []ConfirmedAssociation{{PersonID: other, Role: "author"}, {PersonID: n, Role: "mention"}}, Edges: []ConfirmedEdge{{FromPersonID: other, ToPersonID: n, Scope: "to_author", Relationship: "sister"}}},
+		{DocumentID: decoy, People: []ConfirmedAssociation{{PersonID: author, Role: "author"}, {PersonID: m, Role: "mention"}, {PersonID: other, Role: "mention"}}, Edges: []ConfirmedEdge{{FromPersonID: author, ToPersonID: other, Scope: "to_author", Relationship: "sister"}}},
+	}
+	evidence := map[uuid.UUID]StructuredEvidence{}
+	for _, doc := range docs {
+		evidence[doc.DocumentID] = doc
+	}
+	source := &automaticTwoRoleSource{docs: docs}
+	stores := AutomaticTopicStores{People: scope, SpanRanges: automaticRangeStub{}, Structured: StructuredWindowStores{Metadata: source,
+		Evidence: automaticRoleEvidence{byDoc: evidence}, Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true}}}
+	plan := authorRelativePlan()
+	plan.Query = "letters mentioning Family, the author's sister"
+	plan.People[0].Name, plan.People[0].NameStatus, plan.People[0].NamePeople, plan.People[0].People = "Family", "quoted", people, people
+	got, err := stores.Load(context.Background(), uuid.New(), plan)
+	if err != nil || len(got.Items) != 3 || !slices.Equal(got.MentionPositions, []int{0, 0}) ||
+		len(source.queries) != 2 || scope.calls["Family"] != 2 {
+		t.Fatal("permitted named alternatives were truncated or not rechecked", got, err, scope.calls)
+	}
+	for i, q := range source.queries {
+		if q.MentionID != people[i].ID || q.MentionName != "Family" || q.MentionRelationshipToAuthor != "sister" {
+			t.Fatal("private alias paired with the wrong directed relationship", q)
+		}
+	}
+	status := map[uuid.UUID]string{}
+	for _, item := range got.Items {
+		status[item.Candidate.DocumentID] = item.Candidate.MentionStatus
+	}
+	if status[docM] != "verified" || status[docN] != "verified" || status[decoy] != "unknown" {
+		t.Fatal("borrowed the edge of another mentioned Person", status)
+	}
+	scope.change = "Family"
+	scope.calls = map[string]int{"Family": 1} // first read now observes revocation
+	source.queries = nil
+	changed, err := stores.Load(context.Background(), uuid.New(), plan)
+	if !errors.Is(err, ErrStructuredEvidenceChanged) || len(changed.Items) != 0 || len(source.queries) != 0 {
+		t.Fatal("changed alias/permission scope reached retrieval", changed, err)
+	}
+	scope.calls = map[string]int{} // revocation observed after the candidate source ran
+	changed, err = stores.Load(context.Background(), uuid.New(), plan)
+	if !errors.Is(err, ErrStructuredEvidenceChanged) || len(changed.Items) != 0 || len(source.queries) != 2 {
+		t.Fatal("changed alias/permission scope survived the post-retrieval check", changed, err)
+	}
+}
+
 func TestAutomaticAuthorRelativeOnlyChecksCurrentDirectedDocumentEvidence(t *testing.T) {
 	author, mention, doc := uuid.New(), uuid.New(), uuid.New()
 	correct := StructuredEvidence{DocumentID: doc, People: []ConfirmedAssociation{{PersonID: author, Role: "author"}, {PersonID: mention, Role: "mention"}},
@@ -72,6 +136,45 @@ func TestAutomaticAuthorRelativeOnlyChecksCurrentDirectedDocumentEvidence(t *tes
 		t.Fatal("reverse edge was verified", got, err)
 	}
 }
+func TestAutomaticNamedAuthorRelativeRejectsLoosePhrasesAndUnsupportedCrossProducts(t *testing.T) {
+	person := ScopedPerson{ID: uuid.New(), Name: "Ada One", MatchedBy: "first_name"}
+	people := []ScopedPerson{person}
+	base := func() AutomaticCriteriaPlan {
+		p := authorRelativePlan()
+		p.Query = "letters mentioning Ada, the author's sister"
+		p.People[0].Name, p.People[0].NameStatus, p.People[0].NamePeople, p.People[0].People = "Ada", "quoted", people, people
+		return p
+	}
+	for _, change := range []func(*AutomaticCriteriaPlan){
+		func(p *AutomaticCriteriaPlan) { p.Query = "letters mentioning Ada and the author's sister" },
+		func(p *AutomaticCriteriaPlan) { p.Query = "letters mentioning Ada and mentioning the author's sister" },
+		func(p *AutomaticCriteriaPlan) { p.Query = "letters mentioning the author's sister, mentioning Ada" },
+		func(p *AutomaticCriteriaPlan) {
+			p.People[0].Relations = append(p.People[0].Relations, p.People[0].Relations[0])
+		},
+		func(p *AutomaticCriteriaPlan) {
+			p.People = append([]AutomaticPersonCriterion{{Role: "author", Name: "Writer", NameStatus: "quoted", NamePeople: people, People: people}}, p.People...)
+			p.Query = "letters by Writer mentioning Ada, the author's sister"
+		},
+		func(p *AutomaticCriteriaPlan) { p.People[0].People = nil },
+		func(p *AutomaticCriteriaPlan) { // never silently truncate thirteen permitted name alternatives
+			for len(p.People[0].People) < 13 {
+				p.People[0].People = append(p.People[0].People, ScopedPerson{ID: uuid.New(), Name: "Ada Two"})
+			}
+			p.People[0].NamePeople = p.People[0].People
+		},
+	} {
+		plan := base()
+		change(&plan)
+		source := &automaticRelativeCandidates{}
+		stores := AutomaticTopicStores{People: &automaticTwoScopes{byName: map[string][]ScopedPerson{"Ada": people, "Writer": people}, calls: map[string]int{}}, Structured: StructuredWindowStores{Metadata: source}}
+		got, err := stores.Load(context.Background(), uuid.New(), plan)
+		if !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(got.Items) != 0 || len(source.queries) != 0 {
+			t.Fatal("ambiguous or incomplete named edge was searched", got, err)
+		}
+	}
+}
+
 func TestAutomaticAuthorRelativeUnavailableLaneDoesNotBecomeDocumentMatch(t *testing.T) {
 	stores, plan, classified, _, _, _ := automaticTopicFixture()
 	stores.People = &automaticScopeStub{}

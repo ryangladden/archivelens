@@ -762,6 +762,39 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if err != nil || currentMentions.Limited || len(currentMentions.People) != 2 {
 		t.Fatal("current mentioned alternatives missing", currentMentions, err)
 	}
+	namedRelative := AutomaticCriteriaPlan{Query: "letters mentioning Family, the author's sister", People: []AutomaticPersonCriterion{{
+		Role: "mentioned", Name: "Family", NameStatus: "quoted", NamePeople: currentMentions.People, People: currentMentions.People,
+		DocumentDependent: true, Relations: []AutomaticRelationCriterion{{Raw: "author's sister", Direction: "to_author", Value: "sister", Status: "exact"}},
+	}}}
+	namedResult, err := automatic.Load(ctx, user, namedRelative)
+	if err != nil || len(namedResult.Items) != 1 || namedResult.Items[0].Candidate.DocumentID != classDoc ||
+		namedResult.Items[0].Candidate.MentionStatus != "verified" || !reflect.DeepEqual(namedResult.MentionPositions, []int{0, 0}) {
+		t.Fatal("named private-alias alternatives lost the document-specific author edge", namedResult, err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Family'`, user, cy); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := automatic.Load(ctx, user, namedRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
+		t.Fatal("revoked private alias reached the named author-relative source", stale, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Family')`, user, cy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='sister'`, otherAuthor, cy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'sister')`, cy, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	if reversed, err := automatic.Load(ctx, user, namedRelative); err != nil || len(reversed.Items) != 0 {
+		t.Fatal("named mention used reversed author edge", reversed, err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='sister'`, cy, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'sister')`, otherAuthor, cy); err != nil {
+		t.Fatal(err)
+	}
 	twoRoles := plan
 	twoRoles.Query = "letters by Writer mentioning Family about moving"
 	twoRoles.People = []AutomaticPersonCriterion{
