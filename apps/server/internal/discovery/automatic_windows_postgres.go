@@ -34,6 +34,7 @@ type automaticStoredWindow struct {
 	queryFingerprint                      []byte // keyed digest from an eventual validated query; no raw query stored
 	scoreVersion, orderVersion            string
 	candidateLimited, semanticApproximate bool
+	personDependent                       bool
 	structuredStatus, semanticStatus      string
 	profileFingerprint                    []byte
 	cursorNonce                           []byte // random per-window input, not a browser ticket
@@ -119,10 +120,10 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 	var expiresAt time.Time
 	err = tx.QueryRow(ctx, `INSERT INTO discovery_result_windows
   (id,user_id,query_fingerprint,cursor_nonce,score_version,order_version,profile_fingerprint,page_size,item_count,
-   structured_status,semantic_status,candidate_limited,semantic_approximate,expires_at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()+interval '15 minutes') RETURNING expires_at`,
+   structured_status,semantic_status,candidate_limited,semantic_approximate,person_dependent,expires_at)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now()+interval '15 minutes') RETURNING expires_at`,
 		windowID, owner, queryFingerprint, nonce, refs.scoreVersion, refs.orderVersion, profile, pageSize, len(refs.items),
-		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate).Scan(&expiresAt)
+		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate, refs.personDependent).Scan(&expiresAt)
 	if err != nil {
 		return "", diagnostics.At(err)
 	}
@@ -185,10 +186,11 @@ func (s PostgresAutomaticWindows) issueNextTicket(ctx context.Context, user uuid
 		WHERE id=$1 AND user_id=$2 AND query_fingerprint=$3 AND cursor_nonce=$4
 		AND expires_at=$5 AND expires_at>now() AND page_size=$6 AND item_count=$7
 		AND score_version=$8 AND order_version=$9 AND profile_fingerprint IS NOT DISTINCT FROM $10
-		AND structured_status=$11 AND semantic_status=$12 AND candidate_limited=$13 AND semantic_approximate=$14 FOR UPDATE`, window.id, user,
+		AND structured_status=$11 AND semantic_status=$12 AND candidate_limited=$13 AND semantic_approximate=$14
+		AND person_dependent=$15 FOR UPDATE`, window.id, user,
 		window.queryFingerprint, window.cursorNonce, window.expiresAt, window.pageSize, len(window.items),
 		window.scoreVersion, window.orderVersion, window.profileFingerprint, window.structuredStatus, window.semanticStatus,
-		window.candidateLimited, window.semanticApproximate).Scan(&id)
+		window.candidateLimited, window.semanticApproximate, window.personDependent).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrAutomaticWindowInvalid
 	}
@@ -271,12 +273,12 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 	window := automaticStoredWindow{owner: user, items: []automaticWindowItemRef{}}
 	var count int
 	err = tx.QueryRow(ctx, `SELECT w.id,c.consumed,w.page_size,w.item_count,w.query_fingerprint,w.cursor_nonce,w.expires_at,w.score_version,w.order_version,
-  w.profile_fingerprint,w.structured_status,w.semantic_status,w.candidate_limited,w.semantic_approximate
+  w.profile_fingerprint,w.structured_status,w.semantic_status,w.candidate_limited,w.semantic_approximate,w.person_dependent
   FROM discovery_result_window_cursors c JOIN discovery_result_windows w ON w.id=c.window_id
   WHERE c.token_hash=$1 AND w.user_id=$2 AND w.expires_at>now()`, hash[:], user).
 		Scan(&window.id, &window.consumed, &window.pageSize, &count, &window.queryFingerprint, &window.cursorNonce, &window.expiresAt, &window.scoreVersion,
 			&window.orderVersion, &window.profileFingerprint, &window.structuredStatus, &window.semanticStatus,
-			&window.candidateLimited, &window.semanticApproximate)
+			&window.candidateLimited, &window.semanticApproximate, &window.personDependent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}

@@ -70,8 +70,8 @@ func TestDiscoveryWindowMigrationBoundsReferencesAndCascadesOwner(t *testing.T) 
 	}
 	fingerprint := make([]byte, 32)
 	_, err := db.Exec(ctx, `INSERT INTO discovery_result_windows
- (id,user_id,query_fingerprint,cursor_nonce,score_version,order_version,page_size,item_count,structured_status,semantic_status,candidate_limited,semantic_approximate,expires_at)
- VALUES ($1,$2,$3,$6,$4,$5,20,1,'ok','not_requested',false,false,now()+interval '15 minutes')`, window, user, fingerprint, ScoreVersion, AutomaticOrderVersion, make([]byte, 32))
+ (id,user_id,query_fingerprint,cursor_nonce,score_version,order_version,page_size,item_count,structured_status,semantic_status,candidate_limited,semantic_approximate,person_dependent,expires_at)
+ VALUES ($1,$2,$3,$6,$4,$5,20,1,'ok','not_requested',false,false,false,now()+interval '15 minutes')`, window, user, fingerprint, ScoreVersion, AutomaticOrderVersion, make([]byte, 32))
 	if err != nil {
 		t.Fatal("valid short-lived window rejected", err)
 	}

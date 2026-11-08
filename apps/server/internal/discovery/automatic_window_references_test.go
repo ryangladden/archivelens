@@ -45,6 +45,10 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 	if err != nil || string(encoded) != "{}" {
 		t.Fatal("private references serialized as a public response", string(encoded), err)
 	}
+	w.EffectiveCriteria[0].Kind = "author"
+	if scoped, err := referencesForAutomaticWindow(w); err != nil || !scoped.personDependent {
+		t.Fatal("Person-dependent ranking flag was lost", scoped, err)
+	}
 	w.Items[1].Excerpt.SegmentID = uuid.New()
 	if forged, err := referencesForAutomaticWindow(w); !errors.Is(err, ErrStructuredEvidenceChanged) || len(forged.items) != 0 {
 		t.Fatal("mismatched excerpt and best segment became a window reference", forged, err)

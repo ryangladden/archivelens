@@ -43,6 +43,40 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 	if foreign, err := store.readCurrentDocumentSlice(ctx, other, ticket); !errors.Is(err, ErrAutomaticWindowInvalid) || len(foreign.refs) != 0 {
 		t.Fatal("other user read document references from a stolen ticket", foreign, err)
 	}
+	window, err := store.Lookup(ctx, user, ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET person_dependent=true WHERE id=$1`, window.id); err != nil {
+		t.Fatal(err)
+	}
+	if refused, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(refused.refs) != 0 {
+		t.Fatal("document-only reader accepted Person-dependent rank", refused, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET person_dependent=false,candidate_limited=true WHERE id=$1`, window.id); err != nil {
+		t.Fatal(err)
+	}
+	if refused, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(refused.refs) != 0 {
+		t.Fatal("document-only reader accepted capped retrieval", refused, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET candidate_limited=false,structured_status='failed' WHERE id=$1`, window.id); err != nil {
+		t.Fatal(err)
+	}
+	if refused, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(refused.refs) != 0 {
+		t.Fatal("document-only reader accepted failed retrieval lane", refused, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET structured_status='ok' WHERE id=$1`, window.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_window_items SET best_segment_id=$2,excerpt_status='checked_ann' WHERE window_id=$1 AND ordinal=1`, window.id, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if refused, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(refused.refs) != 0 {
+		t.Fatal("document-only reader accepted unchecked ANN excerpt", refused, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_window_items SET best_segment_id=NULL,excerpt_status='metadata_only' WHERE window_id=$1 AND ordinal=1`, window.id); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[1].documentID, user); err != nil {
 		t.Fatal(err)
 	}

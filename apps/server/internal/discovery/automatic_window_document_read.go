@@ -35,6 +35,17 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, err
 	}
+	// This narrow reader cannot revalidate Person-dependent ranking, active
+	// segments, classifications or citations. Refuse those shapes outright.
+	if window.personDependent || window.structuredStatus != "ok" || window.semanticStatus != "not_requested" ||
+		window.candidateLimited || window.semanticApproximate {
+		return automaticCurrentDocumentSlice{}, ErrAutomaticCriteriaUnserved
+	}
+	for _, ref := range window.items {
+		if ref.excerptStatus != "metadata_only" {
+			return automaticCurrentDocumentSlice{}, ErrAutomaticCriteriaUnserved
+		}
+	}
 	end := window.consumed + window.pageSize
 	if end > len(window.items) {
 		end = len(window.items)

@@ -20,6 +20,7 @@ type automaticWindowReferences struct {
 	semanticStatus      string
 	candidateLimited    bool
 	semanticApproximate bool
+	personDependent     bool // author/mentioned ranking needs a later Person authorization check
 	items               []automaticWindowItemRef
 }
 
@@ -44,6 +45,11 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 	if w.SemanticProvenance != nil {
 		profile := *w.SemanticProvenance
 		refs.semanticProvenance = &profile
+	}
+	for _, criterion := range w.EffectiveCriteria {
+		if criterion.Kind == "author" || criterion.Kind == "mentioned" {
+			refs.personDependent = true
+		}
 	}
 	seen := map[uuid.UUID]bool{}
 	for index, item := range w.Items {

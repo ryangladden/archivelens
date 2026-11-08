@@ -15,6 +15,7 @@ CREATE TABLE discovery_result_windows (
     semantic_status text NOT NULL CHECK (semantic_status IN ('ok','failed','not_requested')),
     candidate_limited boolean NOT NULL,
     semantic_approximate boolean NOT NULL,
+    person_dependent boolean NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
     CHECK (expires_at > created_at AND expires_at <= created_at + interval '15 minutes'),
