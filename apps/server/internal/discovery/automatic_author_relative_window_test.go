@@ -200,8 +200,15 @@ func TestAutomaticNamedAuthorRelativeRejectsLoosePhrasesAndUnsupportedCrossProdu
 		func(p *AutomaticCriteriaPlan) {
 			p.People[0].Relations = append(p.People[0].Relations, p.People[0].Relations[0])
 		},
-		func(p *AutomaticCriteriaPlan) {
-			authors := append(append([]ScopedPerson(nil), people...), ScopedPerson{ID: uuid.New(), Name: "Writer Two", MatchedBy: "private_alias"})
+		func(p *AutomaticCriteriaPlan) { // 5 × 5 pair sources exceed the explicit bound
+			authors := []ScopedPerson{}
+			for i := 0; i < 5; i++ {
+				authors = append(authors, ScopedPerson{ID: uuid.New(), Name: "Writer", MatchedBy: "private_alias"})
+				if i < 4 {
+					p.People[0].People = append(p.People[0].People, ScopedPerson{ID: uuid.New(), Name: "Ada", MatchedBy: "first_name"})
+				}
+			}
+			p.People[0].NamePeople = p.People[0].People
 			p.People = append([]AutomaticPersonCriterion{{Role: "author", Name: "Writer", NameStatus: "quoted", NamePeople: authors, People: authors}}, p.People...)
 			p.Query = "letters by Writer mentioning Ada, the author's sister"
 		},

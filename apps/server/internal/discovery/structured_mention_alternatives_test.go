@@ -91,6 +91,61 @@ func TestAuthorAndMentionSourcesShareBoundedSlotsFairly(t *testing.T) {
 	}
 }
 
+func TestDirectedAuthorMentionCrossProductIsCompleteBoundedAndCannotSkipFailedPair(t *testing.T) {
+	a, b, m, n, user := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	first := StructuredCandidateQuery{AuthorID: a, AuthorName: "Writer", MentionID: m, MentionName: "Family", MentionRelationshipToAuthor: "sister"}
+	otherAuthor := first
+	otherAuthor.AuthorID = b
+	otherMention := first
+	otherMention.MentionID = n
+	q := StructuredWindowRequest{Metadata: &first, AuthorAlternatives: []StructuredCandidateQuery{otherAuthor}, MentionAlternatives: []StructuredCandidateQuery{otherMention}, PairAuthorMentions: true}
+	if err := validateMentionAlternatives(q); err != nil {
+		t.Fatal(err)
+	}
+	buckets := map[roleKey][]uuid.UUID{}
+	for _, pair := range []roleKey{{a, m}, {b, m}, {a, n}, {b, n}} {
+		for i := 0; i < MaxStructuredDocuments; i++ {
+			buckets[pair] = append(buckets[pair], uuid.New())
+		}
+	}
+	selected, err := (StructuredWindowStores{Metadata: roleBucketStore{buckets: buckets}}).findMentionAlternatives(context.Background(), user, q)
+	if err != nil || !selected.CandidateLimited || len(selected.Items) != MaxStructuredDocuments {
+		t.Fatal("pair reads were truncated or not capped", selected, err)
+	}
+	counts := map[roleKey]int{}
+	for _, id := range selected.Items {
+		for pair, ids := range buckets {
+			for _, item := range ids {
+				if id == item {
+					counts[pair]++
+					break
+				}
+			}
+		}
+	}
+	for _, pair := range []roleKey{{a, m}, {b, m}, {a, n}, {b, n}} {
+		if counts[pair] != MaxStructuredDocuments/4 {
+			t.Fatal("one pair starved before the shared cap", pair, counts)
+		}
+	}
+	_, err = (StructuredWindowStores{Metadata: roleBucketStore{buckets: buckets, fail: roleKey{b, n}}}).findMentionAlternatives(context.Background(), user, q)
+	if !errors.Is(err, ErrStructuredEvidenceUnavailable) {
+		t.Fatal("failed last pair silently disappeared", err)
+	}
+	bad := q
+	bad.MentionAlternatives = []StructuredCandidateQuery{otherMention}
+	bad.MentionAlternatives[0].MentionRelationshipToAuthor = "wife"
+	if err := validateMentionAlternatives(bad); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("cross-paired different relationships", err)
+	}
+	bad = q
+	bad.PairAuthorMentions = false
+	bad.Metadata = nil
+	if err := validateMentionAlternatives(bad); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("missing primary selection admitted", err)
+	}
+}
+
 func TestFailedAdditionalAuthorSourceCannotSilentlyDisappear(t *testing.T) {
 	a, b, m, doc, user := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	first := StructuredCandidateQuery{AuthorID: a, AuthorName: "A", MentionID: m, MentionName: "M"}

@@ -7,12 +7,19 @@ import (
 	"github.com/google/uuid"
 )
 
+// All selected author × named mention pairs must be read, never a truncated
+// subset. This is a source-count bound, not a document cap or quality target.
+const MaxAutomaticAuthorMentionPairs = 24
+
 // A mentioned Person/relationship selection is one independent criterion.
 // Separate permission-scoped source reads avoid cross-pairing an alias from
 // one Person with another Person's directed relationship. Source caps remain
 // per selection and the final metadata window is round-robin bounded.
 func validateMentionAlternatives(q StructuredWindowRequest) error {
 	if len(q.MentionAlternatives) == 0 && len(q.AuthorAlternatives) == 0 {
+		if q.PairAuthorMentions {
+			return ErrInvalidCandidate
+		}
 		return nil
 	}
 	if q.Metadata == nil || len(q.MentionAlternatives) > 11 || len(q.AuthorAlternatives) > 11 ||
@@ -39,11 +46,20 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 			authors[alt.AuthorID] = true
 		}
 	}
+	if q.PairAuthorMentions && (len(q.AuthorAlternatives) == 0 || len(q.MentionAlternatives) == 0 ||
+		(len(q.AuthorAlternatives)+1)*(len(q.MentionAlternatives)+1) > MaxAutomaticAuthorMentionPairs ||
+		q.Metadata.AuthorID == uuid.Nil || q.Metadata.MentionID == uuid.Nil ||
+		q.Metadata.AuthorName == "" || q.Metadata.MentionName == "" ||
+		len(q.Metadata.mentionAuthorTerms()) == 0 || len(q.Metadata.mentionUserTerms()) != 0) {
+		return ErrInvalidCandidate
+	}
 	for _, alt := range q.MentionAlternatives {
 		if err := alt.validate(); err != nil {
 			return err
 		}
-		if alt.MentionID == uuid.Nil && len(alt.mentionUserTerms()) == 0 && len(alt.mentionAuthorTerms()) == 0 ||
+		if q.PairAuthorMentions && (alt.MentionID == uuid.Nil || alt.MentionName != q.Metadata.MentionName ||
+			!reflect.DeepEqual(alt.mentionAuthorTerms(), q.Metadata.mentionAuthorTerms()) || len(alt.mentionUserTerms()) != 0) ||
+			alt.MentionID == uuid.Nil && len(alt.mentionUserTerms()) == 0 && len(alt.mentionAuthorTerms()) == 0 ||
 			alt.AuthorID != q.Metadata.AuthorID || alt.AuthorName != q.Metadata.AuthorName ||
 			!reflect.DeepEqual(alt.authorTerms(), q.Metadata.authorTerms()) ||
 			alt.DocumentType != q.Metadata.DocumentType || !reflect.DeepEqual(alt.DocumentTypes, q.Metadata.DocumentTypes) ||
@@ -72,9 +88,24 @@ func sameMentionSelection(a, b StructuredCandidateQuery) bool {
 }
 
 func (s StructuredWindowStores) findMentionAlternatives(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) (CandidateSelection[uuid.UUID], error) {
-	sources := make([]CandidateSelection[uuid.UUID], 0, 1+len(q.AuthorAlternatives)+len(q.MentionAlternatives))
+	sources := make([]CandidateSelection[uuid.UUID], 0, 1+len(q.AuthorAlternatives)+len(q.MentionAlternatives)+len(q.AuthorAlternatives)*len(q.MentionAlternatives))
 	candidates := append([]StructuredCandidateQuery{*q.Metadata}, q.AuthorAlternatives...)
 	candidates = append(candidates, q.MentionAlternatives...)
+	if q.PairAuthorMentions {
+		for _, author := range q.AuthorAlternatives {
+			for _, mention := range q.MentionAlternatives {
+				pair := author // retain this author's exact name and user relationship
+				pair.MentionID, pair.MentionName = mention.MentionID, mention.MentionName
+				pair.MentionRelationshipToAuthor = mention.MentionRelationshipToAuthor
+				pair.MentionRelationshipsToAuthor = append([]string(nil), mention.MentionRelationshipsToAuthor...)
+				pair.RelationshipClassVersion = mention.RelationshipClassVersion
+				if err := pair.validate(); err != nil {
+					return CandidateSelection[uuid.UUID]{}, ErrInvalidCandidate
+				}
+				candidates = append(candidates, pair)
+			}
+		}
+	}
 	for _, candidate := range candidates {
 		selected, err := s.Metadata.FindStructuredCandidates(ctx, user, candidate)
 		if err != nil {

@@ -19,6 +19,10 @@ type StructuredWindowRequest struct {
 	// selected Person's alias or directed edges with another's.
 	AuthorAlternatives  []StructuredCandidateQuery
 	MentionAlternatives []StructuredCandidateQuery
+	// Only a validated, bounded automatic author-to-named-mention plan may
+	// retrieve every author × mention pair. A partial Cartesian product could
+	// silently lose a requested permitted Person or their directed evidence.
+	PairAuthorMentions bool
 	// Only automatic plans with separately rechecked, DISTINCT clauses
 	// may reuse one Person in different mentioned selections. Reviewed selections
 	// retain the stricter no-duplicate-identity rule.

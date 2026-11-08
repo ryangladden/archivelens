@@ -42,7 +42,8 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 	}
 	if dependent > 0 && (dependent != 1 || mentions != 1 ||
 		plan.People[len(plan.People)-1].Role != "mentioned" ||
-		(authors != 0 && len(plan.People[len(plan.People)-1].People) != 0 && len(plan.People[0].People) != 1)) {
+		(authors != 0 && len(plan.People[len(plan.People)-1].People) != 0 &&
+			len(plan.People[0].People)*len(plan.People[len(plan.People)-1].People) > MaxAutomaticAuthorMentionPairs)) {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
 	mentionSlots := 0
@@ -100,6 +101,10 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 				return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 			}
 		}
+	}
+	if dependent == 1 && authors == 1 && len(plan.People[1].People) > 0 &&
+		len(plan.People[0].People) > 1 && len(plan.People[1].People) > 1 {
+		base.PairAuthorMentions = true
 	}
 	if err := validateMentionAlternatives(base); err != nil {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved

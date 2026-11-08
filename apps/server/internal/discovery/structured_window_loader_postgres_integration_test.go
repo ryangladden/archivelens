@@ -785,6 +785,27 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		!reflect.DeepEqual(selectedResult.MentionPositions, []int{0, 0}) {
 		t.Fatal("selected author's edge was dropped from a named alternative", selectedResult, err)
 	}
+	pluralAuthorRelative := selectedAuthorRelative
+	pluralAuthorRelative.Query = "letters by Writer mentioning Family, the author's sister"
+	pluralAuthorRelative.People = append([]AutomaticPersonCriterion(nil), selectedAuthorRelative.People...)
+	pluralAuthorRelative.People[0] = AutomaticPersonCriterion{Role: "author", Name: "Writer", NameStatus: "quoted",
+		NamePeople: currentAuthors.People, People: currentAuthors.People}
+	pluralResult, err := automatic.Load(ctx, user, pluralAuthorRelative)
+	if err != nil || len(pluralResult.Items) != 2 || !reflect.DeepEqual(pluralResult.MentionPositions, []int{0, 0}) {
+		t.Fatal("bounded plural author × named mention SQL search lost a selected role", pluralResult, err)
+	}
+	verifiedPlural, unknownPlural := false, false
+	for _, item := range pluralResult.Items {
+		if item.Candidate.DocumentID == classDoc {
+			verifiedPlural = item.Candidate.AuthorStatus == "verified" && item.Candidate.MentionStatus == "verified"
+		}
+		if item.Candidate.DocumentID == metaDoc {
+			unknownPlural = item.Candidate.AuthorStatus == "verified" && item.Candidate.MentionStatus == "unknown"
+		}
+	}
+	if !verifiedPlural || !unknownPlural {
+		t.Fatal("plural pair borrowed an unrelated author or mention edge", pluralResult)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Family'`, user, cy); err != nil {
 		t.Fatal(err)
 	}
@@ -793,6 +814,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	if stale, err := automatic.Load(ctx, user, selectedAuthorRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
 		t.Fatal("revoked mentioned alias reached selected-author source", stale, err)
+	}
+	if stale, err := automatic.Load(ctx, user, pluralAuthorRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
+		t.Fatal("revoked plural-pair mention alias was silently dropped", stale, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Family')`, user, cy); err != nil {
 		t.Fatal(err)
@@ -810,10 +834,28 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		reversed.Items[0].Candidate.AuthorStatus != "verified" || reversed.Items[0].Candidate.MentionStatus == "verified" {
 		t.Fatal("reverse edge was used for a selected-author named mention", reversed, err)
 	}
+	if reversed, err := automatic.Load(ctx, user, pluralAuthorRelative); err != nil || len(reversed.Items) != 2 {
+		t.Fatal("reversed plural pair changed independent author alternatives", reversed, err)
+	} else {
+		for _, item := range reversed.Items {
+			if item.Candidate.MentionStatus == "verified" {
+				t.Fatal("reverse plural pair verified a mention", item)
+			}
+		}
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='sister'`, cy, otherAuthor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'sister')`, otherAuthor, cy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE user_id=$1 AND person_id=$2`, user, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	if revoked, err := automatic.Load(ctx, user, pluralAuthorRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(revoked.Items) != 0 {
+		t.Fatal("revoked nonprimary author leaked a plural pair", revoked, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_permissions VALUES ($1,$2)`, otherAuthor, user); err != nil {
 		t.Fatal(err)
 	}
 	twoRoles := plan
