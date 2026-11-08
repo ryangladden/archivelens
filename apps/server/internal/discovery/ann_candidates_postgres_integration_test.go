@@ -17,6 +17,9 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 		`CREATE TEMP TABLE embedding_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,provider_type text,model text,model_version text,configuration_version text,dimensions int,metric text)`,
 		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,first_span_id uuid,last_span_id uuid,content text)`,
 		`CREATE TEMP TABLE segment_embeddings (id uuid PRIMARY KEY,segment_id uuid,embedding_run_id uuid,content_sha256 text,dimensions int,is_current bool,embedding vector(768))`,
+		`CREATE TEMP TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
+		`CREATE TEMP TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
+		`CREATE TEMP TABLE page_spans (page_id uuid,span_id uuid)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
@@ -44,6 +47,7 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	add := func(doc uuid.UUID, text, version, vector string, latest bool, current bool, correctHash bool) uuid.UUID {
 		t.Helper()
 		tr, norm, seg, run, segment := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		first, last := uuid.New(), uuid.New()
 		when := "2025-01-01"
 		if latest {
 			when = "2026-01-01"
@@ -56,7 +60,8 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 			{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4::timestamptz)`, []any{norm, doc, tr, when}},
 			{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4::timestamptz)`, []any{seg, doc, norm, when}},
 			{`INSERT INTO embedding_runs VALUES ($1,$2,$3,'succeeded','ollama','nomic-embed-text',$4,'segment-content-v1',768,'cosine')`, []any{run, doc, seg, version}},
-			{`INSERT INTO document_segments VALUES ($1,$2,$3,$4,$5)`, []any{segment, seg, uuid.New(), uuid.New(), text}},
+			{`INSERT INTO document_segments VALUES ($1,$2,$3,$4,$5)`, []any{segment, seg, first, last, text}},
+			{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,2)`, []any{first, last, tr}},
 		} {
 			if _, err := db.Exec(ctx, entry.query, entry.args...); err != nil {
 				t.Fatal(err)
@@ -73,6 +78,22 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	}
 	add(visible, "old superseded passage", "digest", unit, false, true, true)
 	selected := add(visible, "current authorized passage", "digest", lower, true, true, true)
+	var firstSpan, lastSpan uuid.UUID
+	if err := db.QueryRow(ctx, `SELECT first_span_id,last_span_id FROM document_segments WHERE id=$1`, selected).Scan(&firstSpan, &lastSpan); err != nil {
+		t.Fatal(err)
+	}
+	for _, page := range []struct {
+		number int
+		span   uuid.UUID
+	}{{2, firstSpan}, {5, lastSpan}} {
+		id := uuid.New()
+		if _, err := db.Exec(ctx, `INSERT INTO pages VALUES ($1,$2,$3)`, id, visible, page.number); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO page_spans VALUES ($1,$2)`, id, page.span); err != nil {
+			t.Fatal(err)
+		}
+	}
 	hiddenSegment := add(hidden, "hidden closest passage", "digest", unit, true, true, true)
 	add(audio, "unsupported audio passage", "digest", unit, true, true, true)
 	add(oldDoc, "stale text hash", "digest", unit, true, true, false)
@@ -81,6 +102,22 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	got, err := store.FindANN(ctx, user, q)
 	if err != nil || got.Limited || len(got.Segments) != 1 || got.Segments[0].DocumentID != visible || got.Segments[0].SegmentID != selected || got.Segments[0].Cosine < 0.79 || got.Segments[0].Cosine > 0.81 {
 		t.Fatalf("hidden/high-similarity, stale revision/hash, or audio displaced accessible current passage: %+v %v", got, err)
+	}
+	passageStore := PostgresANNPassageText{DB: db}
+	texts, err := passageStore.LoadANNPassageTexts(ctx, user, q, got.Segments)
+	if err != nil || len(texts) != 1 || texts[0].Snippet != "current authorized passage" ||
+		len(texts[0].Pages) != 2 || texts[0].Pages[0] != 2 || texts[0].Pages[1] != 5 || texts[0].PagesLimited {
+		t.Fatalf("ANN-only current excerpt inferred a page or lost linked source: %+v %v", texts, err)
+	}
+	var hiddenRef ANNCandidate
+	if err := db.QueryRow(ctx, `SELECT e.id,e.embedding_run_id,s.segmentation_run_id,s.first_span_id,s.last_span_id,e.content_sha256
+        FROM segment_embeddings e JOIN document_segments s ON s.id=e.segment_id WHERE e.segment_id=$1`, hiddenSegment).
+		Scan(&hiddenRef.EmbeddingID, &hiddenRef.EmbeddingRunID, &hiddenRef.SegmentationRunID, &hiddenRef.FirstSpanID, &hiddenRef.LastSpanID, &hiddenRef.ContentSHA256); err != nil {
+		t.Fatal(err)
+	}
+	hiddenRef.DocumentID, hiddenRef.SegmentID = hidden, hiddenSegment
+	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, []ANNCandidate{got.Segments[0], hiddenRef}); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("hidden segment caused partial text disclosure", err)
 	}
 	fused, err := ShapeDiscoveryCandidateFusion(DiscoveryFusionInput{ANNRequested: true, ANN: &got})
 	if err != nil {
@@ -96,7 +133,19 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	if _, err := stores.RecheckFusedCandidates(ctx, user, fused, &q); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("inactive embedding was not revoked between ANN and fused reads", err)
 	}
+	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, fused.Documents[0].ANNReferences); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("inactive embedding leaked ANN excerpt", err)
+	}
 	if _, err := db.Exec(ctx, `UPDATE segment_embeddings SET is_current=true WHERE segment_id=$1`, selected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE document_segments SET content='edited after embedding' WHERE id=$1`, selected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, fused.Documents[0].ANNReferences); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("changed segment hash leaked old ANN excerpt", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE document_segments SET content='current authorized passage' WHERE id=$1`, selected); err != nil {
 		t.Fatal(err)
 	}
 	// More than the entire ANN cap of closer private segments cannot displace
@@ -121,6 +170,9 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	}
 	// A different profile is unavailable, never silently substituted.
 	q.Embedding.ModelVersion = "another-digest"
+	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, fused.Documents[0].ANNReferences); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("wrong embedding profile leaked ANN excerpt", err)
+	}
 	got, err = store.FindANN(ctx, user, q)
 	if err != nil || len(got.Segments) != 0 {
 		t.Fatalf("wrong profile fell back to a stored vector: %+v %v", got, err)
@@ -128,6 +180,9 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	q.Embedding.ModelVersion = "digest"
 	before := "2020"
 	q.Date = &DateIntent{Before: &before, Hard: true}
+	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, fused.Documents[0].ANNReferences); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("hard date violation leaked ANN excerpt", err)
+	}
 	got, err = store.FindANN(ctx, user, q)
 	if err != nil || len(got.Segments) != 0 {
 		t.Fatalf("hard date filtered after ANN limit: %+v %v", got, err)
@@ -161,5 +216,8 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	got, err = store.FindANN(ctx, user, q)
 	if err != nil || len(got.Segments) != 0 {
 		t.Fatalf("revoked document survived next ANN read: %+v %v", got, err)
+	}
+	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, fused.Documents[0].ANNReferences); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("revoked document leaked ANN excerpt", err)
 	}
 }
