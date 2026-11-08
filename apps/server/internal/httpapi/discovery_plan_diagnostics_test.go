@@ -58,7 +58,7 @@ func TestPlanDiagnosticIssuesDoNotHideKnownUnservedClauses(t *testing.T) {
 			{Role: "author", People: people}, {Role: "mentioned", DocumentDependent: true},
 		}}
 	codes := planDiagnosticIssues(plan)
-	for _, code := range []string{"unsupported_medium", "person_scope_limited", "date_retrieval_not_run", "bounded_person_scope_not_served", "no_permitted_person_scope", "document_dependent_relationship_not_served"} {
+	for _, code := range []string{"unsupported_medium", "person_scope_limited", "date_retrieval_not_run", "bounded_person_scope_not_served", "document_dependent_relationship_not_checked"} {
 		found := false
 		for _, item := range codes {
 			if item == code {

@@ -2,20 +2,22 @@ package discovery
 
 import (
 	"context"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 )
 
 // bindAutomaticRoles preserves independent OR alternatives within one author
-// and up to twelve ordered mentioned clauses. Author-to-mention edges need
-// document-specific cross-role evidence and remain unserved. Every permitted
-// Person has a bounded source; the aggregate mention cap cannot be truncated.
+// and up to twelve ordered mentioned clauses. A single explicit, unnamed
+// author-to-mention relation can use current document-specific evidence.
+// Every permitted Person has a bounded source; no scope can be truncated.
 func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCriteriaPlan, store AutomaticPeopleStore, base StructuredWindowRequest) (StructuredWindowRequest, error) {
 	if store == nil || plan.ScopeLimited || len(plan.People) == 0 || len(plan.People) > 13 {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
-	mentions, authors := 0, 0
+	mentions, authors, dependent := 0, 0, 0
 	for index, criterion := range plan.People {
 		switch criterion.Role {
 		case "author":
@@ -31,14 +33,25 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 		default:
 			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 		}
-		if len(criterion.People) == 0 || len(criterion.People) > 12 || mentions > 12 {
+		if criterion.DocumentDependent {
+			dependent++
+		}
+		if len(criterion.People) == 0 && !criterion.DocumentDependent || len(criterion.People) > 12 || mentions > 12 {
 			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 		}
+	}
+	if dependent > 0 && (dependent != 1 || mentions != 1 ||
+		plan.People[len(plan.People)-1].Role != "mentioned" || len(plan.People[len(plan.People)-1].People) != 0) {
+		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
 	mentionSlots := 0
 	for _, criterion := range plan.People {
 		if criterion.Role == "mentioned" {
-			mentionSlots += len(criterion.People)
+			if criterion.DocumentDependent {
+				mentionSlots++
+			} else {
+				mentionSlots += len(criterion.People)
+			}
 		}
 	}
 	if mentionSlots > 12 {
@@ -58,7 +71,11 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 	}
 	for _, criterion := range plan.People {
 		var err error
-		base, err = bindOneAutomaticRole(ctx, user, plan.Query, criterion, store, base)
+		if criterion.DocumentDependent {
+			base, err = bindAutomaticAuthorRelative(plan.Query, criterion, base)
+		} else {
+			base, err = bindOneAutomaticRole(ctx, user, plan.Query, criterion, store, base)
+		}
 		if err != nil {
 			return StructuredWindowRequest{}, err
 		}
@@ -73,6 +90,8 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 			alt.MentionID, alt.MentionName = primary.MentionID, primary.MentionName
 			alt.MentionRelationshipToUser = primary.MentionRelationshipToUser
 			alt.MentionRelationshipsToUser = append([]string(nil), primary.MentionRelationshipsToUser...)
+			alt.MentionRelationshipToAuthor = primary.MentionRelationshipToAuthor
+			alt.MentionRelationshipsToAuthor = append([]string(nil), primary.MentionRelationshipsToAuthor...)
 			if primary.RelationshipClassVersion != "" {
 				alt.RelationshipClassVersion = primary.RelationshipClassVersion
 			}
@@ -159,6 +178,58 @@ func bindOneAutomaticRole(ctx context.Context, user uuid.UUID, query string, cri
 		}
 	}
 	return base, nil
+}
+
+// This clause has no preselected Person: only a permitted actual author and
+// mention with a confirmed directed edge IN THE SAME document can verify it.
+// Keep a model phrase without an explicit mention cue unresolved.
+func bindAutomaticAuthorRelative(query string, criterion AutomaticPersonCriterion, base StructuredWindowRequest) (StructuredWindowRequest, error) {
+	if criterion.Role != "mentioned" || criterion.Position != 0 || !criterion.DocumentDependent ||
+		criterion.Name != "" || criterion.NameStatus != "absent" || criterion.NameLimited || criterion.Limited ||
+		len(criterion.NamePeople) != 0 || len(criterion.People) != 0 || len(criterion.Relations) == 0 || len(criterion.Relations) > 8 {
+		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+	}
+	terms := []string{}
+	for _, rel := range criterion.Relations {
+		normalized := NormalizeRelationship(rel.Value, "to_author")
+		if rel.Direction != "to_author" || rel.Status != normalized.Status ||
+			(rel.Status != "exact" && rel.Status != "class") || normalized.Value != rel.Value ||
+			len(rel.People) != 0 || rel.Limited || !mentionedAuthorRelativeQuoted(query, rel.Raw) {
+			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+		}
+		if !slices.Contains(terms, rel.Value) {
+			terms = append(terms, rel.Value)
+		}
+	}
+	selected := StructuredCandidateQuery{}
+	if base.Metadata != nil {
+		selected = *base.Metadata
+	}
+	if selected.MentionID != uuid.Nil || len(selected.mentionUserTerms()) != 0 || len(selected.mentionAuthorTerms()) != 0 {
+		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+	}
+	if len(terms) == 1 {
+		selected.MentionRelationshipToAuthor = terms[0]
+	} else {
+		selected.MentionRelationshipsToAuthor = terms
+	}
+	if slices.Contains(terms, "family") {
+		selected.RelationshipClassVersion = RelationshipClassVersion
+	}
+	if err := selected.validate(); err != nil {
+		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+	}
+	base.Metadata = &selected
+	return base, nil
+}
+
+func mentionedAuthorRelativeQuoted(query, raw string) bool {
+	term := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "author's ")
+	if term == "" || !quotedNameInQuery(query, raw) {
+		return false
+	}
+	pattern := `(?i)(?:^|[^\p{L}\p{N}])(?:mention|mentions|mentioning|named)\s+(?:the\s+)?author['’]s\s+` + regexp.QuoteMeta(term) + `(?:$|[^\p{L}\p{N}])`
+	return regexp.MustCompile(pattern).MatchString(query)
 }
 
 // Reread the entire current permission scope before AND after the bounded

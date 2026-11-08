@@ -690,6 +690,74 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if err != nil || currentAuthors.Limited || len(currentAuthors.People) != 2 {
 		t.Fatal("current author alternatives missing", currentAuthors, err)
 	}
+	// A relationship to the actual author is document-dependent; neither a
+	// private Person candidate nor an unconfirmed author edge is preselected.
+	dependent := AutomaticCriteriaPlan{Query: "letters mentioning the author's sister", People: []AutomaticPersonCriterion{{
+		Role: "mentioned", NameStatus: "absent", DocumentDependent: true,
+		Relations: []AutomaticRelationCriterion{{Raw: "author's sister", Direction: "to_author", Value: "sister", Status: "exact"}},
+	}}}
+	dependentResult, err := automatic.Load(ctx, user, dependent)
+	if err != nil || dependentResult.MetadataStatus != "ok" || len(dependentResult.Items) != 1 ||
+		dependentResult.Items[0].Candidate.DocumentID != classDoc || dependentResult.Items[0].Candidate.MentionStatus != "verified" ||
+		dependentResult.Items[0].Candidate.AuthorStatus != "not_requested" || !reflect.DeepEqual(dependentResult.MentionPositions, []int{0}) ||
+		dependentResult.Items[0].Excerpt != nil {
+		t.Fatal("author-relative query did not use the actual permitted document edge", dependentResult, err)
+	}
+	dependent.People = append([]AutomaticPersonCriterion{{Role: "author", Name: "Writer", NameStatus: "quoted",
+		NamePeople: currentAuthors.People, People: currentAuthors.People}}, dependent.People...)
+	dependent.Query = "letters by Writer mentioning the author's sister"
+	withAuthor, err := automatic.Load(ctx, user, dependent)
+	if err != nil || len(withAuthor.Items) != 2 {
+		t.Fatal("additional permitted author alternative lost document-specific mention edge", withAuthor, err)
+	}
+	bothVerified, otherAuthorOption := false, false
+	for _, item := range withAuthor.Items {
+		if item.Candidate.DocumentID == classDoc {
+			bothVerified = item.Candidate.AuthorStatus == "verified" && item.Candidate.MentionStatus == "verified"
+		}
+		if item.Candidate.DocumentID == metaDoc {
+			otherAuthorOption = item.Candidate.AuthorStatus == "verified" && item.Candidate.MentionStatus == "unknown"
+		}
+	}
+	if !bothVerified || !otherAuthorOption {
+		t.Fatal("author or directed mention was borrowed between documents", withAuthor)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='sister'`, otherAuthor, cy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'sister')`, cy, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	reversed, err := automatic.Load(ctx, user, dependent)
+	if err != nil || len(reversed.Items) != 2 {
+		t.Fatal("reverse edge changed independent author alternatives", reversed, err)
+	}
+	for _, item := range reversed.Items {
+		if item.Candidate.MentionStatus == "verified" {
+			t.Fatal("reverse edge verified a mention", item)
+		}
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='sister'`, cy, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'sister')`, otherAuthor, cy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_permissions WHERE user_id=$1 AND person_id=$2`, user, cy); err != nil {
+		t.Fatal(err)
+	}
+	revokedRelative, err := automatic.Load(ctx, user, dependent)
+	if err != nil || len(revokedRelative.Items) != 2 {
+		t.Fatal("revoked mention changed independent author alternatives", revokedRelative, err)
+	}
+	for _, item := range revokedRelative.Items {
+		if item.Candidate.MentionStatus == "verified" {
+			t.Fatal("revoked mentioned Person verified a directed edge", item)
+		}
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_permissions VALUES ($1,$2)`, cy, user); err != nil {
+		t.Fatal(err)
+	}
 	currentMentions, err := automatic.People.ByName(ctx, user, "Family")
 	if err != nil || currentMentions.Limited || len(currentMentions.People) != 2 {
 		t.Fatal("current mentioned alternatives missing", currentMentions, err)

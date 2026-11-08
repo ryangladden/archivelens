@@ -165,9 +165,8 @@ func planDiagnosticIssues(plan discovery.AutomaticCriteriaPlan) []string {
 	authors, mentions := 0, 0
 	for _, person := range plan.People {
 		if person.DocumentDependent {
-			add("document_dependent_relationship_not_served")
-		}
-		if len(person.People) == 0 {
+			add("document_dependent_relationship_not_checked")
+		} else if len(person.People) == 0 {
 			add("no_permitted_person_scope")
 		}
 		if person.Role == "author" {

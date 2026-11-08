@@ -108,8 +108,12 @@ name and the user's private alias) without additive Person credit; exact
 repeated selections and reviewed duplicate IDs remain invalid. ANN-only People
 stay not checked and metadata failure stays unavailable. Each complete Person
 scope is rechecked on both sides of retrieval. Larger or empty scopes,
-document-dependent author-to-mention edges, dates and other unserved clauses
-still fail instead of silently using a subset; sequential rechecks are not an
+named or multiple document-dependent author-to-mention clauses, dates and other
+unserved clauses still fail instead of silently using a subset. A subsequent
+**undeployed** internal increment serves one unnamed, explicitly role-cued
+“mentioning the author's …” clause using only current permitted directed
+same-document author→mention edges, never a preselected Person or a reverse
+edge; sequential rechecks are not an
 atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
 interpretation, current permission-scoped Person possibilities, and explicit

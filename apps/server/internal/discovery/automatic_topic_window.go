@@ -51,9 +51,10 @@ type AutomaticTopicStores struct {
 
 // AutomaticTopicWindow supports only bounded letter/journal OR, deployed
 // exact/adjacent taxonomy labels, and query-only residual semantic wording.
-// At most one author and twelve ordered mentioned alternatives are supported.
-// Further roles, document-dependent edges, dates, scope
-// caps and unresolved clauses require a future partial-search decision.
+// At most one author and twelve ordered mentioned alternatives are supported;
+// a single unnamed author-to-mention clause may use document-specific directed
+// evidence. Other dependent shapes, dates, scope caps and unresolved clauses
+// require a future partial-search decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
 // from PlanAutomaticCriteria is required; the validator below is defense in
@@ -83,8 +84,12 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		TaxonomyStatus: "not_requested", SemanticStatus: "not_requested", SemanticApproximate: requestedANN}
 	for _, criterion := range plan.People {
 		if criterion.Role == "mentioned" {
-			for range criterion.People {
+			if criterion.DocumentDependent && len(criterion.People) == 0 {
 				out.MentionPositions = append(out.MentionPositions, criterion.Position)
+			} else {
+				for range criterion.People {
+					out.MentionPositions = append(out.MentionPositions, criterion.Position)
+				}
 			}
 		}
 	}
@@ -208,6 +213,9 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	out.StructuredLimited, out.ANNLimited = fusion.StructuredLimited, fusion.ANNLimited
 	if len(fusion.Documents) == 0 {
 		for _, criterion := range plan.People {
+			if criterion.DocumentDependent {
+				continue
+			} // current directed evidence is rechecked in the structured window
 			if err := recheckAutomaticSingleRole(ctx, user, criterion, s.People); err != nil {
 				return AutomaticTopicWindow{}, err
 			}
@@ -232,6 +240,9 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		return AutomaticTopicWindow{}, err
 	}
 	for _, criterion := range plan.People {
+		if criterion.DocumentDependent {
+			continue
+		} // no selected Person scope; current document/edge evidence was rechecked
 		if err := recheckAutomaticSingleRole(ctx, user, criterion, s.People); err != nil {
 			return AutomaticTopicWindow{}, err
 		}
