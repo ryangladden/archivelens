@@ -143,6 +143,55 @@ func TestPostgresAutomaticWindowConcurrentCreatesKeepFive(t *testing.T) {
 	}
 }
 
+func TestPostgresAutomaticWindowPurgeExpiredIsBoundedAndCascades(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	user := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
+	for i := 0; i < 3; i++ {
+		if _, err := store.Create(ctx, privateTestWindowRefs(user), privateTestPlan(), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET created_at=now()-interval '16 minutes',expires_at=now()-interval '1 minute'
+		WHERE id IN (SELECT id FROM discovery_result_windows WHERE user_id=$1 ORDER BY created_at,id LIMIT 2)`, user); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := store.PurgeExpired(ctx, 0); !errors.Is(err, ErrInvalidCandidate) || count != 0 {
+		t.Fatal("invalid cleanup limit touched windows", count, err)
+	}
+	if count, err := store.PurgeExpired(ctx, 501); !errors.Is(err, ErrInvalidCandidate) || count != 0 {
+		t.Fatal("unbounded cleanup accepted", count, err)
+	}
+	removed, err := store.PurgeExpired(ctx, 1)
+	if err != nil || removed != 1 {
+		t.Fatal("bounded cleanup did not remove exactly one", removed, err)
+	}
+	removed, err = store.PurgeExpired(ctx, 1)
+	if err != nil || removed != 1 {
+		t.Fatal("second expired window was not removed", removed, err)
+	}
+	removed, err = store.PurgeExpired(ctx, 1)
+	if err != nil || removed != 0 {
+		t.Fatal("unexpired window was removed", removed, err)
+	}
+	var windows, refs, tickets int
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows`).Scan(&windows); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_items`).Scan(&refs); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors`).Scan(&tickets); err != nil {
+		t.Fatal(err)
+	}
+	if windows != 1 || refs != 2 || tickets != 1 {
+		t.Fatal("expired cleanup left references or deleted an active window", windows, refs, tickets)
+	}
+}
+
 func TestPostgresAutomaticWindowRejectsInvalidAndChangedReferences(t *testing.T) {
 	ctx, db := discoveryWindowTestDB(t)
 	user := uuid.New()

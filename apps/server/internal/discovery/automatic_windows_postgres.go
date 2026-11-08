@@ -144,6 +144,22 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 	return ticket, nil
 }
 
+// PurgeExpired deletes a bounded number of expired owner windows and cascades
+// their references/ticket hashes. A later scheduler may call this; no HTTP
+// endpoint invokes it and expiry already prevents ticket lookups.
+func (s PostgresAutomaticWindows) PurgeExpired(ctx context.Context, limit int) (int64, error) {
+	if s.DB == nil || limit < 1 || limit > 500 {
+		return 0, ErrInvalidCandidate
+	}
+	result, err := s.DB.Exec(ctx, `DELETE FROM discovery_result_windows WHERE id IN (
+		SELECT id FROM discovery_result_windows WHERE expires_at<=now()
+		ORDER BY expires_at,id LIMIT $1)`, limit)
+	if err != nil {
+		return 0, diagnostics.At(err)
+	}
+	return result.RowsAffected(), nil
+}
+
 // Lookup returns references only. Authorization of every document, Person,
 // revision, excerpt and page still MUST happen in one consistent transaction
 // at actual delivery; this method alone must never build a browser result.
