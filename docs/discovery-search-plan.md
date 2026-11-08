@@ -87,8 +87,10 @@ the opt-in API preview is enabled; it cannot search or show results. The planned
 Collections → Discovery search tab, structured retrieval, result fusion, and
 saved searches are not implemented.
 The existing exact, optional fuzzy, and semantic modes at `POST /api/v1/search`
-remain independent and unchanged. This document is the canonical product and delivery plan for Discovery;
-[search design](search-design.md) documents existing retrieval. The example prompt
+remain independent and unchanged. This document is the canonical product and phase-gate plan for Discovery;
+[the focused execution checklist](discovery-execution-plan.md) tracks the
+remaining vertical implementation sequence without changing these gates.
+[Search design](search-design.md) documents existing retrieval. The example prompt
 in [query-prompt.md](query-prompt.md) is an outdated draft, **not** an executable
 schema: it contains unsupported document types and obsolete taxonomy labels.
 

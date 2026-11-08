@@ -1,0 +1,57 @@
+# Discovery execution plan: finish one safe search path
+
+**Status:** Working implementation sequence, not a release approval. The [Discovery search plan](discovery-search-plan.md) defines the product and phase gates; the [draft result contract](discovery-result-contract.md) defines response invariants. This document is a focused execution checklist for finishing Phases 1–3, then proceeding through Phases 4–6. Where a draft example or older status paragraph conflicts with a newer validated decision, reconcile the contract **before** exposing a route. Do not interpret a checked box here as permission to release.
+
+## The feature we are building
+
+A person can ask a natural-language question and receive **one explainable card per currently accessible document**, with the API's effective criteria and covered People shown, optional edits, the best coherent matching passage, and accessible navigation. Fully serviceable queries run without routine approval. Unsupported/unresolved clauses are disclosed and require an **explicitly labelled partial-search choice** before any weaker search; no model proposal or review draft grants access or proves a match. Multiple permitted exact-name/private-alias or requested-relationship People are OR alternatives **within the requested role**; no automatic unsaved nickname matching. Verified requested themes/emotions outrank merely adjacent evidence, which remains eligible and labelled. Dates are preferences unless explicitly strict. Save/reopen private searches later without automatically calling a model again.
+
+Existing exact/fuzzy/semantic `/api/v1/search` stays separate. Interpretation preview stays `criterion_coverage: "unverified"`, `search_ready: false`; the default preview flag remains off. No public Discovery document-search route exists yet. The deployed development preview is not a search release.
+
+## Scope and sequencing rules
+
+- Work vertically: implement the smallest end-to-end **internal** result flow using existing Phase 2 readers, automatic Person planner, ANN source, candidate fusion/rechecks and current-span grouping. Integrate, test and document each boundary before adding another retrieval abstraction. Do not create a new scoring system, generic query language, document summary, audio path, or collections implementation to finish Discovery.
+- Keep **candidate**, **checked evidence**, **calibrated rank**, and **deliverable response** distinct. A cap, approximate ANN window, failed lane, or incomplete classification is never proof of a negative. Do not count People, hits, or overlapping windows as additive relevance. Never borrow a Person edge or topical label from another Person/document/segment.
+- Follow provider privacy: only query text and public vocabulary may leave for hosted interpretation/embedding; private People, aliases and archive content stay out. The Go API owns permissions and public criteria. The Python worker is not a public authorization layer.
+- Internal Phase 3 work may proceed while independent Phase 1 evaluation is prepared, **but no public search route** until interpretation quality, actual profile calibration, effective-criteria/partial-search behavior, and response/cursor authorization have been reviewed. Representative profiling needs a separately approved dataset/budget; development and synthetic tests cannot substitute for it. No numerical model-accuracy release threshold has been agreed.
+- Complete one small, independently verifiable increment at a time: tests for success, failure/cap and revocation; update the canonical status; inspect changes. Commits require explicit authorization, deployments require separate authorization. Do not deploy internal progress by implication.
+
+## Milestone A — Internally integrated, explainable single-page ranking (Phase 3)
+
+**Build:** Orchestrate automatic effective-criteria planning → independently bounded permission-filtered structured and ANN sources → checked fusion → current classification, span, snippet/page and Person evidence → one document card based on its **best single coherent segment**. Use current-span overlap groups for display only; for each group use its best *member's* evidence, never a union of labels from different segments. Reuse versioned scoring/tier helpers only where their prerequisites hold. Retain exact/adjacent/unavailable/unknown and both-lane provenance. Metadata-only queries must not invent a passage, page or context score. Return one bounded internal page; no cursor or HTTP route yet.
+
+**Exit evidence:** Tests show verified exact theme/emotion ahead of adjacent-only support, adjacent alternatives retained; authorship priority never hides a strong other-author topical match; multiple matching People do not increase points; overlapping/disjoint hits do not add points; same segment from both lanes counts once; snippets/page links come only from current authorized spans. One-lane failure and either cap are explicit, and all-lane failure is not an empty result. Revision/permission changes fail closed. Results remain internal and have no public response-time guarantee.
+
+## Milestone B — Ranking policy and safe soft dates (Phase 3)
+
+**Build:** Approve a **specific actual embedding profile** calibration (or keep that semantic profile unavailable), version the policy, and bind query and stored vectors exactly. Show relative relevance percentages only when the relevant score inputs are authorized and calibrated; never display raw cosine as a percentage. Audit the existing synthetic score weights/topical floor against ranking expectations; change their version if policy changes. Preserve exact-over-adjacent ordering, component explanations and no additive Person/passage boost.
+
+For soft dates, prefer in-range evidence and use a visibly labelled extension of **at most five calendar years** only after proving no qualifying in-range results under the applicable criteria. A bounded structured window or approximate/capped/failed ANN search cannot make that proof. Design and test a permission-scoped complete in-range check or leave fallback **unavailable**; do not silently widen or claim no matches. Keep year-precision dates as intervals, freeze relative dates to the captured UTC reference, and apply explicitly hard dates before candidate limits without fallback.
+
+**Exit evidence:** Per-profile calibration fixtures and version checks (including missing/wrong profiles), exact/adjacent rank order, calendar/year-precision and strict-date tests, and counterexamples where an unseen in-range match or failed/capped lane blocks fallback. No numerical model-accuracy claim follows from score invariants.
+
+## Milestone C — Public request/response and cursor security (Phase 3 gate)
+
+**Design first:** Reconcile the draft response/request contract with the current v8 interpreter and automatic, optionally editable UX. Specify a Go-owned effective-criteria list (including all permitted covered People and role/direction), an explicit unserved-clause list and opt-in partial-search action, lane/cap states, reason codes, versioned score/profile, page limits, opaque cursor binding/expiry and revision invalidation. Edited input is untrusted: rederive Person scope, aliases, relationships, taxonomy, dates and permissions on each new search. An unresolved or model-only Person/relationship proposal cannot become an exact filter. Do not require routine acceptance of fully serviceable queries.
+
+**Implement:** Add an authenticated, separately feature-gated Discovery search route only after a final authorization boundary is specified and tested. Build each response page against a consistent current authorization/revision view and recheck **before delivery**; cursor pages recheck again without rerunning interpretation or silently reranking an old window. Suppress revoked/private Person fields, segments and citations, reject stale non-reconstructible cursors, do not return raw provider failures, and do not claim that sequential internal reads are an atomic response grant. Test concurrent revocation at the response boundary, including the second Person in an OR role, direct relationship/alias changes, classification and embedding revisions, and snippets/pages. Define precisely when the authorization snapshot is taken relative to response writing; do not promise immunity to a revocation committed after that boundary.
+
+**Exit evidence:** Auth/auth-reset, validation, effective-criteria, explicit partial choice, degraded/empty, cap, pagination stability and concurrent-change HTTP tests pass. Route remains off by default until Milestone F; no public access is inferred from internal test success.
+
+## Milestone D — Private saved searches (Phase 4)
+
+Add only the migration and endpoints needed for owner-scoped query/edit provenance and a **bounded** result snapshot, with documented retention/expiry. Open without model calls; reauthorize document, Person, alias and passage fields on **every** open; hide revoked content, mark changed evidence stale, and refresh only on explicit request. Test cross-user access, revocation between save/open, version change, repeated open and failure/retry. Review drafts are not saved searches.
+
+## Milestone E — Discovery UI (Phase 5)
+
+Present the effective criteria/covered People, unserved clauses and explicit partial-search action, optional edits, exact vs adjacent vs unknown cues, best/other passages and truthful page/navigation targets, lane/cap notices, and private save/open/refresh. Do not make eight-category review a routine precondition for fully serviceable queries. Verify keyboard and mobile behavior and real document views; keep unrelated Collections functionality out of scope.
+
+## Milestone F — Independent evaluation and release decision (Phase 1 + Phase 6)
+
+Prepare a **new, independently annotated v8 corpus** before looking at outputs, using the current Go→worker vocabulary, frozen UTC dates, omissions, roles, private-alias/relationship cases and unsupported intent. Follow the [evaluation protocol](discovery-phase1-evaluation-protocol.md); agree any numerical quality targets and unacceptable safety failures separately **before** scoring the holdout. Do not rerun spent fixtures as a quality claim or contact hosted providers with private queries without approval. Separately obtain an approved representative archive dataset and performance/test budget; profile permitted-first ANN recall, response latency, caps and saved-search behavior without claiming synthetic timings are representative.
+
+**Release decision requires:** documented interpretation findings, approved actual semantic-profile calibration, authorization/concurrency tests on the public path, migration and cross-stack tests, browser checks, and explicit authorization to enable/deploy. If quality, completeness or performance is inadequate, keep the search flag off, report the blocker and narrow scope **explicitly**, not by silently ignoring a requested clause.
+
+## Stop/go rule at every milestone
+
+Ask: *Can a user see a criterion or private result that the current authorized evidence does not support? Could we have mistaken a cap/failure for no match? Are we adding an abstraction instead of connecting the existing path?* If yes, stop and fix that boundary before broadening scope. Report what was implemented, tested, still internal, deployed (if separately approved), and blocked; never conflate those states.
