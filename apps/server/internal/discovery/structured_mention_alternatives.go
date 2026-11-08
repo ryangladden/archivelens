@@ -21,7 +21,10 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 		return ErrInvalidCandidate
 	}
 	authors := map[uuid.UUID]bool{q.Metadata.AuthorID: true}
-	mentions := map[uuid.UUID]bool{q.Metadata.MentionID: true}
+	mentions := map[uuid.UUID][]StructuredCandidateQuery{}
+	if q.Metadata.MentionID != uuid.Nil {
+		mentions[q.Metadata.MentionID] = []StructuredCandidateQuery{*q.Metadata}
+	}
 	for _, alt := range q.AuthorAlternatives {
 		if err := alt.validate(); err != nil {
 			return err
@@ -41,7 +44,6 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 			return err
 		}
 		if alt.MentionID == uuid.Nil && len(alt.mentionUserTerms()) == 0 && len(alt.mentionAuthorTerms()) == 0 ||
-			alt.MentionID != uuid.Nil && mentions[alt.MentionID] ||
 			alt.AuthorID != q.Metadata.AuthorID || alt.AuthorName != q.Metadata.AuthorName ||
 			!reflect.DeepEqual(alt.authorTerms(), q.Metadata.authorTerms()) ||
 			alt.DocumentType != q.Metadata.DocumentType || !reflect.DeepEqual(alt.DocumentTypes, q.Metadata.DocumentTypes) ||
@@ -49,10 +51,24 @@ func validateMentionAlternatives(q StructuredWindowRequest) error {
 			return ErrInvalidCandidate
 		}
 		if alt.MentionID != uuid.Nil {
-			mentions[alt.MentionID] = true
+			for _, earlier := range mentions[alt.MentionID] {
+				if !q.AllowRepeatedMentionIdentity || sameMentionSelection(earlier, alt) {
+					return ErrInvalidCandidate
+				}
+			}
+			mentions[alt.MentionID] = append(mentions[alt.MentionID], alt)
 		}
 	}
 	return nil
+}
+
+// Distinct anchored automatic clauses may refer to one Person via separate
+// current names/private aliases or relationships. Exact duplicate selections
+// still cannot inflate clause coverage; role preference counts distinct IDs.
+func sameMentionSelection(a, b StructuredCandidateQuery) bool {
+	return a.MentionID == b.MentionID && a.MentionName == b.MentionName &&
+		reflect.DeepEqual(a.mentionUserTerms(), b.mentionUserTerms()) &&
+		reflect.DeepEqual(a.mentionAuthorTerms(), b.mentionAuthorTerms())
 }
 
 func (s StructuredWindowStores) findMentionAlternatives(ctx context.Context, user uuid.UUID, q StructuredWindowRequest) (CandidateSelection[uuid.UUID], error) {

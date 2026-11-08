@@ -19,7 +19,11 @@ type StructuredWindowRequest struct {
 	// selected Person's alias or directed edges with another's.
 	AuthorAlternatives  []StructuredCandidateQuery
 	MentionAlternatives []StructuredCandidateQuery
-	Taxonomy            *ClassificationCandidateQuery
+	// Only automatic plans with separately rechecked, DISTINCT clauses
+	// may reuse one Person in different mentioned selections. Reviewed selections
+	// retain the stricter no-duplicate-identity rule.
+	AllowRepeatedMentionIdentity bool
+	Taxonomy                     *ClassificationCandidateQuery
 	// Explicitly reviewed but not served by this structured lane. Never use
 	// either as a filter, score, semantic hit, or evidence of nonmatching.
 	UnservedSemantic string

@@ -101,15 +101,18 @@ internal increment serves a single author or mentioned role with at most twelve
 currently permitted name/private-alias or to-user relationship alternatives.
 A subsequent **undeployed** increment composes one author **and** one
 mentioned role with independently bounded OR alternatives (up to twelve each),
-including private aliases. A further **undeployed** increment serves several
-ordered mentioned clauses within twelve total alternatives, retaining each
+including private aliases. A further committed but **undeployed** increment serves several
+ordered mentioned clauses within twelve total selections, retaining each
 clause's own name/relationship, checked positional statuses, and an explicit
-selection-to-clause map. ANN-only People stay not checked and metadata failure
-stays unavailable. It rechecks each complete Person scope on both sides of
-retrieval. Duplicate selected mentioned identities across clauses, larger or
-empty scopes, document-dependent author-to-mention edges, dates and other
-unserved clauses still fail instead of silently using a subset; sequential
-rechecks are not an atomic response-time grant. The
+selection-to-clause map. A subsequent **undeployed** increment permits one
+Person in distinct, separately rechecked automatic clauses (including an exact
+name and the user's private alias) without additive Person credit; exact
+repeated selections and reviewed duplicate IDs remain invalid. ANN-only People
+stay not checked and metadata failure stays unavailable. Each complete Person
+scope is rechecked on both sides of retrieval. Larger or empty scopes,
+document-dependent author-to-mention edges, dates and other unserved clauses
+still fail instead of silently using a subset; sequential rechecks are not an
+atomic response-time grant. The
 sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date

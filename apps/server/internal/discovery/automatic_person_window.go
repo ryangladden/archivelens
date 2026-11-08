@@ -44,6 +44,18 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 	if mentionSlots > 12 {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
+	seenMention := map[uuid.UUID]int{}
+	for _, criterion := range plan.People {
+		if criterion.Role != "mentioned" {
+			continue
+		}
+		for _, person := range criterion.People {
+			if earlier, ok := seenMention[person.ID]; ok && earlier != criterion.Position {
+				base.AllowRepeatedMentionIdentity = true
+			}
+			seenMention[person.ID] = criterion.Position
+		}
+	}
 	for _, criterion := range plan.People {
 		var err error
 		base, err = bindOneAutomaticRole(ctx, user, plan.Query, criterion, store, base)

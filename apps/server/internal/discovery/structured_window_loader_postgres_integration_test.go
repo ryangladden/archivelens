@@ -746,6 +746,45 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 			t.Fatal("current independent Person positions crossed document boundaries", doc, checks)
 		}
 	}
+	overlapMentions := severalMentions
+	overlapMentions.Query = "letters by Writer mentioning Private Bea and mentioning Family about moving"
+	overlapMentions.People = append([]AutomaticPersonCriterion(nil), severalMentions.People...)
+	overlapMentions.People[2] = AutomaticPersonCriterion{Role: "mentioned", Position: 1, Name: "Family", NameStatus: "quoted",
+		NamePeople: currentMentions.People, People: currentMentions.People}
+	overlapped, err := automatic.Load(ctx, user, overlapMentions)
+	if err != nil || !reflect.DeepEqual(overlapped.MentionPositions, []int{0, 1, 1}) {
+		t.Fatal("overlapping private aliases lost distinct mentioned clauses", overlapped, err)
+	}
+	seenOverlap := map[uuid.UUID]bool{}
+	for _, item := range overlapped.Items {
+		if item.Candidate.DocumentID != metaDoc && item.Candidate.DocumentID != classDoc {
+			continue
+		}
+		checks := item.Candidate.MentionCriteria
+		want := []string{"unknown", "unknown", "unknown"}
+		associated := cy
+		if item.Candidate.DocumentID == metaDoc {
+			want[0] = "verified"
+			associated = bea
+		}
+		for i, person := range currentMentions.People {
+			if person.ID == associated {
+				want[i+1] = "verified"
+			}
+		}
+		if len(checks) != 3 || item.Candidate.MentionMatches != 1 {
+			t.Fatal("same Person counted twice or alias source lost", item)
+		}
+		for i, status := range want {
+			if checks[i].SelectionIndex != i || checks[i].Status != status {
+				t.Fatal("overlapping Person clause borrowed another document's evidence", item)
+			}
+		}
+		seenOverlap[item.Candidate.DocumentID] = true
+	}
+	if !seenOverlap[metaDoc] || !seenOverlap[classDoc] {
+		t.Fatal("permitted alias alternatives dropped a document", overlapped)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Private Cy'`, user, cy); err != nil {
 		t.Fatal(err)
 	}

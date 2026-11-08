@@ -150,6 +150,43 @@ func TestAutomaticSeveralMentionClausesKeepEachNameAndRelationship(t *testing.T)
 	}
 }
 
+func TestAutomaticDistinctMentionClausesMayShareOnePermittedPersonWithoutExtraRoleCredit(t *testing.T) {
+	person, doc := uuid.New(), uuid.New()
+	bob := []ScopedPerson{{ID: person, Name: "Bob Smith", MatchedBy: "first_name"}}
+	family := []ScopedPerson{{ID: person, Name: "Bob Smith", MatchedBy: "private_alias"}}
+	scope := &automaticTwoScopes{byName: map[string][]ScopedPerson{"Bob": bob, "Family": family}, calls: map[string]int{}}
+	source := &automaticTwoRoleSource{docs: []StructuredEvidence{{DocumentID: doc, People: []ConfirmedAssociation{{PersonID: person, Role: "mention"}}}}}
+	stores := AutomaticTopicStores{People: scope, SpanRanges: automaticRangeStub{}, Structured: StructuredWindowStores{
+		Metadata: source, Evidence: automaticRoleEvidence{byDoc: map[uuid.UUID]StructuredEvidence{doc: source.docs[0]}},
+		Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true},
+	}}
+	plan := AutomaticCriteriaPlan{Query: "mentioning Bob and mentioning Family", People: []AutomaticPersonCriterion{
+		{Role: "mentioned", Name: "Bob", NameStatus: "quoted", NamePeople: bob, People: bob},
+		{Role: "mentioned", Position: 1, Name: "Family", NameStatus: "quoted", NamePeople: family, People: family},
+	}}
+	got, err := stores.Load(context.Background(), uuid.New(), plan)
+	if err != nil || len(got.Items) != 1 || len(source.queries) != 2 || got.Items[0].Candidate.MentionMatches != 1 ||
+		!slices.Equal(got.MentionPositions, []int{0, 1}) || len(got.Items[0].Candidate.MentionCriteria) != 2 ||
+		got.Items[0].Candidate.MentionCriteria[0].Status != "verified" || got.Items[0].Candidate.MentionCriteria[1].Status != "verified" {
+		t.Fatal("distinct exact private alias did not retain both clauses without double-counting the Person", err, got)
+	}
+	scope.calls = map[string]int{}
+	scope.change = "Family"
+	if changed, err := stores.Load(context.Background(), uuid.New(), plan); !errors.Is(err, ErrStructuredEvidenceChanged) || len(changed.Items) != 0 {
+		t.Fatal("revoked second alias disclosed first clause's result", changed, err)
+	}
+	scope.change = ""
+	scope.calls = map[string]int{}
+	source.queries = nil
+	plan.People[1].Name = "Bob"
+	plan.People[1].NamePeople = bob
+	plan.People[1].People = bob
+	plan.Query = "mentioning Bob and mentioning Bob"
+	if same, err := stores.Load(context.Background(), uuid.New(), plan); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(same.Items) != 0 || len(source.queries) != 0 {
+		t.Fatal("an exact duplicate selection inflated clause coverage", same, err)
+	}
+}
+
 type automaticMentionOutage struct{}
 
 func (automaticMentionOutage) FindStructuredCandidates(context.Context, uuid.UUID, StructuredCandidateQuery) (CandidateSelection[uuid.UUID], error) {
