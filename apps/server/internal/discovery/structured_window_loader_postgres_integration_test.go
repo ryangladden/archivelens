@@ -771,11 +771,28 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		namedResult.Items[0].Candidate.MentionStatus != "verified" || !reflect.DeepEqual(namedResult.MentionPositions, []int{0, 0}) {
 		t.Fatal("named private-alias alternatives lost the document-specific author edge", namedResult, err)
 	}
+	singleAuthor, err := automatic.People.ByName(ctx, user, "Other")
+	if err != nil || singleAuthor.Limited || len(singleAuthor.People) != 1 || singleAuthor.People[0].ID != otherAuthor {
+		t.Fatal("single permitted author scope was not complete", singleAuthor, err)
+	}
+	selectedAuthorRelative := namedRelative
+	selectedAuthorRelative.Query = "letters by Other mentioning Family, the author's sister"
+	selectedAuthorRelative.People = append([]AutomaticPersonCriterion{{Role: "author", Name: "Other", NameStatus: "quoted",
+		NamePeople: singleAuthor.People, People: singleAuthor.People}}, namedRelative.People...)
+	selectedResult, err := automatic.Load(ctx, user, selectedAuthorRelative)
+	if err != nil || len(selectedResult.Items) != 1 || selectedResult.Items[0].Candidate.DocumentID != classDoc ||
+		selectedResult.Items[0].Candidate.AuthorStatus != "verified" || selectedResult.Items[0].Candidate.MentionStatus != "verified" ||
+		!reflect.DeepEqual(selectedResult.MentionPositions, []int{0, 0}) {
+		t.Fatal("selected author's edge was dropped from a named alternative", selectedResult, err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Family'`, user, cy); err != nil {
 		t.Fatal(err)
 	}
 	if stale, err := automatic.Load(ctx, user, namedRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
 		t.Fatal("revoked private alias reached the named author-relative source", stale, err)
+	}
+	if stale, err := automatic.Load(ctx, user, selectedAuthorRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
+		t.Fatal("revoked mentioned alias reached selected-author source", stale, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Family')`, user, cy); err != nil {
 		t.Fatal(err)
@@ -788,6 +805,10 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	if reversed, err := automatic.Load(ctx, user, namedRelative); err != nil || len(reversed.Items) != 0 {
 		t.Fatal("named mention used reversed author edge", reversed, err)
+	}
+	if reversed, err := automatic.Load(ctx, user, selectedAuthorRelative); err != nil || len(reversed.Items) != 1 ||
+		reversed.Items[0].Candidate.AuthorStatus != "verified" || reversed.Items[0].Candidate.MentionStatus == "verified" {
+		t.Fatal("reverse edge was used for a selected-author named mention", reversed, err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='sister'`, cy, otherAuthor); err != nil {
 		t.Fatal(err)

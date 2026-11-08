@@ -102,6 +102,54 @@ func TestAutomaticNamedAuthorRelativePreservesPermittedAlternativesAndTheirOwnEd
 	}
 }
 
+func TestAutomaticNamedRelativeWithOneSelectedAuthorKeepsEveryMentionAndItsOwnEdge(t *testing.T) {
+	author, other, m, n, unrelated, good, wrongAuthor, wrongMention := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	authors := []ScopedPerson{{ID: author, Name: "Writer One", MatchedBy: "private_alias"}}
+	mentions := []ScopedPerson{{ID: m, Name: "M One", MatchedBy: "private_alias"}, {ID: n, Name: "N Two", MatchedBy: "first_name"}}
+	scope := &automaticTwoScopes{byName: map[string][]ScopedPerson{"Writer": authors, "Family": mentions}, calls: map[string]int{}}
+	docs := []StructuredEvidence{
+		{DocumentID: good, People: []ConfirmedAssociation{{PersonID: author, Role: "author"}, {PersonID: m, Role: "mention"}}, Edges: []ConfirmedEdge{{FromPersonID: author, ToPersonID: m, Scope: "to_author", Relationship: "sister"}}},
+		{DocumentID: wrongAuthor, People: []ConfirmedAssociation{{PersonID: author, Role: "author"}, {PersonID: other, Role: "author"}, {PersonID: n, Role: "mention"}}, Edges: []ConfirmedEdge{{FromPersonID: other, ToPersonID: n, Scope: "to_author", Relationship: "sister"}}},
+		{DocumentID: wrongMention, People: []ConfirmedAssociation{{PersonID: author, Role: "author"}, {PersonID: m, Role: "mention"}, {PersonID: unrelated, Role: "mention"}}, Edges: []ConfirmedEdge{{FromPersonID: author, ToPersonID: unrelated, Scope: "to_author", Relationship: "sister"}}},
+	}
+	byDoc := map[uuid.UUID]StructuredEvidence{}
+	for _, doc := range docs {
+		byDoc[doc.DocumentID] = doc
+	}
+	source := &automaticTwoRoleSource{docs: docs}
+	stores := AutomaticTopicStores{People: scope, SpanRanges: automaticRangeStub{}, Structured: StructuredWindowStores{Metadata: source,
+		Evidence: automaticRoleEvidence{byDoc: byDoc}, Revalidator: windowRecheckStub{}, Persons: windowPersonStub{allowed: true}}}
+	plan := AutomaticCriteriaPlan{Query: "letters by Writer mentioning Family, the author's sister", People: []AutomaticPersonCriterion{
+		{Role: "author", Name: "Writer", NameStatus: "quoted", NamePeople: authors, People: authors},
+		{Role: "mentioned", Name: "Family", NameStatus: "quoted", NamePeople: mentions, People: mentions, DocumentDependent: true,
+			Relations: []AutomaticRelationCriterion{{Raw: "author's sister", Direction: "to_author", Value: "sister", Status: "exact"}}},
+	}}
+	got, err := stores.Load(context.Background(), uuid.New(), plan)
+	if err != nil || len(got.Items) != 3 || !slices.Equal(got.MentionPositions, []int{0, 0}) ||
+		len(source.queries) != 2 || scope.calls["Writer"] != 2 || scope.calls["Family"] != 2 {
+		t.Fatal("selected author or named mention alternatives were lost", got, err, scope.calls)
+	}
+	for i, q := range source.queries {
+		if q.AuthorID != author || q.AuthorName != "Writer" || q.MentionID != mentions[i].ID || q.MentionRelationshipToAuthor != "sister" {
+			t.Fatal("mentioned alias was not paired with the same selected author", q)
+		}
+	}
+	statuses := map[uuid.UUID][2]string{}
+	for _, item := range got.Items {
+		statuses[item.Candidate.DocumentID] = [2]string{item.Candidate.AuthorStatus, item.Candidate.MentionStatus}
+	}
+	if statuses[good] != [2]string{"verified", "verified"} || statuses[wrongAuthor] != [2]string{"verified", "unknown"} || statuses[wrongMention] != [2]string{"verified", "unknown"} {
+		t.Fatal("borrowed edge from a different author or mention", statuses)
+	}
+	scope.change = "Writer"
+	scope.calls = map[string]int{}
+	source.queries = nil
+	changed, err := stores.Load(context.Background(), uuid.New(), plan)
+	if !errors.Is(err, ErrStructuredEvidenceChanged) || len(changed.Items) != 0 || len(source.queries) != 2 {
+		t.Fatal("revoked author survived the post-retrieval scope check", changed, err)
+	}
+}
+
 func TestAutomaticAuthorRelativeOnlyChecksCurrentDirectedDocumentEvidence(t *testing.T) {
 	author, mention, doc := uuid.New(), uuid.New(), uuid.New()
 	correct := StructuredEvidence{DocumentID: doc, People: []ConfirmedAssociation{{PersonID: author, Role: "author"}, {PersonID: mention, Role: "mention"}},
@@ -153,7 +201,8 @@ func TestAutomaticNamedAuthorRelativeRejectsLoosePhrasesAndUnsupportedCrossProdu
 			p.People[0].Relations = append(p.People[0].Relations, p.People[0].Relations[0])
 		},
 		func(p *AutomaticCriteriaPlan) {
-			p.People = append([]AutomaticPersonCriterion{{Role: "author", Name: "Writer", NameStatus: "quoted", NamePeople: people, People: people}}, p.People...)
+			authors := append(append([]ScopedPerson(nil), people...), ScopedPerson{ID: uuid.New(), Name: "Writer Two", MatchedBy: "private_alias"})
+			p.People = append([]AutomaticPersonCriterion{{Role: "author", Name: "Writer", NameStatus: "quoted", NamePeople: authors, People: authors}}, p.People...)
 			p.Query = "letters by Writer mentioning Ada, the author's sister"
 		},
 		func(p *AutomaticCriteriaPlan) { p.People[0].People = nil },

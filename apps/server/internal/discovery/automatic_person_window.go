@@ -42,7 +42,7 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 	}
 	if dependent > 0 && (dependent != 1 || mentions != 1 ||
 		plan.People[len(plan.People)-1].Role != "mentioned" ||
-		(authors != 0 && len(plan.People[len(plan.People)-1].People) != 0)) {
+		(authors != 0 && len(plan.People[len(plan.People)-1].People) != 0 && len(plan.People[0].People) != 1)) {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
 	mentionSlots := 0

@@ -108,7 +108,7 @@ name and the user's private alias) without additive Person credit; exact
 repeated selections and reviewed duplicate IDs remain invalid. ANN-only People
 stay not checked and metadata failure stays unavailable. Each complete Person
 scope is rechecked on both sides of retrieval. Larger or empty scopes,
-named dependent clauses combined with a selected author role, loosely tied
+named dependent clauses combined with multiple author alternatives, loosely tied
 name/relationship phrases, multiple dependent clauses, dates and other unserved
 clauses still fail instead of silently using a subset. **Undeployed** internal
 increments serve one unnamed, explicitly role-cued “mentioning the author's …”
@@ -116,7 +116,9 @@ clause using only current permitted directed same-document author→mention edge
 never a preselected Person or a reverse edge. One named clause may instead bind
 all permitted exact-name/private-alias alternatives when the query explicitly
 apposes the quoted name and author relationship; revoked names/aliases abort a
-stale plan, and each Person needs their own document-specific edge. Sequential rechecks are not an
+stale plan, and each Person needs their own document-specific edge. An additional
+undeployed increment composes that named clause with one complete permitted
+selected-author scope; it does not truncate a plural author scope. Sequential rechecks are not an
 atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
 interpretation, current permission-scoped Person possibilities, and explicit
