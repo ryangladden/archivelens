@@ -110,15 +110,15 @@ stay not checked and metadata failure stays unavailable. Each complete Person
 scope is rechecked on both sides of retrieval. Larger or empty scopes,
 named dependent clauses needing more than 24 complete author × named mention
 pair sources, loosely tied name/relationship phrases, multiple dependent clauses,
-dates and other unserved clauses still fail instead of silently using a subset. **Undeployed** internal
+dates and other unserved clauses still fail instead of silently using a subset. Internal
 increments serve one unnamed, explicitly role-cued “mentioning the author's …”
 clause using only current permitted directed same-document author→mention edges,
 never a preselected Person or a reverse edge. One named clause may instead bind
 all permitted exact-name/private-alias alternatives when the query explicitly
 apposes the quoted name and author relationship; revoked names/aliases abort a
 stale plan, and each Person needs their own document-specific edge. An additional
-undeployed increment composes that named clause with one complete permitted
-selected-author scope. The next undeployed increment serves plural author and
+internal increment composes that named clause with one complete permitted
+selected-author scope. The next internal increment serves plural author and
 named mention alternatives through up to 24 independently permission-bounded
 pair sources, checking each same-document directed edge and failing before
 retrieval if the full cross-product exceeds the source bound. Sequential rechecks are not an
@@ -129,7 +129,7 @@ unserved/cap indicators. Both operator flags default off. It sends only query
 text and public vocabulary to model providers, reads no archive documents, and
 always says `criterion_coverage: "unverified"`, `search_ready: false`, and
 `document_retrieval_ran: false`; it is not the internal retrieval runner or a
-public search response grant. A subsequent undeployed correction displays an
+public search response grant. A subsequent correction displays an
 unambiguous, permission-rechecked explicit self designation only as a
 review-required author proposal; “about me” does not become authorship.
 The development API and web were rebuilt through
@@ -141,7 +141,7 @@ web were subsequently rebuilt through `1bacdff`, including the rechecked
 self-designation diagnostic correction, after zero active/pending jobs and
 migration checks; readiness and `/discovery` returned 200, anonymous plan
 requests returned 401, and the search route remained 404. No authenticated
-model-call smoke test or release claim follows from these checks. The sources still need current authorized **ranking** of document results,
+model-call smoke test or release claim follows from these checks. Internal author-relative increments through `bf09538` were pushed and the development API only was rebuilt after checking zero queued/active jobs and migrations 000031–000033; web, worker and backing services were not recreated. API readiness and `/discovery` returned 200, anonymous diagnostics returned 401, and the search route remained 404. Both local diagnostic flags remained on; no authenticated provider-call smoke test was run. The sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**
