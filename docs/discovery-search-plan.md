@@ -109,8 +109,8 @@ repeated selections and reviewed duplicate IDs remain invalid. ANN-only People
 stay not checked and metadata failure stays unavailable. Each complete Person
 scope is rechecked on both sides of retrieval. Larger or empty scopes,
 named dependent clauses needing more than 24 complete author × named mention
-pair sources, loosely tied name/relationship phrases, other mixed or multiple
-dependent clauses, dates and other unserved clauses still fail instead of silently using a subset. Internal
+pair sources, loosely tied name/relationship phrases, other mixed or more than
+two dependent clauses, dates and other unserved clauses still fail instead of silently using a subset. Internal
 increments serve one unnamed, explicitly role-cued “mentioning the author's …”
 clause using only current permitted directed same-document author→mention edges,
 never a preselected Person or a reverse edge. One named clause may instead bind
@@ -125,7 +125,10 @@ retrieval if the full cross-product exceeds the source bound. A further as-yet-
 undeployed internal increment keeps a first unnamed author-relative clause and
 one later independently named mentioned clause separate, with checked positional
 status and full alias rechecks; it does not serve a second dependent clause or
-mix this shape with a selected author. Sequential rechecks are not an
+mix this shape with a selected author. Another as-yet-undeployed internal
+increment keeps two distinct, independently role-cued **unnamed** author-relative
+clauses as separate positional checks and rejects duplicate or unanchored clauses;
+it does not run a selected-author cross-product for them. Sequential rechecks are not an
 atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
 interpretation, current permission-scoped Person possibilities, and explicit

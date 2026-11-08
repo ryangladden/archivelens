@@ -41,15 +41,16 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 		}
 	}
 	if dependent > 0 {
-		if dependent != 1 || mentions < 1 || mentions > 2 || plan.People[len(plan.People)-1].Role != "mentioned" {
+		if dependent > 2 || mentions < 1 || mentions > 2 || plan.People[len(plan.People)-1].Role != "mentioned" {
 			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 		}
 		if mentions == 2 {
-			// Only the first unnamed author-relative clause followed by one
-			// independently scoped mentioned clause is supported. No author or
-			// named-dependent cross-products are silently searched as a subset.
+			// Only a first unnamed author-relative clause followed by either
+			// one independent mention or another unnamed author-relative clause.
+			// Named dependent cross-products and selected authors remain unserved.
 			if authors != 0 || !plan.People[0].DocumentDependent || len(plan.People[0].People) != 0 ||
-				plan.People[1].DocumentDependent || len(plan.People[1].People) == 0 {
+				(plan.People[1].DocumentDependent && len(plan.People[1].People) != 0) ||
+				(!plan.People[1].DocumentDependent && len(plan.People[1].People) == 0) {
 				return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 			}
 		} else if authors != 0 && len(plan.People[len(plan.People)-1].People) != 0 &&
@@ -202,7 +203,7 @@ func bindOneAutomaticRole(ctx context.Context, user uuid.UUID, query string, cri
 // name/private-alias match, never an inferred identity. An explicit adjacent
 // apposition must tie the name to the relationship; independent phrases do not.
 func bindAutomaticAuthorRelative(ctx context.Context, user uuid.UUID, query string, criterion AutomaticPersonCriterion, store AutomaticPeopleStore, base StructuredWindowRequest) (StructuredWindowRequest, error) {
-	if criterion.Role != "mentioned" || criterion.Position != 0 || !criterion.DocumentDependent ||
+	if criterion.Role != "mentioned" || criterion.Position > 1 || !criterion.DocumentDependent ||
 		criterion.NameLimited || criterion.Limited || len(criterion.Relations) == 0 || len(criterion.Relations) > 8 {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 	}
@@ -236,22 +237,46 @@ func bindAutomaticAuthorRelative(ctx context.Context, user uuid.UUID, query stri
 	if base.Metadata != nil {
 		selected = *base.Metadata
 	}
-	if selected.MentionID != uuid.Nil || len(selected.mentionUserTerms()) != 0 || len(selected.mentionAuthorTerms()) != 0 {
+	if selected.MentionID != uuid.Nil || len(selected.mentionUserTerms()) != 0 {
 		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+	}
+	if criterion.Position == 0 && len(selected.mentionAuthorTerms()) != 0 {
+		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+	}
+	if criterion.Position == 1 {
+		previous := selected.mentionAuthorTerms()
+		duplicate := len(terms) == len(previous)
+		for _, term := range terms {
+			if !slices.Contains(previous, term) {
+				duplicate = false
+			}
+		}
+		if named || len(previous) == 0 || duplicate {
+			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+		}
+	}
+	if criterion.Position == 1 {
+		selected.MentionRelationshipToAuthor = ""
+		selected.MentionRelationshipsToAuthor = nil
 	}
 	if len(terms) == 1 {
 		selected.MentionRelationshipToAuthor = terms[0]
 	} else {
 		selected.MentionRelationshipsToAuthor = terms
 	}
-	if slices.Contains(terms, "family") {
+	selected.RelationshipClassVersion = ""
+	if slices.Contains(terms, "family") || slices.Contains(selected.authorTerms(), "family") {
 		selected.RelationshipClassVersion = RelationshipClassVersion
 	}
 	if !named {
 		if err := selected.validate(); err != nil {
 			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 		}
-		base.Metadata = &selected
+		if criterion.Position == 0 {
+			base.Metadata = &selected
+		} else {
+			base.MentionAlternatives = append(base.MentionAlternatives, selected)
+		}
 		return base, nil
 	}
 	for i, person := range criterion.People {

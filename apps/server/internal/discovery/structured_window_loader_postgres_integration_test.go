@@ -794,6 +794,40 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		(mixedChecks[metaDoc][1] == "verified") == (mixedChecks[metaDoc][2] == "verified") {
 		t.Fatal("a named Person or directed edge was borrowed between documents", mixedChecks)
 	}
+	// A second unnamed relationship stays a separate clause, even when it is
+	// verified by another permitted mention under the same associated author.
+	if _, err := db.Exec(ctx, `INSERT INTO persons_documents VALUES ($1,$2,'mention')`, classDoc, bea); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'brother')`, otherAuthor, bea); err != nil {
+		t.Fatal(err)
+	}
+	twoDependent := twoAuthorRelativeClauses()
+	twoDependentResult, err := automatic.Load(ctx, user, twoDependent)
+	if err != nil || len(twoDependentResult.Items) != 1 || twoDependentResult.Items[0].Candidate.DocumentID != classDoc ||
+		!reflect.DeepEqual(twoDependentResult.MentionPositions, []int{0, 1}) ||
+		len(twoDependentResult.Items[0].Candidate.MentionCriteria) != 2 ||
+		twoDependentResult.Items[0].Candidate.MentionCriteria[0].Status != "verified" ||
+		twoDependentResult.Items[0].Candidate.MentionCriteria[1].Status != "verified" {
+		t.Fatal("two directed clauses borrowed or lost a permitted edge", twoDependentResult, err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='brother'`, otherAuthor, bea); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_person_relationships VALUES ($1,$2,'brother')`, bea, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	reversedBrother, err := automatic.Load(ctx, user, twoDependent)
+	if err != nil || len(reversedBrother.Items) != 1 || reversedBrother.Items[0].Candidate.MentionCriteria[0].Status != "verified" ||
+		reversedBrother.Items[0].Candidate.MentionCriteria[1].Status == "verified" {
+		t.Fatal("reverse second edge verified its clause", reversedBrother, err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_person_relationships WHERE from_person_id=$1 AND to_person_id=$2 AND relationship='brother'`, bea, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM persons_documents WHERE document_id=$1 AND person_id=$2 AND role='mention'`, classDoc, bea); err != nil {
+		t.Fatal(err)
+	}
 	singleAuthor, err := automatic.People.ByName(ctx, user, "Other")
 	if err != nil || singleAuthor.Limited || len(singleAuthor.People) != 1 || singleAuthor.People[0].ID != otherAuthor {
 		t.Fatal("single permitted author scope was not complete", singleAuthor, err)
