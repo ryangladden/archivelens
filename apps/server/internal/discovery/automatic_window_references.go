@@ -8,9 +8,14 @@ import "github.com/google/uuid"
 // names/aliases, page citations, presigned URLs or credentials in these refs.
 // A later multi-instance window schema requires an explicit privacy review.
 type automaticWindowReferences struct {
-	owner        uuid.UUID
-	scoreVersion string
-	items        []automaticWindowItemRef
+	owner               uuid.UUID
+	scoreVersion        string
+	semanticProvenance  *AutomaticSemanticProvenance // exact successful profile and query-vector digest, never a percentage
+	structuredStatus    string
+	semanticStatus      string
+	candidateLimited    bool
+	semanticApproximate bool
+	items               []automaticWindowItemRef
 }
 
 type automaticWindowItemRef struct {
@@ -23,7 +28,17 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 	if w.owner == uuid.Nil || len(w.Items) > MaxStructuredDocuments || len(w.DocumentCriteria) != len(w.Items) {
 		return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 	}
-	refs := automaticWindowReferences{owner: w.owner, scoreVersion: ScoreVersion, items: make([]automaticWindowItemRef, 0, len(w.Items))}
+	if (w.SemanticStatus == "ok") != (w.SemanticProvenance != nil) {
+		return automaticWindowReferences{}, ErrStructuredEvidenceChanged
+	}
+	refs := automaticWindowReferences{owner: w.owner, scoreVersion: ScoreVersion,
+		structuredStatus: w.StructuredStatus, semanticStatus: w.SemanticStatus,
+		candidateLimited: w.StructuredLimited || w.ANNLimited, semanticApproximate: w.SemanticApproximate,
+		items: make([]automaticWindowItemRef, 0, len(w.Items))}
+	if w.SemanticProvenance != nil {
+		profile := *w.SemanticProvenance
+		refs.semanticProvenance = &profile
+	}
 	seen := map[uuid.UUID]bool{}
 	for index, item := range w.Items {
 		candidate := item.Candidate
@@ -32,6 +47,7 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 			return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 		}
 		seen[id] = true
+		refs.candidateLimited = refs.candidateLimited || candidate.CandidateLimited // includes per-document passage caps
 		for position, check := range w.DocumentCriteria[index].Checks {
 			if check.CriterionIndex != position {
 				return automaticWindowReferences{}, ErrStructuredEvidenceChanged

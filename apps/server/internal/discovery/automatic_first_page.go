@@ -54,16 +54,12 @@ func prepareAutomaticBoundedSlice(ctx context.Context, user uuid.UUID, plan Auto
 	if err != nil || refs.owner != user {
 		return AutomaticFirstPage{}, ErrStructuredEvidenceChanged
 	}
-	limited := window.StructuredLimited || window.ANNLimited
-	for _, item := range window.Items {
-		limited = limited || item.Candidate.CandidateLimited // includes per-document passage preview caps
-	}
 	end := len(refs.items)
 	if end-consumed > limit {
 		end = consumed + limit
 	}
 	return AutomaticFirstPage{items: append([]FusedBestExcerpt(nil), window.Items[consumed:end]...),
 		checks:       append([]AutomaticDocumentCriteria(nil), window.DocumentCriteria[consumed:end]...),
-		nextConsumed: end, moreInBoundedWindow: len(window.Items) > end, candidateLimited: limited,
-		semanticApproximate: window.SemanticApproximate, structuredStatus: window.StructuredStatus, semanticStatus: window.SemanticStatus}, nil
+		nextConsumed: end, moreInBoundedWindow: len(refs.items) > end, candidateLimited: refs.candidateLimited,
+		semanticApproximate: refs.semanticApproximate, structuredStatus: refs.structuredStatus, semanticStatus: refs.semanticStatus}, nil
 }

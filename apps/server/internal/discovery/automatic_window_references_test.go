@@ -19,7 +19,9 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 		t.Fatal("missing checked window", w, err)
 	}
 	refs, err := referencesForAutomaticWindow(w)
-	if err != nil || refs.owner != user || refs.scoreVersion != ScoreVersion || len(refs.items) != 2 {
+	if err != nil || refs.owner != user || refs.scoreVersion != ScoreVersion || len(refs.items) != 2 ||
+		refs.semanticProvenance == nil || refs.semanticProvenance.QueryVectorSHA256 != w.SemanticProvenance.QueryVectorSHA256 ||
+		!refs.semanticApproximate || refs.structuredStatus != "ok" || refs.semanticStatus != "ok" {
 		t.Fatal("missing private ordered references", refs, err)
 	}
 	for index, ref := range refs.items {
@@ -30,6 +32,10 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 	// No raw title, query, snippet, Person alias, page or provider text is
 	// copied into this private reference. It cannot be JSON-serialized as cards.
 	before := fmt.Sprint(refs)
+	w.SemanticProvenance.ModelVersion = "mutated after reference creation"
+	if refs.semanticProvenance.ModelVersion == w.SemanticProvenance.ModelVersion {
+		t.Fatal("reference borrowed mutable model-profile state")
+	}
 	w.Items[1].Excerpt.Snippet = "private snippet that must not enter a window reference"
 	w.Items[1].Excerpt.Pages = []int{999}
 	if after := fmt.Sprint(refs); after != before || strings.Contains(after, "private snippet") || strings.Contains(after, "[999]") {
@@ -44,6 +50,23 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 		t.Fatal("mismatched excerpt and best segment became a window reference", forged, err)
 	}
 }
+func TestAutomaticPrivateWindowReferencesRejectMissingProfileAndKeepCap(t *testing.T) {
+	stores, plan, _, _, _, ann := automaticTopicFixture()
+	ann.window.Limited = true
+	w, err := stores.Load(context.Background(), uuid.New(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := referencesForAutomaticWindow(w)
+	if err != nil || !refs.candidateLimited || !refs.semanticApproximate || refs.semanticProvenance == nil {
+		t.Fatal("bounded ANN state was dropped from private reference", refs, err)
+	}
+	w.SemanticProvenance = nil
+	if _, err := referencesForAutomaticWindow(w); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("successful ANN source lost its exact profile", err)
+	}
+}
+
 func TestAutomaticPrivateWindowReferencesRejectMisalignedOrDuplicateDocuments(t *testing.T) {
 	stores, plan, _, _, _, _ := automaticTopicFixture()
 	w, err := stores.Load(context.Background(), uuid.New(), plan)
