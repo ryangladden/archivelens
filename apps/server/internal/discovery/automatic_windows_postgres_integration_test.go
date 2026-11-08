@@ -256,6 +256,16 @@ func TestPostgresAutomaticWindowRejectsInvalidAndChangedReferences(t *testing.T)
 		t.Fatal("duplicate ordered ID entered window", err)
 	}
 	refs = privateTestWindowRefs(user)
+	personPlan := privateTestPlan()
+	personPlan.People = []AutomaticPersonCriterion{{Role: "author"}}
+	if token, err := store.Create(ctx, refs, personPlan, 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("Person-dependent plan was saved as Person-independent", token, err)
+	}
+	refs.personDependent = true
+	if token, err := store.Create(ctx, refs, privateTestPlan(), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("Person-independent plan was saved as Person-dependent", token, err)
+	}
+	refs = privateTestWindowRefs(user)
 	semanticPlan := privateTestPlan()
 	semanticPlan.SemanticQuery = "moving"
 	if token, err := store.Create(ctx, refs, semanticPlan, 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {

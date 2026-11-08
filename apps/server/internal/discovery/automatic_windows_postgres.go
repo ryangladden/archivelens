@@ -68,6 +68,7 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 		len(refs.items) == 0 || len(refs.items) > MaxStructuredDocuments || refs.scoreVersion != ScoreVersion || refs.orderVersion != AutomaticOrderVersion ||
 		(refs.semanticStatus == "ok") != (refs.semanticProvenance != nil) ||
 		(plan.SemanticQuery != "") != (refs.semanticStatus != "not_requested") ||
+		refs.personDependent != (len(plan.People) > 0) ||
 		!validAutomaticDocumentStatus(refs.structuredStatus, "ok", "partial", "failed", "not_requested") ||
 		!validAutomaticDocumentStatus(refs.semanticStatus, "ok", "failed", "not_requested") {
 		return "", ErrInvalidCandidate
