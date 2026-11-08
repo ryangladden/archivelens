@@ -59,8 +59,12 @@ selected segment. It fails closed on changed/missing references. Candidate-only
 passage grouping uses pairwise ≥80% overlap of the shorter window within one
 document and segmentation run, avoiding transitive chain collapse and never
 pooling distinct segments' classifications or semantic scores. It is a display
-deduplication hint, not ranked or response-authorized evidence. The sources
-still need current authorized **ranking** of the best coherent passage,
+deduplication hint, not ranked or response-authorized evidence. An internal
+best-segment handoff now checks the structured classification window against
+fusion and overlap groups, preferring exact verified categories over adjacent
+support and leaving uncalibrated ANN evidence as a semantic candidate. It
+selects one segment per document, not a final document order or score. The
+sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**

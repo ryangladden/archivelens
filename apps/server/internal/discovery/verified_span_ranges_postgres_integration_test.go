@@ -79,10 +79,22 @@ func TestCurrentSpanRangesUsePermittedCurrentTranscriptionOrder(t *testing.T) {
 		t.Fatal("wrong-document segment reference accepted", err)
 	}
 	current.DocumentID = visible
+	ann := fakeANNCandidate(visible)
+	ann.SegmentID, ann.SegmentationRunID = current.SegmentID, current.SegmentationRunID
+	ann.FirstSpanID, ann.LastSpanID = current.FirstSpanID, current.LastSpanID
+	fused := FusedCandidateEvidence{Documents: []StructuredEvidence{{DocumentID: visible}}, Candidates: DiscoveryCandidateFusion{
+		Documents: []DiscoveryCandidateDocument{{DocumentID: visible, ANN: true, ANNReferences: []ANNCandidate{ann}}}}}
+	best, err := LoadAndSelectFusedBestPassages(ctx, user, StructuredWindowRequest{}, StructuredWindow{}, fused, store)
+	if err != nil || len(best) != 1 || best[0].SegmentID != current.SegmentID || best[0].TopicTier != "semantic_candidate" {
+		t.Fatal("current PostgreSQL span was not selected in the internal vertical handoff", err, best)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, visible, user); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.LoadCurrentSegmentSpanRanges(ctx, user, []SpanRangeReference{current}); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("revoked document yielded range or a false nonmatch", err)
+	}
+	if _, err = LoadAndSelectFusedBestPassages(ctx, user, StructuredWindowRequest{}, StructuredWindow{}, fused, store); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("best-passage handoff yielded a revoked document", err)
 	}
 }
