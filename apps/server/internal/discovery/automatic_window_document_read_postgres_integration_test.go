@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *testing.T) {
@@ -77,7 +78,26 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 	if _, err := db.Exec(ctx, `UPDATE discovery_result_window_items SET best_segment_id=NULL,excerpt_status='metadata_only' WHERE window_id=$1 AND ordinal=1`, window.id); err != nil {
 		t.Fatal(err)
 	}
+	// The cursor lookup fixes the repeatable-read snapshot. A revocation
+	// committed by another connection after that point cannot retract it,
+	// but the NEXT read must observe the revocation.
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	inFlightWindow, err := store.lookupWindowTx(ctx, tx, user, ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[1].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	inFlight, err := checkCurrentDocumentSliceTx(ctx, tx, inFlightWindow)
+	if err != nil || len(inFlight.refs) != 1 {
+		t.Fatal("revocation corrupted prior consistent snapshot", inFlight, err)
+	}
+	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {

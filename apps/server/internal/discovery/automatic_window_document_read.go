@@ -35,6 +35,20 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, err
 	}
+	checked, err := checkCurrentDocumentSliceTx(ctx, tx, window)
+	if err != nil {
+		return automaticCurrentDocumentSlice{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return automaticCurrentDocumentSlice{}, diagnostics.At(err)
+	}
+	return checked, nil
+}
+
+// The ticket lookup MUST run in this same repeatable-read transaction first.
+// A permission revocation committed after this snapshot is visible to the
+// NEXT transaction, not retroactively to a read already in progress.
+func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automaticStoredWindow) (automaticCurrentDocumentSlice, error) {
 	// This narrow reader cannot revalidate Person-dependent ranking, active
 	// segments, classifications or citations. Refuse those shapes outright.
 	if window.personDependent || window.structuredStatus != "ok" || window.semanticStatus != "not_requested" ||
@@ -60,7 +74,7 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 	}
 	rows, err := tx.Query(ctx, `SELECT d.id,d.updated_at FROM documents d
   JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$1
-  WHERE d.id=ANY($2::uuid[]) AND d.upload_state='uploaded' AND d.medium='visual'`, user, ids)
+  WHERE d.id=ANY($2::uuid[]) AND d.upload_state='uploaded' AND d.medium='visual'`, window.owner, ids)
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, diagnostics.At(err)
 	}
@@ -95,9 +109,6 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 		if !revisions[ref.documentID].Equal(ref.documentRevision) {
 			return automaticCurrentDocumentSlice{}, ErrStructuredEvidenceChanged
 		}
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return automaticCurrentDocumentSlice{}, diagnostics.At(err)
 	}
 	return automaticCurrentDocumentSlice{refs: append([]automaticWindowItemRef(nil), refs...), consumed: window.consumed, end: end,
 		candidateLimited: window.candidateLimited, semanticApproximate: window.semanticApproximate}, nil
