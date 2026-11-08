@@ -301,6 +301,37 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if !foundTypedNear {
 		t.Fatal("soft date hid the requested letter", softTypedResult)
 	}
+	strict := AutomaticCriteriaPlan{Query: "only before 1965-01-03", Date: &DateIntent{Before: str("1965-01-03"), Hard: true}}
+	strictOnly, err := automatic.Load(ctx, user, strict)
+	if err != nil || len(strictOnly.Items) != 1 || strictOnly.Items[0].Candidate.DocumentID != metaDoc ||
+		len(strictOnly.DateChecks) != 1 || strictOnly.DateChecks[0].Status != "verified" ||
+		strictOnly.DateFallbackStatus != "not_applicable" || strictOnly.Items[0].Excerpt != nil {
+		t.Fatal("explicit hard date-only SQL included an excluded document or invented a passage", strictOnly, err)
+	}
+	strict.Query = "only before 1970 joy about moving"
+	strict.Date.Before = str("1970")
+	strict.Emotions = plan.Emotions
+	strict.SemanticQuery = plan.SemanticQuery
+	strict.Unserved = plan.Unserved
+	strictBoth, err := automatic.Load(ctx, user, strict)
+	if err != nil || len(strictBoth.Items) != 1 || strictBoth.Items[0].Candidate.DocumentID != classDoc ||
+		strictBoth.Items[0].Candidate.TopicTier != "exact" || strictBoth.DateChecks[0].Status != "verified" ||
+		strictBoth.DateFallbackStatus != "not_applicable" {
+		t.Fatal("strict date was not applied before both independent candidate limits", strictBoth, err)
+	}
+	// A stored year overlapping an exclusive bound is not hard-date eligible.
+	if _, err := db.Exec(ctx, `UPDATE documents SET document_date='1965-01-01',document_date_precision='year' WHERE id=$1`, classDoc); err != nil {
+		t.Fatal(err)
+	}
+	strict.Date.Before = str("1965-06-01")
+	strict.Query = "only before 1965-06-01 joy about moving"
+	straddling, err := automatic.Load(ctx, user, strict)
+	if err != nil || len(straddling.Items) != 0 || straddling.DateFallbackStatus != "not_applicable" {
+		t.Fatal("straddling year passed hard date SQL or caused fallback", straddling, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE documents SET document_date='1965-01-03',document_date_precision='day' WHERE id=$1`, classDoc); err != nil {
+		t.Fatal(err)
+	}
 	// An automatic single-role alias is a current permission-scoped OR scope,
 	// not a model-chosen identity or a stale draft search authorization.
 	automatic.People = PostgresAutomaticPeople{DB: db}

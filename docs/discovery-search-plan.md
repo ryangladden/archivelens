@@ -110,7 +110,7 @@ stay not checked and metadata failure stays unavailable. Each complete Person
 scope is rechecked on both sides of retrieval. Larger or empty scopes,
 named dependent clauses needing more than 24 complete author × named mention
 pair sources, loosely tied name/relationship phrases, other mixed or more than
-two dependent clauses, hard/unquoted/date-only requests and other unserved clauses still fail instead of silently using a subset. Internal
+two dependent clauses, unquoted dates and unconfirmed strict dates still fail instead of silently using a subset. Internal
 increments serve one unnamed, explicitly role-cued “mentioning the author's …”
 clause using only current permitted directed same-document author→mention edges,
 never a preselected Person or a reverse edge. One named clause may instead bind
@@ -140,8 +140,7 @@ structured/ANN results; it never applies soft SQL exclusion, claims an
 in-range absence or enables the five-calendar-year fallback. Another internal
 ordering increment uses those current date checks only to prefer in-range over
 near/unknown among otherwise comparable topical/role/type candidates; an exact
-topic still wins over a date preference. Hard, ambiguous,
-relative and date-only search remain unserved. Sequential rechecks are not an
+topic still wins over a date preference. A further internal handoff runs **explicitly cued hard absolute bounds** before each candidate-source limit, including hard date-only search; it admits only date-eligible checked documents, gives no fallback, and refuses ambiguous or unconfirmed strict bounds. Ambiguous and relative dates and soft date-only search remain unserved. Sequential rechecks are not an
 atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
 interpretation, current permission-scoped Person possibilities, and explicit

@@ -71,11 +71,14 @@ func TestAutomaticSoftDateRefusesStrictUnquotedAndDateOnlyBeforeRetrieval(t *tes
 	plan.Date = &DateIntent{Before: &before}
 	plan.Query = "joy before 1970 about moving"
 	for _, change := range []func(*AutomaticCriteriaPlan){
-		func(p *AutomaticCriteriaPlan) {
-			p.Date.Hard = true
-			p.Query = "only letters before 1970 about joy moving"
-		},
+		func(p *AutomaticCriteriaPlan) { p.Date.Hard = true },                                    // model-only strict exclusion
 		func(p *AutomaticCriteriaPlan) { p.Query = "only letters before 1970 about joy moving" }, // worker omitted explicit strictness
+		func(p *AutomaticCriteriaPlan) {
+			after := "1960"
+			p.Date.After = &after
+			p.Date.Hard = true
+			p.Query = "only letters after 1960 and before 1970"
+		}, // second bound unconfirmed
 		func(p *AutomaticCriteriaPlan) { p.Query = "joy around 1970 about moving" },
 		func(p *AutomaticCriteriaPlan) { p.Unserved = append(p.Unserved, "hard_date_requires_confirmation") },
 		func(p *AutomaticCriteriaPlan) {

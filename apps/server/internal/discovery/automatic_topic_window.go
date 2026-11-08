@@ -56,8 +56,8 @@ type AutomaticTopicStores struct {
 // exact/adjacent taxonomy labels, and query-only residual semantic wording.
 // At most one author and twelve ordered mentioned alternatives are supported;
 // up to two narrowly supported author-to-mention clauses may use document-
-// specific directed evidence. Unproved soft-date fallback, hard dates, other
-// dependent shapes, scope caps and unresolved clauses
+// specific directed evidence. Unproved soft-date fallback, unsafe date intent,
+// other dependent shapes, scope caps and unresolved clauses
 // require a future partial-search decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
@@ -74,12 +74,12 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		if !validDateIntent(*plan.Date) {
 			return AutomaticTopicWindow{}, ErrInvalidCandidate
 		}
-		if plan.Date.Hard || explicitHardDateCue(plan.Query, plan.Date) ||
+		if plan.Date.Hard != explicitHardDateCue(plan.Query, plan.Date) ||
 			!dateBoundsQuoted(plan.Query, plan.Date) || !dateBoundsCoverQuery(plan.Query, plan.Date) {
 			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 		}
-		if len(plan.DocumentTypes)+len(plan.People)+len(plan.Emotions)+len(plan.Themes) == 0 && plan.SemanticQuery == "" {
-			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved // no safe date-first candidate source yet
+		if !plan.Date.Hard && len(plan.DocumentTypes)+len(plan.People)+len(plan.Emotions)+len(plan.Themes) == 0 && plan.SemanticQuery == "" {
+			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved // no complete soft date-first candidate source yet
 		}
 	}
 	requestedANN := plan.SemanticQuery != ""
@@ -132,6 +132,12 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	if plan.Date != nil {
 		date := cloneAutomaticDate(plan.Date)
 		out.DateFallbackStatus = "unavailable" // a bounded/ANN window cannot prove no in-range match
+		if plan.Date.Hard {
+			out.DateFallbackStatus = "not_applicable" // strict exclusions never have a fallback
+			if q.Metadata == nil && len(plan.Emotions)+len(plan.Themes) == 0 && !requestedANN {
+				q.Metadata = &StructuredCandidateQuery{} // date-only hard SQL source filters before its limit
+			}
+		}
 		if q.Metadata != nil {
 			q.Metadata.Date = date
 		}
