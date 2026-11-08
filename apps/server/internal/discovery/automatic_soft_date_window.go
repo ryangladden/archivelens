@@ -45,7 +45,8 @@ func setAutomaticWindowDateChecks(out *AutomaticTopicWindow, intent *DateIntent,
 			return ErrStructuredEvidenceChanged
 		}
 		match, err := EvaluateStoredDateWithPrecision(intent, doc.DocumentDate, doc.DatePrecision)
-		if err != nil || !match.Eligible || match.Status != "verified" && match.Status != "near" && match.Status != "unknown" {
+		if err != nil || !match.Eligible || match.Status != item.Candidate.DateStatus ||
+			match.Status != "verified" && match.Status != "near" && match.Status != "unknown" {
 			return ErrStructuredEvidenceChanged
 		}
 		checks = append(checks, AutomaticDateCheck{DocumentID: id, Status: match.Status})

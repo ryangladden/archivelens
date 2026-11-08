@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"reflect"
 	"sort"
 
 	"github.com/google/uuid"
@@ -18,6 +19,7 @@ type FusedTopicalCandidate struct {
 	AdjacentCategories   int
 	ClassificationStatus string // matched, not_matched, unknown, unavailable, not_checked, not_requested
 	TypeStatus           string // verified, unknown, not_matched, unavailable, not_requested
+	DateStatus           string // verified, near, unknown, not_requested; current stored precision only
 	StructuredSelected   bool
 	ANNSelected          bool
 	CandidateLimited     bool                             // a cap/preview is never evidence of nonmatching
@@ -36,8 +38,11 @@ type FusedTopicalCandidate struct {
 // window. Author preference applies after topical strength and only when exact
 // topical evidence exists (or the query is metadata-only). Extra permitted
 // People break comparable ties, never add points. An independently checked
-// requested document type breaks otherwise comparable ties. Dates, semantic percentages
-// and final response-time authorization are deliberately NOT decided here.
+// requested document type breaks otherwise comparable ties. Calibrated date
+// scores, five-year fallback, semantic percentages and final response-time
+// authorization are deliberately NOT decided here. Soft-date preference is a
+// tie-break among comparable checked candidates;
+// it neither filters near dates nor proves eligibility for a five-year fallback.
 func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 	fused FusedCandidateEvidence, groups []PassageOverlapGroup) ([]FusedTopicalCandidate, error) {
 	best, err := SelectFusedBestPassages(q, w, fused, groups)
@@ -46,6 +51,18 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 	}
 	roles := map[uuid.UUID]StructuredRolePriority{}
 	roleChecks := map[uuid.UUID][]StructuredCriterionExplanation{}
+	var requestedDate *DateIntent
+	if q.Metadata != nil {
+		requestedDate = q.Metadata.Date
+	}
+	if q.Taxonomy != nil {
+		if q.Metadata != nil && !reflect.DeepEqual(requestedDate, q.Taxonomy.Date) {
+			return nil, ErrInvalidCandidate
+		}
+		if requestedDate == nil {
+			requestedDate = q.Taxonomy.Date
+		}
+	}
 	if q.Metadata != nil {
 		explained, err := ExplainStructuredWindow(q, w)
 		if err != nil {
@@ -104,7 +121,7 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 			return nil, ErrStructuredEvidenceChanged
 		}
 		item := FusedTopicalCandidate{DocumentID: selected.DocumentID, BestSegmentID: selected.SegmentID,
-			AuthorTier: "not_applicable", AuthorStatus: "not_requested", MentionStatus: "not_requested", TypeStatus: "not_requested",
+			AuthorTier: "not_applicable", AuthorStatus: "not_requested", MentionStatus: "not_requested", TypeStatus: "not_requested", DateStatus: "not_requested",
 			TopicTier: selected.TopicTier, ExactCategories: selected.ExactCategories, AdjacentCategories: selected.AdjacentCategories,
 			StructuredSelected: candidate.Structured, ANNSelected: candidate.ANN,
 			CandidateLimited: fused.Candidates.Limited || fused.Candidates.StructuredLimited || fused.Candidates.ANNLimited || w.CandidateLimited || candidate.ANNPassagesLimited || previewLimited[selected.DocumentID]}
@@ -164,6 +181,17 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 				}
 				item.TypeStatus = checks[0].Status
 			}
+		}
+		if requestedDate != nil {
+			doc := fused.Documents[index]
+			if doc.DocumentID != selected.DocumentID {
+				return nil, ErrStructuredEvidenceChanged
+			}
+			match, err := EvaluateStoredDateWithPrecision(requestedDate, doc.DocumentDate, doc.DatePrecision)
+			if err != nil || !match.Eligible {
+				return nil, ErrStructuredEvidenceChanged
+			}
+			item.DateStatus = match.Status
 		}
 		item.AuthorStatus = roleStatus(requestedAuthor, item.AuthorMatches)
 		item.MentionStatus = roleStatus(requestedMention, item.MentionMatches)
@@ -237,6 +265,20 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 		any := func(item FusedTopicalCandidate) bool { return item.AuthorMatches > 0 || item.MentionMatches > 0 }
 		if any(a) != any(b) {
 			return any(a)
+		}
+		dateTier := func(status string) int {
+			switch status {
+			case "verified":
+				return 3
+			case "near":
+				return 2
+			case "unknown":
+				return 1
+			}
+			return 0
+		}
+		if requestedDate != nil && !requestedDate.Hard && dateTier(a.DateStatus) != dateTier(b.DateStatus) {
+			return dateTier(a.DateStatus) > dateTier(b.DateStatus)
 		}
 		if a.AuthorMatches+a.MentionMatches != b.AuthorMatches+b.MentionMatches {
 			return a.AuthorMatches+a.MentionMatches > b.AuthorMatches+b.MentionMatches

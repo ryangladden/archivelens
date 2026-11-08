@@ -137,7 +137,10 @@ coverage nor permission to disclose private fields. An undeployed internal
 increment now accepts only quoted soft absolute date bounds alongside another
 served criterion and checks current document date intervals on bounded
 structured/ANN results; it never applies soft SQL exclusion, claims an
-in-range absence or enables the five-calendar-year fallback. Hard, ambiguous,
+in-range absence or enables the five-calendar-year fallback. Another internal
+ordering increment uses those current date checks only to prefer in-range over
+near/unknown among otherwise comparable topical/role/type candidates; an exact
+topic still wins over a date preference. Hard, ambiguous,
 relative and date-only search remain unserved. Sequential rechecks are not an
 atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
