@@ -91,20 +91,18 @@ Go increments through `a7d0ca0` were subsequently pushed and rebuilt in the
 development API alone after checking zero active/pending jobs and migrations
 000031–000033. The worker, web and backing services were not recreated.
 Readiness and `/discovery` returned 200, unauthenticated review returned 401,
-and `POST /api/v1/discovery/search` remained 404. A subsequent **undeployed**
-internal increment adds validated one/two-type letter/journal OR to that runner:
+and `POST /api/v1/discovery/search` remained 404. A subsequent internal increment adds validated one/two-type letter/journal OR to that runner:
 it connects permission-scoped metadata candidates, retains independent metadata
 and taxonomy source failures, and labels current document-level type evidence
 (including different-type ANN results) without inventing a passage. PostgreSQL
-fixtures exercise mixed and type-only searches. A further **undeployed**
-internal increment serves a single author or mentioned role with at most twelve
+fixtures exercise mixed and type-only searches. A further internal increment serves a single author or mentioned role with at most twelve
 currently permitted name/private-alias or to-user relationship alternatives.
-A subsequent **undeployed** increment composes one author **and** one
+A subsequent increment composes one author **and** one
 mentioned role with independently bounded OR alternatives (up to twelve each),
-including private aliases. A further committed but **undeployed** increment serves several
+including private aliases. A further committed increment serves several
 ordered mentioned clauses within twelve total selections, retaining each
 clause's own name/relationship, checked positional statuses, and an explicit
-selection-to-clause map. A subsequent **undeployed** increment permits one
+selection-to-clause map. A subsequent increment permits one
 Person in distinct, separately rechecked automatic clauses (including an exact
 name and the user's private alias) without additive Person credit; exact
 repeated selections and reviewed duplicate IDs remain invalid. ANN-only People
@@ -126,7 +124,12 @@ The development API and web were rebuilt through
 `f20d80a` with both flags enabled after checking zero active/pending jobs and
 migrations 000031–000033; the worker and backing services were not recreated.
 Readiness and `/discovery` returned 200, an anonymous plan request returned
-401, and `POST /api/v1/discovery/search` remained 404. The sources still need current authorized **ranking** of document results,
+401, and `POST /api/v1/discovery/search` remained 404. The development API and
+web were subsequently rebuilt through `1bacdff`, including the rechecked
+self-designation diagnostic correction, after zero active/pending jobs and
+migration checks; readiness and `/discovery` returned 200, anonymous plan
+requests returned 401, and the search route remained 404. No authenticated
+model-call smoke test or release claim follows from these checks. The sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**
