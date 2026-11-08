@@ -34,6 +34,11 @@ func TestAutomaticPrivateOrdinalSlicesPreserveCheckedOrderWithoutCursor(t *testi
 		t.Fatal("end of bounded ANN window was reported as archive completeness", exhausted, err)
 	}
 	calls := embed.calls
+	otherUser := uuid.New() // could independently see the same documents
+	if foreign, err := prepareAutomaticBoundedSlice(context.Background(), otherUser, plan, earlier, stores, 1, 1); !errors.Is(err, ErrInvalidCandidate) ||
+		len(foreign.items) != 0 || embed.calls != calls {
+		t.Fatal("another user's window became an internal pagination grant", foreign, err)
+	}
 	for _, position := range []int{-1, 3} {
 		invalid, err := prepareAutomaticBoundedSlice(context.Background(), user, plan, earlier, stores, position, 1)
 		if !errors.Is(err, ErrInvalidCandidate) || len(invalid.items) != 0 || embed.calls != calls {

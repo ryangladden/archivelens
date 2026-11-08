@@ -29,7 +29,7 @@ type AutomaticPreparedDelivery struct {
 // This intentionally reuses a query-only embedding call. It must never be used
 // as a cursor read or mistaken for an atomic HTTP response-time boundary.
 func PrepareAutomaticDelivery(ctx context.Context, user uuid.UUID, plan AutomaticCriteriaPlan, earlier AutomaticTopicWindow, source AutomaticWindowSource) (AutomaticPreparedDelivery, error) {
-	if user == uuid.Nil || source == nil || len(earlier.Items) > MaxStructuredDocuments {
+	if user == uuid.Nil || source == nil || earlier.owner != user || len(earlier.Items) > MaxStructuredDocuments {
 		return AutomaticPreparedDelivery{}, ErrInvalidCandidate
 	}
 	current, err := source.Load(ctx, user, plan)

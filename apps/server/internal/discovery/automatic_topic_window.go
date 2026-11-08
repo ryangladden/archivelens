@@ -40,6 +40,7 @@ type AutomaticTopicWindow struct {
 	SemanticProvenance  *AutomaticSemanticProvenance // exact successful query embedding identity; never a relevance percentage
 	structuredCause     error                        // internal only; never returned in a public response/log
 	semanticCause       error
+	owner               uuid.UUID // internal window binding, never a credential or HTTP cursor
 }
 
 func (w AutomaticTopicWindow) SourceCauses() (structured, semantic error) {
@@ -95,7 +96,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 		}
 	}
-	out := AutomaticTopicWindow{DocumentTypes: append([]string(nil), plan.DocumentTypes...),
+	out := AutomaticTopicWindow{DocumentTypes: append([]string(nil), plan.DocumentTypes...), owner: user,
 		People:   append([]AutomaticPersonCriterion(nil), plan.People...),
 		Emotions: append([]AutomaticTaxonomyCriterion(nil), plan.Emotions...),
 		Themes:   append([]AutomaticTaxonomyCriterion(nil), plan.Themes...), SemanticQuery: plan.SemanticQuery,
