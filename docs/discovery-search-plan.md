@@ -73,10 +73,13 @@ People break ties rather than adding points, and ANN-only documents cannot
 borrow unchecked author/mention evidence. This remains an internal diagnostic,
 not final date/semantic ordering or a calibrated score. A further internal
 handoff reuses Phase 2's permission/revision/alias/classification/citation
-rechecks to attach a bounded snippet and actual page links only to the chosen
-**classified** segment. ANN-only excerpts are explicitly unavailable and
-metadata-only candidates have no invented passage. This later internal code
-is not deployed by the earlier development API build. The sources still need
+rechecks for chosen classified segments. An independently bounded ANN-only
+excerpt reader checks current document permission, exact embedding profile,
+active segment hash, hard date and actual span-linked pages before showing an
+ANN best passage; the handoff rereads it and rechecks earlier classified
+coverage. Without a configured ANN reader, that excerpt stays explicitly
+unavailable; metadata-only candidates have no invented passage. These later
+internal increments are not deployed by the earlier development API build. The sources still need
 current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date

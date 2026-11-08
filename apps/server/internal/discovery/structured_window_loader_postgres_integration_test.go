@@ -175,7 +175,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	bestExcerpts, err := store.PrepareFusedBestClassifiedExcerpts(ctx, user, query, result, fused, groups)
+	bestExcerpts, err := store.PrepareFusedBestExcerpts(ctx, user, query, result, fused, groups, nil)
 	if err != nil || len(bestExcerpts) != 3 {
 		t.Fatal("classified best excerpt handoff failed", err)
 	}
@@ -276,7 +276,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if leaked, err := store.PrepareStructuredDelivery(ctx, user, query, result); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.Documents) != 0 {
 		t.Fatal("revoked document survived delivery recheck", leaked, err)
 	}
-	if leaked, err := store.PrepareFusedBestClassifiedExcerpts(ctx, user, query, result, fused, groups); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+	if leaked, err := store.PrepareFusedBestExcerpts(ctx, user, query, result, fused, groups, nil); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("revoked classified snippet escaped fused best-passage handoff", leaked, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, classDoc, user); err != nil {

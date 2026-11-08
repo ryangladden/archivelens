@@ -123,6 +123,26 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkedFusion := FusedCandidateEvidence{Documents: []StructuredEvidence{{DocumentID: visible}}, Candidates: fused}
+	refs, err := ReferencesForFusedPassages(checkedFusion, StructuredWindow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentRanges, err := (PostgresCurrentSpanRanges{DB: db}).LoadCurrentSegmentSpanRanges(ctx, user, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err := GroupCurrentPassageRanges(refs, currentRanges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	excerpts := StructuredWindowStores{Revalidator: windowRecheckStub{}}
+	annSource := &ANNExcerptSource{Reader: passageStore, Query: q}
+	best, err := excerpts.PrepareFusedBestExcerpts(ctx, user, StructuredWindowRequest{}, StructuredWindow{}, checkedFusion, groups, annSource)
+	if err != nil || len(best) != 1 || best[0].Excerpt == nil || best[0].ExcerptStatus != "checked_ann" ||
+		best[0].Excerpt.Snippet != "current authorized passage" || len(best[0].Excerpt.Pages) != 2 || best[0].Excerpt.Pages[0] != 2 || best[0].Excerpt.Pages[1] != 5 {
+		t.Fatal("real permitted ANN excerpt was not joined to one best passage", best, err)
+	}
 	stores := DiscoveryFusionStores{Evidence: &fusedEvidenceStub{}, Revalidator: windowRecheckStub{}, ANN: store}
 	if _, err := stores.RecheckFusedCandidates(ctx, user, fused, &q); err != nil {
 		t.Fatal("current ANN segment rejected at handoff", err)
@@ -219,5 +239,8 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 	}
 	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, fused.Documents[0].ANNReferences); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("revoked document leaked ANN excerpt", err)
+	}
+	if out, err := excerpts.PrepareFusedBestExcerpts(ctx, user, StructuredWindowRequest{}, StructuredWindow{}, checkedFusion, groups, annSource); !errors.Is(err, ErrStructuredEvidenceChanged) || len(out) != 0 {
+		t.Fatal("revoked ANN excerpt escaped best passage handoff", out, err)
 	}
 }
