@@ -1084,8 +1084,20 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if !seenOverlap[metaDoc] || !seenOverlap[classDoc] {
 		t.Fatal("permitted alias alternatives dropped a document", overlapped)
 	}
+	priorDelivery, err := automatic.Load(ctx, user, severalMentions)
+	if err != nil || len(priorDelivery.Items) == 0 {
+		t.Fatal("could not build prior permitted internal delivery", priorDelivery, err)
+	}
+	currentDelivery, err := PrepareAutomaticDelivery(ctx, user, severalMentions, priorDelivery, automatic)
+	if err != nil || len(currentDelivery.window.Items) != len(priorDelivery.Items) {
+		t.Fatal("unchanged permitted aliases failed the internal delivery boundary", currentDelivery, err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Private Cy'`, user, cy); err != nil {
 		t.Fatal(err)
+	}
+	if blocked, err := PrepareAutomaticDelivery(ctx, user, severalMentions, priorDelivery, automatic); !errors.Is(err, ErrStructuredEvidenceChanged) ||
+		len(blocked.window.Items) != 0 || len(blocked.window.DocumentCriteria) != 0 {
+		t.Fatal("revoked later private alias survived the delivery boundary", blocked, err)
 	}
 	if stale, err := automatic.Load(ctx, user, severalMentions); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 || len(stale.DocumentCriteria) != 0 {
 		t.Fatal("revoked later mentioned clause exposed earlier matches", stale, err)
