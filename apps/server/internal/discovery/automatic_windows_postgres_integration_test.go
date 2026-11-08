@@ -16,7 +16,9 @@ func privateTestWindowRefs(owner uuid.UUID) automaticWindowReferences {
 			{documentID: uuid.New(), excerptStatus: "metadata_only"}, {documentID: uuid.New(), excerptStatus: "metadata_only"},
 		}}
 }
-func privateTestFingerprint() []byte { value := make([]byte, 32); value[0] = 7; return value }
+func privateTestPlan() AutomaticCriteriaPlan {
+	return AutomaticCriteriaPlan{Query: "letters mentioning private Bea"}
+}
 
 func TestPostgresAutomaticWindowOwnerTicketAndExpiry(t *testing.T) {
 	ctx, db := discoveryWindowTestDB(t)
@@ -25,15 +27,19 @@ func TestPostgresAutomaticWindowOwnerTicketAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := privateTestWindowRefs(user)
-	store := PostgresAutomaticWindows{DB: db}
-	ticket, err := store.Create(ctx, refs, privateTestFingerprint(), 1)
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
+	fingerprint, err := fingerprintAutomaticWindow(user, privateTestPlan(), nil, store.FingerprintKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := store.Create(ctx, refs, privateTestPlan(), 1)
 	if err != nil || len(ticket) != 43 {
 		t.Fatal("owner window did not create opaque next-page ticket", err)
 	}
 	first, err := store.Lookup(ctx, user, ticket)
 	if err != nil || first.owner != user || first.consumed != 1 || first.pageSize != 1 || len(first.items) != 2 ||
 		first.items[0].documentID != refs.items[0].documentID || first.items[1].documentID != refs.items[1].documentID ||
-		!bytes.Equal(first.queryFingerprint, privateTestFingerprint()) || first.scoreVersion != ScoreVersion || first.orderVersion != AutomaticOrderVersion {
+		!bytes.Equal(first.queryFingerprint, fingerprint) || first.scoreVersion != ScoreVersion || first.orderVersion != AutomaticOrderVersion {
 		t.Fatal("owner did not read bounded ordered references", first, err)
 	}
 	again, err := store.Lookup(ctx, user, ticket)
@@ -67,10 +73,10 @@ func TestPostgresAutomaticWindowEvictionAndAccountDeletion(t *testing.T) {
 	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1),($2)`, user, other); err != nil {
 		t.Fatal(err)
 	}
-	store := PostgresAutomaticWindows{DB: db}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
 	oldest := ""
 	for i := 0; i < 6; i++ {
-		ticket, err := store.Create(ctx, privateTestWindowRefs(user), privateTestFingerprint(), 1)
+		ticket, err := store.Create(ctx, privateTestWindowRefs(user), privateTestPlan(), 1)
 		if err != nil {
 			t.Fatal("could not create bounded window", err)
 		}
@@ -86,7 +92,7 @@ func TestPostgresAutomaticWindowEvictionAndAccountDeletion(t *testing.T) {
 	if lost, err := store.Lookup(ctx, user, oldest); !errors.Is(err, ErrAutomaticWindowInvalid) || len(lost.items) != 0 {
 		t.Fatal("evicted cursor survived", lost, err)
 	}
-	otherTicket, err := store.Create(ctx, privateTestWindowRefs(other), privateTestFingerprint(), 1)
+	otherTicket, err := store.Create(ctx, privateTestWindowRefs(other), privateTestPlan(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +118,7 @@ func TestPostgresAutomaticWindowConcurrentCreatesKeepFive(t *testing.T) {
 	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
 		t.Fatal(err)
 	}
-	store := PostgresAutomaticWindows{DB: db}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
 	const workers = 8
 	results := make(chan error, workers)
 	var group sync.WaitGroup
@@ -120,7 +126,7 @@ func TestPostgresAutomaticWindowConcurrentCreatesKeepFive(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			_, err := store.Create(ctx, privateTestWindowRefs(user), privateTestFingerprint(), 1)
+			_, err := store.Create(ctx, privateTestWindowRefs(user), privateTestPlan(), 1)
 			results <- err
 		}()
 	}
@@ -143,17 +149,17 @@ func TestPostgresAutomaticWindowRejectsInvalidAndChangedReferences(t *testing.T)
 	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
 		t.Fatal(err)
 	}
-	store := PostgresAutomaticWindows{DB: db}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
 	refs := privateTestWindowRefs(user)
-	if token, err := store.Create(ctx, refs, []byte("raw query"), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
-		t.Fatal("raw query entered fingerprint column", err)
+	if token, err := store.Create(ctx, refs, AutomaticCriteriaPlan{Query: ""}, 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("unvalidated query entered fingerprint column", err)
 	}
 	refs.items[1].documentID = refs.items[0].documentID
-	if token, err := store.Create(ctx, refs, privateTestFingerprint(), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+	if token, err := store.Create(ctx, refs, privateTestPlan(), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
 		t.Fatal("duplicate ordered ID entered window", err)
 	}
 	refs = privateTestWindowRefs(user)
-	token, err := store.Create(ctx, refs, privateTestFingerprint(), 1)
+	token, err := store.Create(ctx, refs, privateTestPlan(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}

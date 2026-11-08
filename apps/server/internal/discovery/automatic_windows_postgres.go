@@ -18,7 +18,10 @@ import (
 // a distinct public error to confirm another user's window exists.
 var ErrAutomaticWindowInvalid = errors.New("invalid Discovery result window")
 
-type PostgresAutomaticWindows struct{ DB *pgxpool.Pool }
+type PostgresAutomaticWindows struct {
+	DB             *pgxpool.Pool
+	FingerprintKey []byte // injected deployment secret; never logged or persisted
+}
 
 type automaticStoredWindow struct {
 	id                                    uuid.UUID // server-only, never a browser token
@@ -50,17 +53,21 @@ func automaticProfileFingerprint(p *AutomaticSemanticProvenance) ([]byte, error)
 
 // Create is INTERNAL: it persists a bounded, owned reference window and a
 // one-use-position (not single-use) random ticket for the next consumed page.
-// This is not a response grant. Its queryFingerprint MUST be a keyed digest of
-// a validated request; callers must never supply an unsalted hash of query text.
+// This is not a response grant. The query fingerprint is derived internally
+// with a separately supplied deployment secret; raw query text is not saved.
 // No HTTP endpoint calls this store until an atomic current-evidence page
 // reader and cursor failure contract have been tested.
-func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWindowReferences, queryFingerprint []byte, pageSize int) (string, error) {
-	if s.DB == nil || refs.owner == uuid.Nil || len(queryFingerprint) != 32 || pageSize < 1 || pageSize > MaxResultPageSize ||
+func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWindowReferences, plan AutomaticCriteriaPlan, pageSize int) (string, error) {
+	if s.DB == nil || refs.owner == uuid.Nil || pageSize < 1 || pageSize > MaxResultPageSize ||
 		len(refs.items) == 0 || len(refs.items) > MaxStructuredDocuments || refs.scoreVersion != ScoreVersion || refs.orderVersion != AutomaticOrderVersion ||
 		(refs.semanticStatus == "ok") != (refs.semanticProvenance != nil) ||
 		!validAutomaticDocumentStatus(refs.structuredStatus, "ok", "partial", "failed", "not_requested") ||
 		!validAutomaticDocumentStatus(refs.semanticStatus, "ok", "failed", "not_requested") {
 		return "", ErrInvalidCandidate
+	}
+	queryFingerprint, err := fingerprintAutomaticWindow(refs.owner, plan, refs.semanticProvenance, s.FingerprintKey)
+	if err != nil {
+		return "", err
 	}
 	profile, err := automaticProfileFingerprint(refs.semanticProvenance)
 	if err != nil {
