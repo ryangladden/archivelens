@@ -19,7 +19,7 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 		t.Fatal("missing checked window", w, err)
 	}
 	refs, err := referencesForAutomaticWindow(w)
-	if err != nil || refs.owner != user || refs.scoreVersion != ScoreVersion || len(refs.items) != 2 ||
+	if err != nil || refs.owner != user || refs.scoreVersion != ScoreVersion || refs.orderVersion != AutomaticOrderVersion || len(refs.items) != 2 ||
 		refs.semanticProvenance == nil || refs.semanticProvenance.QueryVectorSHA256 != w.SemanticProvenance.QueryVectorSHA256 ||
 		!refs.semanticApproximate || refs.structuredStatus != "ok" || refs.semanticStatus != "ok" {
 		t.Fatal("missing private ordered references", refs, err)

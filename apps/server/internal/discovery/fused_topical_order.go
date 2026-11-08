@@ -8,6 +8,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// This version identifies the narrow internal checked ordering policy, not
+// the separately reviewed but uncalibrated discovery-score-v2 percentages.
+const AutomaticOrderVersion = "discovery-internal-order-v1"
+
 // FusedTopicalCandidate is an INTERNAL ordering diagnostic for one checked
 // candidate window. It is not a relevance percentage, final author/date rank,
 // search result or authorization to disclose document or Person fields.

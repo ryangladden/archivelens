@@ -10,6 +10,7 @@ import "github.com/google/uuid"
 type automaticWindowReferences struct {
 	owner               uuid.UUID
 	scoreVersion        string
+	orderVersion        string
 	semanticProvenance  *AutomaticSemanticProvenance // exact successful profile and query-vector digest, never a percentage
 	structuredStatus    string
 	semanticStatus      string
@@ -31,7 +32,7 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 	if (w.SemanticStatus == "ok") != (w.SemanticProvenance != nil) {
 		return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 	}
-	refs := automaticWindowReferences{owner: w.owner, scoreVersion: ScoreVersion,
+	refs := automaticWindowReferences{owner: w.owner, scoreVersion: ScoreVersion, orderVersion: AutomaticOrderVersion,
 		structuredStatus: w.StructuredStatus, semanticStatus: w.SemanticStatus,
 		candidateLimited: w.StructuredLimited || w.ANNLimited, semanticApproximate: w.SemanticApproximate,
 		items: make([]automaticWindowItemRef, 0, len(w.Items))}
