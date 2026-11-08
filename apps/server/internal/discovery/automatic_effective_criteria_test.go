@@ -17,6 +17,11 @@ func TestInternalEffectiveCriteriaKeepIndependentSourceAndApproximationStates(t 
 		t.Fatal("missing attempted taxonomy or semantic source", result, err)
 	}
 	taxonomy, semantic := result.EffectiveCriteria[0], result.EffectiveCriteria[1]
+	if len(result.DocumentCriteria) != 2 || !result.DocumentCriteria[0].CandidateLimited || !result.DocumentCriteria[1].CandidateLimited ||
+		!result.DocumentCriteria[0].SemanticApproximate || !result.DocumentCriteria[1].SemanticApproximate ||
+		result.DocumentCriteria[1].Checks[0].Status != "not_checked" || result.DocumentCriteria[1].Checks[1].Status != "unverified" {
+		t.Fatal("bounded or approximate source was presented as complete per-document coverage", result.DocumentCriteria)
+	}
 	if taxonomy.Kind != "emotion" || taxonomy.RequestedTerm != "joy" || taxonomy.Label != "joy" || taxonomy.Match != "exact" || taxonomy.SourceStatus != "ok" || taxonomy.Approximate ||
 		semantic.Kind != "semantic_context" || semantic.RequestedTerm != "moving" || semantic.SourceStatus != "ok" || !semantic.Approximate || !semantic.WindowLimited || taxonomy.WindowLimited {
 		t.Fatal("effective criteria mistook approximate ANN for verified taxonomy", result.EffectiveCriteria)
@@ -29,14 +34,16 @@ func TestInternalEffectiveCriteriaKeepIndependentSourceAndApproximationStates(t 
 	embed.err = ErrANNUnavailable
 	degraded, err := stores.Load(context.Background(), uuid.New(), plan)
 	if err != nil || len(degraded.EffectiveCriteria) != 2 || degraded.EffectiveCriteria[0].SourceStatus != "ok" ||
-		degraded.EffectiveCriteria[1].SourceStatus != "failed" || !degraded.EffectiveCriteria[1].Approximate {
+		degraded.EffectiveCriteria[1].SourceStatus != "failed" || !degraded.EffectiveCriteria[1].Approximate ||
+		len(degraded.DocumentCriteria) != 1 || degraded.DocumentCriteria[0].Checks[1].Status != "unavailable" ||
+		!degraded.DocumentCriteria[0].SemanticApproximate {
 		t.Fatal("failed semantic source disappeared as a nonmatch", degraded, err)
 	}
 	stores, plan, _, _, _, source = automaticTopicFixture()
 	stores.Structured.Taxonomy = windowTaxonomyStub{}
 	source.window = ANNWindow{}
 	empty, err := stores.Load(context.Background(), uuid.New(), plan)
-	if err != nil || len(empty.Items) != 0 || len(empty.EffectiveCriteria) != 2 || empty.EffectiveCriteria[1].SourceStatus != "ok" || !empty.EffectiveCriteria[1].Approximate {
+	if err != nil || len(empty.Items) != 0 || len(empty.DocumentCriteria) != 0 || len(empty.EffectiveCriteria) != 2 || empty.EffectiveCriteria[1].SourceStatus != "ok" || !empty.EffectiveCriteria[1].Approximate {
 		t.Fatal("empty approximate window became exhaustive or omitted criteria", empty, err)
 	}
 }

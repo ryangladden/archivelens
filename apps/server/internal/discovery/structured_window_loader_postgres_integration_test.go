@@ -1087,7 +1087,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Private Cy'`, user, cy); err != nil {
 		t.Fatal(err)
 	}
-	if stale, err := automatic.Load(ctx, user, severalMentions); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
+	if stale, err := automatic.Load(ctx, user, severalMentions); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 || len(stale.DocumentCriteria) != 0 {
 		t.Fatal("revoked later mentioned clause exposed earlier matches", stale, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Private Cy')`, user, cy); err != nil {
@@ -1096,7 +1096,7 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Family'`, user, cy); err != nil {
 		t.Fatal(err)
 	}
-	if staleScope, err := automatic.Load(ctx, user, twoRoles); !errors.Is(err, ErrStructuredEvidenceChanged) || len(staleScope.Items) != 0 {
+	if staleScope, err := automatic.Load(ctx, user, twoRoles); !errors.Is(err, ErrStructuredEvidenceChanged) || len(staleScope.Items) != 0 || len(staleScope.DocumentCriteria) != 0 {
 		t.Fatal("revoked second-role alias yielded partial results", staleScope, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Family')`, user, cy); err != nil {

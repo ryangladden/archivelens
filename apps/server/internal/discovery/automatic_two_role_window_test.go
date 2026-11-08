@@ -174,7 +174,7 @@ func TestAutomaticDistinctMentionClausesMayShareOnePermittedPersonWithoutExtraRo
 	}
 	scope.calls = map[string]int{}
 	scope.change = "Family"
-	if changed, err := stores.Load(context.Background(), uuid.New(), plan); !errors.Is(err, ErrStructuredEvidenceChanged) || len(changed.Items) != 0 {
+	if changed, err := stores.Load(context.Background(), uuid.New(), plan); !errors.Is(err, ErrStructuredEvidenceChanged) || len(changed.Items) != 0 || len(changed.DocumentCriteria) != 0 {
 		t.Fatal("revoked second alias disclosed first clause's result", changed, err)
 	}
 	scope.change = ""

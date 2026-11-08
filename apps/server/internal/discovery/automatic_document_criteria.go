@@ -13,8 +13,10 @@ type AutomaticDocumentCriterion struct {
 }
 
 type AutomaticDocumentCriteria struct {
-	DocumentID uuid.UUID
-	Checks     []AutomaticDocumentCriterion // one per attempted criterion, in snapshot order
+	DocumentID          uuid.UUID
+	CandidateLimited    bool                         // a bounded source/candidate cap cannot prove an archive nonmatch
+	SemanticApproximate bool                         // ANN remains approximate even if it did not fill its window
+	Checks              []AutomaticDocumentCriterion // one per attempted criterion, in snapshot order
 }
 
 func setAutomaticDocumentCriteria(out *AutomaticTopicWindow) error {
@@ -37,7 +39,8 @@ func setAutomaticDocumentCriteria(out *AutomaticTopicWindow) error {
 		if candidate.DocumentID == uuid.Nil {
 			return ErrStructuredEvidenceChanged
 		}
-		document := AutomaticDocumentCriteria{DocumentID: candidate.DocumentID, Checks: make([]AutomaticDocumentCriterion, 0, len(out.EffectiveCriteria))}
+		document := AutomaticDocumentCriteria{DocumentID: candidate.DocumentID, CandidateLimited: candidate.CandidateLimited,
+			SemanticApproximate: out.SemanticApproximate, Checks: make([]AutomaticDocumentCriterion, 0, len(out.EffectiveCriteria))}
 		for index, criterion := range out.EffectiveCriteria {
 			check := AutomaticDocumentCriterion{CriterionIndex: index}
 			switch criterion.Kind {
