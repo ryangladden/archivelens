@@ -112,14 +112,18 @@ stay not checked and metadata failure stays unavailable. Each complete Person
 scope is rechecked on both sides of retrieval. Larger or empty scopes,
 document-dependent author-to-mention edges, dates and other unserved clauses
 still fail instead of silently using a subset; sequential rechecks are not an
-atomic response-time grant. A separately gated, **undeployed** development
+atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
 interpretation, current permission-scoped Person possibilities, and explicit
 unserved/cap indicators. Both operator flags default off. It sends only query
 text and public vocabulary to model providers, reads no archive documents, and
 always says `criterion_coverage: "unverified"`, `search_ready: false`, and
 `document_retrieval_ran: false`; it is not the internal retrieval runner or a
-public search response grant. The sources still need current authorized **ranking** of document results,
+public search response grant. The development API and web were rebuilt through
+`f20d80a` with both flags enabled after checking zero active/pending jobs and
+migrations 000031–000033; the worker and backing services were not recreated.
+Readiness and `/discovery` returned 200, an anonymous plan request returned
+401, and `POST /api/v1/discovery/search` remained 404. The sources still need current authorized **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**
