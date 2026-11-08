@@ -40,11 +40,22 @@ func bindAutomaticRoles(ctx context.Context, user uuid.UUID, plan AutomaticCrite
 			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 		}
 	}
-	if dependent > 0 && (dependent != 1 || mentions != 1 ||
-		plan.People[len(plan.People)-1].Role != "mentioned" ||
-		(authors != 0 && len(plan.People[len(plan.People)-1].People) != 0 &&
-			len(plan.People[0].People)*len(plan.People[len(plan.People)-1].People) > MaxAutomaticAuthorMentionPairs)) {
-		return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+	if dependent > 0 {
+		if dependent != 1 || mentions < 1 || mentions > 2 || plan.People[len(plan.People)-1].Role != "mentioned" {
+			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+		}
+		if mentions == 2 {
+			// Only the first unnamed author-relative clause followed by one
+			// independently scoped mentioned clause is supported. No author or
+			// named-dependent cross-products are silently searched as a subset.
+			if authors != 0 || !plan.People[0].DocumentDependent || len(plan.People[0].People) != 0 ||
+				plan.People[1].DocumentDependent || len(plan.People[1].People) == 0 {
+				return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+			}
+		} else if authors != 0 && len(plan.People[len(plan.People)-1].People) != 0 &&
+			len(plan.People[0].People)*len(plan.People[len(plan.People)-1].People) > MaxAutomaticAuthorMentionPairs {
+			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
+		}
 	}
 	mentionSlots := 0
 	for _, criterion := range plan.People {
@@ -175,7 +186,7 @@ func bindOneAutomaticRole(ctx context.Context, user uuid.UUID, query string, cri
 		if err := selected.validate(); err != nil {
 			return StructuredWindowRequest{}, ErrAutomaticCriteriaUnserved
 		}
-		if i == 0 && (criterion.Role == "author" || q.MentionID == uuid.Nil && len(q.mentionUserTerms()) == 0) {
+		if i == 0 && (criterion.Role == "author" || q.MentionID == uuid.Nil && len(q.mentionUserTerms()) == 0 && len(q.mentionAuthorTerms()) == 0) {
 			base.Metadata = &selected
 		} else if criterion.Role == "author" {
 			base.AuthorAlternatives = append(base.AuthorAlternatives, selected)

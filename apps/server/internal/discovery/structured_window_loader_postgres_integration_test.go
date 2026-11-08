@@ -771,6 +771,29 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		namedResult.Items[0].Candidate.MentionStatus != "verified" || !reflect.DeepEqual(namedResult.MentionPositions, []int{0, 0}) {
 		t.Fatal("named private-alias alternatives lost the document-specific author edge", namedResult, err)
 	}
+	mixedDependent := AutomaticCriteriaPlan{Query: "letters mentioning the author's sister and mentioning Family", People: []AutomaticPersonCriterion{
+		{Role: "mentioned", NameStatus: "absent", DocumentDependent: true,
+			Relations: []AutomaticRelationCriterion{{Raw: "author's sister", Direction: "to_author", Value: "sister", Status: "exact"}}},
+		{Role: "mentioned", Position: 1, Name: "Family", NameStatus: "quoted", NamePeople: currentMentions.People, People: currentMentions.People},
+	}}
+	mixedResult, err := automatic.Load(ctx, user, mixedDependent)
+	if err != nil || len(mixedResult.Items) != 2 || !reflect.DeepEqual(mixedResult.MentionPositions, []int{0, 1, 1}) {
+		t.Fatal("independent mentioned clause replaced directed author edge", mixedResult, err)
+	}
+	mixedChecks := map[uuid.UUID][]string{}
+	for _, item := range mixedResult.Items {
+		checks := item.Candidate.MentionCriteria
+		if len(checks) != 3 {
+			t.Fatal("mixed clause lost positional evidence", item)
+		}
+		mixedChecks[item.Candidate.DocumentID] = []string{checks[0].Status, checks[1].Status, checks[2].Status}
+	}
+	if len(mixedChecks[classDoc]) != 3 || len(mixedChecks[metaDoc]) != 3 ||
+		mixedChecks[classDoc][0] != "verified" || mixedChecks[metaDoc][0] != "unknown" ||
+		(mixedChecks[classDoc][1] == "verified") == (mixedChecks[classDoc][2] == "verified") ||
+		(mixedChecks[metaDoc][1] == "verified") == (mixedChecks[metaDoc][2] == "verified") {
+		t.Fatal("a named Person or directed edge was borrowed between documents", mixedChecks)
+	}
 	singleAuthor, err := automatic.People.ByName(ctx, user, "Other")
 	if err != nil || singleAuthor.Limited || len(singleAuthor.People) != 1 || singleAuthor.People[0].ID != otherAuthor {
 		t.Fatal("single permitted author scope was not complete", singleAuthor, err)
@@ -812,6 +835,9 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if stale, err := automatic.Load(ctx, user, namedRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
 		t.Fatal("revoked private alias reached the named author-relative source", stale, err)
 	}
+	if stale, err := automatic.Load(ctx, user, mixedDependent); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
+		t.Fatal("revoked second mixed-clause alias disclosed a directed hit", stale, err)
+	}
 	if stale, err := automatic.Load(ctx, user, selectedAuthorRelative); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.Items) != 0 {
 		t.Fatal("revoked mentioned alias reached selected-author source", stale, err)
 	}
@@ -829,6 +855,15 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	}
 	if reversed, err := automatic.Load(ctx, user, namedRelative); err != nil || len(reversed.Items) != 0 {
 		t.Fatal("named mention used reversed author edge", reversed, err)
+	}
+	if reversed, err := automatic.Load(ctx, user, mixedDependent); err != nil || len(reversed.Items) != 2 {
+		t.Fatal("reverse edge changed independent name matches", reversed, err)
+	} else {
+		for _, item := range reversed.Items {
+			if item.Candidate.MentionCriteria[0].Status == "verified" {
+				t.Fatal("reverse edge verified dependent clause", item)
+			}
+		}
 	}
 	if reversed, err := automatic.Load(ctx, user, selectedAuthorRelative); err != nil || len(reversed.Items) != 1 ||
 		reversed.Items[0].Candidate.AuthorStatus != "verified" || reversed.Items[0].Candidate.MentionStatus == "verified" {
