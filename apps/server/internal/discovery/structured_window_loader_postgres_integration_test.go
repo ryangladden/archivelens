@@ -269,6 +269,38 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		typeOnly.Items[0].Excerpt != nil || typeOnly.Items[0].ExcerptStatus != "metadata_only" {
 		t.Fatal("metadata-only real SQL produced a passage or included unrelated type", typeOnly, err)
 	}
+	soft := plan
+	soft.Query = "joy before 1970 about moving"
+	soft.Date = &DateIntent{Before: str("1970")}
+	softResult, err := automatic.Load(ctx, user, soft)
+	if err != nil || len(softResult.Items) != 2 || len(softResult.DateChecks) != 2 || softResult.DateFallbackStatus != "unavailable" ||
+		softResult.DateChecks[0].DocumentID != classDoc || softResult.DateChecks[0].Status != "verified" ||
+		softResult.DateChecks[1].DocumentID != annDoc || softResult.DateChecks[1].Status != "near" ||
+		len(softResult.EffectiveCriteria) != 3 || softResult.EffectiveCriteria[1].Kind != "date" ||
+		softResult.EffectiveCriteria[1].SourceStatus != "checked_fused_window" || !softResult.EffectiveCriteria[1].Approximate {
+		t.Fatal("soft date filtered ANN, invented a match, or authorized fallback", softResult, err)
+	}
+	softTyped := typedPlan
+	softTyped.Query = "letter before 1965-01-02"
+	softTyped.Date = &DateIntent{Before: str("1965-01-02")}
+	softTypedResult, err := automatic.Load(ctx, user, softTyped)
+	if err != nil || len(softTypedResult.Items) != 4 || len(softTypedResult.DateChecks) != 4 ||
+		softTypedResult.DateFallbackStatus != "unavailable" {
+		t.Fatal("soft day bound became a hard exclusion in real metadata SQL", softTypedResult, err)
+	}
+	foundTypedNear := false
+	for i, item := range softTypedResult.Items {
+		if softTypedResult.DateChecks[i].DocumentID != item.Candidate.DocumentID || softTypedResult.DateChecks[i].Status != "near" ||
+			item.Candidate.DocumentID == hidden {
+			t.Fatal("soft date status crossed documents or permission boundary", softTypedResult)
+		}
+		if item.Candidate.DocumentID == metaDoc {
+			foundTypedNear = item.Candidate.TypeStatus == "verified"
+		}
+	}
+	if !foundTypedNear {
+		t.Fatal("soft date hid the requested letter", softTypedResult)
+	}
 	// An automatic single-role alias is a current permission-scoped OR scope,
 	// not a model-chosen identity or a stale draft search authorization.
 	automatic.People = PostgresAutomaticPeople{DB: db}

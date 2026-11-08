@@ -110,7 +110,7 @@ stay not checked and metadata failure stays unavailable. Each complete Person
 scope is rechecked on both sides of retrieval. Larger or empty scopes,
 named dependent clauses needing more than 24 complete author × named mention
 pair sources, loosely tied name/relationship phrases, other mixed or more than
-two dependent clauses, dates and other unserved clauses still fail instead of silently using a subset. Internal
+two dependent clauses, hard/unquoted/date-only requests and other unserved clauses still fail instead of silently using a subset. Internal
 increments serve one unnamed, explicitly role-cued “mentioning the author's …”
 clause using only current permitted directed same-document author→mention edges,
 never a preselected Person or a reverse edge. One named clause may instead bind
@@ -133,7 +133,12 @@ handoff snapshots the API-owned attempted criteria and all permitted selected
 Person alternatives with independent source-failure status, shared structured
 window cap and ANN cap/approximation status only
 after a successful bounded window; it is neither verified overall criterion
-coverage nor permission to disclose private fields. Sequential rechecks are not an
+coverage nor permission to disclose private fields. An undeployed internal
+increment now accepts only quoted soft absolute date bounds alongside another
+served criterion and checks current document date intervals on bounded
+structured/ANN results; it never applies soft SQL exclusion, claims an
+in-range absence or enables the five-calendar-year fallback. Hard, ambiguous,
+relative and date-only search remain unserved. Sequential rechecks are not an
 atomic response-time grant. A separately gated development
 plan-diagnostic route and `/discovery` panel now display a fresh API-owned
 interpretation, current permission-scoped Person possibilities, and explicit

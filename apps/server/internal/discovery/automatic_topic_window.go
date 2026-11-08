@@ -22,6 +22,8 @@ type AutomaticTopicWindow struct {
 	People              []AutomaticPersonCriterion    // current scope, NOT a response grant
 	MentionPositions    []int                         // flat MentionCriteria selection index -> requested mentioned clause position
 	EffectiveCriteria   []AutomaticEffectiveCriterion // internal, bounded-source observation; NOT public authorization
+	DateChecks          []AutomaticDateCheck          // current bounded documents, no proof of no in-range results
+	DateFallbackStatus  string                        // unavailable for soft dates until complete in-range proof exists
 	Emotions            []AutomaticTaxonomyCriterion
 	Themes              []AutomaticTaxonomyCriterion
 	SemanticQuery       string
@@ -54,7 +56,8 @@ type AutomaticTopicStores struct {
 // exact/adjacent taxonomy labels, and query-only residual semantic wording.
 // At most one author and twelve ordered mentioned alternatives are supported;
 // up to two narrowly supported author-to-mention clauses may use document-
-// specific directed evidence. Other dependent shapes, dates, scope caps and unresolved clauses
+// specific directed evidence. Unproved soft-date fallback, hard dates, other
+// dependent shapes, scope caps and unresolved clauses
 // require a future partial-search decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
@@ -64,8 +67,20 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	if user == uuid.Nil || !validText(plan.Query, 200) || plan.Query == "" {
 		return AutomaticTopicWindow{}, ErrInvalidCandidate
 	}
-	if plan.ScopeLimited || len(plan.People) > 13 || plan.Date != nil {
+	if plan.ScopeLimited || len(plan.People) > 13 {
 		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
+	}
+	if plan.Date != nil {
+		if !validDateIntent(*plan.Date) {
+			return AutomaticTopicWindow{}, ErrInvalidCandidate
+		}
+		if plan.Date.Hard || explicitHardDateCue(plan.Query, plan.Date) ||
+			!dateBoundsQuoted(plan.Query, plan.Date) || !dateBoundsCoverQuery(plan.Query, plan.Date) {
+			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
+		}
+		if len(plan.DocumentTypes)+len(plan.People)+len(plan.Emotions)+len(plan.Themes) == 0 && plan.SemanticQuery == "" {
+			return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved // no safe date-first candidate source yet
+		}
 	}
 	requestedANN := plan.SemanticQuery != ""
 	if requestedANN && (!validText(plan.SemanticQuery, 200) || !hasUnservedCode(plan.Unserved, "semantic_lane_unavailable")) ||
@@ -114,6 +129,19 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 			return AutomaticTopicWindow{}, err
 		}
 	}
+	if plan.Date != nil {
+		date := cloneAutomaticDate(plan.Date)
+		out.DateFallbackStatus = "unavailable" // a bounded/ANN window cannot prove no in-range match
+		if q.Metadata != nil {
+			q.Metadata.Date = date
+		}
+		for i := range q.AuthorAlternatives {
+			q.AuthorAlternatives[i].Date = date
+		}
+		for i := range q.MentionAlternatives {
+			q.MentionAlternatives[i].Date = date
+		}
+	}
 	if len(plan.Emotions)+len(plan.Themes) > 0 {
 		class := ClassificationCandidateQuery{}
 		seenEmotion, seenTheme := map[string]bool{}, map[string]bool{}
@@ -130,6 +158,9 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 				seenTheme[item.Label] = true
 			}
 			class.Mappings = append(class.Mappings, StructuredTaxonomyMapping{Criterion: ScoreTheme, RequestedTerm: item.RequestedTerm, Label: item.Label, Match: item.Match})
+		}
+		if plan.Date != nil {
+			class.Date = cloneAutomaticDate(plan.Date)
 		}
 		if err := class.validate(); err != nil {
 			return AutomaticTopicWindow{}, err
@@ -260,6 +291,9 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		if err != nil {
 			return AutomaticTopicWindow{}, err
 		}
+	}
+	if err := setAutomaticWindowDateChecks(&out, plan.Date, checked.Documents); err != nil {
+		return AutomaticTopicWindow{}, err
 	}
 	setAutomaticEffectiveCriteria(&out, plan)
 	return out, nil
