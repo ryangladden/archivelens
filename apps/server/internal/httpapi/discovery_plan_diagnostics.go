@@ -68,6 +68,7 @@ type planDiagnosticResponse struct {
 	SemanticQuery        string                   `json:"semantic_query"`
 	Date                 *planDateDiagnostic      `json:"date"`
 	People               []planPersonDiagnostic   `json:"people"`
+	SelfAuthorProposal   *planScopedPerson        `json:"self_author_proposal"`
 	ScopeLimited         bool                     `json:"scope_limited"`
 	Unserved             []string                 `json:"unserved"`
 	CriterionCoverage    string                   `json:"criterion_coverage"`
@@ -125,6 +126,9 @@ func (h *DiscoveryHandler) PlanDiagnostics(c *gin.Context) {
 	}
 	if plan.Date != nil {
 		out.Date = &planDateDiagnostic{Before: plan.Date.Before, After: plan.Date.After, Hard: plan.Date.Hard}
+	}
+	if plan.SelfAuthorProposal != nil {
+		out.SelfAuthorProposal = &planScopedPerson{ID: plan.SelfAuthorProposal.ID, Name: plan.SelfAuthorProposal.Name, MatchedBy: plan.SelfAuthorProposal.MatchedBy}
 	}
 	for _, criterion := range plan.People {
 		item := planPersonDiagnostic{Role: criterion.Role, Position: criterion.Position, Name: criterion.Name, NameStatus: criterion.NameStatus,

@@ -27,9 +27,15 @@ func (s *planDiagnosticStub) PlanAutomaticCriteria(_ context.Context, user uuid.
 	if s.err != nil {
 		return discovery.AutomaticCriteriaPlan{}, s.err
 	}
-	return discovery.AutomaticCriteriaPlan{Query: query, ReferenceDate: "2026-11-06", DocumentTypes: []string{"letter"},
+	result := discovery.AutomaticCriteriaPlan{Query: query, ReferenceDate: "2026-11-06", DocumentTypes: []string{"letter"},
 		People:   []discovery.AutomaticPersonCriterion{{Role: "author", Name: "Ada", NameStatus: "quoted", People: []discovery.ScopedPerson{{ID: uuid.New(), Name: "Ada Example", MatchedBy: "private_alias"}}}},
-		Unserved: []string{"unresolved_date"}, SemanticQuery: "moving"}, nil
+		Unserved: []string{"unresolved_date"}, SemanticQuery: "moving"}
+	if query == "letters I wrote" {
+		result.People = nil
+		result.SelfAuthorProposal = &discovery.ScopedPerson{ID: uuid.New(), Name: "Ada Example", MatchedBy: "self_designation"}
+		result.Unserved = []string{"self_authorship_requires_confirmation"}
+	}
+	return result, nil
 }
 
 type planPeopleStub struct{}
@@ -125,6 +131,11 @@ func TestPlanDiagnosticsIsSeparatelyGatedAuthenticatedAndNeverReturnsDocuments(t
 		strings.Contains(got.Body.String(), "document_id") || strings.Contains(got.Body.String(), "excerpt") ||
 		!strings.Contains(got.Body.String(), `"matched_by":"private_alias"`) {
 		t.Fatal("diagnostic disclosed results or lost current scoped plan", got.Code, got.Body.String())
+	}
+	self := call(session, h, `{"query":"letters I wrote"}`, true)
+	if self.Code != http.StatusOK || !strings.Contains(self.Body.String(), `"matched_by":"self_designation"`) ||
+		!strings.Contains(self.Body.String(), `"self_authorship_requires_confirmation"`) || strings.Contains(self.Body.String(), `"search_ready":true`) {
+		t.Fatal("rechecked self proposal was omitted or made search-ready", self.Code, self.Body.String())
 	}
 	stub.err = discovery.ErrStructuredEvidenceChanged
 	if got := call(session, h, `{"query":"letters by Ada"}`, true); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "request_id") {

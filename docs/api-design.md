@@ -342,7 +342,12 @@ model interpretation and currently permission-scoped Person expansion. Its
 versioned result shows the API-owned proposed criteria, exact permitted Person
 possibilities, unserved codes and cap status, with
 `criterion_coverage: "unverified"`, `search_ready: false` and
-`document_retrieval_ran: false`. The web panel never calls retrieval. The
+`document_retrieval_ran: false`. For an unambiguous self-authorship cue, the
+diagnostic may show the user's **rechecked explicit self designation** as a
+review-only `self_author_proposal` and report
+`self_authorship_requires_confirmation`; it does not choose an author for
+search. “About me” and a conflicting author cannot become self-authorship.
+The web panel never calls retrieval. The
 query may be sent to the configured model providers, but archive documents
 and private Person candidates are not sent to them. Sequential Person scope
 rechecks are not an atomic response-time search grant. This endpoint provides

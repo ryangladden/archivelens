@@ -119,7 +119,10 @@ unserved/cap indicators. Both operator flags default off. It sends only query
 text and public vocabulary to model providers, reads no archive documents, and
 always says `criterion_coverage: "unverified"`, `search_ready: false`, and
 `document_retrieval_ran: false`; it is not the internal retrieval runner or a
-public search response grant. The development API and web were rebuilt through
+public search response grant. A subsequent undeployed correction displays an
+unambiguous, permission-rechecked explicit self designation only as a
+review-required author proposal; “about me” does not become authorship.
+The development API and web were rebuilt through
 `f20d80a` with both flags enabled after checking zero active/pending jobs and
 migrations 000031–000033; the worker and backing services were not recreated.
 Readiness and `/discovery` returned 200, an anonymous plan request returned

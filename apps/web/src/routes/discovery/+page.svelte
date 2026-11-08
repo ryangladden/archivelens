@@ -240,6 +240,9 @@
                   <li>Residual topic: {diagnostic.semantic_query || 'not requested'} (not retrieved)</li>
                   <li>Date: {diagnostic.date ? `${diagnostic.date.after ?? 'any'} to ${diagnostic.date.before ?? 'any'} (${diagnostic.date.hard ? 'strict' : 'soft'}) — not applied` : 'not confirmed'}</li>
                 </ul>
+                {#if diagnostic.self_author_proposal}
+                  <p><strong>Your self designation is recognized:</strong> {diagnostic.self_author_proposal.name}. This is a review-only author proposal, not an automatically selected author or a document match. To confirm authorship, use “Review my request” and choose “Use my Person as author” if offered, or manually select that Person. The review uses a separate interpretation.</p>
+                {/if}
                 {#if diagnostic.people.length}<h3>Current permitted Person possibilities (not document matches)</h3>
                   {#each diagnostic.people as person}
                     <p><strong>{person.role === 'author' ? 'Author' : `Mention ${person.position + 1}`}</strong>: {person.name || 'relationship only'} · {person.people.length} currently permitted {person.limited ? '(scope capped; incomplete)' : ''}{person.document_dependent ? ' · needs document-specific evidence' : ''}</p>
@@ -247,7 +250,7 @@
                     {#if person.relationships.length}<ul>{#each person.relationships as relation}<li>“{relation.raw}” → {relation.status === 'proposed' ? 'proposal only' : relation.value || 'unresolved'} ({relation.direction.replaceAll('_', ' ')}, {relation.status})</li>{/each}</ul>{/if}
                   {/each}
                 {/if}
-                {#if diagnostic.unserved.length}<h3>Unserved or unresolved criteria</h3><ul>{#each diagnostic.unserved as issue}<li>{issue.replaceAll('_', ' ')}</li>{/each}</ul>{/if}
+                {#if diagnostic.unserved.length}<h3>Unserved or unresolved criteria</h3><ul>{#each diagnostic.unserved as issue}<li>{issue === 'self_authorship_requires_confirmation' ? 'Self designation found; confirm the author in the review before any search.' : issue === 'self_authorship_requires_identity' ? 'Self-authorship is not confirmed from this query and current access.' : issue.replaceAll('_', ' ')}</li>{/each}</ul>{/if}
                 <p>Even if no issue is listed, this is not evidence that all intent was found or that a document search is safe to release.</p>
               </div>
             {/if}

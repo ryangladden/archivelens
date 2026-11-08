@@ -13,16 +13,17 @@ import (
 // identity decision, a saved snapshot, or an HTTP authorization grant.
 // Missing/limited/unsupported clauses cannot be silently omitted by a caller.
 type AutomaticCriteriaPlan struct {
-	Query         string
-	ReferenceDate string
-	People        []AutomaticPersonCriterion
-	DocumentTypes []string
-	Emotions      []AutomaticTaxonomyCriterion
-	Themes        []AutomaticTaxonomyCriterion
-	Date          *DateIntent
-	SemanticQuery string
-	Unserved      []string // stable codes; no public route may claim these were searched
-	ScopeLimited  bool
+	Query              string
+	ReferenceDate      string
+	People             []AutomaticPersonCriterion
+	SelfAuthorProposal *ScopedPerson // rechecked explicit designation, review-only; never a search criterion
+	DocumentTypes      []string
+	Emotions           []AutomaticTaxonomyCriterion
+	Themes             []AutomaticTaxonomyCriterion
+	Date               *DateIntent
+	SemanticQuery      string
+	Unserved           []string // stable codes; no public route may claim these were searched
+	ScopeLimited       bool
 }
 
 type AutomaticTaxonomyCriterion struct {
@@ -104,14 +105,47 @@ func (s Service) PlanAutomaticCriteria(ctx context.Context, user uuid.UUID, quer
 		preview.Interpretation.Date == nil && dateNeedsClarification {
 		plan.Unserved = append(plan.Unserved, "unresolved_date")
 	}
-	if preview.Interpretation.SelfAuthorshipPhrase != nil {
-		plan.Unserved = append(plan.Unserved, "self_authorship_requires_identity")
+	selfIntent := preview.Interpretation.SelfAuthorshipPhrase != nil
+	if author := preview.Interpretation.Author; author != nil {
+		if author.Name != nil && isSelfName(*author.Name) {
+			selfIntent = true
+		}
+		for _, term := range author.RelationshipToUser {
+			if isSelfRelation(term) {
+				selfIntent = true
+			}
+		}
+	}
+	if selfIntent {
+		if preview.AuthorMatch != nil && preview.AuthorMatch.Status == "resolved" && preview.AuthorMatch.PersonID != nil {
+			// Interpretation offers self only for an unambiguous authorship cue.
+			// Reread the explicit designation and Person permission before the
+			// diagnostic can show private identity; it is NOT a search selection.
+			resolver, ok := s.Persons.(interface {
+				SelfPerson(context.Context, uuid.UUID) (*PersonMatch, error)
+			})
+			if !ok {
+				return AutomaticCriteriaPlan{}, ErrStructuredEvidenceChanged
+			}
+			current, err := resolver.SelfPerson(ctx, user)
+			if err != nil {
+				return AutomaticCriteriaPlan{}, err
+			}
+			if current == nil || current.Status != "resolved" || current.PersonID == nil ||
+				*current.PersonID != *preview.AuthorMatch.PersonID || current.Name != preview.AuthorMatch.Name {
+				return AutomaticCriteriaPlan{}, ErrStructuredEvidenceChanged
+			}
+			plan.SelfAuthorProposal = &ScopedPerson{ID: *current.PersonID, Name: current.Name, MatchedBy: "self_designation"}
+			plan.Unserved = appendUniqueCode(plan.Unserved, "self_authorship_requires_confirmation")
+		} else {
+			plan.Unserved = appendUniqueCode(plan.Unserved, "self_authorship_requires_identity")
+		}
 	}
 	if plan.SemanticQuery != "" {
 		plan.Unserved = append(plan.Unserved, "semantic_lane_unavailable")
 	}
 	for _, clarification := range preview.Clarifications {
-		if clarification.Code == "unresolved_relationship" || clarification.Code == "direction_conflict"   || clarification.Code == "unanchored_document_type" || clarification.Code == "unanchored_taxonomy_term" {
+		if clarification.Code == "unresolved_relationship" || clarification.Code == "direction_conflict" || clarification.Code == "unanchored_document_type" || clarification.Code == "unanchored_taxonomy_term" {
 			plan.Unserved = appendUniqueCode(plan.Unserved, clarification.Code)
 		}
 	}
@@ -199,7 +233,7 @@ func (s Service) PlanAutomaticCriteria(ctx context.Context, user uuid.UUID, quer
 		plan.People = append(plan.People, criterion)
 		return nil
 	}
-	if preview.Interpretation.Author != nil {
+	if preview.Interpretation.Author != nil && !(plan.SelfAuthorProposal != nil && selfOnlyAuthorIntent(*preview.Interpretation.Author)) {
 		if preview.AuthorRelationships == nil {
 			return AutomaticCriteriaPlan{}, ErrInvalidInterpretation
 		}
@@ -248,6 +282,26 @@ func (s Service) PlanAutomaticCriteria(ctx context.Context, user uuid.UUID, quer
 		return AutomaticCriteriaPlan{}, ErrInvalidInterpretation
 	}
 	return plan, nil
+}
+
+// Self is an explicit user-owned proposal, never a relationship or an
+// automatically selected author. Keep any other proposed author intent visible.
+func selfOnlyAuthorIntent(author PersonIntent) bool {
+	if author.Name != nil && !isSelfName(*author.Name) ||
+		len(author.RelationshipToAuthor) > 0 || len(author.RelationshipToAuthorMappings) > 0 {
+		return false
+	}
+	for _, term := range author.RelationshipToUser {
+		if !isSelfRelation(term) {
+			return false
+		}
+	}
+	for _, mapping := range author.RelationshipToUserMappings {
+		if !isSelfRelation(mapping.Raw) {
+			return false
+		}
+	}
+	return author.Name != nil || len(author.RelationshipToUser) > 0
 }
 
 func appendUniqueCode(codes []string, value string) []string {

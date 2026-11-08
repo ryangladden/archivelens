@@ -58,11 +58,27 @@ func TestSelfPersonRechecksUserAndPersonPermission(t *testing.T) {
 	if err != nil || got != nil {
 		t.Fatalf("other user saw private selection: %v", err)
 	}
+	worker := sample()
+	worker.Interpretation = Interpretation{SelfAuthorshipPhrase: str("I wrote"), DocumentTypes: []string{"letter"}}
+	service := Service{Parser: &parserStub{result: worker}, Persons: store}
+	plan, err := service.PlanAutomaticCriteria(ctx, user, "letters I wrote", &automaticPeopleStub{})
+	if err != nil || plan.SelfAuthorProposal == nil || plan.SelfAuthorProposal.ID != person ||
+		!containsCode(plan.Unserved, "self_authorship_requires_confirmation") || len(plan.People) != 0 {
+		t.Fatal("explicit user-owned self designation missing from diagnostic plan", plan, err)
+	}
+	plan, err = service.PlanAutomaticCriteria(ctx, other, "letters I wrote", &automaticPeopleStub{})
+	if err != nil || plan.SelfAuthorProposal != nil || !containsCode(plan.Unserved, "self_authorship_requires_identity") {
+		t.Fatal("another user saw a private self designation", plan, err)
+	}
 	if _, err = db.Exec(ctx, `DELETE FROM person_permissions WHERE user_id=$1`, user); err != nil {
 		t.Fatal(err)
 	}
 	got, err = store.SelfPerson(ctx, user)
 	if err != nil || got != nil {
 		t.Fatalf("revoked Person leaked: %v", err)
+	}
+	plan, err = service.PlanAutomaticCriteria(ctx, user, "letters I wrote", &automaticPeopleStub{})
+	if err != nil || plan.SelfAuthorProposal != nil || !containsCode(plan.Unserved, "self_authorship_requires_identity") {
+		t.Fatal("revoked self designation leaked from diagnostic plan", plan, err)
 	}
 }

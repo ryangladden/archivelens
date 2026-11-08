@@ -160,12 +160,14 @@ test('Discovery API remains review-only and a disabled preview is not a search f
 
 test('gated plan diagnostics validate no-search shape before showing current permitted People', async (t) => {
   let invalid = false;
+  let self = false;
   t.mock.method(globalThis, 'fetch', async (path, init) => {
     if (path === '/api/v1/discovery/status') return Response.json({ preview_enabled: true, plan_diagnostics_enabled: true, search_ready: false });
     assert.equal(path, '/api/v1/discovery/plan-diagnostics');
     assert.deepEqual(JSON.parse(init.body), { query: 'mentioning Ada' });
     const body = { version: 'discovery-plan-diagnostic-v1', reference_date: '2026-11-06',
       document_types: [], emotions: [], themes: [], semantic_query: '', date: null,
+      self_author_proposal: self ? { id: draftId, name: 'Ada Example', matched_by: 'self_designation' } : null,
       people: [{ role: 'mentioned', position: 0, name: 'Ada', name_status: 'quoted', limited: false, document_dependent: false,
         people: [{ id: draftId, name: 'Ada Example', matched_by: 'private_alias' }], relationships: [] }],
       scope_limited: false, unserved: [], criterion_coverage: 'unverified', search_ready: false, document_retrieval_ran: false };
@@ -174,6 +176,8 @@ test('gated plan diagnostics validate no-search shape before showing current per
   });
   assert.deepEqual(await discoveryPreviewStatus(), { available: true, diagnostics: true });
   assert.equal((await discoveryPlanDiagnostics('mentioning Ada')).people[0].people[0].name, 'Ada Example');
+  self = true;
+  assert.equal((await discoveryPlanDiagnostics('mentioning Ada')).self_author_proposal?.matched_by, 'self_designation');
   invalid = true;
   await assert.rejects(discoveryPlanDiagnostics('mentioning Ada'), (error) => error instanceof ApiError && error.code === 'invalid_response');
 });

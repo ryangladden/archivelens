@@ -655,10 +655,13 @@ function isDiscoveryPlanDiagnostic(body: unknown): body is DiscoveryPlanDiagnost
   const labels = (items: unknown) => Array.isArray(items) && items.every((item) => item && typeof item === 'object' &&
     typeof item.requested_term === 'string' && typeof item.label === 'string' && ['exact', 'adjacent'].includes(item.match));
   const date = value.date as Record<string, unknown> | null;
+  const self = value.self_author_proposal as Record<string, unknown> | null;
   return value.version === 'discovery-plan-diagnostic-v1' && typeof value.reference_date === 'string' &&
     value.criterion_coverage === 'unverified' && value.search_ready === false && value.document_retrieval_ran === false &&
     typeof value.semantic_query === 'string' && typeof value.scope_limited === 'boolean' &&
     texts(value.document_types) && texts(value.unserved) && labels(value.emotions) && labels(value.themes) &&
+    (self === null || !!self && typeof self === 'object' && typeof self.id === 'string' &&
+      typeof self.name === 'string' && self.matched_by === 'self_designation') &&
     (date === null || !!date && typeof date === 'object' &&
       (date.before === null || typeof date.before === 'string') &&
       (date.after === null || typeof date.after === 'string') && typeof date.hard === 'boolean') &&

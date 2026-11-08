@@ -69,6 +69,7 @@ export type DiscoveryPlanDiagnostic = {
   version: 'discovery-plan-diagnostic-v1'; reference_date: string;
   document_types: string[]; emotions: ReviewedLabel[]; themes: ReviewedLabel[];
   semantic_query: string; date: { before: string | null; after: string | null; hard: boolean } | null;
+  self_author_proposal: { id: string; name: string; matched_by: 'self_designation' } | null;
   people: { role: 'author' | 'mentioned'; position: number; name: string; name_status: string;
     people: { id: string; name: string; matched_by: string }[];
     relationships: { raw: string; direction: string; value: string; status: string; people_count: number; limited: boolean }[];
