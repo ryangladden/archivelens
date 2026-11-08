@@ -269,6 +269,71 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 		typeOnly.Items[0].Excerpt != nil || typeOnly.Items[0].ExcerptStatus != "metadata_only" {
 		t.Fatal("metadata-only real SQL produced a passage or included unrelated type", typeOnly, err)
 	}
+	// An automatic single-role alias is a current permission-scoped OR scope,
+	// not a model-chosen identity or a stale draft search authorization.
+	automatic.People = PostgresAutomaticPeople{DB: db}
+	currentName, err := automatic.People.ByName(ctx, user, "Dad")
+	if err != nil || currentName.Limited || len(currentName.People) != 1 || currentName.People[0].ID != author {
+		t.Fatal("private alias scope was not current", currentName, err)
+	}
+	personPlan := plan
+	personPlan.Query = "letter by Dad about joy moving"
+	personPlan.People = []AutomaticPersonCriterion{{Role: "author", Name: "Dad", NameStatus: "quoted", NamePeople: currentName.People, People: currentName.People}}
+	personResults, err := automatic.Load(ctx, user, personPlan)
+	if err != nil || personResults.StructuredStatus != "ok" || len(personResults.Items) != 3 {
+		t.Fatal("real automatic alias/topic/ANN query lost a requested role", personResults, err)
+	}
+	seenAuthor := false
+	for _, item := range personResults.Items {
+		if item.Candidate.DocumentID == metaDoc {
+			seenAuthor = item.Candidate.AuthorStatus == "verified" && item.Excerpt == nil
+		}
+		if item.Candidate.DocumentID == hidden {
+			t.Fatal("private document reached the automatic window")
+		}
+	}
+	if !seenAuthor {
+		t.Fatal("private alias author was not explained", personResults)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM person_aliases WHERE user_id=$1 AND person_id=$2 AND alias='Dad'`, user, author); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := automatic.Load(ctx, user, personPlan); !errors.Is(err, ErrStructuredEvidenceChanged) || len(found.Items) != 0 {
+		t.Fatal("revoked alias searched a stale planned scope", found, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO person_aliases VALUES ($1,$2,'Dad')`, user, author); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO user_person_relationships VALUES ($1,$2,'sister')`, user, author); err != nil {
+		t.Fatal(err)
+	}
+	currentRelation, err := automatic.People.ByUserRelationship(ctx, user, "sister")
+	if err != nil || currentRelation.Limited || len(currentRelation.People) != 1 || currentRelation.People[0].ID != author {
+		t.Fatal("relationship scope missing", currentRelation, err)
+	}
+	relationPlan := plan
+	relationPlan.Query = "letters from my sister about moving"
+	relationPlan.People = []AutomaticPersonCriterion{{Role: "author", NameStatus: "absent", People: currentRelation.People,
+		Relations: []AutomaticRelationCriterion{{Direction: "to_user", Value: "sister", Status: "exact", People: currentRelation.People}}}}
+	relational, err := automatic.Load(ctx, user, relationPlan)
+	if err != nil || len(relational.Items) < 2 {
+		t.Fatal("relationship query omitted author or topical candidates", relational, err)
+	}
+	foundRelation := false
+	for _, item := range relational.Items {
+		if item.Candidate.DocumentID == metaDoc {
+			foundRelation = item.Candidate.AuthorStatus == "verified"
+		}
+	}
+	if !foundRelation {
+		t.Fatal("direct relationship was not document-specific", relational)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM user_person_relationships WHERE user_id=$1 AND person_id=$2`, user, author); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := automatic.Load(ctx, user, relationPlan); !errors.Is(err, ErrStructuredEvidenceChanged) || len(found.Items) != 0 {
+		t.Fatal("revoked relationship searched old scope", found, err)
+	}
 	// A page link in the wrong document is not a citation, and no page 1 is
 	// invented for an otherwise valid normalized segment.
 	if _, err := db.Exec(ctx, `UPDATE pages SET document_id=$1 WHERE document_id=$2`, hidden, classDoc); err != nil {

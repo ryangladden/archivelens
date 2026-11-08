@@ -19,6 +19,7 @@ var ErrAutomaticCriteriaUnserved = errors.New("Discovery automatic criteria not 
 // Source status and caps must survive even when one lane supplied candidates.
 type AutomaticTopicWindow struct {
 	DocumentTypes       []string
+	People              []AutomaticPersonCriterion // current scope, NOT a response grant
 	Emotions            []AutomaticTaxonomyCriterion
 	Themes              []AutomaticTaxonomyCriterion
 	SemanticQuery       string
@@ -44,12 +45,13 @@ type AutomaticTopicStores struct {
 	ANNText    ANNPassageTextStore
 	Embedder   documents.QueryEmbedder
 	SpanRanges CurrentSpanRangeStore
+	People     AutomaticPeopleStore
 }
 
 // AutomaticTopicWindow supports only bounded letter/journal OR, deployed
 // exact/adjacent taxonomy labels, and query-only residual semantic wording.
-// People, dates, scope caps and unresolved clauses require an explicit future
-// partial-search decision.
+// Multiple Person roles, >12 alternatives, document-dependent relationships,
+// dates, scope caps and unresolved clauses require a future partial decision.
 // It never interprets the query, trusts a browser-selected Person, invents a
 // percentage or exposes documents through HTTP. A pre-validated internal plan
 // from PlanAutomaticCriteria is required; the validator below is defense in
@@ -58,7 +60,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	if user == uuid.Nil || !validText(plan.Query, 200) || plan.Query == "" {
 		return AutomaticTopicWindow{}, ErrInvalidCandidate
 	}
-	if plan.ScopeLimited || len(plan.People) > 0 || plan.Date != nil {
+	if plan.ScopeLimited || len(plan.People) > 1 || plan.Date != nil {
 		return AutomaticTopicWindow{}, ErrAutomaticCriteriaUnserved
 	}
 	requestedANN := plan.SemanticQuery != ""
@@ -72,6 +74,7 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 		}
 	}
 	out := AutomaticTopicWindow{DocumentTypes: append([]string(nil), plan.DocumentTypes...),
+		People:   append([]AutomaticPersonCriterion(nil), plan.People...),
 		Emotions: append([]AutomaticTaxonomyCriterion(nil), plan.Emotions...),
 		Themes:   append([]AutomaticTaxonomyCriterion(nil), plan.Themes...), SemanticQuery: plan.SemanticQuery,
 		Items: []FusedBestExcerpt{}, StructuredStatus: "not_requested", MetadataStatus: "not_requested",
@@ -88,6 +91,13 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 			return AutomaticTopicWindow{}, err
 		}
 		q.Metadata = &metadata
+	}
+	if len(plan.People) > 0 {
+		var err error
+		q, err = bindAutomaticSingleRole(ctx, user, plan, s.People, q)
+		if err != nil {
+			return AutomaticTopicWindow{}, err
+		}
 	}
 	if len(plan.Emotions)+len(plan.Themes) > 0 {
 		class := ClassificationCandidateQuery{}
@@ -188,6 +198,11 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	}
 	out.StructuredLimited, out.ANNLimited = fusion.StructuredLimited, fusion.ANNLimited
 	if len(fusion.Documents) == 0 {
+		if len(plan.People) > 0 {
+			if err := recheckAutomaticSingleRole(ctx, user, plan.People[0], s.People); err != nil {
+				return AutomaticTopicWindow{}, err
+			}
+		}
 		return out, nil
 	} // bounded/approximate empty, NOT proof of complete recall
 	checked, err := (DiscoveryFusionStores{Evidence: s.Structured.Evidence, Revalidator: s.Structured.Revalidator, ANN: s.ANN}).
@@ -206,6 +221,11 @@ func (s AutomaticTopicStores) Load(ctx context.Context, user uuid.UUID, plan Aut
 	out.Items, err = s.Structured.PrepareFusedBestExcerpts(ctx, user, q, w, checked, groups, excerpts)
 	if err != nil {
 		return AutomaticTopicWindow{}, err
+	}
+	if len(plan.People) > 0 {
+		if err := recheckAutomaticSingleRole(ctx, user, plan.People[0], s.People); err != nil {
+			return AutomaticTopicWindow{}, err
+		}
 	}
 	return out, nil
 }
