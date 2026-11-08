@@ -66,8 +66,12 @@ support and leaving uncalibrated ANN evidence as a semantic candidate. It
 selects one segment per document. A second internal topical-only ordering
 places verified exact support before adjacent and uncalibrated semantic
 candidates, with Go-owned reason codes and explicit failure/cap states;
-ties retain checked candidate order. Neither helper produces final author/date
-ordering or a calibrated score. The sources still need current authorized
+ties retain checked candidate order. Existing validated structured Person-role
+explanations now break comparable topical ties; a verified author is preferred
+only with an exact topical match or a metadata-only query. Extra permitted
+People break ties rather than adding points, and ANN-only documents cannot
+borrow unchecked author/mention evidence. This remains an internal diagnostic,
+not final date/semantic ordering or a calibrated score. The sources still need current authorized
 **ranking** of document results,
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
