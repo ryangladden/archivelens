@@ -50,17 +50,15 @@ func prepareAutomaticBoundedSlice(ctx context.Context, user uuid.UUID, plan Auto
 		return AutomaticFirstPage{}, err
 	}
 	window := delivered.window
-	if len(window.DocumentCriteria) != len(window.Items) {
+	refs, err := referencesForAutomaticWindow(window)
+	if err != nil || refs.owner != user {
 		return AutomaticFirstPage{}, ErrStructuredEvidenceChanged
 	}
 	limited := window.StructuredLimited || window.ANNLimited
-	for index, item := range window.Items {
+	for _, item := range window.Items {
 		limited = limited || item.Candidate.CandidateLimited // includes per-document passage preview caps
-		if window.DocumentCriteria[index].DocumentID != item.Candidate.DocumentID {
-			return AutomaticFirstPage{}, ErrStructuredEvidenceChanged
-		}
 	}
-	end := len(window.Items)
+	end := len(refs.items)
 	if end-consumed > limit {
 		end = consumed + limit
 	}
