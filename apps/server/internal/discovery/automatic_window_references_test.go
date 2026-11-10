@@ -25,7 +25,7 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 		t.Fatal("missing private ordered references", refs, err)
 	}
 	for index, ref := range refs.items {
-		if ref.documentID != w.Items[index].Candidate.DocumentID || !ref.documentRevision.Equal(w.Items[index].Candidate.DocumentUpdatedAt) || ref.bestSegmentID != w.Items[index].Candidate.BestSegmentID || ref.excerptStatus != w.Items[index].ExcerptStatus {
+		if ref.documentID != w.Items[index].Candidate.DocumentID || !ref.documentRevision.Equal(w.Items[index].Candidate.DocumentUpdatedAt) || ref.metadataDigest != w.Items[index].Candidate.metadataDigest || ref.metadataDigest == ([32]byte{}) || ref.bestSegmentID != w.Items[index].Candidate.BestSegmentID || ref.excerptStatus != w.Items[index].ExcerptStatus {
 			t.Fatal("reference changed checked order or best segment", refs)
 		}
 	}
@@ -48,6 +48,10 @@ func TestAutomaticPrivateWindowReferencesContainOnlyOrderedIDsAndEvidenceKinds(t
 	w.EffectiveCriteria[0].Kind = "author"
 	if scoped, err := referencesForAutomaticWindow(w); err != nil || !scoped.personDependent {
 		t.Fatal("Person-dependent ranking flag was lost", scoped, err)
+	}
+	w.EffectiveCriteria[0].Kind = "theme"
+	if scoped, err := referencesForAutomaticWindow(w); err != nil || !scoped.taxonomyDependent {
+		t.Fatal("taxonomy-dependent ranking flag was lost", scoped, err)
 	}
 	w.Items[1].Excerpt.SegmentID = uuid.New()
 	if forged, err := referencesForAutomaticWindow(w); !errors.Is(err, ErrStructuredEvidenceChanged) || len(forged.items) != 0 {

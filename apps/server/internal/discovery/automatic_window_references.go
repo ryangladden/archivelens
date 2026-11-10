@@ -21,14 +21,17 @@ type automaticWindowReferences struct {
 	candidateLimited    bool
 	semanticApproximate bool
 	personDependent     bool // author/mentioned ranking needs a later Person authorization check
+	taxonomyDependent   bool // requested taxonomy needs a later segment/classification check
 	items               []automaticWindowItemRef
 }
 
 type automaticWindowItemRef struct {
-	documentID       uuid.UUID
-	documentRevision time.Time // checked documents.updated_at; no text or Person field
-	bestSegmentID    uuid.UUID // nil for metadata-only results
-	excerptStatus    string    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	documentID          uuid.UUID
+	documentRevision    time.Time // checked documents.updated_at; no text or Person field
+	metadataDigest      [32]byte  // ephemeral unkeyed source; MUST be HMAC'd before storage
+	metadataFingerprint [32]byte  // keyed fingerprint on lookup, never the source digest
+	bestSegmentID       uuid.UUID // nil for metadata-only results
+	excerptStatus       string    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
 }
 
 func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowReferences, error) {
@@ -49,6 +52,9 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 	for _, criterion := range w.EffectiveCriteria {
 		if criterion.Kind == "author" || criterion.Kind == "mentioned" {
 			refs.personDependent = true
+		}
+		if criterion.Kind == "emotion" || criterion.Kind == "theme" {
+			refs.taxonomyDependent = true
 		}
 	}
 	seen := map[uuid.UUID]bool{}
@@ -81,7 +87,7 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 		default:
 			return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 		}
-		refs.items = append(refs.items, automaticWindowItemRef{documentID: id, documentRevision: candidate.DocumentUpdatedAt, bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus})
+		refs.items = append(refs.items, automaticWindowItemRef{documentID: id, documentRevision: candidate.DocumentUpdatedAt, metadataDigest: candidate.metadataDigest, bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus})
 	}
 	return refs, nil
 }

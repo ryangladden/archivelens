@@ -2,7 +2,7 @@ package discovery
 
 import (
 	"context"
-	"time"
+	"crypto/subtle"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -35,7 +35,7 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, err
 	}
-	checked, err := checkCurrentDocumentSliceTx(ctx, tx, window)
+	checked, err := checkCurrentDocumentSliceTx(ctx, tx, window, s.FingerprintKey)
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, err
 	}
@@ -48,10 +48,10 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 // The ticket lookup MUST run in this same repeatable-read transaction first.
 // A permission revocation committed after this snapshot is visible to the
 // NEXT transaction, not retroactively to a read already in progress.
-func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automaticStoredWindow) (automaticCurrentDocumentSlice, error) {
+func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automaticStoredWindow, key []byte) (automaticCurrentDocumentSlice, error) {
 	// This narrow reader cannot revalidate Person-dependent ranking, active
 	// segments, classifications or citations. Refuse those shapes outright.
-	if window.personDependent || window.structuredStatus != "ok" || window.semanticStatus != "not_requested" ||
+	if window.personDependent || window.taxonomyDependent || window.structuredStatus != "ok" || window.semanticStatus != "not_requested" ||
 		window.candidateLimited || window.semanticApproximate {
 		return automaticCurrentDocumentSlice{}, ErrAutomaticCriteriaUnserved
 	}
@@ -72,25 +72,24 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 	for _, ref := range refs {
 		ids = append(ids, ref.documentID)
 	}
-	rows, err := tx.Query(ctx, `SELECT d.id,d.updated_at FROM documents d
+	rows, err := tx.Query(ctx, `SELECT d.id,d.title,d.document_type,d.document_date,coalesce(d.document_date_precision,''),d.updated_at FROM documents d
   JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$1
   WHERE d.id=ANY($2::uuid[]) AND d.upload_state='uploaded' AND d.medium='visual'`, window.owner, ids)
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, diagnostics.At(err)
 	}
-	revisions := map[uuid.UUID]time.Time{}
+	current := map[uuid.UUID]StructuredEvidence{}
 	for rows.Next() {
-		var id uuid.UUID
-		var updated time.Time
-		if err = rows.Scan(&id, &updated); err != nil {
+		var doc StructuredEvidence
+		if err = rows.Scan(&doc.DocumentID, &doc.Title, &doc.DocumentType, &doc.DocumentDate, &doc.DatePrecision, &doc.UpdatedAt); err != nil {
 			break
 		}
-		_, duplicate := revisions[id]
-		if id == uuid.Nil || updated.IsZero() || duplicate {
+		_, duplicate := current[doc.DocumentID]
+		if doc.DocumentID == uuid.Nil || doc.UpdatedAt.IsZero() || duplicate {
 			err = ErrStructuredEvidenceChanged
 			break
 		}
-		revisions[id] = updated
+		current[doc.DocumentID] = doc
 	}
 	if err == nil {
 		err = rows.Err()
@@ -102,11 +101,16 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 		}
 		return automaticCurrentDocumentSlice{}, diagnostics.At(err)
 	}
-	if len(revisions) != len(refs) {
+	if len(current) != len(refs) {
 		return automaticCurrentDocumentSlice{}, ErrStructuredEvidenceChanged
 	}
 	for _, ref := range refs {
-		if !revisions[ref.documentID].Equal(ref.documentRevision) {
+		doc := current[ref.documentID]
+		fingerprint, fingerprintErr := keyedMetadataFingerprint(key, metadataSnapshotDigest(doc))
+		if fingerprintErr != nil {
+			return automaticCurrentDocumentSlice{}, fingerprintErr
+		}
+		if !doc.UpdatedAt.Equal(ref.documentRevision) || subtle.ConstantTimeCompare(fingerprint[:], ref.metadataFingerprint[:]) != 1 {
 			return automaticCurrentDocumentSlice{}, ErrStructuredEvidenceChanged
 		}
 	}

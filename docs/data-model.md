@@ -7,7 +7,7 @@ no saved Discovery snapshot table exists yet. Migration `000034` adds **internal
 Discovery candidate-window, ordered-reference and cursor-hash tables (not saved searches or
 public search grants). They hold owner, bounded ordered document/selected-segment
 references and the checked `documents.updated_at` revision for each document, keyed
-fingerprints, a random cursor nonce, source/cap states and expiry, never document text,
+fingerprints of its ranked metadata (title, type, date and precision) and query, a random cursor nonce, source/cap states and expiry, never document text,
 Person names/aliases, query text,
 raw vectors, page content or pre-signed URLs. Existing development databases have not
 received 000034; Compose mounts it only on fresh volumes. The ordered SQL migrations

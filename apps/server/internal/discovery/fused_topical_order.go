@@ -19,6 +19,7 @@ const AutomaticOrderVersion = "discovery-internal-order-v1"
 type FusedTopicalCandidate struct {
 	DocumentID           uuid.UUID
 	DocumentUpdatedAt    time.Time // current checked document revision, never a ranking input
+	metadataDigest       [32]byte  // ephemeral unkeyed snapshot; NEVER persist this value
 	BestSegmentID        uuid.UUID // nil on metadata-only candidates
 	TopicTier            string    // exact, adjacent, semantic_candidate, unsupported
 	TopicReasonCode      string    // Go-owned; never model-provided prose
@@ -131,7 +132,7 @@ func OrderFusedTopicalCandidates(q StructuredWindowRequest, w StructuredWindow,
 			!candidate.ANN && len(candidate.ANNReferences) != 0 {
 			return nil, ErrStructuredEvidenceChanged
 		}
-		item := FusedTopicalCandidate{DocumentID: selected.DocumentID, DocumentUpdatedAt: fused.Documents[index].UpdatedAt, BestSegmentID: selected.SegmentID,
+		item := FusedTopicalCandidate{DocumentID: selected.DocumentID, DocumentUpdatedAt: fused.Documents[index].UpdatedAt, metadataDigest: metadataSnapshotDigest(fused.Documents[index]), BestSegmentID: selected.SegmentID,
 			AuthorTier: "not_applicable", AuthorStatus: "not_requested", MentionStatus: "not_requested", TypeStatus: "not_requested", DateStatus: "not_requested",
 			TopicTier: selected.TopicTier, ExactCategories: selected.ExactCategories, AdjacentCategories: selected.AdjacentCategories,
 			StructuredSelected: candidate.Structured, ANNSelected: candidate.ANN,

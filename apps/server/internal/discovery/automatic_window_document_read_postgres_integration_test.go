@@ -12,7 +12,7 @@ import (
 func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *testing.T) {
 	ctx, db := discoveryWindowTestDB(t)
 	for _, sql := range []string{
-		`CREATE TABLE documents (id uuid PRIMARY KEY,updated_at timestamptz NOT NULL,upload_state text NOT NULL,medium text NOT NULL)`,
+		`CREATE TABLE documents (id uuid PRIMARY KEY,title text NOT NULL,document_type text NOT NULL,document_date date,document_date_precision text,updated_at timestamptz NOT NULL,upload_state text NOT NULL,medium text NOT NULL)`,
 		`CREATE TABLE document_permissions (document_id uuid NOT NULL,user_id uuid NOT NULL,PRIMARY KEY(document_id,user_id))`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
@@ -25,7 +25,7 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 	}
 	refs := privateTestWindowRefs(user)
 	for _, ref := range refs.items {
-		if _, err := db.Exec(ctx, `INSERT INTO documents VALUES ($1,$2,'uploaded','visual')`, ref.documentID, ref.documentRevision); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO documents (id,title,document_type,updated_at,upload_state,medium) VALUES ($1,'fixture title','letter',$2,'uploaded','visual')`, ref.documentID, ref.documentRevision); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, ref.documentID, user); err != nil {
@@ -54,7 +54,13 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 	if refused, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(refused.refs) != 0 {
 		t.Fatal("document-only reader accepted Person-dependent rank", refused, err)
 	}
-	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET person_dependent=false,candidate_limited=true WHERE id=$1`, window.id); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET person_dependent=false,taxonomy_dependent=true WHERE id=$1`, window.id); err != nil {
+		t.Fatal(err)
+	}
+	if refused, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(refused.refs) != 0 {
+		t.Fatal("document-only reader accepted taxonomy-dependent rank", refused, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_dependent=false,candidate_limited=true WHERE id=$1`, window.id); err != nil {
 		t.Fatal(err)
 	}
 	if refused, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(refused.refs) != 0 {
@@ -93,7 +99,7 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[1].documentID, user); err != nil {
 		t.Fatal(err)
 	}
-	inFlight, err := checkCurrentDocumentSliceTx(ctx, tx, inFlightWindow)
+	inFlight, err := checkCurrentDocumentSliceTx(ctx, tx, inFlightWindow, store.FingerprintKey)
 	if err != nil || len(inFlight.refs) != 1 {
 		t.Fatal("revocation corrupted prior consistent snapshot", inFlight, err)
 	}
@@ -105,6 +111,21 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 	}
 	if _, err = db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, refs.items[1].documentID, user); err != nil {
 		t.Fatal(err)
+	}
+	for _, mutation := range []struct{ sql, reset string }{
+		{`UPDATE documents SET title='changed' WHERE id=$1`, `UPDATE documents SET title='fixture title' WHERE id=$1`},
+		{`UPDATE documents SET document_type='journal' WHERE id=$1`, `UPDATE documents SET document_type='letter' WHERE id=$1`},
+		{`UPDATE documents SET document_date='1900-01-01',document_date_precision='year' WHERE id=$1`, `UPDATE documents SET document_date=NULL,document_date_precision=NULL WHERE id=$1`},
+	} {
+		if _, err = db.Exec(ctx, mutation.sql, refs.items[1].documentID); err != nil {
+			t.Fatal(err)
+		}
+		if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {
+			t.Fatal("metadata changed without updated_at but stale rank was accepted", mutation.sql, stale, err)
+		}
+		if _, err = db.Exec(ctx, mutation.reset, refs.items[1].documentID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err = db.Exec(ctx, `UPDATE documents SET updated_at=updated_at+interval '1 second' WHERE id=$1`, refs.items[1].documentID); err != nil {
 		t.Fatal(err)

@@ -35,6 +35,7 @@ type automaticStoredWindow struct {
 	scoreVersion, orderVersion            string
 	candidateLimited, semanticApproximate bool
 	personDependent                       bool
+	taxonomyDependent                     bool
 	structuredStatus, semanticStatus      string
 	profileFingerprint                    []byte
 	cursorNonce                           []byte // random per-window input, not a browser ticket
@@ -69,6 +70,7 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 		(refs.semanticStatus == "ok") != (refs.semanticProvenance != nil) ||
 		(plan.SemanticQuery != "") != (refs.semanticStatus != "not_requested") ||
 		refs.personDependent != (len(plan.People) > 0) ||
+		refs.taxonomyDependent != (len(plan.Emotions)+len(plan.Themes) > 0) ||
 		!validAutomaticDocumentStatus(refs.structuredStatus, "ok", "partial", "failed", "not_requested") ||
 		!validAutomaticDocumentStatus(refs.semanticStatus, "ok", "failed", "not_requested") {
 		return "", ErrInvalidCandidate
@@ -83,7 +85,7 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 	}
 	seen := map[uuid.UUID]bool{}
 	for _, ref := range refs.items {
-		if ref.documentID == uuid.Nil || ref.documentRevision.IsZero() || seen[ref.documentID] ||
+		if ref.documentID == uuid.Nil || ref.documentRevision.IsZero() || ref.metadataDigest == ([32]byte{}) || seen[ref.documentID] ||
 			(ref.excerptStatus == "metadata_only") != (ref.bestSegmentID == uuid.Nil) ||
 			!validAutomaticDocumentStatus(ref.excerptStatus, "metadata_only", "checked_classification", "checked_ann", "ann_excerpt_unavailable") {
 			return "", ErrInvalidCandidate
@@ -121,20 +123,24 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 	var expiresAt time.Time
 	err = tx.QueryRow(ctx, `INSERT INTO discovery_result_windows
   (id,user_id,query_fingerprint,cursor_nonce,score_version,order_version,profile_fingerprint,page_size,item_count,
-   structured_status,semantic_status,candidate_limited,semantic_approximate,person_dependent,expires_at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now()+interval '15 minutes') RETURNING expires_at`,
+   structured_status,semantic_status,candidate_limited,semantic_approximate,person_dependent,taxonomy_dependent,expires_at)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now()+interval '15 minutes') RETURNING expires_at`,
 		windowID, owner, queryFingerprint, nonce, refs.scoreVersion, refs.orderVersion, profile, pageSize, len(refs.items),
-		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate, refs.personDependent).Scan(&expiresAt)
+		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate, refs.personDependent, refs.taxonomyDependent).Scan(&expiresAt)
 	if err != nil {
 		return "", diagnostics.At(err)
 	}
 	for ordinal, ref := range refs.items {
+		fingerprint, fingerprintErr := keyedMetadataFingerprint(s.FingerprintKey, ref.metadataDigest)
+		if fingerprintErr != nil {
+			return "", fingerprintErr
+		}
 		var segment any
 		if ref.bestSegmentID != uuid.Nil {
 			segment = ref.bestSegmentID
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,document_updated_at,best_segment_id,excerpt_status)
-   VALUES ($1,$2,$3,$4,$5,$6)`, windowID, ordinal, ref.documentID, ref.documentRevision, segment, ref.excerptStatus); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status)
+   VALUES ($1,$2,$3,$4,$5,$6,$7)`, windowID, ordinal, ref.documentID, ref.documentRevision, fingerprint[:], segment, ref.excerptStatus); err != nil {
 			return "", diagnostics.At(err)
 		}
 	}
@@ -188,10 +194,10 @@ func (s PostgresAutomaticWindows) issueNextTicket(ctx context.Context, user uuid
 		AND expires_at=$5 AND expires_at>now() AND page_size=$6 AND item_count=$7
 		AND score_version=$8 AND order_version=$9 AND profile_fingerprint IS NOT DISTINCT FROM $10
 		AND structured_status=$11 AND semantic_status=$12 AND candidate_limited=$13 AND semantic_approximate=$14
-		AND person_dependent=$15 FOR UPDATE`, window.id, user,
+		AND person_dependent=$15 AND taxonomy_dependent=$16 FOR UPDATE`, window.id, user,
 		window.queryFingerprint, window.cursorNonce, window.expiresAt, window.pageSize, len(window.items),
 		window.scoreVersion, window.orderVersion, window.profileFingerprint, window.structuredStatus, window.semanticStatus,
-		window.candidateLimited, window.semanticApproximate, window.personDependent).Scan(&id)
+		window.candidateLimited, window.semanticApproximate, window.personDependent, window.taxonomyDependent).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrAutomaticWindowInvalid
 	}
@@ -274,12 +280,12 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 	window := automaticStoredWindow{owner: user, items: []automaticWindowItemRef{}}
 	var count int
 	err = tx.QueryRow(ctx, `SELECT w.id,c.consumed,w.page_size,w.item_count,w.query_fingerprint,w.cursor_nonce,w.expires_at,w.score_version,w.order_version,
-  w.profile_fingerprint,w.structured_status,w.semantic_status,w.candidate_limited,w.semantic_approximate,w.person_dependent
+  w.profile_fingerprint,w.structured_status,w.semantic_status,w.candidate_limited,w.semantic_approximate,w.person_dependent,w.taxonomy_dependent
   FROM discovery_result_window_cursors c JOIN discovery_result_windows w ON w.id=c.window_id
   WHERE c.token_hash=$1 AND w.user_id=$2 AND w.expires_at>now()`, hash[:], user).
 		Scan(&window.id, &window.consumed, &window.pageSize, &count, &window.queryFingerprint, &window.cursorNonce, &window.expiresAt, &window.scoreVersion,
 			&window.orderVersion, &window.profileFingerprint, &window.structuredStatus, &window.semanticStatus,
-			&window.candidateLimited, &window.semanticApproximate, &window.personDependent)
+			&window.candidateLimited, &window.semanticApproximate, &window.personDependent, &window.taxonomyDependent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
@@ -300,7 +306,7 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 	if subtle.ConstantTimeCompare(secret, expectedSecret) != 1 {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
-	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,document_updated_at,best_segment_id,excerpt_status FROM discovery_result_window_items
+	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status FROM discovery_result_window_items
   WHERE window_id=$1 ORDER BY ordinal`, window.id)
 	if err != nil {
 		return automaticStoredWindow{}, diagnostics.At(err)
@@ -309,13 +315,15 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 		var ordinal int
 		var ref automaticWindowItemRef
 		var segment *uuid.UUID
-		if err = rows.Scan(&ordinal, &ref.documentID, &ref.documentRevision, &segment, &ref.excerptStatus); err != nil {
+		var fingerprint []byte
+		if err = rows.Scan(&ordinal, &ref.documentID, &ref.documentRevision, &fingerprint, &segment, &ref.excerptStatus); err != nil {
 			break
 		}
-		if ordinal != len(window.items) || ref.documentID == uuid.Nil || ref.documentRevision.IsZero() {
+		if ordinal != len(window.items) || ref.documentID == uuid.Nil || ref.documentRevision.IsZero() || len(fingerprint) != 32 {
 			err = ErrAutomaticWindowInvalid
 			break
 		}
+		copy(ref.metadataFingerprint[:], fingerprint)
 		if segment != nil {
 			ref.bestSegmentID = *segment
 		}

@@ -70,12 +70,12 @@ func TestDiscoveryWindowMigrationBoundsReferencesAndCascadesOwner(t *testing.T) 
 	}
 	fingerprint := make([]byte, 32)
 	_, err := db.Exec(ctx, `INSERT INTO discovery_result_windows
- (id,user_id,query_fingerprint,cursor_nonce,score_version,order_version,page_size,item_count,structured_status,semantic_status,candidate_limited,semantic_approximate,person_dependent,expires_at)
- VALUES ($1,$2,$3,$6,$4,$5,20,1,'ok','not_requested',false,false,false,now()+interval '15 minutes')`, window, user, fingerprint, ScoreVersion, AutomaticOrderVersion, make([]byte, 32))
+ (id,user_id,query_fingerprint,cursor_nonce,score_version,order_version,page_size,item_count,structured_status,semantic_status,candidate_limited,semantic_approximate,person_dependent,taxonomy_dependent,expires_at)
+ VALUES ($1,$2,$3,$6,$4,$5,20,1,'ok','not_requested',false,false,false,false,now()+interval '15 minutes')`, window, user, fingerprint, ScoreVersion, AutomaticOrderVersion, make([]byte, 32))
 	if err != nil {
 		t.Fatal("valid short-lived window rejected", err)
 	}
-	if _, err = db.Exec(ctx, `INSERT INTO discovery_result_window_items VALUES ($1,0,$2,now(),NULL,'metadata_only')`, window, doc); err != nil {
+	if _, err = db.Exec(ctx, `INSERT INTO discovery_result_window_items VALUES ($1,0,$2,now(),decode(repeat('aa',32),'hex'),NULL,'metadata_only')`, window, doc); err != nil {
 		t.Fatal(err)
 	}
 	tokenHash := make([]byte, 32)
@@ -86,8 +86,9 @@ func TestDiscoveryWindowMigrationBoundsReferencesAndCascadesOwner(t *testing.T) 
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO discovery_result_window_items VALUES ($1,1,$2,now(),NULL,'metadata_only')`, []any{window, doc}},
-		{`INSERT INTO discovery_result_window_items VALUES ($1,1,$2,now(),NULL,'checked_ann')`, []any{window, uuid.New()}},
+		{`INSERT INTO discovery_result_window_items VALUES ($1,1,$2,now(),decode(repeat('aa',32),'hex'),NULL,'metadata_only')`, []any{window, doc}},
+		{`INSERT INTO discovery_result_window_items VALUES ($1,1,$2,now(),decode(repeat('aa',32),'hex'),NULL,'checked_ann')`, []any{window, uuid.New()}},
+		{`INSERT INTO discovery_result_window_items VALUES ($1,1,$2,now(),decode('aa','hex'),NULL,'metadata_only')`, []any{window, uuid.New()}},
 		{`INSERT INTO discovery_result_window_cursors VALUES ($1,$2,201)`, []any{append([]byte{1}, make([]byte, 31)...), window}},
 		{`UPDATE discovery_result_windows SET expires_at=created_at+interval '16 minutes' WHERE id=$1`, []any{window}},
 		{`UPDATE discovery_result_windows SET item_count=201 WHERE id=$1`, []any{window}},

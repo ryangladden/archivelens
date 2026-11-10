@@ -12,11 +12,13 @@ import (
 
 func privateTestWindowRefs(owner uuid.UUID) automaticWindowReferences {
 	revision := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+	items := make([]automaticWindowItemRef, 2)
+	for i := range items {
+		id := uuid.New()
+		items[i] = automaticWindowItemRef{documentID: id, documentRevision: revision, metadataDigest: metadataSnapshotDigest(StructuredEvidence{DocumentID: id, Title: "fixture title", DocumentType: "letter"}), excerptStatus: "metadata_only"}
+	}
 	return automaticWindowReferences{owner: owner, scoreVersion: ScoreVersion, orderVersion: AutomaticOrderVersion,
-		structuredStatus: "ok", semanticStatus: "not_requested", items: []automaticWindowItemRef{
-			{documentID: uuid.New(), documentRevision: revision, excerptStatus: "metadata_only"},
-			{documentID: uuid.New(), documentRevision: revision, excerptStatus: "metadata_only"},
-		}}
+		structuredStatus: "ok", semanticStatus: "not_requested", items: items}
 }
 func privateTestPlan() AutomaticCriteriaPlan {
 	return AutomaticCriteriaPlan{Query: "letters mentioning private Bea"}
@@ -40,6 +42,7 @@ func TestPostgresAutomaticWindowOwnerTicketAndExpiry(t *testing.T) {
 	}
 	first, err := store.Lookup(ctx, user, ticket)
 	if err != nil || first.owner != user || first.consumed != 1 || first.pageSize != 1 || len(first.items) != 2 ||
+		first.items[0].metadataDigest != ([32]byte{}) || first.items[0].metadataFingerprint == refs.items[0].metadataDigest ||
 		first.items[0].documentID != refs.items[0].documentID || first.items[1].documentID != refs.items[1].documentID ||
 		!bytes.Equal(first.queryFingerprint, fingerprint) || first.scoreVersion != ScoreVersion || first.orderVersion != AutomaticOrderVersion {
 		t.Fatal("owner did not read bounded ordered references", first, err)
@@ -77,7 +80,8 @@ func TestPostgresAutomaticWindowNextTicketIsIdempotentAndOwnerScoped(t *testing.
 	}
 	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
 	refs := privateTestWindowRefs(user)
-	refs.items = append(refs.items, automaticWindowItemRef{documentID: uuid.New(), documentRevision: refs.items[0].documentRevision, excerptStatus: "metadata_only"})
+	id := uuid.New()
+	refs.items = append(refs.items, automaticWindowItemRef{documentID: id, documentRevision: refs.items[0].documentRevision, metadataDigest: metadataSnapshotDigest(StructuredEvidence{DocumentID: id, Title: "fixture title", DocumentType: "letter"}), excerptStatus: "metadata_only"})
 	first, err := store.Create(ctx, refs, privateTestPlan(), 1)
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +260,11 @@ func TestPostgresAutomaticWindowRejectsInvalidAndChangedReferences(t *testing.T)
 		t.Fatal("duplicate ordered ID entered window", err)
 	}
 	refs = privateTestWindowRefs(user)
+	refs.items[0].metadataDigest = [32]byte{}
+	if token, err := store.Create(ctx, refs, privateTestPlan(), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("metadata snapshot absent from candidate", token, err)
+	}
+	refs = privateTestWindowRefs(user)
 	personPlan := privateTestPlan()
 	personPlan.People = []AutomaticPersonCriterion{{Role: "author"}}
 	if token, err := store.Create(ctx, refs, personPlan, 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
@@ -264,6 +273,16 @@ func TestPostgresAutomaticWindowRejectsInvalidAndChangedReferences(t *testing.T)
 	refs.personDependent = true
 	if token, err := store.Create(ctx, refs, privateTestPlan(), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
 		t.Fatal("Person-independent plan was saved as Person-dependent", token, err)
+	}
+	refs = privateTestWindowRefs(user)
+	taxonomyPlan := privateTestPlan()
+	taxonomyPlan.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
+	if token, err := store.Create(ctx, refs, taxonomyPlan, 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("taxonomy-dependent plan was saved as metadata-only", token, err)
+	}
+	refs.taxonomyDependent = true
+	if token, err := store.Create(ctx, refs, privateTestPlan(), 1); !errors.Is(err, ErrInvalidCandidate) || token != "" {
+		t.Fatal("metadata-only plan was saved with taxonomy dependency", token, err)
 	}
 	refs = privateTestWindowRefs(user)
 	semanticPlan := privateTestPlan()
