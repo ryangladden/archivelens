@@ -6,11 +6,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// automaticWindowReferences is a deliberately private ordered reference list.
-// It is NOT persisted, a cursor, a permission grant or a replacement for the
-// full current-window recheck. Never put excerpts, titles, query text, Person
-// names/aliases, page citations, presigned URLs or credentials in these refs.
-// A later multi-instance window schema requires an explicit privacy review.
+// automaticWindowReferences is a deliberately private in-process handoff.
+// The PostgreSQL store persists only bounded IDs, revisions and keyed digests
+// derived from it, never its unkeyed metadata intermediates. Neither shape is
+// a cursor, permission grant or replacement for a full current-window recheck.
+// Never put excerpts, titles, query text, Person names/aliases, page citations,
+// presigned URLs or credentials in these refs.
 type automaticWindowReferences struct {
 	owner               uuid.UUID
 	scoreVersion        string
