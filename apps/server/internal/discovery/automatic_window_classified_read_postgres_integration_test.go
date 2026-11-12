@@ -18,13 +18,13 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 		`CREATE TABLE document_permissions (document_id uuid,user_id uuid)`,
 		`CREATE TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
-		`CREATE TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz)`,
-		`CREATE TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,emotion_taxonomy_version text,theme_taxonomy_version text)`,
+		`CREATE TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
+		`CREATE TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,emotion_taxonomy_version text,theme_taxonomy_version text,expected_segment_count integer)`,
 		`CREATE TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,first_span_id uuid,last_span_id uuid)`,
 		`CREATE TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
 		`CREATE TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
 		`CREATE TABLE page_spans (page_id uuid,span_id uuid)`,
-		`CREATE TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text)`,
+		`CREATE TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
@@ -42,11 +42,11 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 		{`INSERT INTO document_permissions VALUES ($1,$3),($2,$3)`, []any{classDoc, metaDoc, user}},
 		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3)`, []any{trans, classDoc, updated}},
 		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4)`, []any{norm, classDoc, trans, updated}},
-		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4)`, []any{segRun, classDoc, norm, updated}},
-		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,'emotions-v2','themes-v2')`, []any{run, classDoc, segRun, updated}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4,1)`, []any{segRun, classDoc, norm, updated}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,'emotions-v2','themes-v2',1)`, []any{run, classDoc, segRun, updated}},
 		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first, last, trans}},
 		{`INSERT INTO document_segments VALUES ($1,$2,'private full content',$3,$4)`, []any{seg, segRun, first, last}},
-		{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('private full content','UTF8')),'hex'))`, []any{run, seg}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('private full content','UTF8')),'hex'),'["joy"]','','["family_life"]')`, []any{run, seg}},
 		{`INSERT INTO pages VALUES ($1,$2,2)`, []any{page, classDoc}},
 		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page, first}},
 	} {
@@ -97,6 +97,35 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	}
 	if checked, err := check(); err != nil || len(checked) != 1 || !reflect.DeepEqual(checked[0], original[0]) {
 		t.Fatal("same snapshot failed to recheck whole classified order", checked, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=2 WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("incomplete current run passed selected excerpt check", leaked, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=1 WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM segment_classifications WHERE classification_run_id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("missing classified segment became a complete nonmatch", leaked, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('private full content','UTF8')),'hex'),'["joy"]','','["family_life"]')`, run, seg); err != nil {
+		t.Fatal(err)
+	}
+	// A same-run taxonomy edit is NOT detected by this helper: the future
+	// original-label witness must reject it before any cursor can deliver.
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["education_learning"]' WHERE classification_run_id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if checked, err := check(); err != nil || len(checked) != 1 {
+		t.Fatal("test requires a currently complete run despite changed original labels", checked, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["family_life"]' WHERE classification_run_id=$1`, run); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, classDoc, user); err != nil {
 		t.Fatal(err)
