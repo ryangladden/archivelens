@@ -1,0 +1,130 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Two database sessions validate the same snapshot boundary as a future
+// result page: a committed revocation after the read snapshot cannot retract
+// that in-flight read, but a fresh transaction must observe it.
+func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChanges(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	for _, sql := range []string{
+		`CREATE TABLE documents (id uuid PRIMARY KEY,upload_state text,medium text)`,
+		`CREATE TABLE document_permissions (document_id uuid,user_id uuid)`,
+		`CREATE TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,emotion_taxonomy_version text,theme_taxonomy_version text)`,
+		`CREATE TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,first_span_id uuid,last_span_id uuid)`,
+		`CREATE TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
+		`CREATE TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
+		`CREATE TABLE page_spans (page_id uuid,span_id uuid)`,
+		`CREATE TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text)`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user, doc, trans, norm, segRun, run, seg, first, last, page := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, record := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO users VALUES ($1)`, []any{user}},
+		{`INSERT INTO documents VALUES ($1,'uploaded','visual')`, []any{doc}},
+		{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{doc, user}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-01-01')`, []any{trans, doc}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{norm, doc, trans}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{segRun, doc, norm}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01','emotions-v2','themes-v2')`, []any{run, doc, segRun}},
+		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first, last, trans}},
+		{`INSERT INTO document_segments VALUES ($1,$2,'private current passage',$3,$4)`, []any{seg, segRun, first, last}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('private current passage','UTF8')),'hex'))`, []any{run, seg}},
+		{`INSERT INTO pages VALUES ($1,$2,4)`, []any{page, doc}},
+		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page, first}},
+	} {
+		if _, err := db.Exec(ctx, record.sql, record.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := []ClassifiedSegment{{DocumentID: doc, SegmentID: seg, SegmentationRunID: segRun, ClassificationRunID: run, FirstSpanID: first, LastSpanID: last}}
+	original, err := (PostgresStructuredPassageText{DB: db}).LoadStructuredPassageTexts(ctx, user, refs)
+	if err != nil || len(original) != 1 || original[0].Snippet != "private current passage" || !reflect.DeepEqual(original[0].Pages, []int{4}) {
+		t.Fatal("initial permitted excerpt/citation not checked", original, err)
+	}
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	before, err := RecheckStructuredPassageTextsTx(ctx, tx, user, refs, original)
+	if err != nil || !reflect.DeepEqual(before, original) {
+		t.Fatal("prior read snapshot was inconsistent", before, err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, doc, user); err != nil {
+		t.Fatal(err)
+	}
+	inFlight, err := RecheckStructuredPassageTextsTx(ctx, tx, user, refs, original)
+	if err != nil || !reflect.DeepEqual(inFlight, original) {
+		t.Fatal("in-flight snapshot changed after committed revocation", inFlight, err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("next read did not observe document permission loss", leaked, err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, doc, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE pages SET page_number=7 WHERE id=$1`, page); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("changed citation page survived fresh snapshot", leaked, err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE pages SET page_number=4 WHERE id=$1`, page); err != nil {
+		t.Fatal(err)
+	}
+	newRun := uuid.New()
+	if _, err = db.Exec(ctx, `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2027-01-01','emotions-v2','themes-v2')`, newRun, doc, segRun); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("replaced classification survived fresh snapshot", leaked, err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM classification_runs WHERE id=$1`, newRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE document_segments SET content='changed passage' WHERE id=$1`, seg); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("changed segment content survived fresh snapshot", leaked, err)
+	}
+}
+
+func loadCheckedPassageSnapshot(ctx context.Context, db interface {
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+}, user uuid.UUID, refs []ClassifiedSegment, earlier []StructuredPassageText) ([]StructuredPassageText, error) {
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	current, err := RecheckStructuredPassageTextsTx(ctx, tx, user, refs, earlier)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return current, nil
+}
