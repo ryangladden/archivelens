@@ -153,16 +153,22 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 		}
 	}
 	ticket := ""
-	if len(refs.items) > pageSize {
-		ticket, err = deriveAutomaticWindowTicket(s.FingerprintKey, nonce, owner, windowID, pageSize, pageSize, expiresAt,
+	// Every bounded ordinal is immutable at creation. Persist only HMAC-derived
+	// token hashes (at most 199), so concurrent checked reads need no cursor
+	// write and can safely repeat the same position in one read snapshot.
+	for consumed := pageSize; consumed < len(refs.items); consumed += pageSize {
+		issued, deriveErr := deriveAutomaticWindowTicket(s.FingerprintKey, nonce, owner, windowID, consumed, pageSize, expiresAt,
 			queryFingerprint, profile, refs.scoreVersion, refs.orderVersion)
-		if err != nil {
-			return "", err
+		if deriveErr != nil {
+			return "", deriveErr
 		}
-		secret, _ := base64.RawURLEncoding.DecodeString(ticket)
+		if consumed == pageSize {
+			ticket = issued
+		}
+		secret, _ := base64.RawURLEncoding.DecodeString(issued)
 		hash := sha256.Sum256(secret)
 		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_cursors(token_hash,window_id,consumed)
-   VALUES ($1,$2,$3)`, hash[:], windowID, pageSize); err != nil {
+   VALUES ($1,$2,$3)`, hash[:], windowID, consumed); err != nil {
 			return "", diagnostics.At(err)
 		}
 	}
