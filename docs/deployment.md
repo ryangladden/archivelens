@@ -171,7 +171,7 @@ The development Compose file mounts all current migrations into PostgreSQL initi
 a fresh volume. This does not migrate an existing volume. Existing installations must apply
 ordered migrations explicitly before starting an incompatible API version. A production
 deployment should use a dedicated migration step rather than relying on initialization mounts.
-The ordered migration set currently ends at `000034_discovery_result_windows.up.sql`. Existing databases
+The ordered migration set currently ends at `000035_discovery_classified_window_refs.up.sql`. Existing databases
 must apply every unapplied migration in order. The later migrations add continuous text, reviewable
 suggestions, recovered lines/drafts, segment classification, durable embeddings, and profile-specific
 HNSW indexes; migration 000031 adds private, preview-gated Discovery review drafts,
@@ -184,7 +184,11 @@ release; other existing databases must apply unapplied migrations in order. The
 development API alone was rebuilt through `7f962f8` after checking zero active
 jobs and migration 000034. Its opt-in expired-window cleanup remains off;
 web, worker and backing services were not recreated, and the public Discovery
-search route remains absent.
+search route remains absent. Migration 000035 introduces attempt-independent,
+non-text classified source revision identifiers on temporary window items; it
+retires earlier classified windows with no provable source. It is committed but
+**not applied** to the existing development database, and this is not a
+search route or approval to deploy a server requiring it.
 Compose initialization mounts do not migrate an existing volume. Rebuild the Python
 worker when its dependencies or image configuration change.
 

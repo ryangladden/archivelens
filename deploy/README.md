@@ -59,10 +59,14 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest ordered migration currently is `000034_discovery_result_windows.up.sql`.
+The latest ordered migration currently is `000035_discovery_classified_window_refs.up.sql`.
 The existing local development database received 000034 after 000033 using
 `make migrate-discovery-result-windows`; other existing databases still need
-that migration before using the internal result-window store. These tables
+that migration before using the internal result-window store. Migration 000035
+adds non-text classified run/span references and invalidates old, unprovable
+classified temporary windows; it has **not** been applied to the existing
+development database. Apply it separately before using a server build that
+writes the new reference columns; neither migration enables public search. These tables
 are not a public Discovery search route; rebuilding the API does not apply
 migrations. After applying 000034, operators can opt in to bounded expired-window
 cleanup with `DISCOVERY_WINDOW_CLEANUP_ENABLED=true` (default off, interval

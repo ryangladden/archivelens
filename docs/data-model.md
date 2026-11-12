@@ -10,8 +10,12 @@ references and the checked `documents.updated_at` revision for each document, ke
 fingerprints of its ranked metadata (title, type, date and precision) and query, a random cursor nonce, source/cap states and expiry, never document text,
 Person names/aliases, query text,
 raw vectors, page content or pre-signed URLs. The existing development database has received
-000034 explicitly; Compose mounts it only on fresh volumes. The ordered SQL migrations
-in `apps/server/migrations` remain the executable schema source of truth.
+000034 explicitly; Compose mounts it only on fresh volumes. Migration 000035
+adds only classified run, segmentation run and first/last span IDs to a
+`checked_classification` reference, never text/pages/labels. It retires old
+classified temporary windows lacking provenance and is **not applied** to the
+existing development database. The ordered SQL migrations in
+`apps/server/migrations` remain the executable schema source of truth.
 
 ## Users
 
