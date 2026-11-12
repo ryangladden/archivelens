@@ -2,10 +2,12 @@ package discovery
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
@@ -43,22 +45,71 @@ func boundedStructuredSnippet(content string) string {
 // window does not authorize dereferencing a stale or revoked segment. This
 // reader returns nothing unless every requested reference remains current.
 func (s PostgresStructuredPassageText) LoadStructuredPassageTexts(ctx context.Context, user uuid.UUID, segments []ClassifiedSegment) ([]StructuredPassageText, error) {
+	ids, expected, err := validateStructuredPassageReferences(user, segments)
+	if err != nil {
+		return nil, err
+	}
+	if s.DB == nil {
+		return nil, ErrStructuredEvidenceUnavailable
+	}
+	return loadStructuredPassageTexts(ctx, s.DB, user, segments, ids, expected)
+}
+
+// LoadStructuredPassageTextsTx must share the caller's authorization snapshot.
+// A saved window's segment ID alone cannot supply the run/span revision proof
+// required by ClassifiedSegment; do not pass an invented reference or use
+// this method as a public cursor reader.
+func LoadStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, segments []ClassifiedSegment) ([]StructuredPassageText, error) {
+	ids, expected, err := validateStructuredPassageReferences(user, segments)
+	if err != nil {
+		return nil, err
+	}
+	if tx == nil {
+		return nil, ErrStructuredEvidenceUnavailable
+	}
+	return loadStructuredPassageTexts(ctx, tx, user, segments, ids, expected)
+}
+
+// RecheckStructuredPassageTextsTx refuses changed snippets or linked pages
+// within the caller's consistent permission/evidence read. Earlier values
+// must come from a separately checked in-process handoff, never client input.
+// This does not prove taxonomy criteria, selected People, or an old cursor rank.
+func RecheckStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, refs []ClassifiedSegment, earlier []StructuredPassageText) ([]StructuredPassageText, error) {
+	if err := validateStructuredPassageTexts(refs, earlier); err != nil {
+		return nil, err
+	}
+	current, err := LoadStructuredPassageTextsTx(ctx, tx, user, refs)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateStructuredPassageTexts(refs, current); err != nil || !reflect.DeepEqual(current, earlier) {
+		return nil, ErrStructuredEvidenceChanged
+	}
+	return current, nil
+}
+
+type structuredPassageQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func validateStructuredPassageReferences(user uuid.UUID, segments []ClassifiedSegment) ([]uuid.UUID, map[uuid.UUID]ClassifiedSegment, error) {
 	if user == uuid.Nil || len(segments) == 0 || len(segments) > MaxStructuredDocuments*maxClassifiedSegmentsPerDocument {
-		return nil, ErrInvalidCandidate
+		return nil, nil, ErrInvalidCandidate
 	}
 	ids := make([]uuid.UUID, 0, len(segments))
 	expected := map[uuid.UUID]ClassifiedSegment{}
 	for _, segment := range segments {
 		if segment.DocumentID == uuid.Nil || segment.SegmentID == uuid.Nil || segment.ClassificationRunID == uuid.Nil || segment.SegmentationRunID == uuid.Nil || segment.FirstSpanID == uuid.Nil || segment.LastSpanID == uuid.Nil || expected[segment.SegmentID].SegmentID != uuid.Nil {
-			return nil, ErrInvalidCandidate
+			return nil, nil, ErrInvalidCandidate
 		}
 		expected[segment.SegmentID] = segment
 		ids = append(ids, segment.SegmentID)
 	}
-	if s.DB == nil {
-		return nil, ErrStructuredEvidenceUnavailable
-	}
-	rows, err := s.DB.Query(ctx, `WITH wanted AS (SELECT segment_id,position FROM unnest($2::uuid[]) WITH ORDINALITY AS selected(segment_id,position))
+	return ids, expected, nil
+}
+
+func loadStructuredPassageTexts(ctx context.Context, reader structuredPassageQuerier, user uuid.UUID, segments []ClassifiedSegment, ids []uuid.UUID, expected map[uuid.UUID]ClassifiedSegment) ([]StructuredPassageText, error) {
+	rows, err := reader.Query(ctx, `WITH wanted AS (SELECT segment_id,position FROM unnest($2::uuid[]) WITH ORDINALITY AS selected(segment_id,position))
       SELECT wanted.segment_id,d.id,seg.content,seg.segmentation_run_id,c.id,seg.first_span_id,seg.last_span_id,
         ARRAY(SELECT number FROM (
           SELECT DISTINCT p.page_number AS number

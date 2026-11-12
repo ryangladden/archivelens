@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -191,6 +192,46 @@ func TestStructuredWindowEndToEndScopesMetadataTaxonomyAliasesAndRevisions(t *te
 	if err != nil || len(texts) != 1 || texts[0].DocumentID != classDoc || texts[0].Snippet != "verified passage" ||
 		!reflect.DeepEqual(texts[0].Pages, []int{2, 5, 20}) || texts[0].PagesLimited {
 		t.Fatalf("authorized current segment citation was not exact: %+v %v", texts, err)
+	}
+	// Recheck current classification, span content and page links inside the
+	// SAME caller-supplied transaction as a future result-page authorization
+	// read. Roll back each mutation so the existing window fixture stays intact.
+	passageRefs := result.Passages[0].Segments
+	passageTx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := RecheckStructuredPassageTextsTx(ctx, passageTx, user, passageRefs, texts); err != nil || !reflect.DeepEqual(fresh, texts) {
+		passageTx.Rollback(ctx)
+		t.Fatal("current passage failed same-snapshot recheck", fresh, err)
+	}
+	if err := passageTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutation := range []struct {
+		label, sql string
+		args       []any
+	}{
+		{"permission", `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, []any{classDoc, user}},
+		{"linked page", `UPDATE pages SET page_number=6 WHERE document_id=$1 AND page_number=5`, []any{classDoc}},
+		{"segment content", `UPDATE document_segments SET content='changed passage' WHERE id=$1`, []any{passageRefs[0].SegmentID}},
+		{"classification revision", `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2027-01-01',1,'emotions-v2','themes-v2')`, []any{uuid.New(), classDoc, passageRefs[0].SegmentationRunID}},
+	} {
+		writeTx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = writeTx.Exec(ctx, mutation.sql, mutation.args...); err != nil {
+			writeTx.Rollback(ctx)
+			t.Fatal(mutation.label, err)
+		}
+		if leaked, err := RecheckStructuredPassageTextsTx(ctx, writeTx, user, passageRefs, texts); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+			writeTx.Rollback(ctx)
+			t.Fatal("changed passage evidence escaped same transaction", mutation.label, leaked, err)
+		}
+		if err = writeTx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if coverage, err := SummarizeMatchingPages([][]int{texts[0].Pages}); err != nil || !reflect.DeepEqual(coverage.Ranges, []PageRange{{First: 2, Last: 2}, {First: 5, Last: 5}, {First: 20, Last: 20}}) {
 		t.Fatal("nonconsecutive pages were fabricated into a range", coverage, err)
