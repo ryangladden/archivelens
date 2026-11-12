@@ -188,8 +188,9 @@ search route remains absent. Migrations 000035 and 000036 introduce non-text cla
 and a keyed full-content/bounded-citation witness on temporary window items;
 each retires older classified windows without the required proof. Both were
 explicitly applied to the existing development database, after checking zero
-nonterminal jobs and zero window rows. The new API code has **not** been deployed;
-this is not a search route or authorization to deploy it.
+nonterminal jobs and zero window rows. The development API alone was subsequently rebuilt through `ce05303` after checking zero
+nonterminal jobs, migrations 000035–000036, and zero window rows. Web, worker and backing
+services were not rebuilt; cleanup remains off and the search POST remains 404.
 Compose initialization mounts do not migrate an existing volume. Rebuild the Python
 worker when its dependencies or image configuration change.
 

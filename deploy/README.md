@@ -66,7 +66,9 @@ applying 000035 and 000036. Other existing databases need their unapplied migrat
 in order before using an updated internal store. Migration 000035 adds non-text
 classified run/span references; 000036 adds a keyed whole-content and bounded
 citation witness. Both retire older classified windows that cannot prove their
-original source/evidence. Neither enables classified cursor delivery or public search. These tables
+original source/evidence. Neither enables classified cursor delivery or public search. After checking zero
+nonterminal jobs and both migrations, the development API alone was rebuilt through
+`ce05303`; web, worker and backing services were unchanged. These tables
 are not a public Discovery search route; rebuilding the API does not apply
 migrations. After applying 000034, operators can opt in to bounded expired-window
 cleanup with `DISCOVERY_WINDOW_CLEANUP_ENABLED=true` (default off, interval
