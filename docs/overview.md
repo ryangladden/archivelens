@@ -16,6 +16,7 @@ Archive Lens is an open-source, self-hostable archive for narrative documents. I
 - [Error handling and logging](error-handling-and-logging.md) — safe public errors and diagnostic conventions.
 - [Search design](search-design.md) — implemented exact/fuzzy/semantic search and Discovery status.
 - [Discovery search plan](discovery-search-plan.md) — planned natural-language search contract, UX, saving, ranking, and delivery gates.
+- [Discovery agent handoff](discovery-agent-handoff.md) — concise current development/migration boundary, internal witness status, and safe next steps for a fresh contributor.
 - [Frontend design](frontend-design.md) — application areas and viewer behavior.
 - [Current status and roadmap](current-status-roadmap.md) — current capabilities, operational caveats, and remaining work.
 - [Architecture decisions](decisions/README.md) — open cross-cutting decisions.

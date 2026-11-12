@@ -194,7 +194,10 @@ services were not rebuilt; cleanup remains off and the search POST remains 404.
 Two later complete-current-run private checks were pushed and the development API
 alone was rebuilt through `7460845` after the same zero-job/migration preflight.
 Readiness and `/discovery` returned 200; anonymous diagnostics returned 401 and
-Discovery search POST 404. Other services were not rebuilt.
+Discovery search POST 404. Other services were not rebuilt. The later tested
+`d13146f` in-process label checker has not been rebuilt into the API; pushing
+it or documentation is not deployment. See the [Discovery agent handoff](discovery-agent-handoff.md)
+for the current internal/release boundary.
 Compose initialization mounts do not migrate an existing volume. Rebuild the Python
 worker when its dependencies or image configuration change.
 

@@ -41,18 +41,31 @@ segmentation, and reviewable Person suggestions. If PDFium returns no meaningful
 page, it renders per-page previews and transcription sources and PaddleOCR runs on CPU. Images use the per-page preview and PaddleOCR
 path. Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
 
-Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and semantic search are implemented separately; natural-language parsing and audio remain future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
+Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and semantic search are implemented separately; Discovery interpretation and diagnostics are gated, review-only experiences, **not** document search. Audio remains future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
 
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
 `000036_discovery_classified_excerpt_witness.up.sql`. The existing development database has
 received 000034–000036 in order after 000033; other existing databases must apply their
-unapplied migrations in order. The window store remains internal; neither migration
-enables a public Discovery search route. Other existing databases must apply their unapplied
-migrations in order. Compose mounts initialize only fresh volumes.
+unapplied migrations in order. There is no 000037 migration to apply. The window store
+remains internal; these migrations do not enable a public Discovery search route.
+Compose mounts initialize only fresh volumes.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
+
+## Discovery handoff
+
+Read [`docs/discovery-agent-handoff.md`](docs/discovery-agent-handoff.md) first for the
+current pushed/deployed/migration boundaries, narrow internal cursor implementation,
+confirmed remaining blockers and safe next steps. Follow the canonical
+[`docs/discovery-search-plan.md`](docs/discovery-search-plan.md),
+[`docs/discovery-execution-plan.md`](docs/discovery-execution-plan.md),
+[`docs/discovery-result-contract.md`](docs/discovery-result-contract.md), and
+[`docs/discovery-classified-window-witness-proposal.md`](docs/discovery-classified-window-witness-proposal.md)
+before changing Discovery retrieval or delivery. Development diagnostics are not a
+search release; there is no `/api/v1/discovery/search` route. No classified page,
+Person-dependent cursor or ANN-dependent cursor is permitted by existing witnesses.
 
 ## Worker and PaddleOCR rules
 
