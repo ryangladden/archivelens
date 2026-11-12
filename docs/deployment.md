@@ -191,6 +191,10 @@ explicitly applied to the existing development database, after checking zero
 nonterminal jobs and zero window rows. The development API alone was subsequently rebuilt through `ce05303` after checking zero
 nonterminal jobs, migrations 000035–000036, and zero window rows. Web, worker and backing
 services were not rebuilt; cleanup remains off and the search POST remains 404.
+Two later complete-current-run private checks were pushed and the development API
+alone was rebuilt through `7460845` after the same zero-job/migration preflight.
+Readiness and `/discovery` returned 200; anonymous diagnostics returned 401 and
+Discovery search POST 404. Other services were not rebuilt.
 Compose initialization mounts do not migrate an existing volume. Rebuild the Python
 worker when its dependencies or image configuration change.
 
