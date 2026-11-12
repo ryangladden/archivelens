@@ -74,6 +74,25 @@ func LoadStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID
 	return loadStructuredPassageTexts(ctx, tx, user, segments, ids, expected)
 }
 
+// LoadSavedClassifiedExcerptTx reconstructs ONLY the saved classified source
+// IDs and checks that the selected segment, current run, and document access
+// still agree in the caller's transaction. The current excerpt is NOT evidence
+// that an earlier rank, taxonomy, content or citation is unchanged: without a
+// separately checked prior witness it must never be used as a cursor result.
+func LoadSavedClassifiedExcerptTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, saved automaticWindowItemRef) (StructuredPassageText, error) {
+	if saved.excerptStatus != "checked_classification" || saved.documentID == uuid.Nil || saved.bestSegmentID == uuid.Nil || !saved.classifiedSource.complete() {
+		return StructuredPassageText{}, ErrStructuredEvidenceChanged
+	}
+	source := ClassifiedSegment{DocumentID: saved.documentID, SegmentID: saved.bestSegmentID,
+		ClassificationRunID: saved.classifiedSource.classificationRunID, SegmentationRunID: saved.classifiedSource.segmentationRunID,
+		FirstSpanID: saved.classifiedSource.firstSpanID, LastSpanID: saved.classifiedSource.lastSpanID}
+	current, err := LoadStructuredPassageTextsTx(ctx, tx, user, []ClassifiedSegment{source})
+	if err != nil {
+		return StructuredPassageText{}, err
+	}
+	return current[0], nil
+}
+
 // RecheckSelectedClassifiedExcerptTx binds an already-checked in-process
 // classification source to the SAVED selected document/segment ID before the
 // transaction rechecks the current excerpt and citations. Metadata and

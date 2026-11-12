@@ -75,6 +75,14 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	if selected, err := RecheckSelectedClassifiedExcerptTx(ctx, tx, user, saved, refs[0], original[0]); err != nil || !reflect.DeepEqual(selected, original[0]) {
 		t.Fatal("saved segment ID did not bind current classified excerpt", selected, err)
 	}
+	if current, err := LoadSavedClassifiedExcerptTx(ctx, tx, user, saved); err != nil || !reflect.DeepEqual(current, original[0]) {
+		t.Fatal("saved run/span source did not reconstruct a current permitted segment", current, err)
+	}
+	invalidSource := saved
+	invalidSource.classifiedSource.classificationRunID = uuid.New()
+	if leaked, err := LoadSavedClassifiedExcerptTx(ctx, tx, user, invalidSource); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("fabricated complete run IDs resolved a different segment", leaked, err)
+	}
 	forgedRun := refs[0]
 	forgedRun.ClassificationRunID = uuid.New()
 	if leaked, err := RecheckSelectedClassifiedExcerptTx(ctx, tx, user, saved, forgedRun, original[0]); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
@@ -102,6 +110,16 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	}
 	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("next read did not observe document permission loss", leaked, err)
+	}
+	fresh, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := LoadSavedClassifiedExcerptTx(ctx, fresh, user, saved); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("saved source bypassed revoked document permission", leaked, err)
+	}
+	if err := fresh.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, doc, user); err != nil {
 		t.Fatal(err)
