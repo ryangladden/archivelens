@@ -66,6 +66,17 @@ func main() {
 	)
 	go processLineOCRDrafts(ctx, lineRecovery)
 	go reconcileJobs(ctx, jobService, cfg.JobReconcileInterval)
+	if cfg.DiscoveryWindowCleanup {
+		go func() {
+			purger := discovery.PostgresAutomaticWindows{DB: db} // cleanup never needs the cursor HMAC key
+			err := discovery.RunWindowCleanup(ctx, purger, cfg.DiscoveryWindowCleanupInterval, func(err error) {
+				safeFailureEvent(log.Error(), err).Msg("Discovery window cleanup failed")
+			})
+			if err != nil && ctx.Err() == nil {
+				safeFailureEvent(log.Error(), err).Msg("Discovery window cleanup stopped")
+			}
+		}()
+	}
 	dispatcher := queue.NewDispatcher(cfg.RedisAddress, cfg.WorkerURL, cfg.WorkerServiceToken)
 	if err := dispatcher.Start(); err != nil {
 		safeFailureEvent(log.Fatal(), err).Msg("job dispatcher startup failed")

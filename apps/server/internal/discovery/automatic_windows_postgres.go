@@ -219,8 +219,8 @@ func (s PostgresAutomaticWindows) issueNextTicket(ctx context.Context, user uuid
 }
 
 // PurgeExpired deletes a bounded number of expired owner windows and cascades
-// their references/ticket hashes. A later scheduler may call this; no HTTP
-// endpoint invokes it and expiry already prevents ticket lookups.
+// their references/ticket hashes. The optional API maintenance loop calls it;
+// no HTTP endpoint invokes it and expiry already prevents ticket lookups.
 func (s PostgresAutomaticWindows) PurgeExpired(ctx context.Context, limit int) (int64, error) {
 	if s.DB == nil || limit < 1 || limit > 500 {
 		return 0, ErrInvalidCandidate

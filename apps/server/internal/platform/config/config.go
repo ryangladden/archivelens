@@ -11,50 +11,54 @@ import (
 )
 
 type Config struct {
-	Address              string
-	DatabaseURL          string
-	RedisAddress         string
-	S3Endpoint           string
-	S3PublicEndpoint     string
-	S3Region             string
-	S3Bucket             string
-	S3AccessKeyID        string
-	S3SecretAccessKey    string
-	S3UsePathStyle       bool
-	CookieSecure         bool
-	SessionLifetime      time.Duration
-	PresignLifetime      time.Duration
-	MaximumUploadBytes   int64
-	InternalServiceToken string
-	WorkerURL            string
-	WorkerServiceToken   string
-	DiscoveryPreview     bool
-	DiscoveryDiagnostics bool
-	JobReconcileInterval time.Duration
+	Address                        string
+	DatabaseURL                    string
+	RedisAddress                   string
+	S3Endpoint                     string
+	S3PublicEndpoint               string
+	S3Region                       string
+	S3Bucket                       string
+	S3AccessKeyID                  string
+	S3SecretAccessKey              string
+	S3UsePathStyle                 bool
+	CookieSecure                   bool
+	SessionLifetime                time.Duration
+	PresignLifetime                time.Duration
+	MaximumUploadBytes             int64
+	InternalServiceToken           string
+	WorkerURL                      string
+	WorkerServiceToken             string
+	DiscoveryPreview               bool
+	DiscoveryDiagnostics           bool
+	DiscoveryWindowCleanup         bool
+	DiscoveryWindowCleanupInterval time.Duration
+	JobReconcileInterval           time.Duration
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		Address:              env("ARCHIVELENS_ADDRESS", ":8080"),
-		DatabaseURL:          os.Getenv("DATABASE_URL"),
-		RedisAddress:         os.Getenv("VALKEY_ADDRESS"),
-		S3Endpoint:           os.Getenv("S3_ENDPOINT"),
-		S3PublicEndpoint:     os.Getenv("S3_PUBLIC_ENDPOINT"),
-		S3Region:             env("S3_REGION", "us-east-1"),
-		S3Bucket:             os.Getenv("S3_BUCKET"),
-		S3AccessKeyID:        os.Getenv("S3_ACCESS_KEY_ID"),
-		S3SecretAccessKey:    os.Getenv("S3_SECRET_ACCESS_KEY"),
-		S3UsePathStyle:       envBool("S3_USE_PATH_STYLE", true),
-		CookieSecure:         envBool("COOKIE_SECURE", true),
-		SessionLifetime:      envDuration("SESSION_LIFETIME", 30*24*time.Hour),
-		PresignLifetime:      envDuration("PRESIGN_LIFETIME", 15*time.Minute),
-		MaximumUploadBytes:   envInt64("MAXIMUM_UPLOAD_BYTES", 250<<20),
-		InternalServiceToken: os.Getenv("INTERNAL_SERVICE_TOKEN"),
-		WorkerURL:            env("WORKER_URL", "http://localhost:8000"),
-		WorkerServiceToken:   os.Getenv("WORKER_SERVICE_TOKEN"),
-		DiscoveryPreview:     envBool("DISCOVERY_INTERPRET_PREVIEW", false),
-		DiscoveryDiagnostics: envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
-		JobReconcileInterval: envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
+		Address:                        env("ARCHIVELENS_ADDRESS", ":8080"),
+		DatabaseURL:                    os.Getenv("DATABASE_URL"),
+		RedisAddress:                   os.Getenv("VALKEY_ADDRESS"),
+		S3Endpoint:                     os.Getenv("S3_ENDPOINT"),
+		S3PublicEndpoint:               os.Getenv("S3_PUBLIC_ENDPOINT"),
+		S3Region:                       env("S3_REGION", "us-east-1"),
+		S3Bucket:                       os.Getenv("S3_BUCKET"),
+		S3AccessKeyID:                  os.Getenv("S3_ACCESS_KEY_ID"),
+		S3SecretAccessKey:              os.Getenv("S3_SECRET_ACCESS_KEY"),
+		S3UsePathStyle:                 envBool("S3_USE_PATH_STYLE", true),
+		CookieSecure:                   envBool("COOKIE_SECURE", true),
+		SessionLifetime:                envDuration("SESSION_LIFETIME", 30*24*time.Hour),
+		PresignLifetime:                envDuration("PRESIGN_LIFETIME", 15*time.Minute),
+		MaximumUploadBytes:             envInt64("MAXIMUM_UPLOAD_BYTES", 250<<20),
+		InternalServiceToken:           os.Getenv("INTERNAL_SERVICE_TOKEN"),
+		WorkerURL:                      env("WORKER_URL", "http://localhost:8000"),
+		WorkerServiceToken:             os.Getenv("WORKER_SERVICE_TOKEN"),
+		DiscoveryPreview:               envBool("DISCOVERY_INTERPRET_PREVIEW", false),
+		DiscoveryDiagnostics:           envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
+		DiscoveryWindowCleanup:         envBool("DISCOVERY_WINDOW_CLEANUP_ENABLED", false),
+		DiscoveryWindowCleanupInterval: envDuration("DISCOVERY_WINDOW_CLEANUP_INTERVAL", time.Minute),
+		JobReconcileInterval:           envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
 	}
 
 	if cfg.DatabaseURL == "" || cfg.RedisAddress == "" || cfg.S3Endpoint == "" || cfg.S3Bucket == "" {
@@ -74,6 +78,21 @@ func Load() (Config, error) {
 	}
 	if cfg.JobReconcileInterval <= 0 {
 		return Config{}, diagnostics.At(errors.New("JOB_RECONCILE_INTERVAL must be positive"))
+	}
+	if raw := os.Getenv("DISCOVERY_WINDOW_CLEANUP_ENABLED"); raw != "" {
+		if _, err := strconv.ParseBool(raw); err != nil {
+			return Config{}, diagnostics.At(errors.New("DISCOVERY_WINDOW_CLEANUP_ENABLED must be a boolean"))
+		}
+	}
+	if cfg.DiscoveryWindowCleanup {
+		if raw := os.Getenv("DISCOVERY_WINDOW_CLEANUP_INTERVAL"); raw != "" {
+			if _, err := time.ParseDuration(raw); err != nil {
+				return Config{}, diagnostics.At(errors.New("DISCOVERY_WINDOW_CLEANUP_INTERVAL must be a duration"))
+			}
+		}
+	}
+	if cfg.DiscoveryWindowCleanup && (cfg.DiscoveryWindowCleanupInterval < time.Minute || cfg.DiscoveryWindowCleanupInterval > time.Hour) {
+		return Config{}, diagnostics.At(errors.New("DISCOVERY_WINDOW_CLEANUP_INTERVAL must be between 1 minute and 1 hour when enabled"))
 	}
 	return cfg, nil
 }
