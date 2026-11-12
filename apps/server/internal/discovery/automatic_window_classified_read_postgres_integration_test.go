@@ -74,9 +74,9 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	plan := privateTestPlan()
 	plan.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
 	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{9}, 32)}
-	ticket, err := store.Create(ctx, refs, plan, 1)
+	ticket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("same-statement creation proof failed", err)
 	}
 	check := func() ([]StructuredPassageText, error) {
 		t.Helper()
@@ -104,6 +104,13 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("earlier classified ordinal bypassed revocation", leaked, err)
 	}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
+		t.Fatal("revoked source created a new classified window", newTicket, err)
+	}
+	var windows int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE user_id=$1`, user).Scan(&windows); err != nil || windows != 1 {
+		t.Fatal("failed creation committed insertion/eviction", windows, err)
+	}
 	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, classDoc, user); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +120,9 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("later metadata ordinal bypassed revocation", leaked, err)
 	}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
+		t.Fatal("revoked later ordinal committed a new classified window", newTicket, err)
+	}
 	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, metaDoc, user); err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +131,8 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	}
 	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("changed citation survived saved full-order read", leaked, err)
+	}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
+		t.Fatal("changed citation created a new classified window", newTicket, err)
 	}
 }

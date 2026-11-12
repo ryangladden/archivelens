@@ -230,21 +230,10 @@ func loadStructuredPassageTexts(ctx context.Context, reader structuredPassageQue
 			return nil, ErrStructuredEvidenceChanged
 		}
 		seen[segmentID] = true
-		item := StructuredPassageText{DocumentID: docID, SegmentID: segmentID, Snippet: boundedStructuredSnippet(content), Pages: []int{}, PagesLimited: len(numbers) > MaxMatchingPages,
-			contentDigest: sha256.Sum256([]byte(content))}
-		for index, number := range numbers {
-			if index >= MaxMatchingPages {
-				break
-			}
-			if number < 1 {
-				rows.Close()
-				return nil, ErrStructuredEvidenceChanged
-			}
-			item.Pages = append(item.Pages, int(number))
-		}
-		if item.Snippet == "" {
+		item, textErr := classifiedPassageFromContent(docID, segmentID, content, numbers)
+		if textErr != nil {
 			rows.Close()
-			return nil, ErrStructuredEvidenceChanged
+			return nil, textErr
 		}
 		result = append(result, item)
 	}
@@ -257,4 +246,27 @@ func loadStructuredPassageTexts(ctx context.Context, reader structuredPassageQue
 		return nil, ErrStructuredEvidenceChanged
 	}
 	return result, nil
+}
+
+// Shared by the passage reader and the single-statement creation proof. Only
+// actual page links are retained; a capped list cannot yield a full witness.
+func classifiedPassageFromContent(docID, segmentID uuid.UUID, content string, numbers []int32) (StructuredPassageText, error) {
+	if !utf8.ValidString(content) || len(content) > maxStructuredPassageBytes {
+		return StructuredPassageText{}, ErrStructuredEvidenceChanged
+	}
+	item := StructuredPassageText{DocumentID: docID, SegmentID: segmentID, Snippet: boundedStructuredSnippet(content), Pages: []int{}, PagesLimited: len(numbers) > MaxMatchingPages,
+		contentDigest: sha256.Sum256([]byte(content))}
+	for index, number := range numbers {
+		if index >= MaxMatchingPages {
+			break
+		}
+		if number < 1 || index > 0 && number <= numbers[index-1] {
+			return StructuredPassageText{}, ErrStructuredEvidenceChanged
+		}
+		item.Pages = append(item.Pages, int(number))
+	}
+	if item.Snippet == "" {
+		return StructuredPassageText{}, ErrStructuredEvidenceChanged
+	}
+	return item, nil
 }
