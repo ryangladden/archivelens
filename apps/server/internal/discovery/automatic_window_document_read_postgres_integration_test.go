@@ -99,7 +99,7 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[1].documentID, user); err != nil {
 		t.Fatal(err)
 	}
-	inFlight, err := checkCurrentDocumentSliceTx(ctx, tx, inFlightWindow, store.FingerprintKey)
+	inFlight, err := checkCurrentDocumentSliceTx(ctx, tx, inFlightWindow, store.FingerprintKey, nil)
 	if err != nil || len(inFlight.refs) != 1 {
 		t.Fatal("revocation corrupted prior consistent snapshot", inFlight, err)
 	}

@@ -24,8 +24,18 @@ func (s PostgresAutomaticWindows) createCheckedMetadataWindow(ctx context.Contex
 	// A valid metadata-only document read cannot make an unsupported clause
 	// disappear. Keep partial-choice handling out of this narrow path.
 	if plan.ScopeLimited || len(plan.Unserved) > 0 || len(plan.People) > 0 || len(plan.Emotions) > 0 || len(plan.Themes) > 0 || plan.SemanticQuery != "" ||
-		refs.personDependent || refs.taxonomyDependent || refs.semanticStatus != "not_requested" {
+		refs.personDependent || refs.taxonomyDependent || refs.semanticStatus != "not_requested" ||
+		len(plan.DocumentTypes) == 0 && plan.Date == nil {
 		return automaticCreatedMetadataWindow{}, ErrAutomaticCriteriaUnserved
+	}
+	if plan.Date != nil {
+		if !validDateIntent(*plan.Date) {
+			return automaticCreatedMetadataWindow{}, ErrInvalidCandidate
+		}
+		if plan.Date.Hard != explicitHardDateCue(plan.Query, plan.Date) || !dateBoundsQuoted(plan.Query, plan.Date) || !dateBoundsCoverQuery(plan.Query, plan.Date) ||
+			!plan.Date.Hard && len(plan.DocumentTypes) == 0 {
+			return automaticCreatedMetadataWindow{}, ErrAutomaticCriteriaUnserved
+		}
 	}
 	var checked automaticCurrentDocumentSlice
 	ticket, err := s.create(ctx, refs, plan, pageSize, func(ctx context.Context, tx pgx.Tx) error {
@@ -43,7 +53,27 @@ func (s PostgresAutomaticWindows) createCheckedMetadataWindow(ctx context.Contex
 			current.items[i] = ref
 		}
 		var err error
-		checked, err = checkCurrentDocumentSliceTx(ctx, tx, current, s.FingerprintKey)
+		checked, err = checkCurrentDocumentSliceTx(ctx, tx, current, s.FingerprintKey, func(doc StructuredEvidence) error {
+			if len(plan.DocumentTypes) > 0 {
+				found := false
+				for _, kind := range plan.DocumentTypes {
+					if kind == doc.DocumentType {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return ErrStructuredEvidenceChanged
+				}
+			}
+			if plan.Date != nil && plan.Date.Hard {
+				match, err := EvaluateStoredDateWithPrecision(plan.Date, doc.DocumentDate, doc.DatePrecision)
+				if err != nil || !match.Eligible || match.Status != "verified" {
+					return ErrStructuredEvidenceChanged
+				}
+			}
+			return nil
+		})
 		if err == nil && len(checked.refs) != len(refs.items) {
 			return ErrStructuredEvidenceChanged
 		}

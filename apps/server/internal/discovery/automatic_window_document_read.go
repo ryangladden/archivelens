@@ -35,7 +35,7 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, err
 	}
-	checked, err := checkCurrentDocumentSliceTx(ctx, tx, window, s.FingerprintKey)
+	checked, err := checkCurrentDocumentSliceTx(ctx, tx, window, s.FingerprintKey, nil)
 	if err != nil {
 		return automaticCurrentDocumentSlice{}, err
 	}
@@ -48,7 +48,7 @@ func (s PostgresAutomaticWindows) readCurrentDocumentSlice(ctx context.Context, 
 // The ticket lookup MUST run in this same repeatable-read transaction first.
 // A permission revocation committed after this snapshot is visible to the
 // NEXT transaction, not retroactively to a read already in progress.
-func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automaticStoredWindow, key []byte) (automaticCurrentDocumentSlice, error) {
+func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automaticStoredWindow, key []byte, validate func(StructuredEvidence) error) (automaticCurrentDocumentSlice, error) {
 	// This narrow reader cannot revalidate Person-dependent ranking, active
 	// segments, classifications or citations. Refuse those shapes outright.
 	if window.personDependent || window.taxonomyDependent || window.structuredStatus != "ok" || window.semanticStatus != "not_requested" ||
@@ -114,6 +114,11 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 		}
 		if !doc.UpdatedAt.Equal(ref.documentRevision) || subtle.ConstantTimeCompare(fingerprint[:], ref.metadataFingerprint[:]) != 1 {
 			return automaticCurrentDocumentSlice{}, ErrStructuredEvidenceChanged
+		}
+		if validate != nil {
+			if err := validate(doc); err != nil {
+				return automaticCurrentDocumentSlice{}, err
+			}
 		}
 	}
 	return automaticCurrentDocumentSlice{refs: append([]automaticWindowItemRef(nil), allRefs[window.consumed:end]...), consumed: window.consumed, end: end,

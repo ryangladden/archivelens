@@ -72,6 +72,24 @@ func TestPostgresFirstMetadataWindowChecksWholeOrderBeforeCommit(t *testing.T) {
 	if _, err := db.Exec(ctx, `UPDATE documents SET document_type='letter' WHERE id=$1`, refs.items[1].documentID); err != nil {
 		t.Fatal(err)
 	}
+	wrongType := plan
+	wrongType.DocumentTypes = []string{"journal"}
+	if stale, err := store.createCheckedMetadataWindow(ctx, refs, wrongType, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.first.refs) != 0 || stale.nextTicket != "" {
+		t.Fatal("current metadata matched saved refs but not requested type", stale, err)
+	}
+	assertNoNewWindow("requested type")
+	strict := plan
+	strict.Query = "letters only before 1900"
+	strict.Date = &DateIntent{Hard: true, Before: func() *string { s := "1900"; return &s }()}
+	if stale, err := store.createCheckedMetadataWindow(ctx, refs, strict, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.first.refs) != 0 || stale.nextTicket != "" {
+		t.Fatal("unknown date was treated as an eligible hard date", stale, err)
+	}
+	assertNoNewWindow("hard date")
+	strict.Query = "letters before 1900"
+	if unsupported, err := store.createCheckedMetadataWindow(ctx, refs, strict, 1); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(unsupported.first.refs) != 0 {
+		t.Fatal("uncued hard date was accepted at window creation", unsupported, err)
+	}
+	assertNoNewWindow("uncued date")
 	refs.taxonomyDependent = true
 	taxonomy := plan
 	taxonomy.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
