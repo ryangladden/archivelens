@@ -67,9 +67,11 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 	if window.consumed >= end {
 		return automaticCurrentDocumentSlice{}, ErrAutomaticWindowInvalid
 	}
-	refs := window.items[window.consumed:end]
-	ids := make([]uuid.UUID, 0, len(refs))
-	for _, ref := range refs {
+	// An earlier ordinal can change the meaning of this saved order. Check
+	// ALL bounded references in the same snapshot, not just this page.
+	allRefs := window.items
+	ids := make([]uuid.UUID, 0, len(allRefs))
+	for _, ref := range allRefs {
 		ids = append(ids, ref.documentID)
 	}
 	rows, err := tx.Query(ctx, `SELECT d.id,d.title,d.document_type,d.document_date,coalesce(d.document_date_precision,''),d.updated_at FROM documents d
@@ -101,10 +103,10 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 		}
 		return automaticCurrentDocumentSlice{}, diagnostics.At(err)
 	}
-	if len(current) != len(refs) {
+	if len(current) != len(allRefs) {
 		return automaticCurrentDocumentSlice{}, ErrStructuredEvidenceChanged
 	}
-	for _, ref := range refs {
+	for _, ref := range allRefs {
 		doc := current[ref.documentID]
 		fingerprint, fingerprintErr := keyedMetadataFingerprint(key, metadataSnapshotDigest(doc))
 		if fingerprintErr != nil {
@@ -114,6 +116,6 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 			return automaticCurrentDocumentSlice{}, ErrStructuredEvidenceChanged
 		}
 	}
-	return automaticCurrentDocumentSlice{refs: append([]automaticWindowItemRef(nil), refs...), consumed: window.consumed, end: end,
+	return automaticCurrentDocumentSlice{refs: append([]automaticWindowItemRef(nil), allRefs[window.consumed:end]...), consumed: window.consumed, end: end,
 		candidateLimited: window.candidateLimited, semanticApproximate: window.semanticApproximate}, nil
 }

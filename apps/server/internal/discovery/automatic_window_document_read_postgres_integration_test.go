@@ -127,6 +127,24 @@ func TestPostgresWindowDocumentSliceChecksAccessAndRevisionInOneReadSnapshot(t *
 			t.Fatal(err)
 		}
 	}
+	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[0].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {
+		t.Fatal("revoked earlier ordinal retained old page-two order", stale, err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, refs.items[0].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE documents SET document_type='journal' WHERE id=$1`, refs.items[0].documentID); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.readCurrentDocumentSlice(ctx, user, ticket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.refs) != 0 {
+		t.Fatal("earlier ordinal metadata changed without timestamp but page two survived", stale, err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE documents SET document_type='letter' WHERE id=$1`, refs.items[0].documentID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec(ctx, `UPDATE documents SET updated_at=updated_at+interval '1 second' WHERE id=$1`, refs.items[1].documentID); err != nil {
 		t.Fatal(err)
 	}
