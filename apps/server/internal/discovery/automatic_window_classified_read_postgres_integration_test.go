@@ -98,6 +98,24 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if checked, err := check(); err != nil || len(checked) != 1 || !reflect.DeepEqual(checked[0], original[0]) {
 		t.Fatal("same snapshot failed to recheck whole classified order", checked, err)
 	}
+	trustedSource := ClassifiedSegment{DocumentID: classDoc, SegmentID: seg, ClassificationRunID: run, SegmentationRunID: segRun,
+		FirstSpanID: first, LastSpanID: last, Emotions: []string{"joy"}, Themes: []string{"family_life"}}
+	checkTrustedLabels := func() error {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		err = RecheckTrustedSelectedTaxonomyTx(ctx, tx, user, trustedSource, []string{"joy"}, []string{"family_life"})
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return err
+	}
+	if err := checkTrustedLabels(); err != nil {
+		t.Fatal("original selected taxonomy failed current evidence check", err)
+	}
 	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=2 WHERE id=$1`, run); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +148,48 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if checked, err := check(); err != nil || len(checked) != 1 {
 		t.Fatal("test requires a currently complete run despite changed original labels", checked, err)
 	}
+	if err := checkTrustedLabels(); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("changed selected label survived trusted in-process recheck", err)
+	}
 	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["family_life"]' WHERE classification_run_id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTrustedLabels(); err != nil {
+		t.Fatal("restored selected label did not pass trusted in-process recheck", err)
+	}
+	// A fully classified but oversized run must not sneak through the new
+	// creation limit merely because the selected segment is still valid.
+	if _, err := db.Exec(ctx, `INSERT INTO document_segments
+  SELECT gen_random_uuid(),$1,'other segment content',$2,$3 FROM generate_series(1,512)`, segRun, first, last); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications
+  SELECT $1,seg.id,encode(sha256(convert_to(seg.content,'UTF8')),'hex'),'["joy"]'::jsonb,'','["family_life"]'::jsonb
+  FROM document_segments seg WHERE seg.segmentation_run_id=$2 AND seg.id<>$3`, run, segRun, seg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segmentation_runs SET expected_segment_count=513 WHERE id=$1`, segRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=513 WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if checked, err := check(); err != nil || len(checked) != 1 {
+		t.Fatal("test must use an actually complete large run", checked, err)
+	}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
+		t.Fatal("oversized complete run created a private window", newTicket, err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM segment_classifications WHERE segment_id<>$1`, seg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_segments WHERE id<>$1`, seg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segmentation_runs SET expected_segment_count=1 WHERE id=$1`, segRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=1 WHERE id=$1`, run); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, classDoc, user); err != nil {
