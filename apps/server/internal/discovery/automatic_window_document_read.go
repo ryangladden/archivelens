@@ -10,12 +10,14 @@ import (
 )
 
 // automaticCurrentDocumentSlice verifies ONLY current document permission and
-// document.updated_at for a bounded ordinal slice. It contains no title,
-// Person, excerpt, page or cached score. It is NOT a deliverable result:
+// metadata for a bounded ordinal slice. Current titles/dates stay in memory,
+// ordered and unexported; no title is stored in window rows. It has no Person,
+// excerpt, page or cached score. It is NOT a deliverable result:
 // ranking-dependent Person/segment/classification/citation checks must join
 // this same transaction before any public page could be constructed.
 type automaticCurrentDocumentSlice struct {
 	refs                []automaticWindowItemRef
+	metadata            []StructuredEvidence // ONLY currently permitted and snapshot-checked docs on this slice
 	consumed            int
 	end                 int
 	candidateLimited    bool
@@ -121,6 +123,11 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 			}
 		}
 	}
-	return automaticCurrentDocumentSlice{refs: append([]automaticWindowItemRef(nil), allRefs[window.consumed:end]...), consumed: window.consumed, end: end,
+	selected := append([]automaticWindowItemRef(nil), allRefs[window.consumed:end]...)
+	metadata := make([]StructuredEvidence, 0, len(selected))
+	for _, ref := range selected {
+		metadata = append(metadata, current[ref.documentID])
+	}
+	return automaticCurrentDocumentSlice{refs: selected, metadata: metadata, consumed: window.consumed, end: end,
 		candidateLimited: window.candidateLimited, semanticApproximate: window.semanticApproximate}, nil
 }

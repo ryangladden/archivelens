@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -61,11 +62,14 @@ func TestPostgresCheckedMetadataCursorRepeatsAndRejectsRevocation(t *testing.T) 
 	wg.Wait()
 	next := results[0].page.nextTicket
 	for _, result := range results {
-		if result.err != nil || len(result.page.slice.refs) != 1 || result.page.slice.refs[0].documentID != refs.items[1].documentID || len(next) != 43 || result.page.nextTicket != next {
+		if result.err != nil || len(result.page.slice.refs) != 1 || result.page.slice.refs[0].documentID != refs.items[1].documentID || len(result.page.slice.metadata) != 1 || result.page.slice.metadata[0].Title != "fixture title" || result.page.slice.metadata[0].DocumentID != refs.items[1].documentID || len(result.page.slice.metadata[0].People) != 0 || len(next) != 43 || result.page.nextTicket != next {
 			t.Fatal("parallel repeat changed cursor position or exposed another page", result, next)
 		}
 	}
-	if denied, err := store.readCurrentMetadataPage(ctx, other, first.nextTicket); !errors.Is(err, ErrAutomaticWindowInvalid) || len(denied.slice.refs) != 0 {
+	if serialized, err := json.Marshal(results[0].page); err != nil || string(serialized) != "{}" {
+		t.Fatal("private cursor metadata serialized", string(serialized), err)
+	}
+	if denied, err := store.readCurrentMetadataPage(ctx, other, first.nextTicket); !errors.Is(err, ErrAutomaticWindowInvalid) || len(denied.slice.refs) != 0 || len(denied.slice.metadata) != 0 {
 		t.Fatal("foreign owner read a checked cursor", denied, err)
 	}
 	final, err := store.readCurrentMetadataPage(ctx, user, next)
@@ -86,7 +90,7 @@ func TestPostgresCheckedMetadataCursorRepeatsAndRejectsRevocation(t *testing.T) 
 	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[0].documentID, user); err != nil {
 		t.Fatal(err)
 	}
-	if hidden, err := store.readCurrentMetadataPage(ctx, user, first.nextTicket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(hidden.slice.refs) != 0 || hidden.nextTicket != "" {
+	if hidden, err := store.readCurrentMetadataPage(ctx, user, first.nextTicket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(hidden.slice.refs) != 0 || len(hidden.slice.metadata) != 0 || hidden.nextTicket != "" {
 		t.Fatal("revoked earlier ordinal yielded stale next ticket", hidden, err)
 	}
 }

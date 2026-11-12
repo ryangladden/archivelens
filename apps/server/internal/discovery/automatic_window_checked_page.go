@@ -12,8 +12,9 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
-// automaticCheckedMetadataPage is private and has no title, Person, snippet,
-// citation or public score. It is NOT permission to serialize a browser card.
+// automaticCheckedMetadataPage holds only in-memory, currently permitted
+// metadata for a checked slice. It has no Person, snippet, citation or public
+// score and is NOT permission to serialize a browser card.
 type automaticCheckedMetadataPage struct {
 	slice      automaticCurrentDocumentSlice
 	nextTicket string

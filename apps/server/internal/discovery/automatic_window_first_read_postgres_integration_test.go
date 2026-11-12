@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -35,11 +36,14 @@ func TestPostgresFirstMetadataWindowChecksWholeOrderBeforeCommit(t *testing.T) {
 	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
 	plan := AutomaticCriteriaPlan{Query: "letters", DocumentTypes: []string{"letter"}}
 	first, err := store.createCheckedMetadataWindow(ctx, refs, plan, 1)
-	if err != nil || len(first.first.refs) != 1 || first.first.refs[0].documentID != refs.items[0].documentID || first.first.refs[0].metadataDigest != ([32]byte{}) || first.first.end != 1 || len(first.nextTicket) != 43 {
+	if err != nil || len(first.first.refs) != 1 || first.first.refs[0].documentID != refs.items[0].documentID || first.first.refs[0].metadataDigest != ([32]byte{}) || len(first.first.metadata) != 1 || first.first.metadata[0].DocumentID != refs.items[0].documentID || first.first.metadata[0].Title != "fixture title" || len(first.first.metadata[0].People) != 0 || first.first.end != 1 || len(first.nextTicket) != 43 {
 		t.Fatal("first slice not bound to checked whole order", first, err)
 	}
+	if serialized, err := json.Marshal(first); err != nil || string(serialized) != "{}" {
+		t.Fatal("private first-page metadata serialized", string(serialized), err)
+	}
 	next, err := store.readCurrentDocumentSlice(ctx, user, first.nextTicket)
-	if err != nil || len(next.refs) != 1 || next.refs[0].documentID != refs.items[1].documentID {
+	if err != nil || len(next.refs) != 1 || next.refs[0].documentID != refs.items[1].documentID || len(next.metadata) != 1 || next.metadata[0].DocumentID != refs.items[1].documentID {
 		t.Fatal("next cursor lost checked order", next, err)
 	}
 	assertNoNewWindow := func(label string) {
@@ -55,7 +59,7 @@ func TestPostgresFirstMetadataWindowChecksWholeOrderBeforeCommit(t *testing.T) {
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[1].documentID, user); err != nil {
 		t.Fatal(err)
 	}
-	if stale, err := store.createCheckedMetadataWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.first.refs) != 0 || stale.nextTicket != "" {
+	if stale, err := store.createCheckedMetadataWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.first.refs) != 0 || len(stale.first.metadata) != 0 || stale.nextTicket != "" {
 		t.Fatal("revoked later ordinal was stored at first-page creation", stale, err)
 	}
 	assertNoNewWindow("revocation")

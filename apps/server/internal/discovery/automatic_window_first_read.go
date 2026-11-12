@@ -6,10 +6,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// automaticCreatedMetadataWindow is a PRIVATE handoff, not a response. Its
-// references are IDs and keyed fingerprints only. Before any future HTTP use,
-// display metadata must be fetched inside the authorization read transaction
-// and policy for the first page's response-write boundary must be reviewed.
+// automaticCreatedMetadataWindow is a PRIVATE handoff, not a response. Only
+// its in-memory checked slice holds current metadata; no title is persisted.
+// A future HTTP display and response-write boundary still need review.
 type automaticCreatedMetadataWindow struct {
 	first      automaticCurrentDocumentSlice
 	nextTicket string
@@ -87,6 +86,7 @@ func (s PostgresAutomaticWindows) createCheckedMetadataWindow(ctx context.Contex
 		end = len(checked.refs)
 	}
 	checked.refs = checked.refs[:end]
+	checked.metadata = checked.metadata[:end]
 	checked.end = end
 	return automaticCreatedMetadataWindow{first: checked, nextTicket: ticket}, nil
 }
