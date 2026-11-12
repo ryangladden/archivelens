@@ -1,0 +1,82 @@
+package discovery
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestPostgresFirstMetadataWindowChecksWholeOrderBeforeCommit(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	for _, sql := range []string{
+		`CREATE TABLE documents(id uuid PRIMARY KEY,title text NOT NULL,document_type text NOT NULL,document_date date,document_date_precision text,updated_at timestamptz NOT NULL,upload_state text NOT NULL,medium text NOT NULL)`,
+		`CREATE TABLE document_permissions(document_id uuid NOT NULL,user_id uuid NOT NULL,PRIMARY KEY(document_id,user_id))`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	refs := privateTestWindowRefs(user)
+	for _, ref := range refs.items {
+		if _, err := db.Exec(ctx, `INSERT INTO documents(id,title,document_type,updated_at,upload_state,medium)
+    VALUES ($1,'fixture title','letter',$2,'uploaded','visual')`, ref.documentID, ref.documentRevision); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, ref.documentID, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
+	plan := AutomaticCriteriaPlan{Query: "letters", DocumentTypes: []string{"letter"}}
+	first, err := store.createCheckedMetadataWindow(ctx, refs, plan, 1)
+	if err != nil || len(first.first.refs) != 1 || first.first.refs[0].documentID != refs.items[0].documentID || first.first.refs[0].metadataDigest != ([32]byte{}) || first.first.end != 1 || len(first.nextTicket) != 43 {
+		t.Fatal("first slice not bound to checked whole order", first, err)
+	}
+	next, err := store.readCurrentDocumentSlice(ctx, user, first.nextTicket)
+	if err != nil || len(next.refs) != 1 || next.refs[0].documentID != refs.items[1].documentID {
+		t.Fatal("next cursor lost checked order", next, err)
+	}
+	assertNoNewWindow := func(label string) {
+		t.Helper()
+		var count int
+		if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE user_id=$1`, user).Scan(&count); err != nil || count != 1 {
+			t.Fatal(label, "failed creation committed a window or evicted the old one", count, err)
+		}
+		if _, err := store.Lookup(ctx, user, first.nextTicket); err != nil {
+			t.Fatal(label, "failed creation invalidated prior cursor", err)
+		}
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[1].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.createCheckedMetadataWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.first.refs) != 0 || stale.nextTicket != "" {
+		t.Fatal("revoked later ordinal was stored at first-page creation", stale, err)
+	}
+	assertNoNewWindow("revocation")
+	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, refs.items[1].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE documents SET document_type='journal' WHERE id=$1`, refs.items[1].documentID); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := store.createCheckedMetadataWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || len(stale.first.refs) != 0 || stale.nextTicket != "" {
+		t.Fatal("metadata drift in later ordinal was stored", stale, err)
+	}
+	assertNoNewWindow("metadata")
+	if _, err := db.Exec(ctx, `UPDATE documents SET document_type='letter' WHERE id=$1`, refs.items[1].documentID); err != nil {
+		t.Fatal(err)
+	}
+	refs.taxonomyDependent = true
+	taxonomy := plan
+	taxonomy.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
+	if unchecked, err := store.createCheckedMetadataWindow(ctx, refs, taxonomy, 1); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(unchecked.first.refs) != 0 || unchecked.nextTicket != "" {
+		t.Fatal("unchecked taxonomy rank yielded first page", unchecked, err)
+	}
+	assertNoNewWindow("taxonomy")
+}

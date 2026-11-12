@@ -65,6 +65,14 @@ func automaticProfileFingerprint(p *AutomaticSemanticProvenance) ([]byte, error)
 // No HTTP endpoint calls this store until an atomic current-evidence page
 // reader and cursor failure contract have been tested.
 func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWindowReferences, plan AutomaticCriteriaPlan, pageSize int) (string, error) {
+	return s.create(ctx, refs, plan, pageSize, nil)
+}
+
+// checkBeforeCommit runs after inserts but before the transaction commits.
+// It must not disclose references until commit succeeds. Existing internal
+// callers of Create do not acquire any additional authorization from this.
+func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWindowReferences, plan AutomaticCriteriaPlan, pageSize int,
+	checkBeforeCommit func(context.Context, pgx.Tx) error) (string, error) {
 	if s.DB == nil || refs.owner == uuid.Nil || pageSize < 1 || pageSize > MaxResultPageSize ||
 		len(refs.items) == 0 || len(refs.items) > MaxStructuredDocuments || refs.scoreVersion != ScoreVersion || refs.orderVersion != AutomaticOrderVersion ||
 		(refs.semanticStatus == "ok") != (refs.semanticProvenance != nil) ||
@@ -156,6 +164,11 @@ func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWind
 		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_cursors(token_hash,window_id,consumed)
    VALUES ($1,$2,$3)`, hash[:], windowID, pageSize); err != nil {
 			return "", diagnostics.At(err)
+		}
+	}
+	if checkBeforeCommit != nil {
+		if err = checkBeforeCommit(ctx, tx); err != nil {
+			return "", err
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
