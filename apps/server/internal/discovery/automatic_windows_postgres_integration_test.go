@@ -117,6 +117,15 @@ func TestPostgresAutomaticWindowNextTicketIsIdempotentAndOwnerScoped(t *testing.
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors`).Scan(&count); err != nil || count != 2 {
 		t.Fatal("cursor replay created duplicate stored hashes", count, err)
 	}
+	if _, err := db.Exec(ctx, `DELETE FROM discovery_result_window_cursors WHERE consumed=2`); err != nil {
+		t.Fatal(err)
+	}
+	if absent, err := store.issueNextTicket(ctx, user, first); !errors.Is(err, ErrAutomaticWindowInvalid) || absent != "" {
+		t.Fatal("legacy private helper minted a missing future hash", absent, err)
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors`).Scan(&count); err != nil || count != 1 {
+		t.Fatal("missing future cursor was silently recreated", count, err)
+	}
 }
 
 func TestPostgresAutomaticWindowEvictionAndAccountDeletion(t *testing.T) {

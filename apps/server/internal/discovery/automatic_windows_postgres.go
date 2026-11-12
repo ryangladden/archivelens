@@ -1,7 +1,6 @@
 package discovery
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -183,9 +182,10 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 	return ticket, nil
 }
 
-// issueNextTicket is an internal idempotent position advance only. It does
-// NOT authorize the next page's documents or Person/ranking evidence and must
-// not be called by an HTTP handler before transaction-bound page delivery.
+// issueNextTicket is an older internal position lookup. It NEVER inserts a
+// token hash and does NOT authorize any document or ranking evidence; only
+// readCurrentMetadataPage checks a cursor page in one read snapshot. Never
+// call this helper from an HTTP result handler.
 func (s PostgresAutomaticWindows) issueNextTicket(ctx context.Context, user uuid.UUID, ticket string) (string, error) {
 	window, err := s.Lookup(ctx, user, ticket)
 	if err != nil {
@@ -202,46 +202,18 @@ func (s PostgresAutomaticWindows) issueNextTicket(ctx context.Context, user uuid
 	}
 	secret, _ := base64.RawURLEncoding.DecodeString(issued)
 	hash := sha256.Sum256(secret)
-	tx, err := s.DB.Begin(ctx)
-	if err != nil {
-		return "", diagnostics.At(err)
-	}
-	defer tx.Rollback(ctx)
-	var id uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT id FROM discovery_result_windows
-		WHERE id=$1 AND user_id=$2 AND query_fingerprint=$3 AND cursor_nonce=$4
-		AND expires_at=$5 AND expires_at>now() AND page_size=$6 AND item_count=$7
-		AND score_version=$8 AND order_version=$9 AND profile_fingerprint IS NOT DISTINCT FROM $10
-		AND structured_status=$11 AND semantic_status=$12 AND candidate_limited=$13 AND semantic_approximate=$14
-		AND person_dependent=$15 AND taxonomy_dependent=$16 FOR UPDATE`, window.id, user,
-		window.queryFingerprint, window.cursorNonce, window.expiresAt, window.pageSize, len(window.items),
-		window.scoreVersion, window.orderVersion, window.profileFingerprint, window.structuredStatus, window.semanticStatus,
-		window.candidateLimited, window.semanticApproximate, window.personDependent, window.taxonomyDependent).Scan(&id)
+	var saved []byte
+	err = s.DB.QueryRow(ctx, `SELECT c.token_hash FROM discovery_result_window_cursors c
+		JOIN discovery_result_windows w ON w.id=c.window_id
+		WHERE w.id=$1 AND w.user_id=$2 AND w.expires_at>now() AND c.consumed=$3`, window.id, user, next).Scan(&saved)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrAutomaticWindowInvalid
 	}
 	if err != nil {
 		return "", diagnostics.At(err)
 	}
-	result, err := tx.Exec(ctx, `INSERT INTO discovery_result_window_cursors(token_hash,window_id,consumed)
-		VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, hash[:], id, next)
-	if err != nil {
-		return "", diagnostics.At(err)
-	}
-	if result.RowsAffected() == 0 {
-		var existing []byte
-		if err = tx.QueryRow(ctx, `SELECT token_hash FROM discovery_result_window_cursors
-			WHERE window_id=$1 AND consumed=$2`, id, next).Scan(&existing); errors.Is(err, pgx.ErrNoRows) {
-			return "", ErrAutomaticWindowInvalid
-		} else if err != nil {
-			return "", diagnostics.At(err)
-		}
-		if !bytes.Equal(existing, hash[:]) {
-			return "", ErrAutomaticWindowInvalid // e.g. a rotated deployment key
-		}
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return "", diagnostics.At(err)
+	if len(saved) != 32 || subtle.ConstantTimeCompare(saved, hash[:]) != 1 {
+		return "", ErrAutomaticWindowInvalid
 	}
 	return issued, nil
 }
