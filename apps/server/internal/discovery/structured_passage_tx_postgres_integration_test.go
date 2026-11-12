@@ -68,6 +68,19 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	if err != nil || !reflect.DeepEqual(before, original) {
 		t.Fatal("prior read snapshot was inconsistent", before, err)
 	}
+	saved := automaticWindowItemRef{documentID: doc, bestSegmentID: seg, excerptStatus: "checked_classification"}
+	if selected, err := RecheckSelectedClassifiedExcerptTx(ctx, tx, user, saved, refs[0], original[0]); err != nil || !reflect.DeepEqual(selected, original[0]) {
+		t.Fatal("saved segment ID did not bind current classified excerpt", selected, err)
+	}
+	for _, forged := range []automaticWindowItemRef{
+		{documentID: doc, bestSegmentID: uuid.New(), excerptStatus: "checked_classification"},
+		{documentID: uuid.New(), bestSegmentID: seg, excerptStatus: "checked_classification"},
+		{documentID: doc, bestSegmentID: seg, excerptStatus: "checked_ann"},
+	} {
+		if leaked, err := RecheckSelectedClassifiedExcerptTx(ctx, tx, user, forged, refs[0], original[0]); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" || len(leaked.Pages) != 0 {
+			t.Fatal("forged saved segment bound another document or evidence lane", leaked, err)
+		}
+	}
 	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, doc, user); err != nil {
 		t.Fatal(err)
 	}

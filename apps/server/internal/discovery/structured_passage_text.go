@@ -70,6 +70,25 @@ func LoadStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID
 	return loadStructuredPassageTexts(ctx, tx, user, segments, ids, expected)
 }
 
+// RecheckSelectedClassifiedExcerptTx binds an already-checked in-process
+// classification source to the SAVED selected document/segment ID before the
+// transaction rechecks the current excerpt and citations. Metadata and
+// taxonomy criteria still need their own checks in this same transaction;
+// the persisted window does not yet retain run/span provenance, so a cursor
+// cannot reconstruct `source` from the saved ID alone.
+func RecheckSelectedClassifiedExcerptTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, saved automaticWindowItemRef, source ClassifiedSegment, earlier StructuredPassageText) (StructuredPassageText, error) {
+	if saved.excerptStatus != "checked_classification" || saved.documentID == uuid.Nil || saved.bestSegmentID == uuid.Nil ||
+		source.DocumentID != saved.documentID || source.SegmentID != saved.bestSegmentID ||
+		earlier.DocumentID != saved.documentID || earlier.SegmentID != saved.bestSegmentID {
+		return StructuredPassageText{}, ErrStructuredEvidenceChanged
+	}
+	current, err := RecheckStructuredPassageTextsTx(ctx, tx, user, []ClassifiedSegment{source}, []StructuredPassageText{earlier})
+	if err != nil {
+		return StructuredPassageText{}, err
+	}
+	return current[0], nil
+}
+
 // RecheckStructuredPassageTextsTx refuses changed snippets or linked pages
 // within the caller's consistent permission/evidence read. Earlier values
 // must come from a separately checked in-process handoff, never client input.
