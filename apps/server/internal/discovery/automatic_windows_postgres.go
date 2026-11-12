@@ -59,8 +59,12 @@ func automaticProfileFingerprint(p *AutomaticSemanticProvenance) ([]byte, error)
 
 // Create is INTERNAL: it persists a bounded, owned reference window and a
 // one-use-position (not single-use) random ticket for the next consumed page.
-// This is not a response grant. The query fingerprint is derived internally
-// with a separately supplied deployment secret; raw query text is not saved.
+// This is not a response grant. Classification IDs are shape-checked here,
+// not proven to exist, remain current or support the earlier rank. A future
+// classified page reader must verify that evidence in its authorization
+// snapshot against a separately saved, privacy-reviewed witness. The query
+// fingerprint is derived internally with a deployment secret; no raw query
+// text is saved.
 // No HTTP endpoint calls this store until an atomic current-evidence page
 // reader and cursor failure contract have been tested.
 func (s PostgresAutomaticWindows) Create(ctx context.Context, refs automaticWindowReferences, plan AutomaticCriteriaPlan, pageSize int) (string, error) {

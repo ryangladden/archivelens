@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"crypto/sha256"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -24,6 +25,9 @@ type StructuredPassageText struct {
 	Snippet      string
 	Pages        []int
 	PagesLimited bool
+	// In-process witness for the *whole* segment, including text beyond the
+	// displayed snippet. Never serialize or persist this unkeyed digest.
+	contentDigest [32]byte
 }
 
 type StructuredPassageTextStore interface {
@@ -56,9 +60,9 @@ func (s PostgresStructuredPassageText) LoadStructuredPassageTexts(ctx context.Co
 }
 
 // LoadStructuredPassageTextsTx must share the caller's authorization snapshot.
-// A saved window's segment ID alone cannot supply the run/span revision proof
-// required by ClassifiedSegment; do not pass an invented reference or use
-// this method as a public cursor reader.
+// Saved run/span IDs can identify a source, but do not prove the earlier
+// checked taxonomy, full text or citations. Do not pass invented references
+// or use this method as a public cursor reader.
 func LoadStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, segments []ClassifiedSegment) ([]StructuredPassageText, error) {
 	ids, expected, err := validateStructuredPassageReferences(user, segments)
 	if err != nil {
@@ -73,9 +77,9 @@ func LoadStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID
 // RecheckSelectedClassifiedExcerptTx binds an already-checked in-process
 // classification source to the SAVED selected document/segment ID before the
 // transaction rechecks the current excerpt and citations. Metadata and
-// taxonomy criteria still need their own checks in this same transaction;
-// the persisted window does not yet retain run/span provenance, so a cursor
-// cannot reconstruct `source` from the saved ID alone.
+// taxonomy criteria still need their own checks in this same transaction.
+// The saved run/span IDs do not contain the earlier snippet/content/page
+// witness or complete classification evidence required for a cursor read.
 func RecheckSelectedClassifiedExcerptTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, saved automaticWindowItemRef, source ClassifiedSegment, earlier StructuredPassageText) (StructuredPassageText, error) {
 	if saved.excerptStatus != "checked_classification" || saved.documentID == uuid.Nil || saved.bestSegmentID == uuid.Nil || !saved.classifiedSource.complete() ||
 		source.DocumentID != saved.documentID || source.SegmentID != saved.bestSegmentID ||
@@ -91,8 +95,10 @@ func RecheckSelectedClassifiedExcerptTx(ctx context.Context, tx pgx.Tx, user uui
 	return current[0], nil
 }
 
-// RecheckStructuredPassageTextsTx refuses changed snippets or linked pages
-// within the caller's consistent permission/evidence read. Earlier values
+// RecheckStructuredPassageTextsTx refuses changed full segment content,
+// displayed linked pages or page-limit status within the caller's consistent
+// permission/evidence read. Unshown links past the citation limit do not
+// have a full-set witness here. Earlier values
 // must come from a separately checked in-process handoff, never client input.
 // This does not prove taxonomy criteria, selected People, or an old cursor rank.
 func RecheckStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, refs []ClassifiedSegment, earlier []StructuredPassageText) ([]StructuredPassageText, error) {
@@ -177,7 +183,8 @@ func loadStructuredPassageTexts(ctx context.Context, reader structuredPassageQue
 			return nil, ErrStructuredEvidenceChanged
 		}
 		seen[segmentID] = true
-		item := StructuredPassageText{DocumentID: docID, SegmentID: segmentID, Snippet: boundedStructuredSnippet(content), Pages: []int{}, PagesLimited: len(numbers) > MaxMatchingPages}
+		item := StructuredPassageText{DocumentID: docID, SegmentID: segmentID, Snippet: boundedStructuredSnippet(content), Pages: []int{}, PagesLimited: len(numbers) > MaxMatchingPages,
+			contentDigest: sha256.Sum256([]byte(content))}
 		for index, number := range numbers {
 			if index >= MaxMatchingPages {
 				break

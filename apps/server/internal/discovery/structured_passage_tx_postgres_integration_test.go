@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -33,6 +34,7 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 		}
 	}
 	user, doc, trans, norm, segRun, run, seg, first, last, page := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	content := "private current passage " + strings.Repeat("x", MaxStructuredSnippetRunes) + "old tail"
 	for _, record := range []struct {
 		sql  string
 		args []any
@@ -45,8 +47,8 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{segRun, doc, norm}},
 		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01','emotions-v2','themes-v2')`, []any{run, doc, segRun}},
 		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first, last, trans}},
-		{`INSERT INTO document_segments VALUES ($1,$2,'private current passage',$3,$4)`, []any{seg, segRun, first, last}},
-		{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('private current passage','UTF8')),'hex'))`, []any{run, seg}},
+		{`INSERT INTO document_segments VALUES ($1,$2,$3,$4,$5)`, []any{seg, segRun, content, first, last}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to($3,'UTF8')),'hex'))`, []any{run, seg, content}},
 		{`INSERT INTO pages VALUES ($1,$2,4)`, []any{page, doc}},
 		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page, first}},
 	} {
@@ -56,7 +58,7 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	}
 	refs := []ClassifiedSegment{{DocumentID: doc, SegmentID: seg, SegmentationRunID: segRun, ClassificationRunID: run, FirstSpanID: first, LastSpanID: last}}
 	original, err := (PostgresStructuredPassageText{DB: db}).LoadStructuredPassageTexts(ctx, user, refs)
-	if err != nil || len(original) != 1 || original[0].Snippet != "private current passage" || !reflect.DeepEqual(original[0].Pages, []int{4}) {
+	if err != nil || len(original) != 1 || original[0].Snippet != boundedStructuredSnippet(content) || !reflect.DeepEqual(original[0].Pages, []int{4}) {
 		t.Fatal("initial permitted excerpt/citation not checked", original, err)
 	}
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -112,6 +114,41 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	}
 	if _, err = db.Exec(ctx, `UPDATE pages SET page_number=4 WHERE id=$1`, page); err != nil {
 		t.Fatal(err)
+	}
+	// Updating only the non-displayed tail within the SAME run and updating
+	// its classification hash used to pass the old snippet-only comparison.
+	// A full-content in-process witness must reject it.
+	changedContent := strings.TrimSuffix(content, "old tail") + "new tail"
+	if boundedStructuredSnippet(changedContent) != original[0].Snippet {
+		t.Fatal("tail mutation unexpectedly changed the displayed snippet")
+	}
+	changeContent := func(value string) {
+		t.Helper()
+		write, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer write.Rollback(ctx)
+		if _, err := write.Exec(ctx, `UPDATE document_segments SET content=$2 WHERE id=$1`, seg, value); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := write.Exec(ctx, `UPDATE segment_classifications SET content_sha256=encode(sha256(convert_to($2,'UTF8')),'hex') WHERE classification_run_id=$1`, run, value); err != nil {
+			t.Fatal(err)
+		}
+		if err := write.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changeContent(changedContent)
+	if current, err := (PostgresStructuredPassageText{DB: db}).LoadStructuredPassageTexts(ctx, user, refs); err != nil || len(current) != 1 || current[0].Snippet != original[0].Snippet || !reflect.DeepEqual(current[0].Pages, original[0].Pages) {
+		t.Fatal("tail mutation did not preserve the visible excerpt and pages", current, err)
+	}
+	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("changed segment tail survived full-content recheck", leaked, err)
+	}
+	changeContent(content)
+	if current, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); err != nil || !reflect.DeepEqual(current, original) {
+		t.Fatal("restored content did not pass the same source recheck", current, err)
 	}
 	newRun := uuid.New()
 	if _, err = db.Exec(ctx, `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2027-01-01','emotions-v2','themes-v2')`, newRun, doc, segRun); err != nil {

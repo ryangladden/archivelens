@@ -8,7 +8,9 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestPostgresAutomaticWindowPersistsOnlyCompleteSelectedClassifiedSource(t *testing.T) {
+// This verifies reference SHAPE, not that arbitrary UUIDs point to current
+// classification rows. Only a future same-snapshot evidence check can do that.
+func TestPostgresAutomaticWindowPersistsWellFormedClassifiedIdentifiers(t *testing.T) {
 	ctx, db := discoveryWindowTestDB(t)
 	user := uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
@@ -25,9 +27,14 @@ func TestPostgresAutomaticWindowPersistsOnlyCompleteSelectedClassifiedSource(t *
 	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
 	missing := refs
 	missing.items = append([]automaticWindowItemRef(nil), refs.items...)
-	missing.items[0].classifiedSource = classifiedSourceReference{}
-	if ticket, err := store.Create(ctx, missing, plan, 1); !errors.Is(err, ErrInvalidCandidate) || ticket != "" {
-		t.Fatal("classified candidate stored without its run and span revisions", ticket, err)
+	for _, invalid := range []classifiedSourceReference{
+		{},
+		{classificationRunID: source.classificationRunID, segmentationRunID: source.segmentationRunID, firstSpanID: source.firstSpanID},
+	} {
+		missing.items[0].classifiedSource = invalid
+		if ticket, err := store.Create(ctx, missing, plan, 1); !errors.Is(err, ErrInvalidCandidate) || ticket != "" {
+			t.Fatal("classified candidate stored without a complete reference shape", ticket, err)
+		}
 	}
 	forged := refs
 	forged.items = append([]automaticWindowItemRef(nil), refs.items...)
@@ -35,6 +42,8 @@ func TestPostgresAutomaticWindowPersistsOnlyCompleteSelectedClassifiedSource(t *
 	if ticket, err := store.Create(ctx, forged, plan, 1); !errors.Is(err, ErrInvalidCandidate) || ticket != "" {
 		t.Fatal("metadata-only candidate borrowed classified source", ticket, err)
 	}
+	// The identifiers are deliberately synthetic: successful storage must not
+	// be mistaken for proof of a current run, taxonomy, or passage.
 	ticket, err := store.Create(ctx, refs, plan, 1)
 	if err != nil || len(ticket) != 43 {
 		t.Fatal("complete classified revision references not saved", err)
