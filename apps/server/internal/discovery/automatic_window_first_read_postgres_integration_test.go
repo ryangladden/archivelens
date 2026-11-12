@@ -79,4 +79,14 @@ func TestPostgresFirstMetadataWindowChecksWholeOrderBeforeCommit(t *testing.T) {
 		t.Fatal("unchecked taxonomy rank yielded first page", unchecked, err)
 	}
 	assertNoNewWindow("taxonomy")
+	refs.taxonomyDependent = false
+	for _, unsupported := range []AutomaticCriteriaPlan{
+		func() AutomaticCriteriaPlan { p := plan; p.Unserved = []string{"unsupported_clause"}; return p }(),
+		func() AutomaticCriteriaPlan { p := plan; p.ScopeLimited = true; return p }(),
+	} {
+		if partial, err := store.createCheckedMetadataWindow(ctx, refs, unsupported, 1); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(partial.first.refs) != 0 || partial.nextTicket != "" {
+			t.Fatal("unserved intent silently produced a metadata window", partial, err)
+		}
+		assertNoNewWindow("unserved intent")
+	}
 }

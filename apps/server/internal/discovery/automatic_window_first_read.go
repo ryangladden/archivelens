@@ -21,6 +21,12 @@ type automaticCreatedMetadataWindow struct {
 // shapes are refused. The single permission/metadata SELECT provides the
 // read-committed statement snapshot; no other evidence reads follow it.
 func (s PostgresAutomaticWindows) createCheckedMetadataWindow(ctx context.Context, refs automaticWindowReferences, plan AutomaticCriteriaPlan, pageSize int) (automaticCreatedMetadataWindow, error) {
+	// A valid metadata-only document read cannot make an unsupported clause
+	// disappear. Keep partial-choice handling out of this narrow path.
+	if plan.ScopeLimited || len(plan.Unserved) > 0 || len(plan.People) > 0 || len(plan.Emotions) > 0 || len(plan.Themes) > 0 || plan.SemanticQuery != "" ||
+		refs.personDependent || refs.taxonomyDependent || refs.semanticStatus != "not_requested" {
+		return automaticCreatedMetadataWindow{}, ErrAutomaticCriteriaUnserved
+	}
 	var checked automaticCurrentDocumentSlice
 	ticket, err := s.create(ctx, refs, plan, pageSize, func(ctx context.Context, tx pgx.Tx) error {
 		current := automaticStoredWindow{owner: refs.owner, pageSize: len(refs.items), items: make([]automaticWindowItemRef, len(refs.items)),
