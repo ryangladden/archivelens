@@ -104,6 +104,9 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("incomplete current run passed selected excerpt check", leaked, err)
 	}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
+		t.Fatal("incomplete run created a classified window", newTicket, err)
+	}
 	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=1 WHERE id=$1`, run); err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +115,9 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	}
 	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("missing classified segment became a complete nonmatch", leaked, err)
+	}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
+		t.Fatal("missing classified row created a window", newTicket, err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('private full content','UTF8')),'hex'),'["joy"]','','["family_life"]')`, run, seg); err != nil {
 		t.Fatal(err)

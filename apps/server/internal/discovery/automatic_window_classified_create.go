@@ -10,6 +10,10 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
+// Conservative internal work bound, not a profiled archive-size promise.
+// A larger run cannot acquire a classified continuation from this path.
+const maxClassifiedWindowRunSegments = 512
+
 // createCheckedClassifiedExcerptWindow is INTERNAL groundwork. One SELECT in
 // the creation transaction checks the entire bounded order's permission,
 // metadata and saved selected excerpt sources/witnesses against the SAME
@@ -67,6 +71,13 @@ LEFT JOIN LATERAL (
   JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=t.id AND first_span.ordinal<=last_span.ordinal
   JOIN classification_runs c ON c.segmentation_run_id=s.id AND c.document_id=d.id AND c.status='succeeded'
     AND c.emotion_taxonomy_version='emotions-v2' AND c.theme_taxonomy_version='themes-v2'
+    AND c.expected_segment_count BETWEEN 1 AND $6 AND s.expected_segment_count=c.expected_segment_count
+    AND (SELECT count(*) FROM document_segments all_seg WHERE all_seg.segmentation_run_id=s.id)=c.expected_segment_count
+    AND (SELECT count(*) FROM segment_classifications all_sc WHERE all_sc.classification_run_id=c.id)=c.expected_segment_count
+    AND (SELECT count(DISTINCT all_seg.id) FROM document_segments all_seg
+      JOIN segment_classifications all_sc ON all_sc.segment_id=all_seg.id AND all_sc.classification_run_id=c.id
+        AND all_sc.content_sha256=encode(sha256(convert_to(all_seg.content,'UTF8')),'hex')
+      WHERE all_seg.segmentation_run_id=s.id)=c.expected_segment_count
   JOIN segment_classifications sc ON sc.classification_run_id=c.id AND sc.segment_id=seg.id
     AND sc.content_sha256=encode(sha256(convert_to(seg.content,'UTF8')),'hex')
   WHERE seg.id=wanted.segment_id AND octet_length(seg.content)<=$5
@@ -74,7 +85,7 @@ LEFT JOIN LATERAL (
     AND n.id=(SELECT id FROM normalization_versions WHERE document_id=d.id AND status='succeeded' AND transcription_version_id=t.id ORDER BY updated_at DESC,id DESC LIMIT 1)
     AND s.id=(SELECT id FROM segmentation_runs WHERE document_id=d.id AND status='succeeded' AND normalization_version_id=n.id ORDER BY updated_at DESC,id DESC LIMIT 1)
     AND c.id=(SELECT id FROM classification_runs WHERE document_id=d.id AND segmentation_run_id=s.id AND status='succeeded' ORDER BY updated_at DESC,id DESC LIMIT 1)
-) passage ON true ORDER BY wanted.position`, refs.owner, ids, segments, MaxMatchingPages+1, maxStructuredPassageBytes)
+) passage ON true ORDER BY wanted.position`, refs.owner, ids, segments, MaxMatchingPages+1, maxStructuredPassageBytes, maxClassifiedWindowRunSegments)
 		if err != nil {
 			return diagnostics.At(err)
 		}
