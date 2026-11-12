@@ -180,7 +180,11 @@ only to the existing development database before the Person-context API/web depl
 other existing installations still need it. The existing development database has
 received 000033 for explicit date precision and then explicitly received 000034
 for internal short-lived Discovery result references. These tables are not a search
-release; other existing databases must apply unapplied migrations in order.
+release; other existing databases must apply unapplied migrations in order. The
+development API alone was rebuilt through `7f962f8` after checking zero active
+jobs and migration 000034. Its opt-in expired-window cleanup remains off;
+web, worker and backing services were not recreated, and the public Discovery
+search route remains absent.
 Compose initialization mounts do not migrate an existing volume. Rebuild the Python
 worker when its dependencies or image configuration change.
 
