@@ -67,6 +67,9 @@ func main() {
 	go processLineOCRDrafts(ctx, lineRecovery)
 	go reconcileJobs(ctx, jobService, cfg.JobReconcileInterval)
 	if cfg.DiscoveryWindowCleanup {
+		if err := discovery.VerifyWindowCleanupSchema(ctx, db); err != nil {
+			safeFailureEvent(log.Fatal(), err).Msg("Discovery window cleanup startup failed")
+		}
 		go func() {
 			purger := discovery.PostgresAutomaticWindows{DB: db} // cleanup never needs the cursor HMAC key
 			err := discovery.RunWindowCleanup(ctx, purger, cfg.DiscoveryWindowCleanupInterval, func(err error) {

@@ -66,7 +66,8 @@ that migration before using the internal result-window store. These tables
 are not a public Discovery search route; rebuilding the API does not apply
 migrations. After applying 000034, operators can opt in to bounded expired-window
 cleanup with `DISCOVERY_WINDOW_CLEANUP_ENABLED=true` (default off, interval
-`DISCOVERY_WINDOW_CLEANUP_INTERVAL=1m`). This does not enable document search;
+`DISCOVERY_WINDOW_CLEANUP_INTERVAL=1m`). Enabled startup fails safely if the
+three window tables are absent from the active schema. This does not enable document search;
 access to expired tickets is denied regardless of cleanup scheduling.
 No existing database is migrated by adding the Compose mount. Do not rerun migrations
 that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
