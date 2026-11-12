@@ -94,6 +94,8 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 	for _, ref := range refs.items {
 		if ref.documentID == uuid.Nil || ref.documentRevision.IsZero() || ref.metadataDigest == ([32]byte{}) || seen[ref.documentID] ||
 			(ref.excerptStatus == "metadata_only") != (ref.bestSegmentID == uuid.Nil) ||
+			(ref.excerptStatus == "checked_classification") != ref.classifiedSource.complete() ||
+			(ref.excerptStatus != "checked_classification" && ref.classifiedSource != (classifiedSourceReference{})) ||
 			!validAutomaticDocumentStatus(ref.excerptStatus, "metadata_only", "checked_classification", "checked_ann", "ann_excerpt_unavailable") {
 			return "", ErrInvalidCandidate
 		}
@@ -146,8 +148,15 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 		if ref.bestSegmentID != uuid.Nil {
 			segment = ref.bestSegmentID
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status)
-   VALUES ($1,$2,$3,$4,$5,$6,$7)`, windowID, ordinal, ref.documentID, ref.documentRevision, fingerprint[:], segment, ref.excerptStatus); err != nil {
+		var classRun, segRun, firstSpan, lastSpan any
+		if ref.excerptStatus == "checked_classification" {
+			classRun, segRun = ref.classifiedSource.classificationRunID, ref.classifiedSource.segmentationRunID
+			firstSpan, lastSpan = ref.classifiedSource.firstSpanID, ref.classifiedSource.lastSpanID
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status,
+   classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id)
+   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, windowID, ordinal, ref.documentID, ref.documentRevision, fingerprint[:], segment, ref.excerptStatus,
+			classRun, segRun, firstSpan, lastSpan); err != nil {
 			return "", diagnostics.At(err)
 		}
 	}
@@ -297,7 +306,8 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 	if subtle.ConstantTimeCompare(secret, expectedSecret) != 1 {
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
-	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status FROM discovery_result_window_items
+	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status,
+  classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id FROM discovery_result_window_items
   WHERE window_id=$1 ORDER BY ordinal`, window.id)
 	if err != nil {
 		return automaticStoredWindow{}, diagnostics.At(err)
@@ -307,7 +317,9 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 		var ref automaticWindowItemRef
 		var segment *uuid.UUID
 		var fingerprint []byte
-		if err = rows.Scan(&ordinal, &ref.documentID, &ref.documentRevision, &fingerprint, &segment, &ref.excerptStatus); err != nil {
+		var classRun, segRun, firstSpan, lastSpan *uuid.UUID
+		if err = rows.Scan(&ordinal, &ref.documentID, &ref.documentRevision, &fingerprint, &segment, &ref.excerptStatus,
+			&classRun, &segRun, &firstSpan, &lastSpan); err != nil {
 			break
 		}
 		if ordinal != len(window.items) || ref.documentID == uuid.Nil || ref.documentRevision.IsZero() || len(fingerprint) != 32 {
@@ -315,6 +327,16 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 			break
 		}
 		copy(ref.metadataFingerprint[:], fingerprint)
+		if classRun != nil && segRun != nil && firstSpan != nil && lastSpan != nil {
+			ref.classifiedSource = classifiedSourceReference{classificationRunID: *classRun, segmentationRunID: *segRun,
+				firstSpanID: *firstSpan, lastSpanID: *lastSpan}
+		}
+		if (ref.excerptStatus == "checked_classification") != ref.classifiedSource.complete() ||
+			(ref.excerptStatus != "checked_classification" && (classRun != nil || segRun != nil || firstSpan != nil || lastSpan != nil)) ||
+			(ref.excerptStatus == "checked_classification" && (classRun == nil || segRun == nil || firstSpan == nil || lastSpan == nil)) {
+			err = ErrAutomaticWindowInvalid
+			break
+		}
 		if segment != nil {
 			ref.bestSegmentID = *segment
 		}

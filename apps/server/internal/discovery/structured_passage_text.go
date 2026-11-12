@@ -77,8 +77,10 @@ func LoadStructuredPassageTextsTx(ctx context.Context, tx pgx.Tx, user uuid.UUID
 // the persisted window does not yet retain run/span provenance, so a cursor
 // cannot reconstruct `source` from the saved ID alone.
 func RecheckSelectedClassifiedExcerptTx(ctx context.Context, tx pgx.Tx, user uuid.UUID, saved automaticWindowItemRef, source ClassifiedSegment, earlier StructuredPassageText) (StructuredPassageText, error) {
-	if saved.excerptStatus != "checked_classification" || saved.documentID == uuid.Nil || saved.bestSegmentID == uuid.Nil ||
+	if saved.excerptStatus != "checked_classification" || saved.documentID == uuid.Nil || saved.bestSegmentID == uuid.Nil || !saved.classifiedSource.complete() ||
 		source.DocumentID != saved.documentID || source.SegmentID != saved.bestSegmentID ||
+		source.ClassificationRunID != saved.classifiedSource.classificationRunID || source.SegmentationRunID != saved.classifiedSource.segmentationRunID ||
+		source.FirstSpanID != saved.classifiedSource.firstSpanID || source.LastSpanID != saved.classifiedSource.lastSpanID ||
 		earlier.DocumentID != saved.documentID || earlier.SegmentID != saved.bestSegmentID {
 		return StructuredPassageText{}, ErrStructuredEvidenceChanged
 	}

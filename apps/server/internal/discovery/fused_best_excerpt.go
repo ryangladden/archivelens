@@ -12,9 +12,10 @@ import (
 // profile-matched ANN best segments can supply text/pages; metadata-only
 // candidates never acquire an invented passage.
 type FusedBestExcerpt struct {
-	Candidate     FusedTopicalCandidate
-	Excerpt       *StructuredPassageText // nil for metadata-only and ANN-only candidates
-	ExcerptStatus string                 // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	Candidate        FusedTopicalCandidate
+	Excerpt          *StructuredPassageText    // nil for metadata-only and ANN-only candidates
+	ExcerptStatus    string                    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	classifiedSource classifiedSourceReference // only the chosen checked classified segment, no labels/text/pages
 }
 
 // Optional: if no ANN reader is supplied, an ANN-only excerpt stays explicitly
@@ -168,6 +169,15 @@ func (s StructuredWindowStores) PrepareFusedBestExcerpts(ctx context.Context, us
 			annTexts[text.SegmentID] = text
 		}
 	}
+	classifiedSources := map[uuid.UUID]ClassifiedSegment{}
+	for _, document := range w.Passages {
+		for _, source := range document.Segments {
+			if source.SegmentID == uuid.Nil || classifiedSources[source.SegmentID].SegmentID != uuid.Nil || source.DocumentID != document.DocumentID {
+				return nil, ErrStructuredEvidenceChanged
+			}
+			classifiedSources[source.SegmentID] = source
+		}
+	}
 	out := make([]FusedBestExcerpt, 0, len(ordered))
 	for _, candidate := range ordered {
 		item := FusedBestExcerpt{Candidate: candidate}
@@ -181,6 +191,12 @@ func (s StructuredWindowStores) PrepareFusedBestExcerpts(ctx context.Context, us
 				if text.SegmentID == candidate.BestSegmentID {
 					copyText := text
 					copyText.Pages = append([]int(nil), text.Pages...)
+					source, ok := classifiedSources[candidate.BestSegmentID]
+					if !ok || source.DocumentID != candidate.DocumentID || source.ClassificationRunID == uuid.Nil || source.SegmentationRunID == uuid.Nil || source.FirstSpanID == uuid.Nil || source.LastSpanID == uuid.Nil {
+						return nil, ErrStructuredEvidenceChanged
+					}
+					item.classifiedSource = classifiedSourceReference{classificationRunID: source.ClassificationRunID,
+						segmentationRunID: source.SegmentationRunID, firstSpanID: source.FirstSpanID, lastSpanID: source.LastSpanID}
 					item.Excerpt = &copyText
 					item.ExcerptStatus = "checked_classification"
 					break

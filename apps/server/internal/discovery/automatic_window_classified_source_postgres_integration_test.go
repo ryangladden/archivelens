@@ -1,0 +1,56 @@
+package discovery
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestPostgresAutomaticWindowPersistsOnlyCompleteSelectedClassifiedSource(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	user := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
+		t.Fatal(err)
+	}
+	refs := privateTestWindowRefs(user)
+	source := classifiedSourceReference{classificationRunID: uuid.New(), segmentationRunID: uuid.New(), firstSpanID: uuid.New(), lastSpanID: uuid.New()}
+	refs.items[0].bestSegmentID = uuid.New()
+	refs.items[0].excerptStatus = "checked_classification"
+	refs.items[0].classifiedSource = source
+	refs.taxonomyDependent = true
+	plan := privateTestPlan()
+	plan.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
+	missing := refs
+	missing.items = append([]automaticWindowItemRef(nil), refs.items...)
+	missing.items[0].classifiedSource = classifiedSourceReference{}
+	if ticket, err := store.Create(ctx, missing, plan, 1); !errors.Is(err, ErrInvalidCandidate) || ticket != "" {
+		t.Fatal("classified candidate stored without its run and span revisions", ticket, err)
+	}
+	forged := refs
+	forged.items = append([]automaticWindowItemRef(nil), refs.items...)
+	forged.items[1].classifiedSource = source
+	if ticket, err := store.Create(ctx, forged, plan, 1); !errors.Is(err, ErrInvalidCandidate) || ticket != "" {
+		t.Fatal("metadata-only candidate borrowed classified source", ticket, err)
+	}
+	ticket, err := store.Create(ctx, refs, plan, 1)
+	if err != nil || len(ticket) != 43 {
+		t.Fatal("complete classified revision references not saved", err)
+	}
+	window, err := store.Lookup(ctx, user, ticket)
+	if err != nil || len(window.items) != 2 || window.items[0].classifiedSource != source || window.items[1].classifiedSource != (classifiedSourceReference{}) || window.items[0].bestSegmentID != refs.items[0].bestSegmentID {
+		t.Fatal("stored classified source changed selected document, segment or run", window, err)
+	}
+	var run, segRun, first, last *uuid.UUID
+	err = db.QueryRow(ctx, `SELECT classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id
+  FROM discovery_result_window_items WHERE window_id=$1 AND ordinal=0`, window.id).Scan(&run, &segRun, &first, &last)
+	if err != nil || run == nil || *run != source.classificationRunID || segRun == nil || *segRun != source.segmentationRunID || first == nil || *first != source.firstSpanID || last == nil || *last != source.lastSpanID {
+		t.Fatal("database stored different source revisions", err)
+	}
+	// The old metadata-only reader must still refuse passage-backed windows.
+	if exposed, err := store.readCurrentMetadataPage(ctx, user, ticket); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(exposed.slice.refs) != 0 || len(exposed.slice.metadata) != 0 || exposed.nextTicket != "" {
+		t.Fatal("new revision IDs were mistaken for authorized excerpt delivery", exposed, err)
+	}
+}

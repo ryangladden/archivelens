@@ -10,7 +10,7 @@ import (
 )
 
 func TestDiscoveryClassifiedReferenceMigrationRetiresUnprovableOldWindows(t *testing.T) {
-	ctx, db := discoveryWindowTestDB(t) // applies committed 000034 in a NEW isolated schema
+	ctx, db := discoveryWindowTestDBAtVersion(t, false) // pre-000035 isolated schema
 	user, oldWindow, keptWindow := uuid.New(), uuid.New(), uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
 		t.Fatal(err)

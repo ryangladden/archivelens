@@ -67,6 +67,7 @@ func TestFusedBestExcerptUsesOnlyRecheckedClassifiedSegmentAndNeverBorrowsANNTex
 	if err != nil || len(got) != 2 || got[0].Candidate.DocumentID != classified || got[0].Candidate.BestSegmentID != segment.SegmentID ||
 		got[0].Excerpt == nil || got[0].Excerpt.Snippet != "normalized excerpt" || len(got[0].Excerpt.Pages) != 1 ||
 		got[0].Excerpt.Pages[0] != 2 || got[0].ExcerptStatus != "checked_classification" ||
+		got[0].classifiedSource.classificationRunID != segment.ClassificationRunID || got[0].classifiedSource.firstSpanID != segment.FirstSpanID ||
 		got[1].Candidate.DocumentID != semantic || got[1].Excerpt != nil || got[1].ExcerptStatus != "ann_excerpt_unavailable" {
 		t.Fatalf("classified best passage or explicit unavailable ANN excerpt lost: %+v %v", got, err)
 	}

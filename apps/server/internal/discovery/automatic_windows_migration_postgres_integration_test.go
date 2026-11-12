@@ -17,6 +17,10 @@ import (
 // Apply the REAL ordered migration in an isolated schema. Do not migrate the
 // existing development database as an incidental effect of a test.
 func discoveryWindowTestDB(t *testing.T) (context.Context, *pgxpool.Pool) {
+	return discoveryWindowTestDBAtVersion(t, true)
+}
+
+func discoveryWindowTestDBAtVersion(t *testing.T, withClassifiedRefs bool) (context.Context, *pgxpool.Pool) {
 	t.Helper()
 	url := os.Getenv("ARCHIVELENS_TEST_DATABASE_URL")
 	if url == "" {
@@ -59,11 +63,20 @@ func discoveryWindowTestDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 	if _, err = db.Exec(ctx, string(migration)); err != nil {
 		t.Fatal(err)
 	}
+	if withClassifiedRefs {
+		classifiedMigration, readErr := os.ReadFile("../../migrations/000035_discovery_classified_window_refs.up.sql")
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if _, err = db.Exec(ctx, string(classifiedMigration)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return ctx, db
 }
 
 func TestDiscoveryWindowMigrationBoundsReferencesAndCascadesOwner(t *testing.T) {
-	ctx, db := discoveryWindowTestDB(t)
+	ctx, db := discoveryWindowTestDBAtVersion(t, false)
 	user, window, doc := uuid.New(), uuid.New(), uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO users VALUES ($1)`, user); err != nil {
 		t.Fatal(err)

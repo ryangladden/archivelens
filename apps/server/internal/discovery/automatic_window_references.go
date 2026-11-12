@@ -26,13 +26,27 @@ type automaticWindowReferences struct {
 	items               []automaticWindowItemRef
 }
 
+// classifiedSourceReference is non-text, attempt-independent provenance for
+// one selected classified segment. It is NOT a complete taxonomy/page witness.
+type classifiedSourceReference struct {
+	classificationRunID uuid.UUID
+	segmentationRunID   uuid.UUID
+	firstSpanID         uuid.UUID
+	lastSpanID          uuid.UUID
+}
+
+func (r classifiedSourceReference) complete() bool {
+	return r.classificationRunID != uuid.Nil && r.segmentationRunID != uuid.Nil && r.firstSpanID != uuid.Nil && r.lastSpanID != uuid.Nil
+}
+
 type automaticWindowItemRef struct {
 	documentID          uuid.UUID
-	documentRevision    time.Time // checked documents.updated_at; no text or Person field
-	metadataDigest      [32]byte  // ephemeral unkeyed source; MUST be HMAC'd before storage
-	metadataFingerprint [32]byte  // keyed fingerprint on lookup, never the source digest
-	bestSegmentID       uuid.UUID // nil for metadata-only results
-	excerptStatus       string    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	documentRevision    time.Time                 // checked documents.updated_at; no text or Person field
+	metadataDigest      [32]byte                  // ephemeral unkeyed source; MUST be HMAC'd before storage
+	metadataFingerprint [32]byte                  // keyed fingerprint on lookup, never the source digest
+	bestSegmentID       uuid.UUID                 // nil for metadata-only results
+	excerptStatus       string                    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	classifiedSource    classifiedSourceReference // empty unless checked_classification
 }
 
 func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowReferences, error) {
@@ -72,6 +86,9 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 				return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 			}
 		}
+		if item.ExcerptStatus != "checked_classification" && item.classifiedSource != (classifiedSourceReference{}) {
+			return automaticWindowReferences{}, ErrStructuredEvidenceChanged
+		}
 		switch item.ExcerptStatus {
 		case "metadata_only":
 			if candidate.BestSegmentID != uuid.Nil || item.Excerpt != nil {
@@ -85,10 +102,13 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 			if candidate.BestSegmentID == uuid.Nil || item.Excerpt == nil || item.Excerpt.DocumentID != id || item.Excerpt.SegmentID != candidate.BestSegmentID {
 				return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 			}
+			if item.ExcerptStatus == "checked_classification" && !item.classifiedSource.complete() {
+				return automaticWindowReferences{}, ErrStructuredEvidenceChanged
+			}
 		default:
 			return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 		}
-		refs.items = append(refs.items, automaticWindowItemRef{documentID: id, documentRevision: candidate.DocumentUpdatedAt, metadataDigest: candidate.metadataDigest, bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus})
+		refs.items = append(refs.items, automaticWindowItemRef{documentID: id, documentRevision: candidate.DocumentUpdatedAt, metadataDigest: candidate.metadataDigest, bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus, classifiedSource: item.classifiedSource})
 	}
 	return refs, nil
 }

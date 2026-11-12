@@ -68,14 +68,21 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	if err != nil || !reflect.DeepEqual(before, original) {
 		t.Fatal("prior read snapshot was inconsistent", before, err)
 	}
-	saved := automaticWindowItemRef{documentID: doc, bestSegmentID: seg, excerptStatus: "checked_classification"}
+	saved := automaticWindowItemRef{documentID: doc, bestSegmentID: seg, excerptStatus: "checked_classification",
+		classifiedSource: classifiedSourceReference{classificationRunID: run, segmentationRunID: segRun, firstSpanID: first, lastSpanID: last}}
 	if selected, err := RecheckSelectedClassifiedExcerptTx(ctx, tx, user, saved, refs[0], original[0]); err != nil || !reflect.DeepEqual(selected, original[0]) {
 		t.Fatal("saved segment ID did not bind current classified excerpt", selected, err)
 	}
+	forgedRun := refs[0]
+	forgedRun.ClassificationRunID = uuid.New()
+	if leaked, err := RecheckSelectedClassifiedExcerptTx(ctx, tx, user, saved, forgedRun, original[0]); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("old selected rank borrowed a different classification run", leaked, err)
+	}
 	for _, forged := range []automaticWindowItemRef{
-		{documentID: doc, bestSegmentID: uuid.New(), excerptStatus: "checked_classification"},
-		{documentID: uuid.New(), bestSegmentID: seg, excerptStatus: "checked_classification"},
-		{documentID: doc, bestSegmentID: seg, excerptStatus: "checked_ann"},
+		{documentID: doc, bestSegmentID: uuid.New(), excerptStatus: "checked_classification", classifiedSource: saved.classifiedSource},
+		{documentID: uuid.New(), bestSegmentID: seg, excerptStatus: "checked_classification", classifiedSource: saved.classifiedSource},
+		{documentID: doc, bestSegmentID: seg, excerptStatus: "checked_ann", classifiedSource: saved.classifiedSource},
+		{documentID: doc, bestSegmentID: seg, excerptStatus: "checked_classification"},
 	} {
 		if leaked, err := RecheckSelectedClassifiedExcerptTx(ctx, tx, user, forged, refs[0], original[0]); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" || len(leaked.Pages) != 0 {
 			t.Fatal("forged saved segment bound another document or evidence lane", leaked, err)
