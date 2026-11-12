@@ -9,8 +9,8 @@ public search grants). They hold owner, bounded ordered document/selected-segmen
 references and the checked `documents.updated_at` revision for each document, keyed
 fingerprints of its ranked metadata (title, type, date and precision) and query, a random cursor nonce, source/cap states and expiry, never document text,
 Person names/aliases, query text,
-raw vectors, page content or pre-signed URLs. Existing development databases have not
-received 000034; Compose mounts it only on fresh volumes. The ordered SQL migrations
+raw vectors, page content or pre-signed URLs. The existing development database has received
+000034 explicitly; Compose mounts it only on fresh volumes. The ordered SQL migrations
 in `apps/server/migrations` remain the executable schema source of truth.
 
 ## Users

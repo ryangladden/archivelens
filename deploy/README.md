@@ -60,11 +60,11 @@ For an existing database, apply only migrations that have not already been appli
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
 The latest ordered migration currently is `000034_discovery_result_windows.up.sql`.
-The existing local development database has received 000033 but not 000034;
-apply `make migrate-discovery-result-windows` explicitly before using the
-internal result-window store. This new table is not a public Discovery search
-route; do not assume rebuilding the API applies it. Other existing
-databases still need each unapplied migration before running the updated API.
+The existing local development database received 000034 after 000033 using
+`make migrate-discovery-result-windows`; other existing databases still need
+that migration before using the internal result-window store. These tables
+are not a public Discovery search route; rebuilding the API does not apply
+migrations.
 No existing database is migrated by adding the Compose mount. Do not rerun migrations
 that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
 mounts only set up a fresh database.

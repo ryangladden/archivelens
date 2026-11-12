@@ -178,9 +178,9 @@ HNSW indexes; migration 000031 adds private, preview-gated Discovery review draf
 and 000032 adds a private per-user self Person designation. Migration 000032 was applied
 only to the existing development database before the Person-context API/web deployment;
 other existing installations still need it. The existing development database has
-received 000033 for explicit date precision, but has **not** received 000034 for
-internal short-lived Discovery result references; apply 000034 explicitly before
-using its store, without treating the new tables as a search release.
+received 000033 for explicit date precision and then explicitly received 000034
+for internal short-lived Discovery result references. These tables are not a search
+release; other existing databases must apply unapplied migrations in order.
 Compose initialization mounts do not migrate an existing volume. Rebuild the Python
 worker when its dependencies or image configuration change.
 
