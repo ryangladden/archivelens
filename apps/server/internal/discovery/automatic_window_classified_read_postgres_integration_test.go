@@ -126,6 +126,21 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, metaDoc, user); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(ctx, `UPDATE document_segments SET content='private changed content' WHERE id=$1`, seg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256=encode(sha256(convert_to('private changed content','UTF8')),'hex') WHERE classification_run_id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
+		t.Fatal("changed text inside the same run created a window", newTicket, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE document_segments SET content='private full content' WHERE id=$1`, seg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256=encode(sha256(convert_to('private full content','UTF8')),'hex') WHERE classification_run_id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `UPDATE pages SET page_number=3 WHERE id=$1`, page); err != nil {
 		t.Fatal(err)
 	}
@@ -134,5 +149,15 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	}
 	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
 		t.Fatal("changed citation created a new classified window", newTicket, err)
+	}
+	limited := refs
+	limited.candidateLimited = true
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, limited, plan, 1); !errors.Is(err, ErrAutomaticCriteriaUnserved) || newTicket != "" {
+		t.Fatal("capped source claimed an evidence-complete classified window", newTicket, err)
+	}
+	unserved := plan
+	unserved.Unserved = []string{"unsupported_clause"}
+	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, unserved, 1); !errors.Is(err, ErrAutomaticCriteriaUnserved) || newTicket != "" {
+		t.Fatal("unsupported criterion disappeared at classified creation", newTicket, err)
 	}
 }
