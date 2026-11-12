@@ -90,7 +90,49 @@ func TestPostgresCheckedMetadataCursorRepeatsAndRejectsRevocation(t *testing.T) 
 	if _, err = db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, refs.items[0].documentID, user); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(ctx, `CREATE FUNCTION reject_window_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'test deletion failure'; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `CREATE TRIGGER reject_window_delete BEFORE DELETE ON discovery_result_windows
+		FOR EACH ROW EXECUTE FUNCTION reject_window_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	if withheld, err := store.readCurrentMetadataPage(ctx, user, first.nextTicket); err == nil || errors.Is(err, ErrStructuredEvidenceChanged) || len(withheld.slice.refs) != 0 || len(withheld.slice.metadata) != 0 || withheld.nextTicket != "" {
+		t.Fatal("failed durable invalidation disclosed refs or claimed a completed restart", withheld, err)
+	}
+	if _, err := db.Exec(ctx, `DROP TRIGGER reject_window_delete ON discovery_result_windows`); err != nil {
+		t.Fatal(err)
+	}
 	if hidden, err := store.readCurrentMetadataPage(ctx, user, first.nextTicket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(hidden.slice.refs) != 0 || len(hidden.slice.metadata) != 0 || hidden.nextTicket != "" {
 		t.Fatal("revoked earlier ordinal yielded stale next ticket", hidden, err)
+	}
+	for _, table := range []string{"discovery_result_windows", "discovery_result_window_items", "discovery_result_window_cursors"} {
+		var count int
+		if err := db.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&count); err != nil || count != 0 {
+			t.Fatal("revoked window did not cascade its old positions", table, count, err)
+		}
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, refs.items[0].documentID, user); err != nil {
+		t.Fatal(err)
+	}
+	if resurrected, err := store.readCurrentMetadataPage(ctx, user, first.nextTicket); !errors.Is(err, ErrAutomaticWindowInvalid) || len(resurrected.slice.metadata) != 0 || resurrected.nextTicket != "" {
+		t.Fatal("restored access reopened an invalidated old rank", resurrected, err)
+	}
+	fresh, err := store.createCheckedMetadataWindow(ctx, refs, AutomaticCriteriaPlan{Query: "letters", DocumentTypes: []string{"letter"}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE documents SET title='later change' WHERE id=$1`, refs.items[2].documentID); err != nil {
+		t.Fatal(err)
+	}
+	if invalid, err := store.readCurrentMetadataPage(ctx, user, fresh.nextTicket); !errors.Is(err, ErrStructuredEvidenceChanged) || len(invalid.slice.refs) != 0 || len(invalid.slice.metadata) != 0 || invalid.nextTicket != "" {
+		t.Fatal("changed later metadata leaked a page or kept rank", invalid, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE documents SET title='fixture title' WHERE id=$1`, refs.items[2].documentID); err != nil {
+		t.Fatal(err)
+	}
+	if resurrected, err := store.readCurrentMetadataPage(ctx, user, fresh.nextTicket); !errors.Is(err, ErrAutomaticWindowInvalid) || len(resurrected.slice.metadata) != 0 || resurrected.nextTicket != "" {
+		t.Fatal("restored metadata reopened an invalidated old rank", resurrected, err)
 	}
 }

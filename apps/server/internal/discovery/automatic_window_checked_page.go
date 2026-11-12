@@ -23,13 +23,15 @@ type automaticCheckedMetadataPage struct {
 // readCurrentMetadataPage checks all ordered document references, owner and
 // current metadata in one repeatable-read snapshot. The next token is derived
 // only after those checks and must match a position hash saved at creation.
-// Nothing is written while reading, so simultaneous repeats share a position.
+// Successful reads make no writes, so simultaneous repeats share a position.
+// On changed metadata/access the same transaction deletes the entire window
+// and cascades its cursor hashes; a restored document cannot reopen its rank.
 // A later HTTP result route still requires a reviewed response-read boundary.
 func (s PostgresAutomaticWindows) readCurrentMetadataPage(ctx context.Context, user uuid.UUID, ticket string) (automaticCheckedMetadataPage, error) {
 	if s.DB == nil || user == uuid.Nil {
 		return automaticCheckedMetadataPage{}, ErrAutomaticWindowInvalid
 	}
-	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return automaticCheckedMetadataPage{}, diagnostics.At(err)
 	}
@@ -39,6 +41,22 @@ func (s PostgresAutomaticWindows) readCurrentMetadataPage(ctx context.Context, u
 		return automaticCheckedMetadataPage{}, err
 	}
 	checked, err := checkCurrentDocumentSliceTx(ctx, tx, window, s.FingerprintKey, nil)
+	if errors.Is(err, ErrStructuredEvidenceChanged) {
+		// This is a current, permission-scoped evidence change, not a source
+		// outage. Invalidate durably before returning a restart outcome; a
+		// failure to delete/commit returns an infrastructure error, never refs.
+		result, deleteErr := tx.Exec(ctx, `DELETE FROM discovery_result_windows WHERE id=$1 AND user_id=$2`, window.id, user)
+		if deleteErr != nil {
+			return automaticCheckedMetadataPage{}, diagnostics.At(deleteErr)
+		}
+		if result.RowsAffected() != 1 {
+			return automaticCheckedMetadataPage{}, ErrAutomaticWindowInvalid
+		}
+		if commitErr := tx.Commit(ctx); commitErr != nil {
+			return automaticCheckedMetadataPage{}, diagnostics.At(commitErr)
+		}
+		return automaticCheckedMetadataPage{}, ErrStructuredEvidenceChanged
+	}
 	if err != nil {
 		return automaticCheckedMetadataPage{}, err
 	}
