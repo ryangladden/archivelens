@@ -62,6 +62,13 @@ func checkCurrentDocumentSliceTx(ctx context.Context, tx pgx.Tx, window automati
 			return automaticCurrentDocumentSlice{}, ErrAutomaticCriteriaUnserved
 		}
 	}
+	return checkCurrentDocumentsTx(ctx, tx, window, key, validate)
+}
+
+// checkCurrentDocumentsTx is shared by private, NON-deliverable evidence
+// checks. Callers must enforce their own lane/ranking guards first. It never
+// turns current metadata into a grant for a passage or taxonomy result.
+func checkCurrentDocumentsTx(ctx context.Context, tx pgx.Tx, window automaticStoredWindow, key []byte, validate func(StructuredEvidence) error) (automaticCurrentDocumentSlice, error) {
 	end := window.consumed + window.pageSize
 	if end > len(window.items) {
 		end = len(window.items)

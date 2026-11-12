@@ -1,0 +1,125 @@
+package discovery
+
+import (
+	"bytes"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	for _, sql := range []string{
+		`CREATE TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,document_date_precision text,updated_at timestamptz,upload_state text,medium text)`,
+		`CREATE TABLE document_permissions (document_id uuid,user_id uuid)`,
+		`CREATE TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,emotion_taxonomy_version text,theme_taxonomy_version text)`,
+		`CREATE TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,first_span_id uuid,last_span_id uuid)`,
+		`CREATE TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
+		`CREATE TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
+		`CREATE TABLE page_spans (page_id uuid,span_id uuid)`,
+		`CREATE TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text)`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user, classDoc, metaDoc := uuid.New(), uuid.New(), uuid.New()
+	trans, norm, segRun, run, seg, first, last, page := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	updated := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, insert := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO users VALUES ($1)`, []any{user}},
+		{`INSERT INTO documents VALUES ($1,'private classified','letter',NULL,NULL,$3,'uploaded','visual'),($2,'private metadata','letter',NULL,NULL,$3,'uploaded','visual')`, []any{classDoc, metaDoc, updated}},
+		{`INSERT INTO document_permissions VALUES ($1,$3),($2,$3)`, []any{classDoc, metaDoc, user}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3)`, []any{trans, classDoc, updated}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4)`, []any{norm, classDoc, trans, updated}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4)`, []any{segRun, classDoc, norm, updated}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,'emotions-v2','themes-v2')`, []any{run, classDoc, segRun, updated}},
+		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first, last, trans}},
+		{`INSERT INTO document_segments VALUES ($1,$2,'private full content',$3,$4)`, []any{seg, segRun, first, last}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('private full content','UTF8')),'hex'))`, []any{run, seg}},
+		{`INSERT INTO pages VALUES ($1,$2,2)`, []any{page, classDoc}},
+		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page, first}},
+	} {
+		if _, err := db.Exec(ctx, insert.sql, insert.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := classifiedSourceReference{classificationRunID: run, segmentationRunID: segRun, firstSpanID: first, lastSpanID: last}
+	original, err := (PostgresStructuredPassageText{DB: db}).LoadStructuredPassageTexts(ctx, user, []ClassifiedSegment{{DocumentID: classDoc, SegmentID: seg,
+		ClassificationRunID: run, SegmentationRunID: segRun, FirstSpanID: first, LastSpanID: last}})
+	if err != nil || len(original) != 1 {
+		t.Fatal(err)
+	}
+	witness, err := excerptWitness(original[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := automaticWindowReferences{owner: user, scoreVersion: ScoreVersion, orderVersion: AutomaticOrderVersion,
+		structuredStatus: "ok", semanticStatus: "not_requested", taxonomyDependent: true,
+		items: []automaticWindowItemRef{
+			{documentID: classDoc, documentRevision: updated, metadataDigest: metadataSnapshotDigest(StructuredEvidence{DocumentID: classDoc, Title: "private classified", DocumentType: "letter"}),
+				bestSegmentID: seg, excerptStatus: "checked_classification", classifiedSource: source, classifiedWitness: witness},
+			{documentID: metaDoc, documentRevision: updated, metadataDigest: metadataSnapshotDigest(StructuredEvidence{DocumentID: metaDoc, Title: "private metadata", DocumentType: "letter"}), excerptStatus: "metadata_only"},
+		}}
+	plan := privateTestPlan()
+	plan.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{9}, 32)}
+	ticket, err := store.Create(ctx, refs, plan, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() ([]StructuredPassageText, error) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		window, err := store.lookupWindowTx(ctx, tx, user, ticket)
+		if err != nil {
+			return nil, err
+		}
+		texts, err := store.checkCurrentClassifiedExcerptsTx(ctx, tx, window)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return texts, err
+	}
+	if checked, err := check(); err != nil || len(checked) != 1 || !reflect.DeepEqual(checked[0], original[0]) {
+		t.Fatal("same snapshot failed to recheck whole classified order", checked, err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, classDoc, user); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("earlier classified ordinal bypassed revocation", leaked, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, classDoc, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, metaDoc, user); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("later metadata ordinal bypassed revocation", leaked, err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, metaDoc, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE pages SET page_number=3 WHERE id=$1`, page); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("changed citation survived saved full-order read", leaked, err)
+	}
+}
