@@ -40,13 +40,15 @@ func (r classifiedSourceReference) complete() bool {
 }
 
 type automaticWindowItemRef struct {
-	documentID          uuid.UUID
-	documentRevision    time.Time                 // checked documents.updated_at; no text or Person field
-	metadataDigest      [32]byte                  // ephemeral unkeyed source; MUST be HMAC'd before storage
-	metadataFingerprint [32]byte                  // keyed fingerprint on lookup, never the source digest
-	bestSegmentID       uuid.UUID                 // nil for metadata-only results
-	excerptStatus       string                    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
-	classifiedSource    classifiedSourceReference // empty unless checked_classification
+	documentID            uuid.UUID
+	documentRevision      time.Time                 // checked documents.updated_at; no text or Person field
+	metadataDigest        [32]byte                  // ephemeral unkeyed source; MUST be HMAC'd before storage
+	metadataFingerprint   [32]byte                  // keyed fingerprint on lookup, never the source digest
+	bestSegmentID         uuid.UUID                 // nil for metadata-only results
+	excerptStatus         string                    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	classifiedSource      classifiedSourceReference // empty unless checked_classification
+	classifiedWitness     classifiedExcerptWitness  // ephemeral unkeyed intermediates, NEVER persisted
+	classifiedFingerprint [32]byte                  // keyed digest from the stored row
 }
 
 func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowReferences, error) {
@@ -108,7 +110,16 @@ func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowRefere
 		default:
 			return automaticWindowReferences{}, ErrStructuredEvidenceChanged
 		}
-		refs.items = append(refs.items, automaticWindowItemRef{documentID: id, documentRevision: candidate.DocumentUpdatedAt, metadataDigest: candidate.metadataDigest, bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus, classifiedSource: item.classifiedSource})
+		ref := automaticWindowItemRef{documentID: id, documentRevision: candidate.DocumentUpdatedAt, metadataDigest: candidate.metadataDigest,
+			bestSegmentID: candidate.BestSegmentID, excerptStatus: item.ExcerptStatus, classifiedSource: item.classifiedSource}
+		if item.ExcerptStatus == "checked_classification" {
+			var err error
+			ref.classifiedWitness, err = excerptWitness(*item.Excerpt)
+			if err != nil {
+				return automaticWindowReferences{}, err
+			}
+		}
+		refs.items = append(refs.items, ref)
 	}
 	return refs, nil
 }

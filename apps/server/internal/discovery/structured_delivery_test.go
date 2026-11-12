@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -26,7 +27,7 @@ type fixedCitedText struct{}
 func (fixedCitedText) LoadStructuredPassageTexts(_ context.Context, _ uuid.UUID, segments []ClassifiedSegment) ([]StructuredPassageText, error) {
 	out := make([]StructuredPassageText, 0, len(segments))
 	for _, segment := range segments {
-		out = append(out, StructuredPassageText{DocumentID: segment.DocumentID, SegmentID: segment.SegmentID, Snippet: "normalized excerpt", Pages: []int{2}})
+		out = append(out, StructuredPassageText{DocumentID: segment.DocumentID, SegmentID: segment.SegmentID, Snippet: "normalized excerpt", Pages: []int{2}, contentDigest: sha256.Sum256([]byte("normalized excerpt"))})
 	}
 	return out, nil
 }

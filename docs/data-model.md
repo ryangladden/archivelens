@@ -13,8 +13,12 @@ raw vectors, page content or pre-signed URLs. The existing development database 
 000034 explicitly; Compose mounts it only on fresh volumes. Migration 000035
 adds only classified run, segmentation run and first/last span IDs to a
 `checked_classification` reference, never text/pages/labels. It retires old
-classified temporary windows lacking provenance and is **not applied** to the
-existing development database. The ordered SQL migrations in
+classified temporary windows lacking provenance. Migration 000036 stores a keyed,
+non-text selected-excerpt fingerprint of full content and a complete linked-page
+citation list (only when at most 500 pages) on checked-classification references; it retires older classified
+windows without the witness. No raw content/page/hash or Person data is stored.
+Both migrations were explicitly applied to the existing development database;
+neither enables classified cursor pages. The ordered SQL migrations in
 `apps/server/migrations` remain the executable schema source of truth.
 
 ## Users

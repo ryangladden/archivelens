@@ -46,10 +46,10 @@ Normalization uses deployment-configured providers (Ollama by default); Compose 
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
-`000035_discovery_classified_window_refs.up.sql`. The existing development database has
-received 000034 after 000033 but **not** 000035; do not apply 000035 there without
-separate authorization. The window store remains internal and this migration
-does not enable a public Discovery search route. Other existing databases must apply their unapplied
+`000036_discovery_classified_excerpt_witness.up.sql`. The existing development database has
+received 000034–000036 in order after 000033; other existing databases must apply their
+unapplied migrations in order. The window store remains internal; neither migration
+enables a public Discovery search route. Other existing databases must apply their unapplied
 migrations in order. Compose mounts initialize only fresh volumes.
 
 Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.

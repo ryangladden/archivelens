@@ -71,6 +71,13 @@ func discoveryWindowTestDBAtVersion(t *testing.T, withClassifiedRefs bool) (cont
 		if _, err = db.Exec(ctx, string(classifiedMigration)); err != nil {
 			t.Fatal(err)
 		}
+		witnessMigration, readErr := os.ReadFile("../../migrations/000036_discovery_classified_excerpt_witness.up.sql")
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if _, err = db.Exec(ctx, string(witnessMigration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return ctx, db
 }

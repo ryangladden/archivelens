@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -21,6 +22,12 @@ func TestPostgresAutomaticWindowPersistsWellFormedClassifiedIdentifiers(t *testi
 	refs.items[0].bestSegmentID = uuid.New()
 	refs.items[0].excerptStatus = "checked_classification"
 	refs.items[0].classifiedSource = source
+	witness, err := excerptWitness(StructuredPassageText{DocumentID: refs.items[0].documentID, SegmentID: refs.items[0].bestSegmentID,
+		Snippet: "private test excerpt", contentDigest: sha256.Sum256([]byte("private test excerpt")), Pages: []int{2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs.items[0].classifiedWitness = witness
 	refs.taxonomyDependent = true
 	plan := privateTestPlan()
 	plan.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
@@ -36,6 +43,11 @@ func TestPostgresAutomaticWindowPersistsWellFormedClassifiedIdentifiers(t *testi
 			t.Fatal("classified candidate stored without a complete reference shape", ticket, err)
 		}
 	}
+	missing.items[0] = refs.items[0]
+	missing.items[0].classifiedWitness = classifiedExcerptWitness{}
+	if ticket, err := store.Create(ctx, missing, plan, 1); !errors.Is(err, ErrInvalidCandidate) || ticket != "" {
+		t.Fatal("classified candidate stored without full content/citation witness", ticket, err)
+	}
 	forged := refs
 	forged.items = append([]automaticWindowItemRef(nil), refs.items...)
 	forged.items[1].classifiedSource = source
@@ -49,13 +61,17 @@ func TestPostgresAutomaticWindowPersistsWellFormedClassifiedIdentifiers(t *testi
 		t.Fatal("complete classified revision references not saved", err)
 	}
 	window, err := store.Lookup(ctx, user, ticket)
-	if err != nil || len(window.items) != 2 || window.items[0].classifiedSource != source || window.items[1].classifiedSource != (classifiedSourceReference{}) || window.items[0].bestSegmentID != refs.items[0].bestSegmentID {
+	if err != nil || len(window.items) != 2 || window.items[0].classifiedSource != source || window.items[0].classifiedFingerprint == ([32]byte{}) ||
+		window.items[1].classifiedSource != (classifiedSourceReference{}) || window.items[1].classifiedFingerprint != ([32]byte{}) || window.items[0].bestSegmentID != refs.items[0].bestSegmentID {
 		t.Fatal("stored classified source changed selected document, segment or run", window, err)
 	}
 	var run, segRun, first, last *uuid.UUID
-	err = db.QueryRow(ctx, `SELECT classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id
-  FROM discovery_result_window_items WHERE window_id=$1 AND ordinal=0`, window.id).Scan(&run, &segRun, &first, &last)
-	if err != nil || run == nil || *run != source.classificationRunID || segRun == nil || *segRun != source.segmentationRunID || first == nil || *first != source.firstSpanID || last == nil || *last != source.lastSpanID {
+	var stored []byte
+	err = db.QueryRow(ctx, `SELECT classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id,classified_excerpt_fingerprint
+  FROM discovery_result_window_items WHERE window_id=$1 AND ordinal=0`, window.id).Scan(&run, &segRun, &first, &last, &stored)
+	fingerprint, fingerprintErr := keyedClassifiedExcerptFingerprint(store.FingerprintKey, user, window.id, 0, refs.items[0], witness)
+	if err != nil || fingerprintErr != nil || !bytes.Equal(stored, fingerprint[:]) || bytes.Equal(stored, witness.contentDigest[:]) || bytes.Equal(stored, witness.pagesDigest[:]) ||
+		run == nil || *run != source.classificationRunID || segRun == nil || *segRun != source.segmentationRunID || first == nil || *first != source.firstSpanID || last == nil || *last != source.lastSpanID {
 		t.Fatal("database stored different source revisions", err)
 	}
 	// The old metadata-only reader must still refuse passage-backed windows.

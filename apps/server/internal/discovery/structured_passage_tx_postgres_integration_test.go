@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -78,6 +79,23 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	if current, err := LoadSavedClassifiedExcerptTx(ctx, tx, user, saved); err != nil || !reflect.DeepEqual(current, original[0]) {
 		t.Fatal("saved run/span source did not reconstruct a current permitted segment", current, err)
 	}
+	key := bytes.Repeat([]byte{7}, 32)
+	windowID := uuid.New()
+	witness, err := excerptWitness(original[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.classifiedFingerprint, err = keyedClassifiedExcerptFingerprint(key, user, windowID, 0, saved, witness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, err := RecheckSavedClassifiedExcerptWitnessTx(ctx, tx, user, windowID, 0, key, saved); err != nil || !reflect.DeepEqual(current, original[0]) {
+		t.Fatal("keyed full-text/citation witness did not bind permitted source", current, err)
+	}
+	wrongKey := bytes.Repeat([]byte{8}, 32)
+	if leaked, err := RecheckSavedClassifiedExcerptWitnessTx(ctx, tx, user, windowID, 0, wrongKey, saved); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("rotated key reopened a saved excerpt", leaked, err)
+	}
 	invalidSource := saved
 	invalidSource.classifiedSource.classificationRunID = uuid.New()
 	if leaked, err := LoadSavedClassifiedExcerptTx(ctx, tx, user, invalidSource); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
@@ -115,8 +133,8 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	if err != nil {
 		t.Fatal(err)
 	}
-	if leaked, err := LoadSavedClassifiedExcerptTx(ctx, fresh, user, saved); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
-		t.Fatal("saved source bypassed revoked document permission", leaked, err)
+	if leaked, err := RecheckSavedClassifiedExcerptWitnessTx(ctx, fresh, user, windowID, 0, key, saved); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("saved witness bypassed revoked document permission", leaked, err)
 	}
 	if err := fresh.Rollback(ctx); err != nil {
 		t.Fatal(err)
@@ -129,6 +147,22 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	}
 	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("changed citation page survived fresh snapshot", leaked, err)
+	}
+	checkWitness := func() (StructuredPassageText, error) {
+		t.Helper()
+		current, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer current.Rollback(ctx)
+		text, err := RecheckSavedClassifiedExcerptWitnessTx(ctx, current, user, windowID, 0, key, saved)
+		if err == nil {
+			err = current.Commit(ctx)
+		}
+		return text, err
+	}
+	if leaked, err := checkWitness(); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("changed citation survived keyed saved witness", leaked, err)
 	}
 	if _, err = db.Exec(ctx, `UPDATE pages SET page_number=4 WHERE id=$1`, page); err != nil {
 		t.Fatal(err)
@@ -164,9 +198,15 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("changed segment tail survived full-content recheck", leaked, err)
 	}
+	if leaked, err := checkWitness(); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("changed hidden content survived keyed saved witness", leaked, err)
+	}
 	changeContent(content)
 	if current, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); err != nil || !reflect.DeepEqual(current, original) {
 		t.Fatal("restored content did not pass the same source recheck", current, err)
+	}
+	if current, err := checkWitness(); err != nil || !reflect.DeepEqual(current, original[0]) {
+		t.Fatal("restored content did not pass the keyed saved witness", current, err)
 	}
 	newRun := uuid.New()
 	if _, err = db.Exec(ctx, `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2027-01-01','emotions-v2','themes-v2')`, newRun, doc, segRun); err != nil {
@@ -174,6 +214,9 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 	}
 	if leaked, err := loadCheckedPassageSnapshot(ctx, db, user, refs, original); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
 		t.Fatal("replaced classification survived fresh snapshot", leaked, err)
+	}
+	if leaked, err := checkWitness(); !errors.Is(err, ErrStructuredEvidenceChanged) || leaked.Snippet != "" {
+		t.Fatal("replaced run survived keyed saved witness", leaked, err)
 	}
 	if _, err = db.Exec(ctx, `DELETE FROM classification_runs WHERE id=$1`, newRun); err != nil {
 		t.Fatal(err)

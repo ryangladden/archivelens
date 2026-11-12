@@ -47,6 +47,7 @@ services:
       - ../apps/server/migrations/000033_document_date_precision.up.sql:/docker-entrypoint-initdb.d/033-document-date-precision.sql:ro
       - ../apps/server/migrations/000034_discovery_result_windows.up.sql:/docker-entrypoint-initdb.d/034-discovery-result-windows.sql:ro
       - ../apps/server/migrations/000035_discovery_classified_window_refs.up.sql:/docker-entrypoint-initdb.d/035-discovery-classified-window-refs.sql:ro
+      - ../apps/server/migrations/000036_discovery_classified_excerpt_witness.up.sql:/docker-entrypoint-initdb.d/036-discovery-classified-excerpt-witness.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s

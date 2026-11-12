@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -91,6 +92,33 @@ func LoadSavedClassifiedExcerptTx(ctx context.Context, tx pgx.Tx, user uuid.UUID
 		return StructuredPassageText{}, err
 	}
 	return current[0], nil
+}
+
+// RecheckSavedClassifiedExcerptWitnessTx compares the saved keyed full-content
+// and complete (<=500-page) citation witness in the caller's authorization
+// snapshot. It does NOT establish classification-run completeness, checked
+// taxonomy labels, rank, or a deliverable result. Do not call it alone from
+// an HTTP cursor handler.
+func RecheckSavedClassifiedExcerptWitnessTx(ctx context.Context, tx pgx.Tx, user, windowID uuid.UUID, ordinal int, key []byte, saved automaticWindowItemRef) (StructuredPassageText, error) {
+	if saved.classifiedFingerprint == ([32]byte{}) {
+		return StructuredPassageText{}, ErrStructuredEvidenceChanged
+	}
+	current, err := LoadSavedClassifiedExcerptTx(ctx, tx, user, saved)
+	if err != nil {
+		return StructuredPassageText{}, err
+	}
+	witness, err := excerptWitness(current)
+	if err != nil {
+		return StructuredPassageText{}, err
+	}
+	fingerprint, err := keyedClassifiedExcerptFingerprint(key, user, windowID, ordinal, saved, witness)
+	if err != nil {
+		return StructuredPassageText{}, err
+	}
+	if subtle.ConstantTimeCompare(fingerprint[:], saved.classifiedFingerprint[:]) != 1 {
+		return StructuredPassageText{}, ErrStructuredEvidenceChanged
+	}
+	return current, nil
 }
 
 // RecheckSelectedClassifiedExcerptTx binds an already-checked in-process
