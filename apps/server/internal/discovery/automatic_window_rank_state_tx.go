@@ -50,8 +50,9 @@ func loadCompleteRankStatesTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, s
 // This reader alone does NOT prove that selection happened in this snapshot,
 // provide the plan mapping, persist a witness, or authorize a cursor page.
 func loadCurrentCompleteRankStateTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, source ClassifiedSegment, remaining int) (classifiedRankState, error) {
-	if tx == nil || owner == uuid.Nil || source.DocumentID == uuid.Nil || source.SegmentationRunID == uuid.Nil ||
-		source.ClassificationRunID == uuid.Nil || remaining < 1 || remaining > maxClassifiedWindowRankRows {
+	if tx == nil || owner == uuid.Nil || source.DocumentID == uuid.Nil || source.SegmentID == uuid.Nil ||
+		source.SegmentationRunID == uuid.Nil || source.ClassificationRunID == uuid.Nil || remaining < 1 ||
+		remaining > maxClassifiedWindowRankRows {
 		return classifiedRankState{}, ErrInvalidCandidate
 	}
 	var isolation string
@@ -122,6 +123,13 @@ func loadCurrentCompleteRankStateTx(ctx context.Context, tx pgx.Tx, owner uuid.U
 		return classifiedRankState{}, diagnostics.At(err)
 	}
 	if len(state.Rows) != count {
+		return classifiedRankState{}, ErrStructuredEvidenceChanged
+	}
+	selectedFound := false
+	for _, row := range state.Rows {
+		selectedFound = selectedFound || row.SegmentID == source.SegmentID
+	}
+	if !selectedFound {
 		return classifiedRankState{}, ErrStructuredEvidenceChanged
 	}
 	return state, nil

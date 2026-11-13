@@ -49,7 +49,7 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 			t.Fatal(err)
 		}
 	}
-	source := ClassifiedSegment{DocumentID: doc, SegmentationRunID: segmentation, ClassificationRunID: run}
+	source := ClassifiedSegment{DocumentID: doc, SegmentID: selected, SegmentationRunID: segmentation, ClassificationRunID: run}
 	key, plan := bytes.Repeat([]byte{7}, 32), [32]byte{1}
 	capture := func(user uuid.UUID, budget int, isolation pgx.TxIsoLevel) (classifiedRankState, error) {
 		t.Helper()
@@ -140,7 +140,7 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 		}
 		return states, err
 	}
-	secondSource := ClassifiedSegment{DocumentID: secondDoc, SegmentationRunID: seg2, ClassificationRunID: run2}
+	secondSource := ClassifiedSegment{DocumentID: secondDoc, SegmentID: segment2, SegmentationRunID: seg2, ClassificationRunID: run2}
 	// Restore the first run's missing row so this tests the shared budget,
 	// not the separate incomplete-run refusal above.
 	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('competing passage','UTF8')),'hex'),'["joy"]','','["education_learning"]')`, uuid.New(), run, competitor); err != nil {
@@ -154,6 +154,11 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	}
 	if states, err := readOrder([]ClassifiedSegment{source, source}, 3); !errors.Is(err, ErrInvalidCandidate) || len(states) != 0 {
 		t.Fatal("duplicate document was accepted as independent rank evidence", states, err)
+	}
+	forged := source
+	forged.SegmentID = uuid.New()
+	if states, err := readOrder([]ClassifiedSegment{forged}, 3); !errors.Is(err, ErrStructuredEvidenceChanged) || len(states) != 0 {
+		t.Fatal("selected segment absent from complete run was accepted", states, err)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1`, doc); err != nil {
 		t.Fatal(err)
