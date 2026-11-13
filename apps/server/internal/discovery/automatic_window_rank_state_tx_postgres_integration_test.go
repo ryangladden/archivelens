@@ -74,9 +74,27 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	if err := checkCompleteTaxonomyWinner(original, selected, requestedEmotions, requestedThemes); err != nil {
 		t.Fatal("selected source did not win original complete run", err)
 	}
+	captureChecked := func(budget int) ([][32]byte, error) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		fingerprints, err := capturePrivateRankWitnessesTx(ctx, tx, owner, key, plan,
+			[]ClassifiedSegment{source}, requestedEmotions, requestedThemes, budget)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return fingerprints, err
+	}
+	originalFingerprints, err := captureChecked(2)
+	if err != nil || len(originalFingerprints) != 1 {
+		t.Fatal("whole-run witness refused original winner", err)
+	}
 	oldDigest, err := keyedCompleteRankFingerprint(key, owner, plan, original)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || originalFingerprints[0] != oldDigest {
+		t.Fatal("checked capture and canonical whole-run witness disagree", err)
 	}
 	if _, err := capture(other, 2, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("foreign access read whole run", err)
@@ -96,6 +114,9 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	}
 	if err := checkCompleteTaxonomyWinner(current, selected, requestedEmotions, requestedThemes); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("new stronger competitor did not invalidate selected passage", err)
+	}
+	if fingerprints, err := captureChecked(2); !errors.Is(err, ErrStructuredEvidenceChanged) || len(fingerprints) != 0 {
+		t.Fatal("changed competitor produced a partial ranked witness order", fingerprints, err)
 	}
 	currentDigest, err := keyedCompleteRankFingerprint(key, owner, plan, current)
 	if err != nil || currentDigest == oldDigest {
