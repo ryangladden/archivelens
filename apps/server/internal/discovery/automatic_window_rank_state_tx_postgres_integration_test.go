@@ -1,0 +1,116 @@
+package discovery
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	for _, sql := range []string{
+		`CREATE TABLE documents (id uuid PRIMARY KEY,upload_state text,medium text,updated_at timestamptz,document_date date,document_date_precision text)`,
+		`CREATE TABLE document_permissions (document_id uuid,user_id uuid)`,
+		`CREATE TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
+		`CREATE TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text,configuration_version text)`,
+		`CREATE TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text)`,
+		`CREATE TABLE segment_classifications (id uuid PRIMARY KEY,classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, other, doc, trans, norm, segmentation, run := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	selected, competitor := uuid.New(), uuid.New()
+	stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO documents VALUES ($1,'uploaded','visual',$2)`, []any{doc, stamp}},
+		{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{doc, owner}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3)`, []any{trans, doc, stamp}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4)`, []any{norm, doc, trans, stamp}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4,2)`, []any{segmentation, doc, norm, stamp}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,2,'emotions-v2','themes-v2','config-v1')`, []any{run, doc, segmentation, stamp}},
+		{`INSERT INTO document_segments VALUES ($1,$3,'selected passage'),($2,$3,'competing passage')`, []any{selected, competitor, segmentation}},
+		{`INSERT INTO segment_classifications VALUES
+ ($1,$3,$4,encode(sha256(convert_to('selected passage','UTF8')),'hex'),'["joy"]','','["family_life"]'),
+ ($2,$3,$5,encode(sha256(convert_to('competing passage','UTF8')),'hex'),'["joy"]','','["family_life"]')`, []any{uuid.New(), uuid.New(), run, selected, competitor}},
+	} {
+		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := ClassifiedSegment{DocumentID: doc, SegmentationRunID: segmentation, ClassificationRunID: run}
+	key, plan := bytes.Repeat([]byte{7}, 32), [32]byte{1}
+	capture := func(user uuid.UUID, budget int, isolation pgx.TxIsoLevel) (classifiedRankState, error) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		state, err := loadCurrentCompleteRankStateTx(ctx, tx, user, source, budget)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return state, err
+	}
+	original, err := capture(owner, maxClassifiedWindowRankRows, pgx.RepeatableRead)
+	if err != nil || len(original.Rows) != 2 {
+		t.Fatal("complete permitted run was refused", err)
+	}
+	oldDigest, err := keyedCompleteRankFingerprint(key, owner, plan, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := capture(other, 2, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("foreign access read whole run", err)
+	}
+	if _, err := capture(owner, 1, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("partial budget sampled run", err)
+	}
+	if _, err := capture(owner, 2, pgx.ReadCommitted); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("read-committed captured split snapshot", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["education_learning"]' WHERE segment_id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	current, err := capture(owner, 2, pgx.RepeatableRead)
+	if err != nil || len(current.Rows) != 2 {
+		t.Fatal("same-run competitor edit damaged completeness", err)
+	}
+	currentDigest, err := keyedCompleteRankFingerprint(key, owner, plan, current)
+	if err != nil || currentDigest == oldDigest {
+		t.Fatal("competitor edit escaped complete-run equality witness", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256=$2 WHERE segment_id=$1`, competitor, strings.Repeat("c", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := capture(owner, 2, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("stale content hash captured as complete", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET content_sha256=encode(sha256(convert_to('competing passage','UTF8')),'hex') WHERE segment_id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM segment_classifications WHERE segment_id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := capture(owner, 2, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("partial classification captured as complete", err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1`, doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := capture(owner, 2, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("revoked document captured current rank", err)
+	}
+}
