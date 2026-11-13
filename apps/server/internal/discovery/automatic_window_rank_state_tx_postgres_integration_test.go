@@ -171,10 +171,33 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 		return states, err
 	}
 	secondSource := ClassifiedSegment{DocumentID: secondDoc, SegmentID: segment2, SegmentationRunID: seg2, ClassificationRunID: run2}
+	readCandidates := func(user uuid.UUID, isolation pgx.TxIsoLevel) ([]uuid.UUID, error) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		ids, err := loadCompleteTaxonomyCandidatesTx(ctx, tx, user,
+			ClassificationCandidateQuery{Emotions: []string{"joy"}})
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return ids, err
+	}
 	// Restore the first run's missing row so this tests the shared budget,
 	// not the separate incomplete-run refusal above.
 	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('competing passage','UTF8')),'hex'),'["joy"]','','["education_learning"]')`, uuid.New(), run, competitor); err != nil {
 		t.Fatal(err)
+	}
+	if ids, err := readCandidates(owner, pgx.RepeatableRead); err != nil || len(ids) != 2 {
+		t.Fatal("complete permission-scoped candidate source lost matches", ids, err)
+	}
+	if ids, err := readCandidates(other, pgx.RepeatableRead); err != nil || len(ids) != 0 {
+		t.Fatal("foreign candidate scope disclosed documents", ids, err)
+	}
+	if ids, err := readCandidates(owner, pgx.ReadCommitted); !errors.Is(err, ErrInvalidCandidate) || len(ids) != 0 {
+		t.Fatal("read-committed candidate source escaped snapshot guard", ids, err)
 	}
 	if states, err := readOrder([]ClassifiedSegment{source, secondSource}, 3); err != nil || len(states) != 2 || len(states[0].Rows)+len(states[1].Rows) != 3 {
 		t.Fatal("complete two-document order was refused", err)
@@ -195,5 +218,33 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	}
 	if _, err := capture(owner, 2, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("revoked document captured current rank", err)
+	}
+	if ids, err := readCandidates(owner, pgx.RepeatableRead); err != nil || len(ids) != 1 || ids[0] != secondDoc {
+		t.Fatal("revoked document remained in bounded candidate source", ids, err)
+	}
+	// The 201st *authorized*, complete match must refuse the entire private
+	// order, not silently truncate it to a convenient first page.
+	for _, sql := range []string{
+		`CREATE TEMP TABLE extra_rank_candidates AS SELECT gen_random_uuid() AS doc,gen_random_uuid() AS trans,
+ gen_random_uuid() AS norm,gen_random_uuid() AS seg_run,gen_random_uuid() AS class_run,
+ gen_random_uuid() AS segment,gen_random_uuid() AS class_row FROM generate_series(1,200)`,
+		`INSERT INTO documents SELECT doc,'uploaded','visual','2026-01-01'::timestamptz,NULL,NULL FROM extra_rank_candidates`,
+		`INSERT INTO transcription_versions SELECT trans,doc,'succeeded','2026-01-01' FROM extra_rank_candidates`,
+		`INSERT INTO normalization_versions SELECT norm,doc,trans,'succeeded','2026-01-01' FROM extra_rank_candidates`,
+		`INSERT INTO segmentation_runs SELECT seg_run,doc,norm,'succeeded','2026-01-01',1 FROM extra_rank_candidates`,
+		`INSERT INTO classification_runs SELECT class_run,doc,seg_run,'succeeded','2026-01-01',1,'emotions-v2','themes-v2','config-v1' FROM extra_rank_candidates`,
+		`INSERT INTO document_segments SELECT segment,seg_run,'matched passage' FROM extra_rank_candidates`,
+		`INSERT INTO segment_classifications SELECT class_row,class_run,segment,
+ encode(sha256(convert_to('matched passage','UTF8')),'hex'),'["joy"]'::jsonb,'','[]'::jsonb FROM extra_rank_candidates`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO document_permissions SELECT doc,$1 FROM extra_rank_candidates`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := readCandidates(owner, pgx.RepeatableRead); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(ids) != 0 {
+		t.Fatal("201st authorized match became a truncated complete order", ids, err)
 	}
 }
