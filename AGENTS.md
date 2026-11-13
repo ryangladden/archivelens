@@ -46,9 +46,10 @@ Normalization uses deployment-configured providers (Ollama by default); Compose 
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
-`000036_discovery_classified_excerpt_witness.up.sql`. The existing development database has
-received 000034–000036 in order after 000033; other existing databases must apply their
-unapplied migrations in order. There is no 000037 migration to apply. The window store
+`000037_discovery_classified_rank_witness.up.sql`. The existing development database has
+received 000034–000037 in order after 000033; other existing databases must apply their
+unapplied migrations in order. Migration 000037 adds optional keyed rank-witness schema
+and retires older classified windows; it does not prove the original rank. The window store
 remains internal; these migrations do not enable a public Discovery search route.
 Compose mounts initialize only fresh volumes.
 

@@ -59,14 +59,16 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest ordered migration currently is `000036_discovery_classified_excerpt_witness.up.sql`.
-The existing local development database received 000034–000036 in order after
-000033, with zero nonterminal jobs and zero result-window rows checked before
-applying 000035 and 000036. Other existing databases need their unapplied migrations
+The latest ordered migration currently is `000037_discovery_classified_rank_witness.up.sql`.
+The existing local development database received 000034–000037 in order after
+000033. Before 000037, zero nonterminal jobs and zero result-window/item/cursor rows
+were verified, along with the 000035/000036 columns; the new column and constraint
+were verified afterward. Other existing databases need their unapplied migrations
 in order before using an updated internal store. Migration 000035 adds non-text
 classified run/span references; 000036 adds a keyed whole-content and bounded
-citation witness. Both retire older classified windows that cannot prove their
-original source/evidence. Neither enables classified cursor delivery or public search. After checking zero
+citation witness; 000037 adds an **optional** 32-byte rank-witness column and retires
+older classified windows. It does not capture the original ranking evidence;
+NULL means no rank proof. None enables classified cursor delivery or public search. After checking zero
 nonterminal jobs and both migrations, the development API alone was rebuilt through
 `ce05303`; web, worker and backing services were unchanged. These tables
 are not a public Discovery search route; rebuilding the API does not apply

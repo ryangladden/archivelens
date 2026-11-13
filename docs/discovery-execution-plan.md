@@ -42,6 +42,8 @@ Existing exact/fuzzy/semantic `/api/v1/search` stays separate. Interpretation pr
 
 **Exit evidence:** Auth/auth-reset, validation, effective-criteria, explicit partial choice, degraded/empty, cap, pagination stability and concurrent-change HTTP tests pass. Route remains off by default until Milestone F; no public access is inferred from internal test success.
 
+**Post-handoff schema boundary (000037):** After a zero-nonterminal-job and zero-window preflight, the existing development database explicitly received migration 000037. The tested migration retires classified windows and adds only an optional 32-byte keyed rank-fingerprint slot; it does **not** compute or verify original ranking evidence. The development API was not rebuilt, the public route remains absent, and classified continuation is still blocked. Capture the original complete-run ranking witness in the ranking snapshot, profile a whole-window work bound, then require and compare it before any classified page can become deliverable.
+
 ## Milestone D — Private saved searches (Phase 4)
 
 Add only the migration and endpoints needed for owner-scoped query/edit provenance and a **bounded** result snapshot, with documented retention/expiry. Open without model calls; reauthorize document, Person, alias and passage fields on **every** open; hide revoked content, mark changed evidence stale, and refresh only on explicit request. Test cross-user access, revocation between save/open, version change, repeated open and failure/retry. Review drafts are not saved searches.
