@@ -157,6 +157,44 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if err := checkTrustedLabels(); err != nil {
 		t.Fatal("restored selected label did not pass trusted in-process recheck", err)
 	}
+	// Changing a competing segment in the same complete run can change the
+	// document's earlier taxonomy ranking without touching the selected source.
+	// Neither the saved-window helper nor the selected-only in-process guard
+	// witnesses that competitor: a whole-run ORIGINAL ranking witness is needed.
+	competitor := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO document_segments VALUES ($1,$2,'competing passage',$3,$4)`, competitor, segRun, first, last); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('competing passage','UTF8')),'hex'),'["joy"]','','["family_life"]')`, run, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segmentation_runs SET expected_segment_count=2 WHERE id=$1`, segRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=2 WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["education_learning"]' WHERE classification_run_id=$1 AND segment_id=$2`, run, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if checked, err := check(); err != nil || len(checked) != 1 {
+		t.Fatal("counterexample requires competitor edit to escape saved selected-only witness", checked, err)
+	}
+	if err := checkTrustedLabels(); err != nil {
+		t.Fatal("selected-only guard unexpectedly checked a competing segment", err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM segment_classifications WHERE classification_run_id=$1 AND segment_id=$2`, run, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_segments WHERE id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segmentation_runs SET expected_segment_count=1 WHERE id=$1`, segRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=1 WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
 	// A fully classified but oversized run must not sneak through the new
 	// creation limit merely because the selected segment is still valid.
 	if _, err := db.Exec(ctx, `INSERT INTO document_segments
