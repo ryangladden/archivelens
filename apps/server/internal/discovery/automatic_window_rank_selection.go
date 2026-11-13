@@ -2,6 +2,11 @@ package discovery
 
 import "github.com/google/uuid"
 
+type completeTaxonomyStrength struct {
+	exact, adjacent int
+	id              uuid.UUID
+}
+
 // checkCompleteTaxonomyWinner checks an already trusted, complete in-process
 // run against the same limited taxonomy-only tier/category/ID ordering used by
 // SelectFusedBestPassages. It conservatively refuses a selected passage if a
@@ -9,10 +14,26 @@ import "github.com/google/uuid"
 // three-passage preview did not include that competitor. It cannot prove that
 // state was captured at ORIGINAL ranking time or authorize a cursor page.
 func checkCompleteTaxonomyWinner(state classifiedRankState, selected uuid.UUID, emotions, themes []AutomaticTaxonomyCriterion) error {
-	if selected == uuid.Nil || len(emotions)+len(themes) == 0 || len(state.Rows) == 0 ||
+	if selected == uuid.Nil {
+		return ErrStructuredEvidenceChanged
+	}
+	winner, err := selectCompleteTaxonomyWinner(state, emotions, themes)
+	if err != nil {
+		return err
+	}
+	if winner.id != selected {
+		return ErrStructuredEvidenceChanged
+	}
+	return nil
+}
+
+// selectCompleteTaxonomyWinner is for a taxonomy-only candidate whose original
+// selected segment must be chosen inside this SAME checked ranking snapshot.
+func selectCompleteTaxonomyWinner(state classifiedRankState, emotions, themes []AutomaticTaxonomyCriterion) (completeTaxonomyStrength, error) {
+	if len(emotions)+len(themes) == 0 || len(state.Rows) == 0 ||
 		len(state.Rows) != state.ClassificationCount || state.ClassificationCount != state.SegmentationCount ||
 		state.ClassificationCount > maxClassifiedWindowRunSegments {
-		return ErrStructuredEvidenceChanged
+		return completeTaxonomyStrength{}, ErrStructuredEvidenceChanged
 	}
 	type mapping struct{ exact, adjacent bool }
 	requested := map[classificationCriterionKey]mapping{}
@@ -25,7 +46,7 @@ func checkCompleteTaxonomyWinner(state classifiedRankState, selected uuid.UUID, 
 		seen := map[string]bool{}
 		for _, criterion := range group.criteria {
 			if criterion.Match != "exact" && criterion.Match != "adjacent" || criterion.Label == "" {
-				return ErrInvalidCandidate
+				return completeTaxonomyStrength{}, ErrInvalidCandidate
 			}
 			key := classificationCriterionKey{Criterion: group.kind, Label: criterion.Label}
 			value := requested[key]
@@ -42,13 +63,9 @@ func checkCompleteTaxonomyWinner(state classifiedRankState, selected uuid.UUID, 
 		}
 	}
 	if err := validateClassificationLabels(uniqueEmotions, uniqueThemes); err != nil {
-		return err
+		return completeTaxonomyStrength{}, err
 	}
-	type strength struct {
-		exact, adjacent int
-		id              uuid.UUID
-	}
-	better := func(a, b strength) bool {
+	better := func(a, b completeTaxonomyStrength) bool {
 		// A segment with exact support outranks adjacent-only support; within
 		// either tier categories are counted once each, never once per label.
 		if (a.exact > 0) != (b.exact > 0) {
@@ -62,17 +79,13 @@ func checkCompleteTaxonomyWinner(state classifiedRankState, selected uuid.UUID, 
 		}
 		return a.id.String() < b.id.String()
 	}
-	var winner strength
-	foundSelected := false
+	var winner completeTaxonomyStrength
 	seenSegments := make(map[uuid.UUID]bool, len(state.Rows))
 	for _, row := range state.Rows {
 		if row.SegmentID == uuid.Nil || seenSegments[row.SegmentID] {
-			return ErrStructuredEvidenceChanged
+			return completeTaxonomyStrength{}, ErrStructuredEvidenceChanged
 		}
 		seenSegments[row.SegmentID] = true
-		if row.SegmentID == selected {
-			foundSelected = true
-		}
 		categoriesExact, categoriesAdjacent := map[ScoreCriterion]bool{}, map[ScoreCriterion]bool{}
 		for _, label := range append(append([]string(nil), row.BaseEmotions...), row.SecondaryEmotion) {
 			if label != "" {
@@ -86,7 +99,7 @@ func checkCompleteTaxonomyWinner(state classifiedRankState, selected uuid.UUID, 
 			categoriesExact[ScoreTheme] = categoriesExact[ScoreTheme] || match.exact
 			categoriesAdjacent[ScoreTheme] = categoriesAdjacent[ScoreTheme] || match.adjacent
 		}
-		candidate := strength{id: row.SegmentID}
+		candidate := completeTaxonomyStrength{id: row.SegmentID}
 		for _, kind := range []ScoreCriterion{ScoreEmotion, ScoreTheme} {
 			if categoriesExact[kind] {
 				candidate.exact++
@@ -98,8 +111,8 @@ func checkCompleteTaxonomyWinner(state classifiedRankState, selected uuid.UUID, 
 			winner = candidate
 		}
 	}
-	if !foundSelected || winner.id != selected || winner.exact == 0 && winner.adjacent == 0 {
-		return ErrStructuredEvidenceChanged
+	if winner.exact == 0 && winner.adjacent == 0 {
+		return completeTaxonomyStrength{}, ErrStructuredEvidenceChanged
 	}
-	return nil
+	return winner, nil
 }

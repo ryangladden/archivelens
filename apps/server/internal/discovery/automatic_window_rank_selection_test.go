@@ -19,6 +19,9 @@ func TestCompleteTaxonomyWinnerRefusesStrongerCompetingSegment(t *testing.T) {
 	if err := checkCompleteTaxonomyWinner(state, selected, emotions, themes); err != nil {
 		t.Fatal("selected exact emotion and theme lost to adjacent competitor", err)
 	}
+	if winner, err := selectCompleteTaxonomyWinner(state, emotions, themes); err != nil || winner.id != selected || winner.exact != 2 || winner.adjacent != 0 {
+		t.Fatal("original winner/category strengths were not derived from one complete segment", winner, err)
+	}
 	changed := state
 	changed.Rows = append([]classifiedRankRow(nil), state.Rows...)
 	changed.Rows[1].Themes = []string{"family_life"} // same complete run, no selected-source change

@@ -50,9 +50,20 @@ func loadCompleteRankStatesTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, s
 // This reader alone does NOT prove that selection happened in this snapshot,
 // provide the plan mapping, persist a witness, or authorize a cursor page.
 func loadCurrentCompleteRankStateTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, source ClassifiedSegment, remaining int) (classifiedRankState, error) {
-	if tx == nil || owner == uuid.Nil || source.DocumentID == uuid.Nil || source.SegmentID == uuid.Nil ||
-		source.SegmentationRunID == uuid.Nil || source.ClassificationRunID == uuid.Nil || remaining < 1 ||
-		remaining > maxClassifiedWindowRankRows {
+	if source.SegmentID == uuid.Nil || source.SegmentationRunID == uuid.Nil || source.ClassificationRunID == uuid.Nil {
+		return classifiedRankState{}, ErrInvalidCandidate
+	}
+	return loadCompleteRankStateCoreTx(ctx, tx, owner, source, remaining, true)
+}
+
+// Only the original-ranking candidate source may omit the selected segment:
+// it chooses that segment from the complete run in this very transaction.
+func loadCompleteCandidateRankStateTx(ctx context.Context, tx pgx.Tx, owner, document uuid.UUID, remaining int) (classifiedRankState, error) {
+	return loadCompleteRankStateCoreTx(ctx, tx, owner, ClassifiedSegment{DocumentID: document}, remaining, false)
+}
+
+func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, source ClassifiedSegment, remaining int, selectedRequired bool) (classifiedRankState, error) {
+	if tx == nil || owner == uuid.Nil || source.DocumentID == uuid.Nil || remaining < 1 || remaining > maxClassifiedWindowRankRows {
 		return classifiedRankState{}, ErrInvalidCandidate
 	}
 	var isolation string
@@ -80,7 +91,7 @@ func loadCurrentCompleteRankStateTx(ctx context.Context, tx pgx.Tx, owner uuid.U
 	if err != nil {
 		return classifiedRankState{}, diagnostics.At(err)
 	}
-	if runID != source.ClassificationRunID || segmentationID != source.SegmentationRunID ||
+	if selectedRequired && (runID != source.ClassificationRunID || segmentationID != source.SegmentationRunID) ||
 		(stateStatus != "matched" && stateStatus != "not_matched") || count < 1 ||
 		count != segmentationCount || count > maxClassifiedWindowRunSegments || count > remaining {
 		return classifiedRankState{}, ErrStructuredEvidenceChanged
@@ -125,12 +136,14 @@ func loadCurrentCompleteRankStateTx(ctx context.Context, tx pgx.Tx, owner uuid.U
 	if len(state.Rows) != count {
 		return classifiedRankState{}, ErrStructuredEvidenceChanged
 	}
-	selectedFound := false
-	for _, row := range state.Rows {
-		selectedFound = selectedFound || row.SegmentID == source.SegmentID
-	}
-	if !selectedFound {
-		return classifiedRankState{}, ErrStructuredEvidenceChanged
+	if selectedRequired {
+		selectedFound := false
+		for _, row := range state.Rows {
+			selectedFound = selectedFound || row.SegmentID == source.SegmentID
+		}
+		if !selectedFound {
+			return classifiedRankState{}, ErrStructuredEvidenceChanged
+		}
 	}
 	return state, nil
 }

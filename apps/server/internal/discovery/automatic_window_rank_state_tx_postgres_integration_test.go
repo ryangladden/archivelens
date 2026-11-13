@@ -199,6 +199,62 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	if ids, err := readCandidates(owner, pgx.ReadCommitted); !errors.Is(err, ErrInvalidCandidate) || len(ids) != 0 {
 		t.Fatal("read-committed candidate source escaped snapshot guard", ids, err)
 	}
+	rankPlan := AutomaticCriteriaPlan{Query: "letters about joy and family", Emotions: requestedEmotions, Themes: requestedThemes}
+	// Plan mappings must retain the user's phrase, not just the deployed label.
+	rankPlan.Emotions = []AutomaticTaxonomyCriterion{{RequestedTerm: "joy", Label: "joy", Match: "exact"}}
+	rankPlan.Themes = []AutomaticTaxonomyCriterion{{RequestedTerm: "family", Label: "family_life", Match: "exact"},
+		{RequestedTerm: "education", Label: "education_learning", Match: "adjacent"}}
+	rank := func(p AutomaticCriteriaPlan) ([]originalTaxonomyRank, error) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		ordered, err := rankOriginalTaxonomyOnlyTx(ctx, tx, owner, p, key)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return ordered, err
+	}
+	originalOrder, err := rank(rankPlan)
+	if err != nil || len(originalOrder) != 2 || originalOrder[0].documentID != doc || originalOrder[0].selectedSegmentID != selected ||
+		originalOrder[1].documentID != secondDoc || originalOrder[0].fingerprint == ([32]byte{}) {
+		t.Fatal("original full-run taxonomy order was not selected in one snapshot", err)
+	}
+	snapshot, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshot.Rollback(ctx)
+	beforeEdit, err := rankOriginalTaxonomyOnlyTx(ctx, snapshot, owner, rankPlan, key)
+	if err != nil || len(beforeEdit) != 2 || beforeEdit[0].selectedSegmentID != selected {
+		t.Fatal("original read view did not select the checked passage", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["family_life"]' WHERE segment_id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	stillOriginal, err := rankOriginalTaxonomyOnlyTx(ctx, snapshot, owner, rankPlan, key)
+	if err != nil || len(stillOriginal) != 2 || stillOriginal[0].selectedSegmentID != selected ||
+		stillOriginal[0].fingerprint != beforeEdit[0].fingerprint {
+		t.Fatal("new label appeared inside original ranking snapshot", err)
+	}
+	if err := snapshot.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	changedOrder, err := rank(rankPlan)
+	if err != nil || len(changedOrder) != 2 || changedOrder[0].selectedSegmentID != competitor ||
+		changedOrder[0].fingerprint == originalOrder[0].fingerprint {
+		t.Fatal("later competing label edit was mistaken for original ranked evidence", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["education_learning"]' WHERE segment_id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	unservedPlan := rankPlan
+	unservedPlan.Unserved = []string{"unserved_clause"}
+	if got, err := rank(unservedPlan); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(got) != 0 {
+		t.Fatal("unserved request silently dropped its unsupported clause", got, err)
+	}
 	if states, err := readOrder([]ClassifiedSegment{source, secondSource}, 3); err != nil || len(states) != 2 || len(states[0].Rows)+len(states[1].Rows) != 3 {
 		t.Fatal("complete two-document order was refused", err)
 	}
@@ -246,5 +302,8 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	}
 	if ids, err := readCandidates(owner, pgx.RepeatableRead); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(ids) != 0 {
 		t.Fatal("201st authorized match became a truncated complete order", ids, err)
+	}
+	if got, err := rank(rankPlan); !errors.Is(err, ErrAutomaticCriteriaUnserved) || len(got) != 0 {
+		t.Fatal("capped source produced a partial original ranking", got, err)
 	}
 }
