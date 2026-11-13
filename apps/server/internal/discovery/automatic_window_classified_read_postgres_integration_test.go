@@ -174,8 +174,16 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=513 WHERE id=$1`, run); err != nil {
 		t.Fatal(err)
 	}
-	if checked, err := check(); err != nil || len(checked) != 1 {
-		t.Fatal("test must use an actually complete large run", checked, err)
+	// Prove this is genuinely complete rather than just rejected as unknown.
+	status, err := (PostgresClassifiedEvidence{DB: db}).LoadClassificationStatus(ctx, user,
+		ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{classDoc}, Emotions: []string{"joy"}})
+	if err != nil || len(status) != 1 || status[0].Status != "matched" {
+		t.Fatal("513-segment fixture must be a complete current run", status, err)
+	}
+	// Even an actually complete 513-segment run is beyond the creation and
+	// continuation work bound; neither path may treat it as deliverable.
+	if leaked, err := check(); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked) != 0 {
+		t.Fatal("oversized complete run passed saved-window recheck", leaked, err)
 	}
 	if newTicket, err := store.createCheckedClassifiedExcerptWindow(ctx, refs, plan, 1); !errors.Is(err, ErrStructuredEvidenceChanged) || newTicket != "" {
 		t.Fatal("oversized complete run created a private window", newTicket, err)

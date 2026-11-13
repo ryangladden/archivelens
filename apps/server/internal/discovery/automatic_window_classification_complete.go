@@ -13,7 +13,8 @@ import (
 // source. Both matched and not_matched indicate a complete current run here;
 // an unknown/missing result is never a nonmatch. No requested labels are
 // available from a cursor, so this does NOT reconstruct original taxonomy
-// checks or rank, and cannot authorize a public card.
+// checks or rank, and cannot authorize a public card. The same conservative
+// 512-segment creation bound must also hold on continuation.
 func checkCurrentCompleteClassificationTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, items []automaticWindowItemRef) error {
 	if tx == nil || owner == uuid.Nil || len(items) == 0 || len(items) > MaxStructuredDocuments {
 		return ErrInvalidCandidate
@@ -34,8 +35,10 @@ func checkCurrentCompleteClassificationTx(ctx context.Context, tx pgx.Tx, owner 
 		return ErrAutomaticCriteriaUnserved
 	}
 	rows, err := tx.Query(ctx, classificationStatusRelation+`
-  SELECT id,classification_run_id,segmentation_run_id,status
-  FROM status_relation WHERE id=ANY($2::uuid[]) ORDER BY id LIMIT $8`,
+  SELECT status_relation.id,status_relation.classification_run_id,status_relation.segmentation_run_id,
+    status_relation.status,run.expected_segment_count
+  FROM status_relation LEFT JOIN classification_runs run ON run.id=status_relation.classification_run_id
+  WHERE status_relation.id=ANY($2::uuid[]) ORDER BY status_relation.id LIMIT $8`,
 		owner, ids, false, []string{}, false, []string{}, false, MaxStructuredDocuments, false, nil, nil)
 	if err != nil {
 		return diagnostics.At(err)
@@ -45,12 +48,14 @@ func checkCurrentCompleteClassificationTx(ctx context.Context, tx pgx.Tx, owner 
 		var doc uuid.UUID
 		var run, segmentation *uuid.UUID
 		var status string
-		if err = rows.Scan(&doc, &run, &segmentation, &status); err != nil {
+		var segmentCount *int
+		if err = rows.Scan(&doc, &run, &segmentation, &status, &segmentCount); err != nil {
 			break
 		}
 		original, ok := expected[doc]
-		if !ok || seen[doc] || run == nil || segmentation == nil || *run != original.classificationRunID ||
-			*segmentation != original.segmentationRunID || status == "unknown" || status != "matched" && status != "not_matched" {
+		if !ok || seen[doc] || run == nil || segmentation == nil || segmentCount == nil ||
+			*segmentCount < 1 || *segmentCount > maxClassifiedWindowRunSegments || *run != original.classificationRunID ||
+			*segmentation != original.segmentationRunID || status != "matched" && status != "not_matched" {
 			err = ErrStructuredEvidenceChanged
 			break
 		}
