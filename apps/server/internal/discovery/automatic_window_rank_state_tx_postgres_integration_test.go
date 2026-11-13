@@ -28,7 +28,8 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 		}
 	}
 	owner, other, doc, trans, norm, segmentation, run := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	selected, competitor := uuid.New(), uuid.New()
+	selected := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	competitor := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, entry := range []struct {
 		sql  string
@@ -43,7 +44,7 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 		{`INSERT INTO document_segments VALUES ($1,$3,'selected passage'),($2,$3,'competing passage')`, []any{selected, competitor, segmentation}},
 		{`INSERT INTO segment_classifications VALUES
  ($1,$3,$4,encode(sha256(convert_to('selected passage','UTF8')),'hex'),'["joy"]','','["family_life"]'),
- ($2,$3,$5,encode(sha256(convert_to('competing passage','UTF8')),'hex'),'["joy"]','','["family_life"]')`, []any{uuid.New(), uuid.New(), run, selected, competitor}},
+ ($2,$3,$5,encode(sha256(convert_to('competing passage','UTF8')),'hex'),'["joy"]','','["education_learning"]')`, []any{uuid.New(), uuid.New(), run, selected, competitor}},
 	} {
 		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
 			t.Fatal(err)
@@ -68,6 +69,11 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	if err != nil || len(original.Rows) != 2 {
 		t.Fatal("complete permitted run was refused", err)
 	}
+	requestedEmotions := []AutomaticTaxonomyCriterion{{Label: "joy", Match: "exact"}}
+	requestedThemes := []AutomaticTaxonomyCriterion{{Label: "family_life", Match: "exact"}, {Label: "education_learning", Match: "adjacent"}}
+	if err := checkCompleteTaxonomyWinner(original, selected, requestedEmotions, requestedThemes); err != nil {
+		t.Fatal("selected source did not win original complete run", err)
+	}
 	oldDigest, err := keyedCompleteRankFingerprint(key, owner, plan, original)
 	if err != nil {
 		t.Fatal(err)
@@ -81,12 +87,15 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	if _, err := capture(owner, 2, pgx.ReadCommitted); !errors.Is(err, ErrInvalidCandidate) {
 		t.Fatal("read-committed captured split snapshot", err)
 	}
-	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["education_learning"]' WHERE segment_id=$1`, competitor); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["family_life"]' WHERE segment_id=$1`, competitor); err != nil {
 		t.Fatal(err)
 	}
 	current, err := capture(owner, 2, pgx.RepeatableRead)
 	if err != nil || len(current.Rows) != 2 {
 		t.Fatal("same-run competitor edit damaged completeness", err)
+	}
+	if err := checkCompleteTaxonomyWinner(current, selected, requestedEmotions, requestedThemes); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("new stronger competitor did not invalidate selected passage", err)
 	}
 	currentDigest, err := keyedCompleteRankFingerprint(key, owner, plan, current)
 	if err != nil || currentDigest == oldDigest {
