@@ -195,15 +195,31 @@ func TestPostgresSavedClassifiedExcerptsCheckWholeOrderInOneSnapshot(t *testing.
 	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=1 WHERE id=$1`, run); err != nil {
 		t.Fatal(err)
 	}
-	// A fully classified but oversized run must not sneak through the new
-	// creation limit merely because the selected segment is still valid.
+	// The exact 512-segment boundary remains eligible for the private
+	// complete-run check before one more segment makes the same run ineligible.
 	if _, err := db.Exec(ctx, `INSERT INTO document_segments
-  SELECT gen_random_uuid(),$1,'other segment content',$2,$3 FROM generate_series(1,512)`, segRun, first, last); err != nil {
+  SELECT gen_random_uuid(),$1,'other segment content',$2,$3 FROM generate_series(1,511)`, segRun, first, last); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications
   SELECT $1,seg.id,encode(sha256(convert_to(seg.content,'UTF8')),'hex'),'["joy"]'::jsonb,'','["family_life"]'::jsonb
   FROM document_segments seg WHERE seg.segmentation_run_id=$2 AND seg.id<>$3`, run, segRun, seg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segmentation_runs SET expected_segment_count=512 WHERE id=$1`, segRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET expected_segment_count=512 WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if checked, err := check(); err != nil || len(checked) != 1 {
+		t.Fatal("complete run at the 512-segment boundary was refused", checked, err)
+	}
+	lastCompetitor := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO document_segments VALUES ($1,$2,'other segment content',$3,$4)`, lastCompetitor, segRun, first, last); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,encode(sha256(convert_to('other segment content','UTF8')),'hex'),'["joy"]','','["family_life"]')`, run, lastCompetitor); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `UPDATE segmentation_runs SET expected_segment_count=513 WHERE id=$1`, segRun); err != nil {
