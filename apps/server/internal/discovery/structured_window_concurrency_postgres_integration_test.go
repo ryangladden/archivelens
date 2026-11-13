@@ -65,6 +65,7 @@ func TestStructuredWindowRejectsConcurrentRevocationsAndClassificationRevision(t
 		`CREATE TABLE person_permissions (person_id uuid,user_id uuid)`,
 		`CREATE TABLE person_aliases (person_id uuid,user_id uuid,alias text)`,
 		`CREATE TABLE user_self_persons (user_id uuid,person_id uuid)`,
+		`CREATE TABLE user_person_relationships (user_id uuid,person_id uuid,relationship public.person_relationship_type)`,
 		`CREATE TABLE person_person_relationships (from_person_id uuid,to_person_id uuid,relationship public.person_relationship_type)`,
 		`CREATE TABLE transcription_versions (id uuid,document_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TABLE normalization_versions (id uuid,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
@@ -101,6 +102,9 @@ func TestStructuredWindowRejectsConcurrentRevocationsAndClassificationRevision(t
 	}()
 	select {
 	case <-reached:
+	case err := <-complete:
+		close(release)
+		t.Fatal("window returned before its final read", err)
 	case <-ctx.Done():
 		close(release)
 		t.Fatal("window never reached its final read")
