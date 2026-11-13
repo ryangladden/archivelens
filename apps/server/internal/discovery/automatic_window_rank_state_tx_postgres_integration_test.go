@@ -107,6 +107,54 @@ func TestCompleteRankStateReadsPermittedWholeRunAndDetectsCompetitorEdits(t *tes
 	if _, err := capture(owner, 2, pgx.RepeatableRead); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("partial classification captured as complete", err)
 	}
+	// A second accessible complete run must consume the remaining shared
+	// budget, not receive its own fresh per-document allowance.
+	secondDoc, trans2, norm2, seg2, run2, segment2 := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO documents VALUES ($1,'uploaded','visual',$2)`, []any{secondDoc, stamp}},
+		{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{secondDoc, owner}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3)`, []any{trans2, secondDoc, stamp}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4)`, []any{norm2, secondDoc, trans2, stamp}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4,1)`, []any{seg2, secondDoc, norm2, stamp}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,1,'emotions-v2','themes-v2','config-v1')`, []any{run2, secondDoc, seg2, stamp}},
+		{`INSERT INTO document_segments VALUES ($1,$2,'other passage')`, []any{segment2, seg2}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('other passage','UTF8')),'hex'),'["joy"]','','[]')`, []any{uuid.New(), run2, segment2}},
+	} {
+		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readOrder := func(sources []ClassifiedSegment, budget int) ([]classifiedRankState, error) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		states, err := loadCompleteRankStatesTx(ctx, tx, owner, sources, budget)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return states, err
+	}
+	secondSource := ClassifiedSegment{DocumentID: secondDoc, SegmentationRunID: seg2, ClassificationRunID: run2}
+	// Restore the first run's missing row so this tests the shared budget,
+	// not the separate incomplete-run refusal above.
+	if _, err := db.Exec(ctx, `INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('competing passage','UTF8')),'hex'),'["joy"]','','["education_learning"]')`, uuid.New(), run, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if states, err := readOrder([]ClassifiedSegment{source, secondSource}, 3); err != nil || len(states) != 2 || len(states[0].Rows)+len(states[1].Rows) != 3 {
+		t.Fatal("complete two-document order was refused", err)
+	}
+	if states, err := readOrder([]ClassifiedSegment{source, secondSource}, 2); !errors.Is(err, ErrStructuredEvidenceChanged) || len(states) != 0 {
+		t.Fatal("whole-window cap returned a partial order", states, err)
+	}
+	if states, err := readOrder([]ClassifiedSegment{source, source}, 3); !errors.Is(err, ErrInvalidCandidate) || len(states) != 0 {
+		t.Fatal("duplicate document was accepted as independent rank evidence", states, err)
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1`, doc); err != nil {
 		t.Fatal(err)
 	}

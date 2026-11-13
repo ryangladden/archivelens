@@ -15,6 +15,35 @@ import (
 // the next document; a partial sample is never a complete rank witness.
 const maxClassifiedWindowRankRows = 4096
 
+// loadCompleteRankStatesTx refuses a partial order when any selected document
+// exceeds the remaining whole-window work budget. Its caller still must prove
+// that this transaction selected the original ranked order; collecting current
+// states later cannot retrospectively authorize an old cursor.
+func loadCompleteRankStatesTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, sources []ClassifiedSegment, budget int) ([]classifiedRankState, error) {
+	if tx == nil || owner == uuid.Nil || len(sources) == 0 || len(sources) > MaxStructuredDocuments ||
+		budget < 1 || budget > maxClassifiedWindowRankRows {
+		return nil, ErrInvalidCandidate
+	}
+	seen := make(map[uuid.UUID]bool, len(sources))
+	states := make([]classifiedRankState, 0, len(sources))
+	for _, source := range sources {
+		if source.DocumentID == uuid.Nil || seen[source.DocumentID] {
+			return nil, ErrInvalidCandidate
+		}
+		seen[source.DocumentID] = true
+		if budget == 0 {
+			return nil, ErrStructuredEvidenceChanged
+		}
+		state, err := loadCurrentCompleteRankStateTx(ctx, tx, owner, source, budget)
+		if err != nil {
+			return nil, err
+		}
+		budget -= len(state.Rows)
+		states = append(states, state)
+	}
+	return states, nil
+}
+
 // loadCurrentCompleteRankStateTx reads ALL rows of one currently accessible,
 // complete classified run in a caller-owned repeatable-read transaction. The
 // expected source must come from the original checked ranking selection.
