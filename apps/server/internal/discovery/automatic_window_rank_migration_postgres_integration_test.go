@@ -61,6 +61,16 @@ func TestDiscoveryRankWitnessMigrationRetiresUnprovedClassifiedWindows(t *testin
 	// NULL is deliberately allowed until ranking-time evidence exists. It is
 	// NOT a deliverable witness; raw/incomplete bytes and metadata witnesses
 	// must not be accepted as evidence by the schema.
+	// A well-shaped digest is accepted as storage only; this SQL cannot
+	// certify that the bytes were captured at original ranking time.
+	if _, err := db.Exec(ctx, `INSERT INTO discovery_result_window_items
+ (window_id,ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status,
+ classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id,
+ classified_excerpt_fingerprint,classified_rank_fingerprint)
+ VALUES ($1,1,$2,now(),$3,$4,'checked_classification',$5,$6,$7,$8,$3,$3)`,
+		keptWindow, uuid.New(), make([]byte, 32), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()); err != nil {
+		t.Fatal("valid witness storage shape refused", err)
+	}
 	for _, sample := range []struct {
 		status string
 		value  []byte
@@ -79,7 +89,7 @@ func TestDiscoveryRankWitnessMigrationRetiresUnprovedClassifiedWindows(t *testin
  (window_id,ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status,
  classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id,
  classified_excerpt_fingerprint,classified_rank_fingerprint)
- VALUES ($1,1,$2,now(),$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+ VALUES ($1,2,$2,now(),$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 			keptWindow, uuid.New(), make([]byte, 32), best, sample.status,
 			run, segmentation, first, last, excerpt, sample.value)
 		var pg *pgconn.PgError
