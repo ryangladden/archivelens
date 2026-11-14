@@ -25,7 +25,8 @@ func (s PostgresAutomaticWindows) checkOriginalTaxonomyWithPlanTx(ctx context.Co
 		return err
 	}
 	if subtle.ConstantTimeCompare(fingerprint, window.queryFingerprint) != 1 {
-		return ErrStructuredEvidenceChanged
+		// A caller-supplied wrong plan must not invalidate a valid window.
+		return ErrAutomaticWindowInvalid
 	}
 	current, err := rankOriginalTaxonomyOnlyTx(ctx, tx, window.owner, plan, s.FingerprintKey)
 	if err != nil {

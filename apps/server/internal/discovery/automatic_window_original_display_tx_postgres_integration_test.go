@@ -194,8 +194,20 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	}
 	wrongPlan := plan
 	wrongPlan.Query = "different private query"
-	if err := checkWithPlan(owner, wrongPlan); !errors.Is(err, ErrStructuredEvidenceChanged) {
+	if err := checkWithPlan(owner, wrongPlan); !errors.Is(err, ErrAutomaticWindowInvalid) {
 		t.Fatal("substituted plan escaped", err)
+	}
+	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, created.nextTicket, wrongPlan); !errors.Is(err, ErrAutomaticWindowInvalid) {
+		t.Fatal("wrong supplied plan was not refused", err)
+	}
+	if err := checkSaved(owner); err != nil {
+		t.Fatal("wrong plan invalidated valid window", err)
+	}
+	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, uuid.New(), created.nextTicket, plan); !errors.Is(err, ErrAutomaticWindowInvalid) {
+		t.Fatal("foreign owner reached plan-bound invalidation", err)
+	}
+	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, created.nextTicket, plan); err != nil {
+		t.Fatal("unchanged full rank failed private invalidation check", err)
 	}
 	if err := checkSaved(uuid.New()); !errors.Is(err, ErrAutomaticWindowInvalid) {
 		t.Fatal("foreign ticket accepted", err)
@@ -293,5 +305,31 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	}
 	if err := checkWithPlan(owner, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("later label edit escaped rerank", err)
+	}
+	for _, sql := range []string{
+		`CREATE FUNCTION reject_discovery_window_delete() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'forced delete failure'; END$$`,
+		`CREATE TRIGGER reject_discovery_window_delete BEFORE DELETE ON discovery_result_windows FOR EACH ROW EXECUTE FUNCTION reject_discovery_window_delete()`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, created.nextTicket, plan); err == nil || errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("failed durable deletion was reported as restart", err)
+	}
+	if err := checkSaved(owner); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("failed deletion unexpectedly removed window", err)
+	}
+	if _, err := db.Exec(ctx, `DROP TRIGGER reject_discovery_window_delete ON discovery_result_windows`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, created.nextTicket, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("changed complete rank did not durably invalidate window", err)
+	}
+	if err := checkSaved(owner); !errors.Is(err, ErrAutomaticWindowInvalid) {
+		t.Fatal("invalidated ticket was still accepted", err)
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors WHERE window_id=(SELECT id FROM discovery_result_windows WHERE user_id=$1)`, owner).Scan(&windowCount); err != nil || windowCount != 0 {
+		t.Fatal("cursor hashes survived window invalidation", windowCount, err)
 	}
 }
