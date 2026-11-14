@@ -339,7 +339,7 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 		return automaticStoredWindow{}, ErrAutomaticWindowInvalid
 	}
 	rows, err := tx.Query(ctx, `SELECT ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status,
-  classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id,classified_excerpt_fingerprint FROM discovery_result_window_items
+  classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id,classified_excerpt_fingerprint,classified_rank_fingerprint FROM discovery_result_window_items
   WHERE window_id=$1 ORDER BY ordinal`, window.id)
 	if err != nil {
 		return automaticStoredWindow{}, diagnostics.At(err)
@@ -350,9 +350,9 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 		var segment *uuid.UUID
 		var fingerprint []byte
 		var classRun, segRun, firstSpan, lastSpan *uuid.UUID
-		var classFingerprint []byte
+		var classFingerprint, rankFingerprint []byte
 		if err = rows.Scan(&ordinal, &ref.documentID, &ref.documentRevision, &fingerprint, &segment, &ref.excerptStatus,
-			&classRun, &segRun, &firstSpan, &lastSpan, &classFingerprint); err != nil {
+			&classRun, &segRun, &firstSpan, &lastSpan, &classFingerprint, &rankFingerprint); err != nil {
 			break
 		}
 		if ordinal != len(window.items) || ref.documentID == uuid.Nil || ref.documentRevision.IsZero() || len(fingerprint) != 32 {
@@ -371,7 +371,12 @@ func (s PostgresAutomaticWindows) lookupWindowTx(ctx context.Context, tx pgx.Tx,
 			err = ErrAutomaticWindowInvalid
 			break
 		}
+		if len(rankFingerprint) != 0 && (len(rankFingerprint) != 32 || ref.excerptStatus != "checked_classification") {
+			err = ErrAutomaticWindowInvalid
+			break
+		}
 		copy(ref.classifiedFingerprint[:], classFingerprint)
+		copy(ref.classifiedRankFingerprint[:], rankFingerprint)
 		if segment != nil {
 			ref.bestSegmentID = *segment
 		}

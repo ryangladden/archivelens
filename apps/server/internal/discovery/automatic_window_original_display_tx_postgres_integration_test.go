@@ -146,6 +146,25 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 			t.Fatal("saved rank is not original keyed witness", ordinal, err)
 		}
 	}
+	checkSaved := func(as uuid.UUID) error {
+		t.Helper()
+		checkTx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer checkTx.Rollback(ctx)
+		window, err := store.lookupWindowTx(ctx, checkTx, as, created.nextTicket)
+		if err != nil {
+			return err
+		}
+		return store.checkSavedOriginalTaxonomyEvidenceTx(ctx, checkTx, window)
+	}
+	if err := checkSaved(owner); err != nil {
+		t.Fatal("unchanged saved rank failed private equality check", err)
+	}
+	if err := checkSaved(uuid.New()); !errors.Is(err, ErrAutomaticWindowInvalid) {
+		t.Fatal("foreign ticket accepted", err)
+	}
 	// A failure on a later item must roll back the parent and earlier item,
 	// not return a ticket or a partial original-rank window.
 	if _, err := db.Exec(ctx, `ALTER TABLE discovery_result_window_items ADD CONSTRAINT reject_second_original CHECK (ordinal <> 1) NOT VALID`); err != nil {
@@ -168,5 +187,55 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 		if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, revoked, owner); err != nil {
 			t.Fatal(err)
 		}
+		if err := checkSaved(owner); err != nil {
+			t.Fatal("restored unchanged order failed", err)
+		}
+	}
+	// A new authorized matching candidate does NOT change either saved run.
+	// This counterexample is why the helper cannot authorize a cursor page.
+	newDoc, trans3, norm3, segRun3, run3, segment3, first3, last3, page3 :=
+		uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, row := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO documents VALUES ($1,'New eligible letter','letter',NULL,NULL,$2,'uploaded','visual')`, []any{newDoc, stamp}},
+		{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{newDoc, owner}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3)`, []any{trans3, newDoc, stamp}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4)`, []any{norm3, newDoc, trans3, stamp}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4,1)`, []any{segRun3, newDoc, norm3, stamp}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,1,'emotions-v2','themes-v2','config-v1')`, []any{run3, newDoc, segRun3, stamp}},
+		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first3, last3, trans3}},
+		{`INSERT INTO document_segments VALUES ($1,$2,'New full passage',$3,$4)`, []any{segment3, segRun3, first3, last3}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('New full passage','UTF8')),'hex'),'["joy"]','','[]')`, []any{uuid.New(), run3, segment3}},
+		{`INSERT INTO pages VALUES ($1,$2,6)`, []any{page3, newDoc}},
+		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page3, first3}},
+	} {
+		if _, err := db.Exec(ctx, row.sql, row.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freshRankTx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer freshRankTx.Rollback(ctx)
+	freshRanks, err := rankOriginalTaxonomyOnlyTx(ctx, freshRankTx, owner, plan, key)
+	if err != nil || len(freshRanks) != 3 {
+		t.Fatal("new candidate did not change current result set", err)
+	}
+	if err := freshRankTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSaved(owner); err != nil {
+		t.Fatal("saved equality unexpectedly covered new candidate", err)
+	}
+	// Changing the classification of a later saved ordinal must invalidate
+	// the full private equality check even when its excerpt is unchanged.
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["war"]' WHERE segment_id=$1`, twoRanks[1].selectedSegmentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSaved(owner); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("later label edit escaped saved rank equality", err)
 	}
 }

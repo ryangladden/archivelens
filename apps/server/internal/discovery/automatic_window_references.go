@@ -40,15 +40,16 @@ func (r classifiedSourceReference) complete() bool {
 }
 
 type automaticWindowItemRef struct {
-	documentID            uuid.UUID
-	documentRevision      time.Time                 // checked documents.updated_at; no text or Person field
-	metadataDigest        [32]byte                  // ephemeral unkeyed source; MUST be HMAC'd before storage
-	metadataFingerprint   [32]byte                  // keyed fingerprint on lookup, never the source digest
-	bestSegmentID         uuid.UUID                 // nil for metadata-only results
-	excerptStatus         string                    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
-	classifiedSource      classifiedSourceReference // empty unless checked_classification
-	classifiedWitness     classifiedExcerptWitness  // ephemeral unkeyed intermediates, NEVER persisted
-	classifiedFingerprint [32]byte                  // keyed digest from the stored row
+	documentID                uuid.UUID
+	documentRevision          time.Time                 // checked documents.updated_at; no text or Person field
+	metadataDigest            [32]byte                  // ephemeral unkeyed source; MUST be HMAC'd before storage
+	metadataFingerprint       [32]byte                  // keyed fingerprint on lookup, never the source digest
+	bestSegmentID             uuid.UUID                 // nil for metadata-only results
+	excerptStatus             string                    // checked_classification, checked_ann, metadata_only, ann_excerpt_unavailable
+	classifiedSource          classifiedSourceReference // empty unless checked_classification
+	classifiedWitness         classifiedExcerptWitness  // ephemeral unkeyed intermediates, NEVER persisted
+	classifiedFingerprint     [32]byte                  // keyed excerpt digest from the stored row
+	classifiedRankFingerprint [32]byte                  // optional keyed complete-run digest; never a cursor grant by itself
 }
 
 func referencesForAutomaticWindow(w AutomaticTopicWindow) (automaticWindowReferences, error) {
