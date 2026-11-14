@@ -117,6 +117,20 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 			t.Fatal(err)
 		}
 	}
+	competitor := uuid.New()
+	for _, row := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO document_segments VALUES ($1,$2,'Competing full passage',$3,$4)`, []any{competitor, segRun2, first2, last2}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('Competing full passage','UTF8')),'hex'),'[]','','[]')`, []any{uuid.New(), run2, competitor}},
+		{`UPDATE segmentation_runs SET expected_segment_count=2 WHERE id=$1`, []any{segRun2}},
+		{`UPDATE classification_runs SET expected_segment_count=2 WHERE id=$1`, []any{run2}},
+	} {
+		if _, err := db.Exec(ctx, row.sql, row.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	secondRead, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +225,21 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 		if err := checkSaved(owner); err != nil {
 			t.Fatal("restored unchanged order failed", err)
 		}
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["war"]' WHERE segment_id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSaved(owner); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("competing-label edit escaped saved rank check", err)
+	}
+	if err := checkWithPlan(owner, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("competing-label edit escaped plan recheck", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='[]' WHERE segment_id=$1`, competitor); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSaved(owner); err != nil {
+		t.Fatal("restored competitor failed", err)
 	}
 	// A new authorized matching candidate does NOT change either saved run.
 	// This counterexample is why the helper cannot authorize a cursor page.
