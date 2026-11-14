@@ -30,6 +30,7 @@ func loadOriginalTaxonomyDisplayTx(ctx context.Context, tx pgx.Tx, owner uuid.UU
 	}
 	ids := make([]uuid.UUID, len(ranks))
 	segments := make([]uuid.UUID, len(ranks))
+	runs := make([]uuid.UUID, len(ranks))
 	seen := make(map[uuid.UUID]bool, len(ranks))
 	for i, rank := range ranks {
 		if rank.documentID == uuid.Nil || rank.selectedSegmentID == uuid.Nil || seen[rank.documentID] ||
@@ -37,18 +38,18 @@ func loadOriginalTaxonomyDisplayTx(ctx context.Context, tx pgx.Tx, owner uuid.UU
 			return originalTaxonomyDisplay{}, ErrStructuredEvidenceChanged
 		}
 		seen[rank.documentID] = true
-		ids[i], segments[i] = rank.documentID, rank.selectedSegmentID
+		ids[i], segments[i], runs[i] = rank.documentID, rank.selectedSegmentID, rank.classificationRunID
 	}
 	rows, err := tx.Query(ctx, `WITH wanted AS (
-  SELECT document_id,segment_id,position FROM unnest($2::uuid[],$3::uuid[]) WITH ORDINALITY AS input(document_id,segment_id,position)
+  SELECT document_id,segment_id,run_id,position FROM unnest($2::uuid[],$3::uuid[],$4::uuid[]) WITH ORDINALITY AS input(document_id,segment_id,run_id,position)
 ) SELECT wanted.position,d.id,d.title,d.document_type,d.document_date,coalesce(d.document_date_precision,''),d.updated_at,
  seg.id,seg.segmentation_run_id,seg.first_span_id,seg.last_span_id,c.id
  FROM wanted JOIN documents d ON d.id=wanted.document_id AND d.upload_state='uploaded' AND d.medium='visual'
  JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$1
  JOIN document_segments seg ON seg.id=wanted.segment_id
  JOIN segmentation_runs s ON s.id=seg.segmentation_run_id AND s.document_id=d.id AND s.status='succeeded'
- JOIN classification_runs c ON c.segmentation_run_id=s.id AND c.document_id=d.id AND c.status='succeeded'
- WHERE seg.id=wanted.segment_id ORDER BY wanted.position`, owner, ids, segments)
+ JOIN classification_runs c ON c.id=wanted.run_id AND c.segmentation_run_id=s.id AND c.document_id=d.id AND c.status='succeeded'
+ WHERE seg.id=wanted.segment_id ORDER BY wanted.position`, owner, ids, segments, runs)
 	if err != nil {
 		return originalTaxonomyDisplay{}, diagnostics.At(err)
 	}

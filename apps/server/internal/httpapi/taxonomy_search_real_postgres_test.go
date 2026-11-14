@@ -11,6 +11,41 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
 )
 
+// A historical succeeded run on the current segmentation must not multiply
+// display rows, lend support, or bypass checks on a later saved ordinal.
+func TestTaxonomySearchHistoricalRunStillChecksCurrentEvidence(t *testing.T) {
+	f := realTaxonomyHTTPDB(t)
+	first := f.addDoc(t, 0, "Current passage", "joy", "family_life", 2)
+	second := f.addDoc(t, 1, "Later passage", "joy", "family_life", 3)
+	old := uuid.New()
+	mustExec(t, f, `INSERT INTO classification_runs (id,document_id,segmentation_run_id,status,updated_at,expected_segment_count,emotion_taxonomy_version,theme_taxonomy_version,configuration_version)
+	 SELECT $1,$2,segmentation_run_id,'succeeded',updated_at-interval '1 day',1,'emotions-v2','themes-v2','config-v1' FROM classification_runs WHERE document_id=$2`, old, first)
+	mustExec(t, f, `INSERT INTO segment_classifications SELECT gen_random_uuid(),$1,$2,content_sha256,'["sadness"]'::jsonb,'','[]'::jsonb FROM segment_classifications WHERE segment_id=$2 AND classification_run_id<>$1`, old, f.segments[0])
+	search := func() discovery.TaxonomySearchPage {
+		t.Helper()
+		status, page, _ := f.post(t, `{"emotion":"joy","page_size":1}`, "taxonomy-owner-session")
+		if status != http.StatusOK || len(page.Leads) != 1 || page.NextCursor == nil || page.Leads[0].DocumentID != first ||
+			len(page.Leads[0].Support) != 1 || page.Leads[0].Support[0].Label != "joy" || len(page.Leads[0].Pages) != 1 || page.Leads[0].Pages[0] != 2 {
+			t.Fatal("historical run changed fresh current-run lead", status)
+		}
+		return page
+	}
+	continueWith := func(page discovery.TaxonomySearchPage) {
+		t.Helper()
+		status, stale, body := f.post(t, `{"cursor":"`+*page.NextCursor+`"}`, "taxonomy-owner-session")
+		if status != http.StatusConflict || !strings.Contains(body, "taxonomy_restart") || len(stale.Leads) != 0 || f.windowCount(t) != 0 {
+			t.Fatal("changed later current evidence survived continuation", status)
+		}
+	}
+	page := search()
+	mustExec(t, f, `UPDATE segment_classifications SET base_emotions='[]' WHERE segment_id=$1 AND classification_run_id=(SELECT id FROM classification_runs WHERE document_id=$2 ORDER BY updated_at DESC,id DESC LIMIT 1)`, f.segments[1], second)
+	continueWith(page)
+	mustExec(t, f, `UPDATE segment_classifications SET base_emotions='["joy"]' WHERE segment_id=$1`, f.segments[1])
+	page = search()
+	mustExec(t, f, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, second, f.owner)
+	continueWith(page)
+}
+
 // Unlike the handler's fast unit tests, this uses the actual auth/session
 // SQL, router, five ordered migrations, rank/window SQL and response writer.
 func TestTaxonomySearchRealHTTPPostgres(t *testing.T) {

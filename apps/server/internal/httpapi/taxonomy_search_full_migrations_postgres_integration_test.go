@@ -136,6 +136,23 @@ func TestTaxonomySearchRealHTTPPostgresFullMigrations(t *testing.T) {
 			t.Fatal("real classified visual fixture", err)
 		}
 	}
+	// Historical succeeded classifications remain on the same segmentation
+	// run. Only the newer, current run supports joy; the older run must neither
+	// duplicate the display row nor lend its different label to the winner.
+	oldJob, oldAttempt, oldRun := uuid.New(), uuid.New(), uuid.New()
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO jobs (id,document_id,job_type,state) VALUES ($1,$2,'classification','succeeded')`, []any{oldJob, doc}},
+		{`INSERT INTO job_attempts (id,job_id,attempt_number,state) VALUES ($1,$2,1,'succeeded')`, []any{oldAttempt, oldJob}},
+		{`INSERT INTO classification_runs (id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'test','test','test','emotions-v2','themes-v2','test',0.5,0.5,1,'succeeded',now()-interval '1 day')`, []any{oldRun, doc, segRun, oldJob, oldAttempt}},
+		{`INSERT INTO segment_classifications (id,classification_run_id,segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores) VALUES ($1,$2,$3,encode(sha256(convert_to($4,'UTF8')),'hex'),'["sadness"]','{}','','[]','[]','{}')`, []any{uuid.New(), oldRun, segment, passage}},
+	} {
+		if _, err = db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal("historical run fixture", err)
+		}
+	}
 	request = httptest.NewRequest(http.MethodPost, "/api/v1/discovery/taxonomy-search", strings.NewReader(`{"emotion":"joy"}`))
 	request.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
 	recorder = httptest.NewRecorder()
