@@ -69,8 +69,7 @@ classified run/span references; 000036 adds a keyed whole-content and bounded
 citation witness; 000037 adds an **optional** 32-byte rank-witness column and retires
 older classified windows. It does not capture the original ranking evidence;
 NULL means no rank proof. None enables classified cursor delivery or public search. After checking zero
-nonterminal jobs and both migrations, the development API alone was rebuilt through
-`ce05303`; web, worker and backing services were unchanged. These tables
+nonterminal jobs and the required migrations, the development API alone was most recently rebuilt from local `0c27c7b` (not pushed by the agent); web, worker and backing services were unchanged. Readiness and web `/discovery` returned 200 and the absent public Discovery search route returned 404. These tables
 are not a public Discovery search route; rebuilding the API does not apply
 migrations. After applying 000034, operators can opt in to bounded expired-window
 cleanup with `DISCOVERY_WINDOW_CLEANUP_ENABLED=true` (default off, interval
