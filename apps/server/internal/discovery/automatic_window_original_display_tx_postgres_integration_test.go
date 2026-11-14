@@ -159,8 +159,29 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 		}
 		return store.checkSavedOriginalTaxonomyEvidenceTx(ctx, checkTx, window)
 	}
+	checkWithPlan := func(as uuid.UUID, supplied AutomaticCriteriaPlan) error {
+		t.Helper()
+		checkTx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer checkTx.Rollback(ctx)
+		window, err := store.lookupWindowTx(ctx, checkTx, as, created.nextTicket)
+		if err != nil {
+			return err
+		}
+		return store.checkOriginalTaxonomyWithPlanTx(ctx, checkTx, window, supplied)
+	}
 	if err := checkSaved(owner); err != nil {
 		t.Fatal("unchanged saved rank failed private equality check", err)
+	}
+	if err := checkWithPlan(owner, plan); err != nil {
+		t.Fatal("original plan rejected", err)
+	}
+	wrongPlan := plan
+	wrongPlan.Query = "different private query"
+	if err := checkWithPlan(owner, wrongPlan); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("substituted plan escaped", err)
 	}
 	if err := checkSaved(uuid.New()); !errors.Is(err, ErrAutomaticWindowInvalid) {
 		t.Fatal("foreign ticket accepted", err)
@@ -230,6 +251,9 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := checkSaved(owner); err != nil {
 		t.Fatal("saved equality unexpectedly covered new candidate", err)
 	}
+	if err := checkWithPlan(owner, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("new eligible candidate escaped full plan-bound rerank", err)
+	}
 	// Changing the classification of a later saved ordinal must invalidate
 	// the full private equality check even when its excerpt is unchanged.
 	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["war"]' WHERE segment_id=$1`, twoRanks[1].selectedSegmentID); err != nil {
@@ -237,5 +261,8 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	}
 	if err := checkSaved(owner); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("later label edit escaped saved rank equality", err)
+	}
+	if err := checkWithPlan(owner, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("later label edit escaped rerank", err)
 	}
 }
