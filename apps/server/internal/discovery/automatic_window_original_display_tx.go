@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -89,6 +90,11 @@ func loadOriginalTaxonomyDisplayTx(ctx context.Context, tx pgx.Tx, owner uuid.UU
 	excerpts, err := LoadStructuredPassageTextsTx(ctx, tx, owner, sources)
 	if err != nil {
 		return originalTaxonomyDisplay{}, err
+	}
+	for _, excerpt := range excerpts {
+		if excerpt.PagesLimited {
+			return originalTaxonomyDisplay{}, errors.Join(ErrStructuredEvidenceChanged, ErrAutomaticCriteriaUnserved)
+		}
 	}
 	items, err := bindOriginalTaxonomyEvidence(owner, ranks, metadata, sources, excerpts)
 	if err != nil {

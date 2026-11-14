@@ -9,11 +9,13 @@ import (
 )
 
 // ErrWindowCleanupSchemaUnavailable is an operator configuration failure, not
-// a failed or empty search. No HTTP route depends on this maintenance check.
+// a failed or empty search. Taxonomy-search startup requires this check when
+// both default-off flags are explicitly enabled.
 var ErrWindowCleanupSchemaUnavailable = errors.New("Discovery result-window migration is required for cleanup")
 
 // VerifyWindowCleanupSchema prevents an explicitly enabled maintenance loop
-// from silently failing every interval on a database without migration 000034.
+// (required by taxonomy search) from silently failing every interval on a
+// database without migration 000034.
 // It uses the current search_path, so isolated-schema tests do not touch the
 // development public schema. Other migrations remain the operator's duty.
 func VerifyWindowCleanupSchema(ctx context.Context, db *pgxpool.Pool) error {

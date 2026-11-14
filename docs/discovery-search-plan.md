@@ -1,6 +1,9 @@
 # Discovery search: planned contract and implementation checklist
 
 **Status: Phase 0 design reviewed; Phase 1 interpreter gated; Discovery is not usable yet.**
+
+**Current cost-control direction:** the private taxonomy-only checked creation and ticket-only full-rank continuation are complete locally at `f2ccedb`; stop cursor infrastructure work. Migration 000038 for the sealed mapping is committed and isolated-tested, not applied to development; the reader is not deployed, and no public search route is released. Treat the much larger contract and historical checklist below as a future product target, **not** authorization to add new query shapes or claim interpreter completeness. The owner approved one default-off, authenticated exact-label taxonomy OR search returning checked, source-linked document leads. The first route/UI implementation is local uncommitted work only; no 000038 development migration, deploy, flag enablement or release was authorized. No natural-language story discovery, semantic percentages, Person/ANN cursors, saved searches, narratives, Collections, new ranking weights or additional relationship/date breadth is implied.
+
 The authenticated worker endpoint `POST /v1/discovery/interpret` defaults to
 schema-constrained OpenAI extraction plus hosted Jev content decisions (an
 explicit Ollama-only pair is also available). The Go API has an

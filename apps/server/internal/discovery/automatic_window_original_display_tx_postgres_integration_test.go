@@ -216,6 +216,49 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows`).Scan(&countBefore); err != nil || countBefore != 0 {
 		t.Fatal("failed sealing left window", countBefore, err)
 	}
+	empty, searchErr := store.SearchExactTaxonomy(ctx, owner, "parenthood", "", 1)
+	if searchErr != nil || len(empty.Leads) != 0 || empty.NextCursor != nil {
+		t.Fatal("fully checked empty taxonomy search needs 200-style empty, no cursor", searchErr)
+	}
+	var emptyWindowCount int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows`).Scan(&emptyWindowCount); err != nil || emptyWindowCount != 0 {
+		t.Fatal("empty search wrote a window", emptyWindowCount, err)
+	}
+	if leaked, searchErr := store.SearchExactTaxonomy(ctx, owner, "not_deployed", "", 1); !errors.Is(searchErr, ErrTaxonomyUnsupported) || len(leaked.Leads) != 0 {
+		t.Fatal("unsupported taxonomy label became empty search", searchErr)
+	}
+	orFirst, searchErr := store.SearchExactTaxonomy(ctx, owner, "family_life", "joy", 1)
+	if searchErr != nil || len(orFirst.Leads) != 1 || orFirst.NextCursor == nil || orFirst.Leads[0].DocumentID != otherDoc ||
+		len(orFirst.Leads[0].Support) != 2 || orFirst.Leads[0].Snippet != "Other full passage" {
+		t.Fatal("exact OR categories were borrowed across passages or ranked incorrectly", searchErr, orFirst)
+	}
+	orWindow, lookupErr := store.Lookup(ctx, owner, *orFirst.NextCursor)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM discovery_result_windows WHERE id=$1`, orWindow.id); err != nil {
+		t.Fatal(err)
+	}
+	publicFirst, searchErr := store.SearchExactTaxonomy(ctx, owner, "", "joy", 1)
+	if searchErr != nil || len(publicFirst.Leads) != 1 || publicFirst.NextCursor == nil ||
+		len(publicFirst.Leads[0].Support) != 1 || publicFirst.Leads[0].Support[0].Label != "joy" || publicFirst.Leads[0].Support[0].Tier != "exact" ||
+		len(publicFirst.Leads[0].Pages) != 1 ||
+		(publicFirst.Leads[0].DocumentID == doc && (publicFirst.Leads[0].Snippet != "Full original passage" || publicFirst.Leads[0].Pages[0] != 3)) ||
+		(publicFirst.Leads[0].DocumentID == otherDoc && (publicFirst.Leads[0].Snippet != "Other full passage" || publicFirst.Leads[0].Pages[0] != 5)) {
+		t.Fatal("first exact-taxonomy lead lacked checked winning evidence", searchErr, publicFirst)
+	}
+	publicSecond, searchErr := store.ContinueExactTaxonomy(ctx, owner, *publicFirst.NextCursor)
+	if searchErr != nil || len(publicSecond.Leads) != 1 || publicSecond.NextCursor != nil ||
+		len(publicSecond.Leads[0].Support) != 1 || publicSecond.Leads[0].Support[0].Label != "joy" {
+		t.Fatal("cursor lost exact winning passage support", searchErr, publicSecond)
+	}
+	publicWindow, lookupErr := store.Lookup(ctx, owner, *publicFirst.NextCursor)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM discovery_result_windows WHERE id=$1`, publicWindow.id); err != nil {
+		t.Fatal(err)
+	}
 	created, err := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
 	if err != nil || len(created.first.items) != 1 || len(created.first.metadata) != 1 ||
 		len(created.first.excerpts) != 1 || created.nextTicket == "" {

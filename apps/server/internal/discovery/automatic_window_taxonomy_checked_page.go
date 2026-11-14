@@ -19,6 +19,7 @@ type automaticCheckedTaxonomyPage struct {
 	metadata   []StructuredEvidence
 	excerpts   []StructuredPassageText
 	sources    []classifiedSourceReference
+	supports   [][]taxonomyCursorCriterion
 	nextTicket string
 }
 
@@ -40,7 +41,7 @@ func (s PostgresAutomaticWindows) readCurrentTaxonomyPage(ctx context.Context, o
 		return automaticCheckedTaxonomyPage{}, err
 	}
 	page, err := s.checkCurrentTaxonomyPageTx(ctx, tx, window)
-	if errors.Is(err, ErrStructuredEvidenceChanged) {
+	if errors.Is(err, ErrStructuredEvidenceChanged) || errors.Is(err, ErrTaxonomyWorkLimit) {
 		deleted, deleteErr := tx.Exec(ctx, `DELETE FROM discovery_result_windows WHERE id=$1 AND user_id=$2`, window.id, owner)
 		if deleteErr != nil {
 			return automaticCheckedTaxonomyPage{}, diagnostics.At(deleteErr)
@@ -51,7 +52,7 @@ func (s PostgresAutomaticWindows) readCurrentTaxonomyPage(ctx context.Context, o
 		if commitErr := tx.Commit(ctx); commitErr != nil {
 			return automaticCheckedTaxonomyPage{}, diagnostics.At(commitErr)
 		}
-		return automaticCheckedTaxonomyPage{}, ErrStructuredEvidenceChanged
+		return automaticCheckedTaxonomyPage{}, err
 	}
 	if err != nil {
 		return automaticCheckedTaxonomyPage{}, err
@@ -101,7 +102,7 @@ func (s PostgresAutomaticWindows) checkCurrentTaxonomyPageTx(ctx context.Context
 	if errors.Is(err, ErrAutomaticCriteriaUnserved) {
 		// A previously complete checked order cannot remain provable after a
 		// 201st authorized candidate or whole-window work-budget overflow.
-		return automaticCheckedTaxonomyPage{}, ErrStructuredEvidenceChanged
+		return automaticCheckedTaxonomyPage{}, ErrTaxonomyWorkLimit
 	}
 	if err != nil {
 		return automaticCheckedTaxonomyPage{}, err
@@ -118,6 +119,9 @@ func (s PostgresAutomaticWindows) checkCurrentTaxonomyPageTx(ctx context.Context
 		}
 	}
 	checked, err := loadOriginalTaxonomyDisplayTx(ctx, tx, window.owner, ranks)
+	if errors.Is(err, ErrAutomaticCriteriaUnserved) {
+		return automaticCheckedTaxonomyPage{}, ErrTaxonomyWorkLimit
+	}
 	if err != nil {
 		return automaticCheckedTaxonomyPage{}, err
 	}
@@ -168,9 +172,10 @@ func (s PostgresAutomaticWindows) checkCurrentTaxonomyPageTx(ctx context.Context
 	}
 	result := automaticCheckedTaxonomyPage{metadata: append([]StructuredEvidence(nil), checked.metadata[window.consumed:end]...),
 		excerpts: append([]StructuredPassageText(nil), checked.excerpts[window.consumed:end]...), nextTicket: next,
-		sources: make([]classifiedSourceReference, 0, end-window.consumed)}
+		sources: make([]classifiedSourceReference, 0, end-window.consumed), supports: make([][]taxonomyCursorCriterion, 0, end-window.consumed)}
 	for _, item := range checked.items[window.consumed:end] {
 		result.sources = append(result.sources, item.ref.classifiedSource)
+		result.supports = append(result.supports, item.supports)
 	}
 	return result, nil
 }

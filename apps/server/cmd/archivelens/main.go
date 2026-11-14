@@ -98,6 +98,16 @@ func main() {
 			discoveryPreview.EnablePlanDiagnostics(service, discovery.PostgresAutomaticPeople{DB: db})
 		}
 	}
+	var taxonomySearch *httpapi.TaxonomySearchHandler
+	if cfg.DiscoveryTaxonomySearch {
+		if _, err := db.Exec(ctx, `SELECT taxonomy_mapping_format,taxonomy_mapping_sealed FROM discovery_result_windows LIMIT 0`); err != nil {
+			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("Discovery taxonomy schema preflight failed")
+		}
+		if _, err := db.Exec(ctx, `SELECT classified_rank_fingerprint FROM discovery_result_window_items LIMIT 0`); err != nil {
+			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("Discovery taxonomy rank schema preflight failed")
+		}
+		taxonomySearch = httpapi.NewTaxonomySearchHandler(discovery.PostgresAutomaticWindows{DB: db, FingerprintKey: cfg.DiscoveryFingerprintKey, MappingKey: cfg.DiscoveryMappingKey})
+	}
 	internalJobHandler := httpapi.NewInternalJobHandler(jobService)
 	internalJobHandler.SetOllamaAdmission(ollamaAdmission)
 	router := httpapi.NewRouter(
@@ -110,6 +120,7 @@ func main() {
 		internalJobHandler,
 		cfg.InternalServiceToken,
 		discoveryPreview,
+		taxonomySearch,
 	)
 	server := &http.Server{
 		Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 10 * time.Second,

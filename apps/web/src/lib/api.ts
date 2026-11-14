@@ -676,6 +676,15 @@ function isDiscoveryPlanDiagnostic(body: unknown): body is DiscoveryPlanDiagnost
         typeof (relation as Record<string, unknown>).value === 'string' && typeof (relation as Record<string, unknown>).status === 'string' &&
         typeof (relation as Record<string, unknown>).people_count === 'number' && typeof (relation as Record<string, unknown>).limited === 'boolean'));
 }
+export type TaxonomyLead = { document_id: string; title: string; snippet: string; pages: number[]; source_url: string; support: { kind: 'theme' | 'emotion'; label: string; tier: 'exact'; reason: string }[] };
+export type TaxonomySearchPage = { scope: 'limited_taxonomy_evidence'; notice: string; order: string; leads: TaxonomyLead[]; next_cursor: string | null };
+export function taxonomySearchOptions(): Promise<TaxonomyOptions> {
+  return request<TaxonomyOptions>('/api/v1/discovery/taxonomy-search/options');
+}
+export function searchTaxonomy(input: { theme?: string; emotion?: string; cursor?: string; page_size?: number }): Promise<TaxonomySearchPage> {
+  return request<TaxonomySearchPage>('/api/v1/discovery/taxonomy-search', { method: 'POST', body: JSON.stringify(input) });
+}
+
 export function discoveryTaxonomies(): Promise<TaxonomyOptions> {
   return request<TaxonomyOptions>('/api/v1/discovery/taxonomies');
 }

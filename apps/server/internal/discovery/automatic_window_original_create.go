@@ -19,9 +19,10 @@ type originalCreatedTaxonomyWindow struct {
 // createOriginalTaxonomyWindow chooses the eligible taxonomy-only candidate
 // set, complete-run rank, metadata and full excerpts in the SAME repeatable-
 // read transaction that inserts the keyed rank and excerpt witnesses. It does
-// not accept browser references or a previously ranked slice. Unsupported,
-// capped and empty shapes receive no window or ticket. Classified cursor
-// delivery still needs an all-ordinal checked read and durable invalidation.
+// not accept browser references or a previously ranked slice. Unsupported and
+// capped shapes fail; a checked zero-candidate snapshot succeeds without a
+// window or ticket. The ticket-only taxonomy reader separately checks every
+// ordinal; creation alone is not a public response grant.
 func (s PostgresAutomaticWindows) createOriginalTaxonomyWindow(ctx context.Context, owner uuid.UUID, plan AutomaticCriteriaPlan, pageSize int) (originalCreatedTaxonomyWindow, error) {
 	if s.DB == nil || pageSize < 1 || pageSize > MaxResultPageSize || len(s.MappingKey) != 32 ||
 		len(s.FingerprintKey) < 32 || subtle.ConstantTimeCompare(s.MappingKey, s.FingerprintKey) == 1 {
@@ -37,7 +38,12 @@ func (s PostgresAutomaticWindows) createOriginalTaxonomyWindow(ctx context.Conte
 		return originalCreatedTaxonomyWindow{}, err
 	}
 	if len(ranked) == 0 {
-		return originalCreatedTaxonomyWindow{}, ErrAutomaticCriteriaUnserved // no empty-window search claim
+		// A complete authorized zero-candidate read is a genuine empty search.
+		// It needs no saved window, cursor, or eviction.
+		if err := tx.Commit(ctx); err != nil {
+			return originalCreatedTaxonomyWindow{}, diagnostics.At(err)
+		}
+		return originalCreatedTaxonomyWindow{}, nil
 	}
 	checked, err := loadOriginalTaxonomyDisplayTx(ctx, tx, owner, ranked)
 	if err != nil {

@@ -7,6 +7,7 @@ import "github.com/google/uuid"
 type originalCheckedTaxonomyItem struct {
 	ref             automaticWindowItemRef
 	rankFingerprint [32]byte
+	supports        []taxonomyCursorCriterion // in-memory current winner only
 }
 
 // bindOriginalTaxonomyEvidence checks alignment of metadata, selected source
@@ -55,7 +56,7 @@ func bindOriginalTaxonomyEvidence(owner uuid.UUID, ranks []originalTaxonomyRank,
 			classifiedSource: classifiedSourceReference{classificationRunID: source.ClassificationRunID,
 				segmentationRunID: source.SegmentationRunID, firstSpanID: source.FirstSpanID, lastSpanID: source.LastSpanID},
 			classifiedWitness: witness,
-		}, rankFingerprint: ranked.fingerprint})
+		}, rankFingerprint: ranked.fingerprint, supports: ranked.supports})
 	}
 	return out, nil
 }

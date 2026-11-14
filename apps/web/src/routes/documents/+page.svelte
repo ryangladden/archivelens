@@ -5,10 +5,11 @@
   import LibraryPageHeading from '#lib/LibraryPageHeading.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
-  import { currentUser, formatApiError, searchDocuments, type Document, type ExactSearchResult, type User } from '#lib/api.ts';
+  import { currentUser, formatApiError, searchDocuments, taxonomySearchOptions, type Document, type ExactSearchResult, type User } from '#lib/api.ts';
   import { documentAuthorSummary, documentStatusLabel, loadDocumentList } from '#lib/document-list-presenter.ts';
 
   let user: User | null = null;
+  let taxonomyAvailable = false;
   let documents: Document[] = [];
   let searchText = '';
   let searchMode: 'exact' | 'semantic' = 'exact';
@@ -49,6 +50,7 @@
       const sessionUser = await currentUser();
       if (!sessionUser) { await goto('/'); return; }
       user = sessionUser;
+      void taxonomySearchOptions().then(() => { taxonomyAvailable = true; }).catch(() => { taxonomyAvailable = false; });
       await refreshDocuments();
     } catch (reason) {
       sessionError = formatApiError(reason, 'Your archive could not be opened.');
@@ -118,6 +120,7 @@
         <button class="button primary" onclick={() => uploadOpen = true}><span aria-hidden="true">＋</span> Add document</button>
         <button class="button quiet" onclick={() => personOpen = true}><span aria-hidden="true">＋</span> Add Person</button>
       </LibraryPageHeading>
+      {#if taxonomyAvailable}<p><a href="/discovery/taxonomy-search">Limited taxonomy-labelled document leads →</a></p>{/if}
       <form class="document-text-search" role="search" onsubmit={submitSearch}>
         <label for="document-text-search">Search documents</label>
         <div class="document-text-search-controls">

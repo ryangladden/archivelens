@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -93,8 +94,11 @@ func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID
 	}
 	if selectedRequired && (runID != source.ClassificationRunID || segmentationID != source.SegmentationRunID) ||
 		(stateStatus != "matched" && stateStatus != "not_matched") || count < 1 ||
-		count != segmentationCount || count > maxClassifiedWindowRunSegments || count > remaining {
+		count != segmentationCount {
 		return classifiedRankState{}, ErrStructuredEvidenceChanged
+	}
+	if count > maxClassifiedWindowRunSegments || count > remaining {
+		return classifiedRankState{}, errors.Join(ErrStructuredEvidenceChanged, ErrAutomaticCriteriaUnserved)
 	}
 	state := classifiedRankState{DocumentID: source.DocumentID, SegmentationRunID: segmentationID,
 		ClassificationRunID: runID, SegmentationCount: segmentationCount, ClassificationCount: count,

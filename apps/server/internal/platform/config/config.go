@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -28,6 +30,9 @@ type Config struct {
 	InternalServiceToken           string
 	WorkerURL                      string
 	WorkerServiceToken             string
+	DiscoveryTaxonomySearch        bool
+	DiscoveryFingerprintKey        []byte
+	DiscoveryMappingKey            []byte
 	DiscoveryPreview               bool
 	DiscoveryDiagnostics           bool
 	DiscoveryWindowCleanup         bool
@@ -54,6 +59,7 @@ func Load() (Config, error) {
 		InternalServiceToken:           os.Getenv("INTERNAL_SERVICE_TOKEN"),
 		WorkerURL:                      env("WORKER_URL", "http://localhost:8000"),
 		WorkerServiceToken:             os.Getenv("WORKER_SERVICE_TOKEN"),
+		DiscoveryTaxonomySearch:        envBool("DISCOVERY_TAXONOMY_SEARCH_ENABLED", false),
 		DiscoveryPreview:               envBool("DISCOVERY_INTERPRET_PREVIEW", false),
 		DiscoveryDiagnostics:           envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
 		DiscoveryWindowCleanup:         envBool("DISCOVERY_WINDOW_CLEANUP_ENABLED", false),
@@ -79,9 +85,28 @@ func Load() (Config, error) {
 	if cfg.JobReconcileInterval <= 0 {
 		return Config{}, diagnostics.At(errors.New("JOB_RECONCILE_INTERVAL must be positive"))
 	}
+	if raw := os.Getenv("DISCOVERY_TAXONOMY_SEARCH_ENABLED"); raw != "" {
+		if _, err := strconv.ParseBool(raw); err != nil {
+			return Config{}, diagnostics.At(errors.New("DISCOVERY_TAXONOMY_SEARCH_ENABLED must be a boolean"))
+		}
+	}
 	if raw := os.Getenv("DISCOVERY_WINDOW_CLEANUP_ENABLED"); raw != "" {
 		if _, err := strconv.ParseBool(raw); err != nil {
 			return Config{}, diagnostics.At(errors.New("DISCOVERY_WINDOW_CLEANUP_ENABLED must be a boolean"))
+		}
+	}
+	if cfg.DiscoveryTaxonomySearch && !cfg.DiscoveryWindowCleanup {
+		return Config{}, diagnostics.At(errors.New("DISCOVERY_TAXONOMY_SEARCH_ENABLED requires DISCOVERY_WINDOW_CLEANUP_ENABLED=true"))
+	}
+	if cfg.DiscoveryTaxonomySearch {
+		var err error
+		cfg.DiscoveryFingerprintKey, err = base64.StdEncoding.Strict().DecodeString(os.Getenv("DISCOVERY_FINGERPRINT_KEY_BASE64"))
+		if err != nil || len(cfg.DiscoveryFingerprintKey) < 32 {
+			return Config{}, diagnostics.At(errors.New("DISCOVERY_FINGERPRINT_KEY_BASE64 must encode at least 32 bytes"))
+		}
+		cfg.DiscoveryMappingKey, err = base64.StdEncoding.Strict().DecodeString(os.Getenv("DISCOVERY_MAPPING_KEY_BASE64"))
+		if err != nil || len(cfg.DiscoveryMappingKey) != 32 || bytes.Equal(cfg.DiscoveryMappingKey, cfg.DiscoveryFingerprintKey) {
+			return Config{}, diagnostics.At(errors.New("DISCOVERY_MAPPING_KEY_BASE64 must encode a distinct 32-byte key"))
 		}
 	}
 	if cfg.DiscoveryWindowCleanup {

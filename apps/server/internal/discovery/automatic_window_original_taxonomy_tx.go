@@ -18,7 +18,8 @@ type originalTaxonomyRank struct {
 	classificationRunID uuid.UUID
 	exactCategories     int
 	adjacentCategories  int
-	fingerprint         [32]byte // keyed complete run; never an unkeyed label/content digest
+	supports            []taxonomyCursorCriterion // current winning segment only; in-memory, never persisted
+	fingerprint         [32]byte                  // keyed complete run; never an unkeyed label/content digest
 }
 
 // rankOriginalTaxonomyOnlyTx selects the complete permission-scoped candidate
@@ -64,6 +65,10 @@ func rankOriginalTaxonomyOnlyTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
+	mapping, err := canonicalTaxonomyCursorMapping(plan)
+	if err != nil {
+		return nil, err
+	}
 	remaining := maxClassifiedWindowRankRows
 	out := make([]originalTaxonomyRank, 0, len(ids))
 	for _, document := range ids {
@@ -83,9 +88,13 @@ func rankOriginalTaxonomyOnlyTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID,
 		if err != nil {
 			return nil, err
 		}
+		supports, err := winningTaxonomySupport(state, winner.id, mapping)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, originalTaxonomyRank{documentID: document, selectedSegmentID: winner.id,
 			segmentationRunID: state.SegmentationRunID, classificationRunID: state.ClassificationRunID,
-			exactCategories: winner.exact, adjacentCategories: winner.adjacent, fingerprint: fingerprint})
+			exactCategories: winner.exact, adjacentCategories: winner.adjacent, supports: supports, fingerprint: fingerprint})
 	}
 	sortOriginalTaxonomyRanks(out)
 	return out, nil

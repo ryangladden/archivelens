@@ -70,11 +70,21 @@ citation witness; 000037 adds an **optional** 32-byte rank-witness column and re
 older classified windows. Migration 000038 adds only optional 15-minute window-scoped encrypted public-taxonomy mapping storage; older and generic windows remain NULL. Schema alone does not capture rank or authorize classified cursor delivery or public search. After checking zero
 nonterminal jobs and the required migrations, the development API alone was most recently rebuilt from local `0c27c7b` (not pushed by the agent); web, worker and backing services were unchanged. Readiness and web `/discovery` returned 200 and the absent public Discovery search route returned 404. These tables
 are not a public Discovery search route; rebuilding the API does not apply
-migrations. After applying 000034, operators can opt in to bounded expired-window
+migrations. After applying 000034, operators can independently opt in to bounded expired-window
 cleanup with `DISCOVERY_WINDOW_CLEANUP_ENABLED=true` (default off, interval
-`DISCOVERY_WINDOW_CLEANUP_INTERVAL=1m`). Enabled startup fails safely if the
-three window tables are absent from the active schema. This does not enable document search;
-access to expired tickets is denied regardless of cleanup scheduling.
+`DISCOVERY_WINDOW_CLEANUP_INTERVAL=1m`). Limited taxonomy search remains separately
+default-off and **cannot be enabled without cleanup**; startup refuses that flag
+combination. Enabled startup checks all three cleanup tables before registering
+the taxonomy route, and taxonomy search separately checks the 000038 mapping and
+000037 rank columns. Tickets become logically invalid after 15 minutes regardless
+of cleanup, but their sealed mappings, references and hashes persist until a
+successful physical purge. Cleanup runs immediately and then every configured
+1–60 minutes, at most ten 100-window batches (1,000 windows) per cycle with a
+10-second timeout per batch; it does not guarantee deletion exactly at expiry.
+A failure logs safe diagnostics and waits for the next cycle; excess backlog
+requires more cycles. Monitor cleanup failures and counts of expired window rows
+without logging payloads. Enabling either flag, applying 000038, configuring keys
+or rebuilding the API/web requires separate owner approval.
 No existing database is migrated by adding the Compose mount. Do not rerun migrations
 that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
 mounts only set up a fresh database.

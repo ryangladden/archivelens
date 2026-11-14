@@ -19,6 +19,7 @@ func NewRouter(
 	internalJobHandler *InternalJobHandler,
 	internalToken string,
 	discoveryPreview *DiscoveryHandler,
+	taxonomySearch ...*TaxonomySearchHandler,
 ) *gin.Engine {
 	router := gin.New()
 	router.Use(RequestID())
@@ -53,6 +54,10 @@ func NewRouter(
 	admin.POST("/jobs/retry", adminJobHandler.RetryAll)
 	admin.POST("/jobs/:job_id/retry", adminJobHandler.Retry)
 	protected.POST("/search", documentHandler.Search)
+	if len(taxonomySearch) > 0 && taxonomySearch[0] != nil {
+		protected.GET("/discovery/taxonomy-search/options", taxonomySearch[0].Options)
+		protected.POST("/discovery/taxonomy-search", taxonomySearch[0].Search)
+	}
 	if discoveryPreview != nil {
 		protected.GET("/discovery/status", discoveryPreview.Status)
 		if discoveryPreview.PlanDiagnosticsEnabled() {

@@ -67,9 +67,13 @@ func rankTaxonomyMappingTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, mapp
 		if err != nil {
 			return nil, err
 		}
+		supports, err := winningTaxonomySupport(state, winner.id, mapping)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, originalTaxonomyRank{documentID: document, selectedSegmentID: winner.id,
 			segmentationRunID: state.SegmentationRunID, classificationRunID: state.ClassificationRunID,
-			exactCategories: winner.exact, adjacentCategories: winner.adjacent, fingerprint: witness})
+			exactCategories: winner.exact, adjacentCategories: winner.adjacent, supports: supports, fingerprint: witness})
 	}
 	sortOriginalTaxonomyRanks(out)
 	return out, nil
