@@ -110,7 +110,7 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,1,'emotions-v2','themes-v2','config-v1')`, []any{run2, otherDoc, segRun2, stamp}},
 		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first2, last2, trans2}},
 		{`INSERT INTO document_segments VALUES ($1,$2,'Other full passage',$3,$4)`, []any{segment2, segRun2, first2, last2}},
-		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('Other full passage','UTF8')),'hex'),'["joy"]','','[]')`, []any{uuid.New(), run2, segment2}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('Other full passage','UTF8')),'hex'),'["joy"]','','["family_life"]')`, []any{uuid.New(), run2, segment2}},
 		{`INSERT INTO pages VALUES ($1,$2,5)`, []any{page2, otherDoc}},
 		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page2, first2}},
 	} {
@@ -137,6 +137,50 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 		t.Fatal(err)
 	}
 	defer secondRead.Rollback(ctx)
+	// Compare the ORIGINAL full-plan path to the sealed-mapping-only path
+	// under the same database snapshot. Requested terms are deliberately
+	// different while mapped labels and exact/adjacent tiers overlap.
+	for _, shape := range []struct {
+		name             string
+		emotions, themes []AutomaticTaxonomyCriterion
+	}{
+		{"emotion exact", []AutomaticTaxonomyCriterion{{RequestedTerm: "joy", Label: "joy", Match: "exact"}}, nil},
+		{"emotion adjacent", []AutomaticTaxonomyCriterion{{RequestedTerm: "feeling good", Label: "joy", Match: "adjacent"}}, nil},
+		{"same label two distinct terms", []AutomaticTaxonomyCriterion{
+			{RequestedTerm: "joy", Label: "joy", Match: "exact"}, {RequestedTerm: "happiness", Label: "joy", Match: "exact"}}, nil},
+		{"overlap exact and adjacent", []AutomaticTaxonomyCriterion{
+			{RequestedTerm: "joy", Label: "joy", Match: "exact"}, {RequestedTerm: "happiness", Label: "joy", Match: "adjacent"}}, nil},
+		{"theme only", nil, []AutomaticTaxonomyCriterion{{RequestedTerm: "family", Label: "family_life", Match: "exact"}}},
+		{"emotion theme and repeated theme", []AutomaticTaxonomyCriterion{{RequestedTerm: "joy", Label: "joy", Match: "adjacent"}},
+			[]AutomaticTaxonomyCriterion{{RequestedTerm: "family", Label: "family_life", Match: "exact"}, {RequestedTerm: "kinship", Label: "family_life", Match: "adjacent"}}},
+	} {
+		requested := plan
+		requested.Emotions, requested.Themes = shape.emotions, shape.themes
+		full, rankErr := rankOriginalTaxonomyOnlyTx(ctx, secondRead, owner, requested, key)
+		if rankErr != nil || len(full) == 0 {
+			t.Fatal("original rank rejected supported shape", shape.name, rankErr)
+		}
+		mapping, mapErr := canonicalTaxonomyCursorMapping(requested)
+		if mapErr != nil {
+			t.Fatal("mapping rejected supported shape", shape.name, mapErr)
+		}
+		fingerprint, fpErr := fingerprintAutomaticWindow(owner, requested, nil, key)
+		if fpErr != nil {
+			t.Fatal(fpErr)
+		}
+		var original [32]byte
+		copy(original[:], fingerprint)
+		mapped, mapErr := rankTaxonomyMappingTx(ctx, secondRead, owner, mapping, original, key)
+		if mapErr != nil || !reflect.DeepEqual(mapped, full) {
+			t.Fatal("mapping rerank diverged from original", shape.name, mapErr)
+		}
+	}
+	duplicateTerm := plan
+	duplicateTerm.Emotions = []AutomaticTaxonomyCriterion{{RequestedTerm: "joy", Label: "joy", Match: "exact"},
+		{RequestedTerm: "joy", Label: "joy", Match: "adjacent"}}
+	if ranks, rankErr := rankOriginalTaxonomyOnlyTx(ctx, secondRead, owner, duplicateTerm, key); !errors.Is(rankErr, ErrInvalidCandidate) || len(ranks) != 0 {
+		t.Fatal("unvalidated overlapping original plan was accepted", rankErr)
+	}
 	twoRanks, err := rankOriginalTaxonomyOnlyTx(ctx, secondRead, owner, plan, key)
 	if err != nil || len(twoRanks) != 2 {
 		t.Fatal("two-document rank failed", err)
@@ -221,6 +265,9 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if got, openErr := openTaxonomyCursorMapping(store.MappingKey, context, time.Now(), storedTampered); !errors.Is(openErr, ErrAutomaticWindowInvalid) || len(got) != 0 {
 		t.Fatal("corrupted stored mapping accepted", openErr)
 	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("corrupt stored seal produced page", readErr)
+	}
 	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_mapping_sealed=$2 WHERE id=$1`, windowID, sealed); err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +304,45 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 		}
 		return store.checkOriginalTaxonomyWithPlanTx(ctx, checkTx, window, supplied)
 	}
+	checkedPage, err := store.readCurrentTaxonomyPage(ctx, owner, created.nextTicket)
+	if err != nil || len(checkedPage.metadata) != 1 || len(checkedPage.excerpts) != 1 || len(checkedPage.sources) != 1 ||
+		checkedPage.metadata[0].DocumentID != twoRanks[1].documentID || checkedPage.excerpts[0].DocumentID != twoRanks[1].documentID || checkedPage.nextTicket != "" {
+		t.Fatal("ticket-only page did not return only current second-ordinal evidence", err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_window_items SET classified_rank_fingerprint=NULL WHERE window_id=$1 AND ordinal=0`, windowID); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("missing original rank witness produced taxonomy page", readErr)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_window_items SET classified_rank_fingerprint=$2 WHERE window_id=$1 AND ordinal=0`, windowID, twoDisplayed.items[0].rankFingerprint[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_mapping_format=NULL,taxonomy_mapping_sealed=NULL WHERE id=$1`, windowID); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("old window with absent mapping produced taxonomy page", readErr)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_mapping_format='aes256gcm-v1',taxonomy_mapping_sealed=$2 WHERE id=$1`, windowID, sealed); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, uuid.New(), created.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("foreign owner got a taxonomy page", readErr)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, "invalid-ticket"); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("forged ticket got a taxonomy page", readErr)
+	}
+	rotatedStore := store
+	rotatedStore.MappingKey = bytes.Repeat([]byte{15}, 32)
+	if leaked, readErr := rotatedStore.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("rotated mapping key got a taxonomy page", readErr)
+	}
+	rotatedStore = store
+	rotatedStore.FingerprintKey = bytes.Repeat([]byte{16}, 32)
+	if leaked, readErr := rotatedStore.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("rotated fingerprint key got a taxonomy page", readErr)
+	}
 	if err := checkSaved(owner); err != nil {
 		t.Fatal("unchanged saved rank failed private equality check", err)
 	}
@@ -282,6 +368,100 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	}
 	if err := checkSaved(uuid.New()); !errors.Is(err, ErrAutomaticWindowInvalid) {
 		t.Fatal("foreign ticket accepted", err)
+	}
+	// A revocation committed after lookup's repeatable-read snapshot does
+	// not rewrite that in-flight read; the next ticket read observes it and
+	// invalidates before returning any stale evidence.
+	inflight, createErr := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+	if createErr != nil || inflight.nextTicket == "" {
+		t.Fatal("inflight fixture missing", createErr)
+	}
+	inflightTx, beginErr := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if beginErr != nil {
+		t.Fatal(beginErr)
+	}
+	defer inflightTx.Rollback(ctx)
+	inflightWindow, lookupErr := store.lookupWindowTx(ctx, inflightTx, owner, inflight.nextTicket)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, twoRanks[0].documentID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if consistent, readErr := store.checkCurrentTaxonomyPageTx(ctx, inflightTx, inflightWindow); readErr != nil || len(consistent.metadata) != 1 {
+		t.Fatal("inflight snapshot was not consistent", readErr)
+	}
+	if err := inflightTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, inflight.nextTicket); !errors.Is(readErr, ErrStructuredEvidenceChanged) || len(leaked.metadata) != 0 {
+		t.Fatal("revocation after snapshot escaped next checked read", readErr)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, twoRanks[0].documentID, owner); err != nil {
+		t.Fatal(err)
+	}
+	// Each fresh ticket is checked against ALL ordinals. Every changed case
+	// invalidates just that window, returns no partial page, and cannot be
+	// reopened after the underlying data is restored.
+	type edit struct {
+		sql  string
+		args []any
+	}
+	for _, tc := range []struct {
+		name            string
+		change, restore edit
+	}{
+		{"earlier revocation", edit{`DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, []any{twoRanks[0].documentID, owner}},
+			edit{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{twoRanks[0].documentID, owner}}},
+		{"later revocation", edit{`DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, []any{twoRanks[1].documentID, owner}},
+			edit{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{twoRanks[1].documentID, owner}}},
+		{"earlier page citation", edit{`UPDATE pages SET page_number=4 WHERE id=$1`, []any{page}},
+			edit{`UPDATE pages SET page_number=3 WHERE id=$1`, []any{page}}},
+		{"later page citation", edit{`UPDATE pages SET page_number=6 WHERE id=$1`, []any{page2}},
+			edit{`UPDATE pages SET page_number=5 WHERE id=$1`, []any{page2}}},
+		{"selected full content", edit{`UPDATE document_segments SET content='Edited full original passage' WHERE id=$1`, []any{selected}},
+			edit{`UPDATE document_segments SET content='Full original passage' WHERE id=$1`, []any{selected}}},
+		{"selected theme", edit{`UPDATE segment_classifications SET themes='[]' WHERE segment_id=$1`, []any{segment2}},
+			edit{`UPDATE segment_classifications SET themes='["family_life"]' WHERE segment_id=$1`, []any{segment2}}},
+		{"competing label", edit{`UPDATE segment_classifications SET themes='["family_life"]' WHERE segment_id=$1`, []any{competitor}},
+			edit{`UPDATE segment_classifications SET themes='[]' WHERE segment_id=$1`, []any{competitor}}},
+		{"later metadata", edit{`UPDATE documents SET title='Changed private title' WHERE id=$1`, []any{otherDoc}},
+			edit{`UPDATE documents SET title='Other private letter' WHERE id=$1`, []any{otherDoc}}},
+	} {
+		fresh, createErr := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+		if createErr != nil || fresh.nextTicket == "" {
+			t.Fatal("fresh window unavailable", tc.name, createErr)
+		}
+		if _, changeErr := db.Exec(ctx, tc.change.sql, tc.change.args...); changeErr != nil {
+			t.Fatal(tc.name, changeErr)
+		}
+		if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, fresh.nextTicket); !errors.Is(readErr, ErrStructuredEvidenceChanged) ||
+			len(leaked.metadata) != 0 || len(leaked.excerpts) != 0 || len(leaked.sources) != 0 || leaked.nextTicket != "" {
+			t.Fatal("changed evidence escaped checked page", tc.name, readErr)
+		}
+		if _, restoreErr := db.Exec(ctx, tc.restore.sql, tc.restore.args...); restoreErr != nil {
+			t.Fatal(tc.name, restoreErr)
+		}
+		if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, fresh.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+			t.Fatal("restored evidence reopened invalidated rank", tc.name, readErr)
+		}
+		if still, readErr := store.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); readErr != nil || len(still.metadata) != 1 {
+			t.Fatal("other unchanged window was invalidated", tc.name, readErr)
+		}
+	}
+	sourceWindow, createErr := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+	if createErr != nil || sourceWindow.nextTicket == "" {
+		t.Fatal("source revision test window unavailable", createErr)
+	}
+	storedSource, lookupErr := store.Lookup(ctx, owner, sourceWindow.nextTicket)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_window_items SET classified_run_id=$2 WHERE window_id=$1 AND ordinal=0`, storedSource.id, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, sourceWindow.nextTicket); !errors.Is(readErr, ErrStructuredEvidenceChanged) || len(leaked.metadata) != 0 {
+		t.Fatal("changed saved source ID escaped rank comparison", readErr)
 	}
 	// A failure on a later item must roll back the parent and earlier item,
 	// not return a ticket or a partial original-rank window.
@@ -374,17 +554,41 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := freshRankTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	three, createErr := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+	if createErr != nil || three.nextTicket == "" {
+		t.Fatal("three-document pagination window missing", createErr)
+	}
+	secondPage, readErr := store.readCurrentTaxonomyPage(ctx, owner, three.nextTicket)
+	if readErr != nil || len(secondPage.metadata) != 1 || secondPage.metadata[0].DocumentID != freshRanks[1].documentID || secondPage.nextTicket == "" {
+		t.Fatal("second checked ordinal or next hash missing", readErr)
+	}
+	repeated, readErr := store.readCurrentTaxonomyPage(ctx, owner, three.nextTicket)
+	if readErr != nil || repeated.nextTicket != secondPage.nextTicket || !reflect.DeepEqual(repeated.metadata, secondPage.metadata) {
+		t.Fatal("repeated cursor position changed checked page", readErr)
+	}
+	thirdPage, readErr := store.readCurrentTaxonomyPage(ctx, owner, secondPage.nextTicket)
+	if readErr != nil || len(thirdPage.metadata) != 1 || thirdPage.metadata[0].DocumentID != freshRanks[2].documentID || thirdPage.nextTicket != "" {
+		t.Fatal("third checked ordinal changed bounded order", readErr)
+	}
+	threeWindow, lookupErr := store.Lookup(ctx, owner, three.nextTicket)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM discovery_result_windows WHERE id=$1 AND user_id=$2`, threeWindow.id, owner); err != nil {
+		t.Fatal(err)
+	}
 	if err := checkSaved(owner); err != nil {
 		t.Fatal("saved equality unexpectedly covered new candidate", err)
 	}
 	if err := checkWithPlan(owner, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("new eligible candidate escaped full plan-bound rerank", err)
 	}
-	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, candidateWindow.nextTicket, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
-		t.Fatal("new candidate failed to invalidate its saved window", err)
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, candidateWindow.nextTicket); !errors.Is(readErr, ErrStructuredEvidenceChanged) ||
+		len(leaked.metadata) != 0 || len(leaked.excerpts) != 0 || leaked.nextTicket != "" {
+		t.Fatal("newly eligible document escaped private ticket-only rank check", readErr)
 	}
-	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, candidateWindow.nextTicket, plan); !errors.Is(err, ErrAutomaticWindowInvalid) {
-		t.Fatal("new candidate window ticket survived invalidation", err)
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, candidateWindow.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("new candidate window ticket survived invalidation", readErr)
 	}
 	if err := checkSaved(owner); err != nil {
 		t.Fatal("invalidation removed another window", err)
@@ -408,8 +612,9 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, created.nextTicket, plan); err == nil || errors.Is(err, ErrStructuredEvidenceChanged) {
-		t.Fatal("failed durable deletion was reported as restart", err)
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); readErr == nil || errors.Is(readErr, ErrStructuredEvidenceChanged) ||
+		len(leaked.metadata) != 0 || len(leaked.excerpts) != 0 || leaked.nextTicket != "" {
+		t.Fatal("failed deletion returned page or claimed durable restart", readErr)
 	}
 	if err := checkSaved(owner); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("failed deletion unexpectedly removed window", err)
@@ -417,13 +622,42 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if _, err := db.Exec(ctx, `DROP TRIGGER reject_discovery_window_delete ON discovery_result_windows`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, created.nextTicket, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
-		t.Fatal("changed complete rank did not durably invalidate window", err)
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, created.nextTicket); !errors.Is(readErr, ErrStructuredEvidenceChanged) ||
+		len(leaked.metadata) != 0 || len(leaked.excerpts) != 0 || leaked.nextTicket != "" {
+		t.Fatal("changed complete rank did not durably invalidate window", readErr)
 	}
 	if err := checkSaved(owner); !errors.Is(err, ErrAutomaticWindowInvalid) {
 		t.Fatal("invalidated ticket was still accepted", err)
 	}
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors`).Scan(&windowCount); err != nil || windowCount != 0 {
 		t.Fatal("cursor hashes survived window invalidation", windowCount, err)
+	}
+	expired, createErr := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+	if createErr != nil || expired.nextTicket == "" {
+		t.Fatal("expiry fixture missing", createErr)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET created_at=now()-interval '17 minutes',expires_at=now()-interval '2 minutes' WHERE user_id=$1`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, expired.nextTicket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 || leaked.nextTicket != "" {
+		t.Fatal("expired taxonomy cursor produced page", readErr)
+	}
+	unavailable, createErr := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+	if createErr != nil || unavailable.nextTicket == "" {
+		t.Fatal("dependency-failure fixture missing", createErr)
+	}
+	unavailableWindow, lookupErr := store.Lookup(ctx, owner, unavailable.nextTicket)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if _, err := db.Exec(ctx, `DROP TABLE page_spans`); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, owner, unavailable.nextTicket); readErr == nil ||
+		errors.Is(readErr, ErrStructuredEvidenceChanged) || len(leaked.metadata) != 0 || len(leaked.excerpts) != 0 || leaked.nextTicket != "" {
+		t.Fatal("dependency failure returned page or false restart", readErr)
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE id=$1`, unavailableWindow.id).Scan(&windowCount); err != nil || windowCount != 1 {
+		t.Fatal("dependency outage was mistaken for checked evidence change", windowCount, err)
 	}
 }

@@ -87,6 +87,13 @@ func rankOriginalTaxonomyOnlyTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID,
 			segmentationRunID: state.SegmentationRunID, classificationRunID: state.ClassificationRunID,
 			exactCategories: winner.exact, adjacentCategories: winner.adjacent, fingerprint: fingerprint})
 	}
+	sortOriginalTaxonomyRanks(out)
+	return out, nil
+}
+
+// Shared exact/adjacent category and document-ID order; neither the mapping
+// path nor the full-plan path may substitute a different ranking rule.
+func sortOriginalTaxonomyRanks(out []originalTaxonomyRank) {
 	// Taxonomy-only order has no author, date, type or ANN tier. Ties follow
 	// the current internal document-ID rule, not the candidate SQL's recency.
 	sort.Slice(out, func(i, j int) bool {
@@ -102,5 +109,4 @@ func rankOriginalTaxonomyOnlyTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID,
 		}
 		return bytes.Compare(a.documentID[:], b.documentID[:]) < 0
 	})
-	return out, nil
 }

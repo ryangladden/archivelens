@@ -74,9 +74,22 @@ func TestPostgresAutomaticWindowPersistsWellFormedClassifiedIdentifiers(t *testi
 	}
 	var planFingerprint [32]byte
 	copy(planFingerprint[:], window.queryFingerprint)
-	if got, openErr := openTaxonomyCursorMapping(store.MappingKey, taxonomyMappingSealContext{owner: user, windowID: window.id,
-		queryFingerprint: planFingerprint, scoreVersion: window.scoreVersion, orderVersion: window.orderVersion, expiresAt: window.expiresAt}, time.Now(), storedSeal); !errors.Is(openErr, ErrAutomaticWindowInvalid) || len(got) != 0 {
+	sealContext := taxonomyMappingSealContext{owner: user, windowID: window.id,
+		queryFingerprint: planFingerprint, scoreVersion: window.scoreVersion, orderVersion: window.orderVersion, expiresAt: window.expiresAt}
+	if got, openErr := openTaxonomyCursorMapping(store.MappingKey, sealContext, time.Now(), storedSeal); !errors.Is(openErr, ErrAutomaticWindowInvalid) || len(got) != 0 {
 		t.Fatal("generic reference opened absent taxonomy mapping", openErr)
+	}
+	// Even a syntactically valid authenticated seal on a shape-only window
+	// cannot replace the missing original rank witness or metadata-only item.
+	forgedSeal, err := sealTaxonomyCursorMapping(store.MappingKey, sealContext, []taxonomyCursorCriterion{{Kind: ScoreEmotion, Label: "joy", Match: "exact"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_mapping_format='aes256gcm-v1',taxonomy_mapping_sealed=$2 WHERE id=$1`, window.id, forgedSeal); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, readErr := store.readCurrentTaxonomyPage(ctx, user, ticket); !errors.Is(readErr, ErrAutomaticWindowInvalid) || len(leaked.metadata) != 0 {
+		t.Fatal("fabricated mapping granted a shape-only taxonomy page", readErr)
 	}
 	var run, segRun, first, last *uuid.UUID
 	var stored []byte

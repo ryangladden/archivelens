@@ -26,7 +26,12 @@ original rank witnesses. Migration 000038 adds only optional, at-most-4,124-byte
 AES-256-GCM sealed taxonomy mapping bytes and a fixed version marker on the
 15-minute window. Generic and older windows retain NULL mapping and cannot
 use it for continuation. No raw query, phrase or plaintext mapping is stored.
-No migration alone authorizes classified cursor pages. The ordered SQL migrations in
+No migration alone authorizes classified cursor pages. A private, ticket-only taxonomy
+reader now uses the owner-scoped sealed mapping to rerun the complete bounded rank
+and compare each saved document, selected source, excerpt and citation in one
+repeatable-read transaction; it invalidates changed windows before returning a
+private in-memory page. No public result route, browser card, or Person/ANN
+cursor uses these fields. The ordered SQL migrations in
 `apps/server/migrations` remain the executable schema source of truth.
 
 ## Users
