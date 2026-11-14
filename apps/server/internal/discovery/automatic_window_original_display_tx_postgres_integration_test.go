@@ -76,27 +76,72 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	read := func(user uuid.UUID) (originalTaxonomyDisplay, error) {
+	read := func(user uuid.UUID, selectedOrder []originalTaxonomyRank) (originalTaxonomyDisplay, error) {
 		t.Helper()
 		current, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer current.Rollback(ctx)
-		return loadOriginalTaxonomyDisplayTx(ctx, current, user, ranked)
+		return loadOriginalTaxonomyDisplayTx(ctx, current, user, selectedOrder)
 	}
-	changed, err := read(owner)
+	changed, err := read(owner, ranked)
 	if err != nil || len(changed.excerpts) != 1 || changed.excerpts[0].Pages[0] != 3 ||
 		changed.items[0].ref.classifiedWitness.pagesDigest == original.items[0].ref.classifiedWitness.pagesDigest {
 		t.Fatal("changed citation was mistaken for original witness", err)
 	}
-	if leaked, err := read(uuid.New()); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.items) != 0 {
+	if leaked, err := read(uuid.New(), ranked); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.items) != 0 {
 		t.Fatal("other user read original display", err)
 	}
-	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, doc, owner); err != nil {
+	// Two ordinals must be checked together. Revoking either one invalidates
+	// the entire private read, never a partial first-page handoff.
+	otherDoc, trans2, norm2, segRun2, run2, segment2, first2, last2, page2 :=
+		uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, row := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO documents VALUES ($1,'Other private letter','letter',NULL,NULL,$2,'uploaded','visual')`, []any{otherDoc, stamp}},
+		{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{otherDoc, owner}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3)`, []any{trans2, otherDoc, stamp}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4)`, []any{norm2, otherDoc, trans2, stamp}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4,1)`, []any{segRun2, otherDoc, norm2, stamp}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,1,'emotions-v2','themes-v2','config-v1')`, []any{run2, otherDoc, segRun2, stamp}},
+		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first2, last2, trans2}},
+		{`INSERT INTO document_segments VALUES ($1,$2,'Other full passage',$3,$4)`, []any{segment2, segRun2, first2, last2}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('Other full passage','UTF8')),'hex'),'["joy"]','','[]')`, []any{uuid.New(), run2, segment2}},
+		{`INSERT INTO pages VALUES ($1,$2,5)`, []any{page2, otherDoc}},
+		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page2, first2}},
+	} {
+		if _, err := db.Exec(ctx, row.sql, row.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secondRead, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if leaked, err := read(owner); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.items) != 0 {
-		t.Fatal("revoked original display escaped", err)
+	defer secondRead.Rollback(ctx)
+	twoRanks, err := rankOriginalTaxonomyOnlyTx(ctx, secondRead, owner, plan, key)
+	if err != nil || len(twoRanks) != 2 {
+		t.Fatal("two-document rank failed", err)
+	}
+	twoDisplayed, err := loadOriginalTaxonomyDisplayTx(ctx, secondRead, owner, twoRanks)
+	if err != nil || len(twoDisplayed.items) != 2 {
+		t.Fatal("two-document display failed", err)
+	}
+	if err := secondRead.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, revoked := range []uuid.UUID{twoRanks[0].documentID, twoRanks[1].documentID} {
+		if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, revoked, owner); err != nil {
+			t.Fatal(err)
+		}
+		if leaked, err := read(owner, twoRanks); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.items) != 0 {
+			t.Fatal("revoked ordinal escaped full-order display check", revoked, err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO document_permissions VALUES ($1,$2)`, revoked, owner); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
