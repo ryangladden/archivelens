@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"crypto/subtle"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -22,7 +23,8 @@ type originalCreatedTaxonomyWindow struct {
 // capped and empty shapes receive no window or ticket. Classified cursor
 // delivery still needs an all-ordinal checked read and durable invalidation.
 func (s PostgresAutomaticWindows) createOriginalTaxonomyWindow(ctx context.Context, owner uuid.UUID, plan AutomaticCriteriaPlan, pageSize int) (originalCreatedTaxonomyWindow, error) {
-	if s.DB == nil || pageSize < 1 || pageSize > MaxResultPageSize {
+	if s.DB == nil || pageSize < 1 || pageSize > MaxResultPageSize || len(s.MappingKey) != 32 ||
+		len(s.FingerprintKey) < 32 || subtle.ConstantTimeCompare(s.MappingKey, s.FingerprintKey) == 1 {
 		return originalCreatedTaxonomyWindow{}, ErrInvalidCandidate
 	}
 	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
@@ -53,7 +55,11 @@ func (s PostgresAutomaticWindows) createOriginalTaxonomyWindow(ctx context.Conte
 	if err != nil {
 		return originalCreatedTaxonomyWindow{}, err
 	}
-	ticket, err := s.insertWindowTx(ctx, tx, refs, pageSize, queryFingerprint, nil, fingerprints, nil)
+	mapping, err := canonicalTaxonomyCursorMapping(plan)
+	if err != nil {
+		return originalCreatedTaxonomyWindow{}, err
+	}
+	ticket, err := s.insertWindowTx(ctx, tx, refs, pageSize, queryFingerprint, nil, fingerprints, mapping, nil)
 	if err != nil {
 		return originalCreatedTaxonomyWindow{}, err
 	}

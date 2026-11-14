@@ -85,6 +85,13 @@ func discoveryWindowTestDBAtVersion(t *testing.T, withClassifiedRefs bool) (cont
 		if _, err = db.Exec(ctx, string(rankMigration)); err != nil {
 			t.Fatal(err)
 		}
+		mappingMigration, readErr := os.ReadFile("../../migrations/000038_discovery_taxonomy_mapping_seal.up.sql")
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if _, err = db.Exec(ctx, string(mappingMigration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return ctx, db
 }

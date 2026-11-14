@@ -59,16 +59,15 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest ordered migration currently is `000037_discovery_classified_rank_witness.up.sql`.
+The latest ordered migration currently is `000038_discovery_taxonomy_mapping_seal.up.sql`.
 The existing local development database received 000034–000037 in order after
-000033. Before 000037, zero nonterminal jobs and zero result-window/item/cursor rows
+000033; **000038 has not been applied there** and must not be applied by an API rebuild. Before 000037, zero nonterminal jobs and zero result-window/item/cursor rows
 were verified, along with the 000035/000036 columns; the new column and constraint
 were verified afterward. Other existing databases need their unapplied migrations
 in order before using an updated internal store. Migration 000035 adds non-text
 classified run/span references; 000036 adds a keyed whole-content and bounded
 citation witness; 000037 adds an **optional** 32-byte rank-witness column and retires
-older classified windows. It does not capture the original ranking evidence;
-NULL means no rank proof. None enables classified cursor delivery or public search. After checking zero
+older classified windows. Migration 000038 adds only optional 15-minute window-scoped encrypted public-taxonomy mapping storage; older and generic windows remain NULL. Schema alone does not capture rank or authorize classified cursor delivery or public search. After checking zero
 nonterminal jobs and the required migrations, the development API alone was most recently rebuilt from local `0c27c7b` (not pushed by the agent); web, worker and backing services were unchanged. Readiness and web `/discovery` returned 200 and the absent public Discovery search route returned 404. These tables
 are not a public Discovery search route; rebuilding the API does not apply
 migrations. After applying 000034, operators can opt in to bounded expired-window

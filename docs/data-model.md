@@ -17,12 +17,16 @@ classified temporary windows lacking provenance. Migration 000036 stores a keyed
 non-text selected-excerpt fingerprint of full content and a complete linked-page
 citation list (only when at most 500 pages) on checked-classification references; it retires older classified
 windows without the witness. No raw content/page/hash or Person data is stored.
-Migrations 000035–000037 were explicitly applied to the existing development database.
-Migration 000037 retires classified temporary windows lacking original-ranking proof
-and adds an optional 32-byte `classified_rank_fingerprint` only for classified
-references. A NULL value is **not** a ranking witness; the creation and cursor
-paths do not yet capture or verify the original complete-run taxonomy rank.
-None of these migrations enables classified cursor pages. The ordered SQL migrations in
+Migrations 000035–000037 were explicitly applied to the existing development database;
+**000038 has not been applied there**. Migration 000037 retires classified temporary
+windows lacking original-ranking proof and adds an optional 32-byte
+`classified_rank_fingerprint` only for classified references. A NULL value is
+**not** a ranking witness. Checked private taxonomy-only creation can capture
+original rank witnesses. Migration 000038 adds only optional, at-most-4,124-byte
+AES-256-GCM sealed taxonomy mapping bytes and a fixed version marker on the
+15-minute window. Generic and older windows retain NULL mapping and cannot
+use it for continuation. No raw query, phrase or plaintext mapping is stored.
+No migration alone authorizes classified cursor pages. The ordered SQL migrations in
 `apps/server/migrations` remain the executable schema source of truth.
 
 ## Users

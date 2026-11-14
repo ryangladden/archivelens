@@ -3,6 +3,7 @@ package discovery
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -147,11 +148,81 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := secondRead.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	store := PostgresAutomaticWindows{DB: db, FingerprintKey: key}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: key, MappingKey: bytes.Repeat([]byte{11}, 32)}
+	for _, invalid := range [][]byte{nil, bytes.Repeat([]byte{2}, 31), key} {
+		badStore := store
+		badStore.MappingKey = invalid
+		if partial, createErr := badStore.createOriginalTaxonomyWindow(ctx, owner, plan, 1); !errors.Is(createErr, ErrInvalidCandidate) || partial.nextTicket != "" || len(partial.first.items) != 0 {
+			t.Fatal("missing/invalid/reused mapping key created window", createErr)
+		}
+	}
+	unsupported := plan
+	unsupported.Emotions = []AutomaticTaxonomyCriterion{{RequestedTerm: "private", Label: "not_deployed", Match: "exact"}}
+	overflow := plan
+	overflow.Emotions = make([]AutomaticTaxonomyCriterion, 29)
+	for i := range overflow.Emotions {
+		overflow.Emotions[i] = AutomaticTaxonomyCriterion{RequestedTerm: "private", Label: "joy", Match: "exact"}
+	}
+	for _, invalidPlan := range []AutomaticCriteriaPlan{unsupported, overflow} {
+		if partial, createErr := store.createOriginalTaxonomyWindow(ctx, owner, invalidPlan, 1); createErr == nil || partial.nextTicket != "" || len(partial.first.items) != 0 {
+			t.Fatal("unsupported/overflow mapping created window", createErr)
+		}
+	}
+	var countBefore int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows`).Scan(&countBefore); err != nil || countBefore != 0 {
+		t.Fatal("failed sealing left window", countBefore, err)
+	}
 	created, err := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
 	if err != nil || len(created.first.items) != 1 || len(created.first.metadata) != 1 ||
 		len(created.first.excerpts) != 1 || created.nextTicket == "" {
 		t.Fatal("checked original rank was not committed with first display", err)
+	}
+	var sealed []byte
+	var sealedFormat string
+	var windowID uuid.UUID
+	var expiry time.Time
+	var queryFingerprint []byte
+	if err := db.QueryRow(ctx, `SELECT id,taxonomy_mapping_format,taxonomy_mapping_sealed,expires_at,query_fingerprint FROM discovery_result_windows WHERE user_id=$1`, owner).
+		Scan(&windowID, &sealedFormat, &sealed, &expiry, &queryFingerprint); err != nil || sealedFormat != "aes256gcm-v1" || len(sealed) < 29 || len(queryFingerprint) != 32 {
+		t.Fatal("checked rank and sealed mapping were not stored together", err)
+	}
+	mapping, err := canonicalTaxonomyCursorMapping(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queryFP [32]byte
+	copy(queryFP[:], queryFingerprint)
+	context := taxonomyMappingSealContext{owner: owner, windowID: windowID, scoreVersion: ScoreVersion, orderVersion: AutomaticOrderVersion,
+		queryFingerprint: queryFP, expiresAt: expiry}
+	if got, openErr := openTaxonomyCursorMapping(store.MappingKey, context, time.Now(), sealed); openErr != nil || !reflect.DeepEqual(got, mapping) {
+		t.Fatal("stored mapping failed authenticated recovery", openErr)
+	}
+	for _, forbidden := range []string{"letters about joy", "RequestedTerm", "private full segment", "Private letter", "joy", "emotion"} {
+		if bytes.Contains(sealed, []byte(forbidden)) {
+			t.Fatal("plaintext entered sealed window")
+		}
+	}
+	rotated := bytes.Repeat([]byte{12}, 32)
+	if got, openErr := openTaxonomyCursorMapping(rotated, context, time.Now(), sealed); !errors.Is(openErr, ErrAutomaticWindowInvalid) || len(got) != 0 {
+		t.Fatal("rotated key accepted sealed mapping", openErr)
+	}
+	tampered := append([]byte(nil), sealed...)
+	tampered[len(tampered)-1] ^= 1
+	if got, openErr := openTaxonomyCursorMapping(store.MappingKey, context, time.Now(), tampered); !errors.Is(openErr, ErrAutomaticWindowInvalid) || len(got) != 0 {
+		t.Fatal("tampered mapping accepted", openErr)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_mapping_sealed=$2 WHERE id=$1`, windowID, tampered); err != nil {
+		t.Fatal(err)
+	}
+	var storedTampered []byte
+	if err := db.QueryRow(ctx, `SELECT taxonomy_mapping_sealed FROM discovery_result_windows WHERE id=$1`, windowID).Scan(&storedTampered); err != nil {
+		t.Fatal(err)
+	}
+	if got, openErr := openTaxonomyCursorMapping(store.MappingKey, context, time.Now(), storedTampered); !errors.Is(openErr, ErrAutomaticWindowInvalid) || len(got) != 0 {
+		t.Fatal("corrupted stored mapping accepted", openErr)
+	}
+	if _, err := db.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_mapping_sealed=$2 WHERE id=$1`, windowID, sealed); err != nil {
+		t.Fatal(err)
 	}
 	for ordinal, item := range twoDisplayed.items {
 		var saved []byte
@@ -223,6 +294,13 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	var windowCount int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE user_id=$1`, owner).Scan(&windowCount); err != nil || windowCount != 1 {
 		t.Fatal("failed insertion changed committed window count", windowCount, err)
+	}
+	var remainingSeal []byte
+	if err := db.QueryRow(ctx, `SELECT taxonomy_mapping_sealed FROM discovery_result_windows WHERE id=$1`, windowID).Scan(&remainingSeal); err != nil || !bytes.Equal(remainingSeal, sealed) {
+		t.Fatal("failed insertion altered original sealed mapping", err)
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_items WHERE classified_rank_fingerprint IS NOT NULL`).Scan(&windowCount); err != nil || windowCount != 2 {
+		t.Fatal("failed later ordinal left partial rank rows", windowCount, err)
 	}
 	for _, revoked := range []uuid.UUID{twoRanks[0].documentID, twoRanks[1].documentID} {
 		if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, revoked, owner); err != nil {

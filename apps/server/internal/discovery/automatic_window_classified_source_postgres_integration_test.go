@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -31,7 +32,7 @@ func TestPostgresAutomaticWindowPersistsWellFormedClassifiedIdentifiers(t *testi
 	refs.taxonomyDependent = true
 	plan := privateTestPlan()
 	plan.Themes = []AutomaticTaxonomyCriterion{{Label: "test"}}
-	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32)}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32), MappingKey: bytes.Repeat([]byte{11}, 32)}
 	missing := refs
 	missing.items = append([]automaticWindowItemRef(nil), refs.items...)
 	for _, invalid := range []classifiedSourceReference{
@@ -64,6 +65,18 @@ func TestPostgresAutomaticWindowPersistsWellFormedClassifiedIdentifiers(t *testi
 	if err != nil || len(window.items) != 2 || window.items[0].classifiedSource != source || window.items[0].classifiedFingerprint == ([32]byte{}) ||
 		window.items[1].classifiedSource != (classifiedSourceReference{}) || window.items[1].classifiedFingerprint != ([32]byte{}) || window.items[0].bestSegmentID != refs.items[0].bestSegmentID {
 		t.Fatal("stored classified source changed selected document, segment or run", window, err)
+	}
+	var storedFormat *string
+	var storedSeal, storedRank []byte
+	if err := db.QueryRow(ctx, `SELECT w.taxonomy_mapping_format,w.taxonomy_mapping_sealed,i.classified_rank_fingerprint FROM discovery_result_windows w JOIN discovery_result_window_items i ON i.window_id=w.id WHERE w.id=$1 AND i.ordinal=0`, window.id).
+		Scan(&storedFormat, &storedSeal, &storedRank); err != nil || storedFormat != nil || storedSeal != nil || storedRank != nil {
+		t.Fatal("shape-only classified window acquired taxonomy continuation evidence", err)
+	}
+	var planFingerprint [32]byte
+	copy(planFingerprint[:], window.queryFingerprint)
+	if got, openErr := openTaxonomyCursorMapping(store.MappingKey, taxonomyMappingSealContext{owner: user, windowID: window.id,
+		queryFingerprint: planFingerprint, scoreVersion: window.scoreVersion, orderVersion: window.orderVersion, expiresAt: window.expiresAt}, time.Now(), storedSeal); !errors.Is(openErr, ErrAutomaticWindowInvalid) || len(got) != 0 {
+		t.Fatal("generic reference opened absent taxonomy mapping", openErr)
 	}
 	var run, segRun, first, last *uuid.UUID
 	var stored []byte

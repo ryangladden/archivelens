@@ -23,6 +23,7 @@ var ErrAutomaticWindowInvalid = errors.New("invalid Discovery result window")
 type PostgresAutomaticWindows struct {
 	DB             *pgxpool.Pool
 	FingerprintKey []byte // injected deployment secret; never logged or persisted
+	MappingKey     []byte // separate 32-byte AES-256-GCM key; private taxonomy creation only
 }
 
 type automaticStoredWindow struct {
@@ -111,7 +112,7 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 		return "", diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
-	ticket, err := s.insertWindowTx(ctx, tx, refs, pageSize, queryFingerprint, profile, nil, checkBeforeCommit)
+	ticket, err := s.insertWindowTx(ctx, tx, refs, pageSize, queryFingerprint, profile, nil, nil, checkBeforeCommit)
 	if err != nil {
 		return "", err
 	}
@@ -125,8 +126,8 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 // supply rank fingerprints captured earlier in THIS transaction; Create and
 // older shape-only helpers always pass nil and persist no rank proof.
 func (s PostgresAutomaticWindows) insertWindowTx(ctx context.Context, tx pgx.Tx, refs automaticWindowReferences, pageSize int,
-	queryFingerprint, profile []byte, ranked [][32]byte, checkBeforeCommit func(context.Context, pgx.Tx) error) (string, error) {
-	if ranked != nil && len(ranked) != len(refs.items) {
+	queryFingerprint, profile []byte, ranked [][32]byte, mapping []taxonomyCursorCriterion, checkBeforeCommit func(context.Context, pgx.Tx) error) (string, error) {
+	if (ranked == nil) != (mapping == nil) || ranked != nil && len(ranked) != len(refs.items) {
 		return "", ErrInvalidCandidate
 	}
 	// Serialize eviction with every other create for the same account, not an
@@ -162,6 +163,24 @@ func (s PostgresAutomaticWindows) insertWindowTx(ctx context.Context, tx pgx.Tx,
 		refs.structuredStatus, refs.semanticStatus, refs.candidateLimited, refs.semanticApproximate, refs.personDependent, refs.taxonomyDependent).Scan(&expiresAt)
 	if err != nil {
 		return "", diagnostics.At(err)
+	}
+	if mapping != nil {
+		if len(queryFingerprint) != 32 {
+			return "", ErrInvalidCandidate
+		}
+		var planFingerprint [32]byte
+		copy(planFingerprint[:], queryFingerprint)
+		sealed, sealErr := sealTaxonomyCursorMapping(s.MappingKey, taxonomyMappingSealContext{
+			owner: owner, windowID: windowID, queryFingerprint: planFingerprint,
+			scoreVersion: refs.scoreVersion, orderVersion: refs.orderVersion, expiresAt: expiresAt,
+		}, mapping)
+		if sealErr != nil {
+			return "", sealErr
+		}
+		if _, err = tx.Exec(ctx, `UPDATE discovery_result_windows SET taxonomy_mapping_format='aes256gcm-v1',taxonomy_mapping_sealed=$2 WHERE id=$1 AND user_id=$3`,
+			windowID, sealed, owner); err != nil {
+			return "", diagnostics.At(err)
+		}
 	}
 	for ordinal, ref := range refs.items {
 		fingerprint, fingerprintErr := keyedMetadataFingerprint(s.FingerprintKey, ref.metadataDigest)

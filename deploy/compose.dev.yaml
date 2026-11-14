@@ -49,6 +49,7 @@ services:
       - ../apps/server/migrations/000035_discovery_classified_window_refs.up.sql:/docker-entrypoint-initdb.d/035-discovery-classified-window-refs.sql:ro
       - ../apps/server/migrations/000036_discovery_classified_excerpt_witness.up.sql:/docker-entrypoint-initdb.d/036-discovery-classified-excerpt-witness.sql:ro
       - ../apps/server/migrations/000037_discovery_classified_rank_witness.up.sql:/docker-entrypoint-initdb.d/037-discovery-classified-rank-witness.sql:ro
+      - ../apps/server/migrations/000038_discovery_taxonomy_mapping_seal.up.sql:/docker-entrypoint-initdb.d/038-discovery-taxonomy-mapping-seal.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
