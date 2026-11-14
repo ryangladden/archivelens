@@ -111,8 +111,27 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 		return "", diagnostics.At(err)
 	}
 	defer tx.Rollback(ctx)
+	ticket, err := s.insertWindowTx(ctx, tx, refs, pageSize, queryFingerprint, profile, nil, checkBeforeCommit)
+	if err != nil {
+		return "", err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return "", diagnostics.At(err)
+	}
+	return ticket, nil
+}
+
+// insertWindowTx never commits. Only the checked original-ranking caller may
+// supply rank fingerprints captured earlier in THIS transaction; Create and
+// older shape-only helpers always pass nil and persist no rank proof.
+func (s PostgresAutomaticWindows) insertWindowTx(ctx context.Context, tx pgx.Tx, refs automaticWindowReferences, pageSize int,
+	queryFingerprint, profile []byte, ranked [][32]byte, checkBeforeCommit func(context.Context, pgx.Tx) error) (string, error) {
+	if ranked != nil && len(ranked) != len(refs.items) {
+		return "", ErrInvalidCandidate
+	}
 	// Serialize eviction with every other create for the same account, not an
 	// in-memory mutex tied to one API process. Missing owners cannot create rows.
+	var err error
 	var owner uuid.UUID
 	if err = tx.QueryRow(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, refs.owner).Scan(&owner); errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrAutomaticWindowInvalid
@@ -153,7 +172,13 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 		if ref.bestSegmentID != uuid.Nil {
 			segment = ref.bestSegmentID
 		}
-		var classRun, segRun, firstSpan, lastSpan, classFingerprint any
+		var classRun, segRun, firstSpan, lastSpan, classFingerprint, rankFingerprint any
+		if ranked != nil {
+			if ref.excerptStatus != "checked_classification" || ranked[ordinal] == ([32]byte{}) {
+				return "", ErrInvalidCandidate
+			}
+			rankFingerprint = ranked[ordinal][:]
+		}
 		if ref.excerptStatus == "checked_classification" {
 			classRun, segRun = ref.classifiedSource.classificationRunID, ref.classifiedSource.segmentationRunID
 			firstSpan, lastSpan = ref.classifiedSource.firstSpanID, ref.classifiedSource.lastSpanID
@@ -164,9 +189,9 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 			classFingerprint = verified[:]
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO discovery_result_window_items(window_id,ordinal,document_id,document_updated_at,metadata_fingerprint,best_segment_id,excerpt_status,
-   classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id,classified_excerpt_fingerprint)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, windowID, ordinal, ref.documentID, ref.documentRevision, fingerprint[:], segment, ref.excerptStatus,
-			classRun, segRun, firstSpan, lastSpan, classFingerprint); err != nil {
+   classified_run_id,classified_segmentation_run_id,classified_first_span_id,classified_last_span_id,classified_excerpt_fingerprint,classified_rank_fingerprint)
+   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, windowID, ordinal, ref.documentID, ref.documentRevision, fingerprint[:], segment, ref.excerptStatus,
+			classRun, segRun, firstSpan, lastSpan, classFingerprint, rankFingerprint); err != nil {
 			return "", diagnostics.At(err)
 		}
 	}
@@ -194,9 +219,6 @@ func (s PostgresAutomaticWindows) create(ctx context.Context, refs automaticWind
 		if err = checkBeforeCommit(ctx, tx); err != nil {
 			return "", err
 		}
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return "", diagnostics.At(err)
 	}
 	return ticket, nil
 }

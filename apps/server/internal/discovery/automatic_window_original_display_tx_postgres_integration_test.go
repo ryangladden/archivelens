@@ -133,6 +133,31 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := secondRead.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	store := PostgresAutomaticWindows{DB: db, FingerprintKey: key}
+	created, err := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+	if err != nil || len(created.first.items) != 1 || len(created.first.metadata) != 1 ||
+		len(created.first.excerpts) != 1 || created.nextTicket == "" {
+		t.Fatal("checked original rank was not committed with first display", err)
+	}
+	for ordinal, item := range twoDisplayed.items {
+		var saved []byte
+		if err := db.QueryRow(ctx, `SELECT classified_rank_fingerprint FROM discovery_result_window_items
+ WHERE document_id=$1 AND ordinal=$2`, item.ref.documentID, ordinal).Scan(&saved); err != nil || !bytes.Equal(saved, item.rankFingerprint[:]) {
+			t.Fatal("saved rank is not original keyed witness", ordinal, err)
+		}
+	}
+	// A failure on a later item must roll back the parent and earlier item,
+	// not return a ticket or a partial original-rank window.
+	if _, err := db.Exec(ctx, `ALTER TABLE discovery_result_window_items ADD CONSTRAINT reject_second_original CHECK (ordinal <> 1) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	if partial, err := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1); err == nil || partial.nextTicket != "" || len(partial.first.items) != 0 {
+		t.Fatal("failed later ordinal committed a partial original window", err)
+	}
+	var windowCount int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_windows WHERE user_id=$1`, owner).Scan(&windowCount); err != nil || windowCount != 1 {
+		t.Fatal("failed insertion changed committed window count", windowCount, err)
+	}
 	for _, revoked := range []uuid.UUID{twoRanks[0].documentID, twoRanks[1].documentID} {
 		if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, revoked, owner); err != nil {
 			t.Fatal(err)
