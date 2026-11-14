@@ -1,0 +1,102 @@
+package discovery
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T) {
+	ctx, db := discoveryWindowTestDB(t)
+	for _, sql := range []string{
+		`CREATE TABLE documents (id uuid PRIMARY KEY,title text,document_type text,document_date date,document_date_precision text,updated_at timestamptz,upload_state text,medium text)`,
+		`CREATE TABLE document_permissions (document_id uuid,user_id uuid)`,
+		`CREATE TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
+		`CREATE TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
+		`CREATE TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text,configuration_version text)`,
+		`CREATE TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,first_span_id uuid,last_span_id uuid)`,
+		`CREATE TABLE segment_classifications (id uuid PRIMARY KEY,classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
+		`CREATE TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
+		`CREATE TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
+		`CREATE TABLE page_spans (page_id uuid,span_id uuid)`,
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, doc, trans, norm, segRun, run, selected, first, last, page := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, row := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO users VALUES ($1)`, []any{owner}},
+		{`INSERT INTO documents VALUES ($1,'Private letter','letter',NULL,NULL,$2,'uploaded','visual')`, []any{doc, stamp}},
+		{`INSERT INTO document_permissions VALUES ($1,$2)`, []any{doc, owner}},
+		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3)`, []any{trans, doc, stamp}},
+		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4)`, []any{norm, doc, trans, stamp}},
+		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4,1)`, []any{segRun, doc, norm, stamp}},
+		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded',$4,1,'emotions-v2','themes-v2','config-v1')`, []any{run, doc, segRun, stamp}},
+		{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,1)`, []any{first, last, trans}},
+		{`INSERT INTO document_segments VALUES ($1,$2,'Full original passage',$3,$4)`, []any{selected, segRun, first, last}},
+		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,encode(sha256(convert_to('Full original passage','UTF8')),'hex'),'["joy"]','','[]')`, []any{uuid.New(), run, selected}},
+		{`INSERT INTO pages VALUES ($1,$2,2)`, []any{page, doc}},
+		{`INSERT INTO page_spans VALUES ($1,$2)`, []any{page, first}},
+	} {
+		if _, err := db.Exec(ctx, row.sql, row.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := AutomaticCriteriaPlan{Query: "letters about joy", Emotions: []AutomaticTaxonomyCriterion{{RequestedTerm: "joy", Label: "joy", Match: "exact"}}}
+	key := bytes.Repeat([]byte{7}, 32)
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	ranked, err := rankOriginalTaxonomyOnlyTx(ctx, tx, owner, plan, key)
+	if err != nil || len(ranked) != 1 || ranked[0].selectedSegmentID != selected {
+		t.Fatal("ranked candidate missing", err)
+	}
+	// This write commits AFTER the ranking snapshot: the in-flight excerpt
+	// still uses its original page; a fresh transaction observes the edit.
+	if _, err := db.Exec(ctx, `UPDATE pages SET page_number=3 WHERE id=$1`, page); err != nil {
+		t.Fatal(err)
+	}
+	original, err := loadOriginalTaxonomyDisplayTx(ctx, tx, owner, ranked)
+	if err != nil || len(original.items) != 1 || len(original.excerpts) != 1 || len(original.excerpts[0].Pages) != 1 || original.excerpts[0].Pages[0] != 2 ||
+		original.items[0].rankFingerprint != ranked[0].fingerprint {
+		t.Fatal("display evidence escaped original ranking snapshot", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	read := func(user uuid.UUID) (originalTaxonomyDisplay, error) {
+		t.Helper()
+		current, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer current.Rollback(ctx)
+		return loadOriginalTaxonomyDisplayTx(ctx, current, user, ranked)
+	}
+	changed, err := read(owner)
+	if err != nil || len(changed.excerpts) != 1 || changed.excerpts[0].Pages[0] != 3 ||
+		changed.items[0].ref.classifiedWitness.pagesDigest == original.items[0].ref.classifiedWitness.pagesDigest {
+		t.Fatal("changed citation was mistaken for original witness", err)
+	}
+	if leaked, err := read(uuid.New()); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.items) != 0 {
+		t.Fatal("other user read original display", err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, doc, owner); err != nil {
+		t.Fatal(err)
+	}
+	if leaked, err := read(owner); !errors.Is(err, ErrStructuredEvidenceChanged) || len(leaked.items) != 0 {
+		t.Fatal("revoked original display escaped", err)
+	}
+}
