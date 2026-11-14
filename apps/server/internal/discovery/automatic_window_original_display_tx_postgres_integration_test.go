@@ -253,6 +253,13 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := checkSaved(owner); err != nil {
 		t.Fatal("restored competitor failed", err)
 	}
+	if _, err := db.Exec(ctx, `ALTER TABLE discovery_result_window_items DROP CONSTRAINT reject_second_original`); err != nil {
+		t.Fatal(err)
+	}
+	candidateWindow, err := store.createOriginalTaxonomyWindow(ctx, owner, plan, 1)
+	if err != nil || candidateWindow.nextTicket == "" {
+		t.Fatal("new candidate-test window not created", err)
+	}
 	// A new authorized matching candidate does NOT change either saved run.
 	// This counterexample is why the helper cannot authorize a cursor page.
 	newDoc, trans3, norm3, segRun3, run3, segment3, first3, last3, page3 :=
@@ -295,6 +302,15 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := checkWithPlan(owner, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
 		t.Fatal("new eligible candidate escaped full plan-bound rerank", err)
 	}
+	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, candidateWindow.nextTicket, plan); !errors.Is(err, ErrStructuredEvidenceChanged) {
+		t.Fatal("new candidate failed to invalidate its saved window", err)
+	}
+	if err := store.checkOriginalTaxonomyAndInvalidate(ctx, owner, candidateWindow.nextTicket, plan); !errors.Is(err, ErrAutomaticWindowInvalid) {
+		t.Fatal("new candidate window ticket survived invalidation", err)
+	}
+	if err := checkSaved(owner); err != nil {
+		t.Fatal("invalidation removed another window", err)
+	}
 	// Changing the classification of a later saved ordinal must invalidate
 	// the full private equality check even when its excerpt is unchanged.
 	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["war"]' WHERE segment_id=$1`, twoRanks[1].selectedSegmentID); err != nil {
@@ -329,7 +345,7 @@ func TestOriginalTaxonomyDisplaySharesRankingAndPermissionSnapshot(t *testing.T)
 	if err := checkSaved(owner); !errors.Is(err, ErrAutomaticWindowInvalid) {
 		t.Fatal("invalidated ticket was still accepted", err)
 	}
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors WHERE window_id=(SELECT id FROM discovery_result_windows WHERE user_id=$1)`, owner).Scan(&windowCount); err != nil || windowCount != 0 {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM discovery_result_window_cursors`).Scan(&windowCount); err != nil || windowCount != 0 {
 		t.Fatal("cursor hashes survived window invalidation", windowCount, err)
 	}
 }
