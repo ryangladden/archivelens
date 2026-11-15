@@ -41,21 +41,19 @@ segmentation, and reviewable Person suggestions. If PDFium returns no meaningful
 page, it renders per-page previews and transcription sources and PaddleOCR runs on CPU. Images use the per-page preview and PaddleOCR
 path. Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
 
-Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and semantic search are implemented separately; Discovery interpretation and diagnostics are gated, review-only experiences, **not** document search. Audio remains future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
+Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and semantic search are implemented separately; Discovery interpretation and diagnostics remain gated, review-only experiences, **not** document search. A separate, default-off explicit-label taxonomy search is enabled only in the development pilot; it returns checked, source-linked leads, not natural-language Discovery results. Audio remains future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
 
 ## Database migrations
 
 Migrations are explicit and ordered in `apps/server/migrations`. The current latest migration is
 `000038_discovery_taxonomy_mapping_seal.up.sql`. The existing development database has
-received 000034–000037 in order after 000033; **000038 has not been applied there**.
-Other existing databases must apply their unapplied migrations in order. Migration 000037 adds
+received 000034–000038 in order after 000033; 000038's columns and constraint were checked in development. Other existing databases must verify and apply their unapplied migrations in order. Migration 000037 adds
 optional keyed rank-witness schema and retires older classified windows; migration 000038 adds
 only optional 15-minute sealed taxonomy mapping storage. Neither schema alone proves ranking or
-authorizes a page. The window store remains internal; these migrations do not enable a public
-Discovery search route.
+authorizes a page. The window store remains internal; these migrations alone do not enable any route. The separately gated development taxonomy pilot is not the general `/api/v1/discovery/search` route or a production release.
 Compose mounts initialize only fresh volumes.
 
-Compose mounts every current migration for a fresh PostgreSQL volume. An existing development database needs new migrations applied manually. Do not assume that changing the mounted init files migrates an already-initialized volume.
+Compose mounts every current migration for a fresh PostgreSQL volume. Any existing database must apply only its unapplied migrations in order; development already has 000038. Do not assume that changing the mounted init files migrates an already-initialized volume.
 
 ## Discovery handoff
 
@@ -66,9 +64,7 @@ confirmed remaining blockers and safe next steps. Follow the canonical
 [`docs/discovery-execution-plan.md`](docs/discovery-execution-plan.md),
 [`docs/discovery-result-contract.md`](docs/discovery-result-contract.md), and
 [`docs/discovery-classified-window-witness-proposal.md`](docs/discovery-classified-window-witness-proposal.md)
-before changing Discovery retrieval or delivery. Development diagnostics are not a
-search release; there is no `/api/v1/discovery/search` route. No classified page,
-Person-dependent cursor or ANN-dependent cursor is permitted by existing witnesses.
+before changing Discovery retrieval or delivery. Development diagnostics are not a search release; there is no general `/api/v1/discovery/search` route. Only the separately gated taxonomy-only checked result path was piloted in development. Generic classified pages and Person- or ANN-dependent cursors remain blocked.
 
 ## Worker and PaddleOCR rules
 

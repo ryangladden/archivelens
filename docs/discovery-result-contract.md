@@ -1,8 +1,6 @@
 # Discovery search-result contract (Phase 0 reviewed design)
 
-**Reviewed initial design, not an implemented API.** This contract describes the document-level
-response for the future Discovery *search*, not the feature-gated interpretation
-preview. An unused, permission-scoped metadata/confirmed-Person evidence
+**Reviewed design for the future natural-language Discovery search, not its implemented API.** A separate, default-off-in-code exact-label taxonomy lead route is enabled and browser-checked only in the development pilot; it does not implement this general contract or the interpretation preview. This contract describes the future document-level Discovery *search* response. An unused, permission-scoped metadata/confirmed-Person evidence
 loader and an independently bounded preferred/general metadata candidate SQL
 reader have begun Phase 2 groundwork. A separate, unused classification
 reader additionally rechecks the latest successful transcription/normalization/

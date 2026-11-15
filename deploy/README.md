@@ -60,17 +60,14 @@ For an existing database, apply only migrations that have not already been appli
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
 The latest ordered migration currently is `000038_discovery_taxonomy_mapping_seal.up.sql`.
-The existing local development database received 000034–000037 in order after
-000033; **000038 has not been applied there** and must not be applied by an API rebuild. Before 000037, zero nonterminal jobs and zero result-window/item/cursor rows
-were verified, along with the 000035/000036 columns; the new column and constraint
-were verified afterward. Other existing databases need their unapplied migrations
+The existing local development database received 000034–000038 in order after
+000033; 000038's columns and constraint were verified there. Before the pilot,
+zero nonterminal jobs and result-window/item/cursor rows were checked. Do not
+rerun 000038 on that database; an API rebuild does not apply migrations. Other existing databases need their unapplied migrations
 in order before using an updated internal store. Migration 000035 adds non-text
 classified run/span references; 000036 adds a keyed whole-content and bounded
 citation witness; 000037 adds an **optional** 32-byte rank-witness column and retires
-older classified windows. Migration 000038 adds only optional 15-minute window-scoped encrypted public-taxonomy mapping storage; older and generic windows remain NULL. Schema alone does not capture rank or authorize classified cursor delivery or public search. After checking zero
-nonterminal jobs and the required migrations, the development API alone was most recently rebuilt from local `0c27c7b` (not pushed by the agent); web, worker and backing services were unchanged. Readiness and web `/discovery` returned 200 and the absent public Discovery search route returned 404. These tables
-are not a public Discovery search route; rebuilding the API does not apply
-migrations. After applying 000034, operators can independently opt in to bounded expired-window
+older classified windows. Migration 000038 adds only optional 15-minute window-scoped encrypted public-taxonomy mapping storage; older and generic windows remain NULL. Schema alone does not capture rank or authorize generic classified cursor delivery or general Discovery search. The separately authorized limited taxonomy pilot was enabled in development with cleanup and distinct keys; the reported latest API-only rebuild included `eaab0dd`, after an earlier web build for the UI. Signed-in taxonomy and existing exact search returned 200, general Discovery search remained 404, and the owner reports opening a cited lead source in a browser. These development observations do not establish any other environment or production release. After applying 000034, operators can independently opt in to bounded expired-window
 cleanup with `DISCOVERY_WINDOW_CLEANUP_ENABLED=true` (default off, interval
 `DISCOVERY_WINDOW_CLEANUP_INTERVAL=1m`). Limited taxonomy search remains separately
 default-off and **cannot be enabled without cleanup**; startup refuses that flag
@@ -83,8 +80,7 @@ successful physical purge. Cleanup runs immediately and then every configured
 10-second timeout per batch; it does not guarantee deletion exactly at expiry.
 A failure logs safe diagnostics and waits for the next cycle; excess backlog
 requires more cycles. Monitor cleanup failures and counts of expired window rows
-without logging payloads. Enabling either flag, applying 000038, configuring keys
-or rebuilding the API/web requires separate owner approval.
+without logging payloads. Any future change to keys/flags, migrations or services requires separate owner approval; the existing development pilot is not implicit approval for another environment.
 No existing database is migrated by adding the Compose mount. Do not rerun migrations
 that are already applied. Existing volumes need each unapplied migration run explicitly; initialization
 mounts only set up a fresh database.

@@ -17,8 +17,8 @@ classified temporary windows lacking provenance. Migration 000036 stores a keyed
 non-text selected-excerpt fingerprint of full content and a complete linked-page
 citation list (only when at most 500 pages) on checked-classification references; it retires older classified
 windows without the witness. No raw content/page/hash or Person data is stored.
-Migrations 000035–000037 were explicitly applied to the existing development database;
-**000038 has not been applied there**. Migration 000037 retires classified temporary
+Migrations 000035–000038 were explicitly applied to the existing development database;
+other environments must check their own migration state. Migration 000037 retires classified temporary
 windows lacking original-ranking proof and adds an optional 32-byte
 `classified_rank_fingerprint` only for classified references. A NULL value is
 **not** a ranking witness. Checked private taxonomy-only creation can capture
@@ -30,8 +30,10 @@ No migration alone authorizes classified cursor pages. A private, ticket-only ta
 reader now uses the owner-scoped sealed mapping to rerun the complete bounded rank
 and compare each saved document, selected source, excerpt and citation in one
 repeatable-read transaction; it invalidates changed windows before returning a
-private in-memory page. No public result route, browser card, or Person/ANN
-cursor uses these fields. The ordered SQL migrations in
+private in-memory page. The separately gated, limited taxonomy route uses these
+fields for checked source-linked leads, including a browser lead in the development
+pilot. Generic classified cursors, Person/ANN-dependent cursors, and general
+`/api/v1/discovery/search` remain unavailable. The ordered SQL migrations in
 `apps/server/migrations` remain the executable schema source of truth.
 
 ## Users

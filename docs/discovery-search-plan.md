@@ -1,8 +1,8 @@
 # Discovery search: planned contract and implementation checklist
 
-**Status: Phase 0 design reviewed; Phase 1 interpreter gated; Discovery is not usable yet.**
+**Status: the broad natural-language Discovery design remains unreleased; Phase 1 interpreter is gated. A separate, explicitly selected taxonomy-label pilot is usable only in development.**
 
-**Current cost-control direction:** the private taxonomy-only checked creation and ticket-only full-rank continuation are complete locally at `f2ccedb`; stop cursor infrastructure work. Migration 000038 for the sealed mapping is committed and isolated-tested, not applied to development; the reader is not deployed, and no public search route is released. Treat the much larger contract and historical checklist below as a future product target, **not** authorization to add new query shapes or claim interpreter completeness. The owner approved one default-off, authenticated exact-label taxonomy OR search returning checked, source-linked document leads. The first route/UI implementation is local uncommitted work only; no 000038 development migration, deploy, flag enablement or release was authorized. No natural-language story discovery, semantic percentages, Person/ANN cursors, saved searches, narratives, Collections, new ranking weights or additional relationship/date breadth is implied.
+**Current cost-control direction:** the default-off-in-code, authenticated exact-label taxonomy OR search and ticket-only checked continuation are committed locally. Migration 000038, separate keys, cleanup and the taxonomy gate are in place **only in the development pilot**; the reported API-only rebuild included `eaab0dd`. The owner reports a useful lead opening its cited source in a real browser. The larger contract and chronological checklist below remain a future product target, **not** authorization for general `/api/v1/discovery/search`, interpretation completeness, another environment or production release. Stop cursor infrastructure work; no natural-language story discovery, semantic percentages, Person/ANN cursors, saved searches, narratives, Collections, new weights or further relationship/date breadth is implied.
 
 The authenticated worker endpoint `POST /v1/discovery/interpret` defaults to
 schema-constrained OpenAI extraction plus hosted Jev content decisions (an
@@ -167,8 +167,7 @@ model-call smoke test or release claim follows from these checks. Internal autho
 classification/citation rechecks, profile-specific calibration, stable
 pagination, response/cursor rechecks and the agreed five-calendar-year soft-date
 fallback. These diagnostics are **not**
-a search grant or response-time authorization. No public Discovery search route
-or atomic HTTP response grant exists.
+a search grant or response-time authorization. No general natural-language Discovery search route or response grant for these review-only diagnostics exists; the separate exact-label taxonomy pilot has its own checked HTTP path.
 This interpretation alone never confirms a Person or a relationship. The
 [Phase 0 search-result contract](discovery-result-contract.md) now proposes a
 response/evidence shape, partial-failure semantics, draft request/cursor
