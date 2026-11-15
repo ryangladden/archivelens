@@ -60,6 +60,9 @@ func NewRouter(
 	}
 	if discoveryPreview != nil {
 		protected.GET("/discovery/status", discoveryPreview.Status)
+		if discoveryPreview.PersonSearchEnabled() {
+			protected.POST("/discovery/person-search", discoveryPreview.PersonSearch)
+		}
 		if discoveryPreview.PlanDiagnosticsEnabled() {
 			protected.POST("/discovery/plan-diagnostics", discoveryPreview.PlanDiagnostics)
 		}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildAssembly, discoveryCategories, fromPreview, fromSaved, newReviewedPerson } from '../src/lib/discovery-review.ts';
-import { ApiError, discoveryPreviewAvailable, discoveryPreviewStatus, discoveryPlanDiagnostics, interpretDiscovery, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview } from '../src/lib/api.ts';
+import { ApiError, discoveryPreviewAvailable, discoveryPreviewStatus, discoveryPlanDiagnostics, searchReviewedPerson, interpretDiscovery, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview } from '../src/lib/api.ts';
 
 const personId = '00000000-0000-4000-8000-000000000001';
 const draftId = '00000000-0000-4000-8000-000000000002';
@@ -174,12 +174,36 @@ test('gated plan diagnostics validate no-search shape before showing current per
     if (invalid) body.document_retrieval_ran = true;
     return Response.json(body);
   });
-  assert.deepEqual(await discoveryPreviewStatus(), { available: true, diagnostics: true });
+  assert.deepEqual(await discoveryPreviewStatus(), { available: true, diagnostics: true, personSearch: false });
   assert.equal((await discoveryPlanDiagnostics('mentioning Ada')).people[0].people[0].name, 'Ada Example');
   self = true;
   assert.equal((await discoveryPlanDiagnostics('mentioning Ada')).self_author_proposal?.matched_by, 'self_designation');
   invalid = true;
   await assert.rejects(discoveryPlanDiagnostics('mentioning Ada'), (error) => error instanceof ApiError && error.code === 'invalid_response');
+});
+
+test('reviewed Person request uses its own gated endpoint and document-only card navigation', async (t) => {
+  const input = { query: 'by Ada', decisions: discoveryCategories.map((criterion) => ({ criterion, status: criterion === 'author' ? 'selected' : 'not_requested' })) };
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/v1/discovery/person-search');
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(JSON.parse(init.body), input);
+    return Response.json({ scope: 'reviewed_person_first_page', notice: 'Limited', order: 'Deterministic ID', more_in_bounded_window: true,
+      leads: [{ document_id: draftId, title: 'A letter', source_url: `/documents/${draftId}`, role: 'author', reason: 'Confirmed author association' }] });
+  });
+  const page = await searchReviewedPerson(input);
+  assert.equal(new URL(page.leads[0].source_url, 'http://localhost').pathname, `/documents/${draftId}`);
+  assert.equal(page.more_in_bounded_window, true);
+  assert.equal(page.leads[0].snippet, undefined);
+  assert.equal(page.leads[0].pages, undefined);
+});
+
+test('Person result without bounded-more proof or a safe document link is rejected', async (t) => {
+  let page = { scope: 'reviewed_person_first_page', notice: 'Limited', order: 'ID tie-break', leads: [] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(page));
+  await assert.rejects(searchReviewedPerson({}), (error) => error instanceof ApiError && error.code === 'invalid_response');
+  page = { ...page, more_in_bounded_window: true, leads: [{ document_id: draftId, title: 'Source', source_url: 'javascript:alert(1)', role: 'author', reason: 'Checked' }] };
+  await assert.rejects(searchReviewedPerson({}), (error) => error instanceof ApiError && error.code === 'invalid_response');
 });
 
 test('opening a revoked private draft reports the server conflict without disclosing its input', async (t) => {

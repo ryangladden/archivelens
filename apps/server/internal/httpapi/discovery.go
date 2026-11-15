@@ -30,20 +30,26 @@ type discoveryInterpreter interface {
 }
 
 type DiscoveryHandler struct {
-	service    discoveryInterpreter
-	planner    discoveryPlanService
-	planPeople discovery.AutomaticPeopleStore
+	service      discoveryInterpreter
+	planner      discoveryPlanService
+	planPeople   discovery.AutomaticPeopleStore
+	personSearch *discovery.PostgresPersonFirstPage
 }
 
 // Status is registered only when the operator enabled the guarded Phase 1
 // preview. It exposes no archive contents or search authorization.
 func (h *DiscoveryHandler) Status(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"preview_enabled": true, "plan_diagnostics_enabled": h.PlanDiagnosticsEnabled(), "search_ready": false})
+	c.JSON(http.StatusOK, gin.H{"preview_enabled": true, "plan_diagnostics_enabled": h.PlanDiagnosticsEnabled(), "search_ready": false, "person_search_enabled": h.personSearch != nil})
 }
 
 func NewDiscoveryHandler(service discoveryInterpreter) *DiscoveryHandler {
 	return &DiscoveryHandler{service: service}
 }
+
+func (h *DiscoveryHandler) EnablePersonSearch(reader discovery.PostgresPersonFirstPage) {
+	h.personSearch = &reader
+}
+func (h *DiscoveryHandler) PersonSearchEnabled() bool { return h.personSearch != nil }
 
 // TaxonomyOptions exposes only deployed label names, not model decisions or
 // document classifications; it is protected by the preview gate and session.

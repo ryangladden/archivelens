@@ -2,12 +2,14 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
+  import PersonSearchCards from '#lib/PersonSearchCards.svelte';
   import { currentUser, discoveryPreviewStatus, discoveryPlanDiagnostics, discoveryTaxonomies, interpretDiscovery, listPersons,
-    assembleDiscoveryReview, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview, deleteDiscoveryReview,
+    assembleDiscoveryReview, searchReviewedPerson, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview, deleteDiscoveryReview,
     formatApiError, type Person, type User } from '#lib/api.ts';
   import { buildAssembly, discoveryCategories, fromPreview, fromSaved, newReviewedPerson,
     type DiscoveryCategory, type DiscoveryPreview, type ReviewEditor, type AssemblyStatus, type TaxonomyOptions,
     type ReviewedPerson, type DraftPage, type DiscoveryPlanDiagnostic } from '#lib/discovery-review.ts';
+  import type { PersonSearchPage } from '#lib/api.ts';
 
   const names: Record<DiscoveryCategory, string> = {
     author: 'Who wrote it?', mentioned_people: 'Who is mentioned?', document_type: 'Letters or journals',
@@ -31,6 +33,9 @@
   let user: User | null = null;
   let available = false;
   let diagnosticsAvailable = false;
+  let personSearchAvailable = false;
+  let personResults: PersonSearchPage | null = null;
+  let personResultInput = '';
   let diagnostic: DiscoveryPlanDiagnostic | null = null;
   let diagnosticError = '';
   let diagnosticBusy = false;
@@ -58,7 +63,7 @@
       user = await currentUser();
       if (!user) { await goto('/'); return; }
       if (user.password_reset_required) { await goto('/account'); return; }
-      ({ available, diagnostics: diagnosticsAvailable } = await discoveryPreviewStatus());
+      ({ available, diagnostics: diagnosticsAvailable, personSearch: personSearchAvailable } = await discoveryPreviewStatus());
       if (available) {
         [taxonomies] = await Promise.all([discoveryTaxonomies(), loadDrafts(false)]);
       }
@@ -90,6 +95,13 @@
       editor = fromPreview(text, preview);
       message = 'Here’s a starting point. Open each section to keep, change, or skip its suggestion.';
     } catch (cause) { error = formatApiError(cause, 'The query could not be interpreted.'); }
+    finally { busy = false; }
+  }
+  async function searchPerson() {
+    if (!editor || !personSearchAvailable || busy) return;
+    busy = true; error = ''; message = ''; personResults = null;
+    try { const input = buildAssembly(editor); personResultInput = JSON.stringify(input); personResults = await searchReviewedPerson(input); }
+    catch (cause) { error = formatApiError(cause, 'Current Person results could not be checked.'); }
     finally { busy = false; }
   }
   async function validateOrSave(save: boolean) {
@@ -406,10 +418,14 @@
             <div class="review-actions">
               <button class="button" type="button" onclick={() => validateOrSave(false)} disabled={busy}>Check my choices</button>
               <button class="button primary" type="button" onclick={() => validateOrSave(true)} disabled={busy}>Save my private draft</button>
+              {#if personSearchAvailable}<button class="button" type="button" onclick={searchPerson} disabled={busy}>Search one reviewed Person</button>{/if}
             </div>
             {#if message}<p role="status" class="form-message">{message}</p>{/if}
             {#if error}<p role="alert" class="form-message error">{error}</p>{/if}
-            {#if reviewed}<p role="status">Your choices were checked. {reviewed.needs_review ? 'Some sections still need your attention.' : 'Nothing is left marked “Not sure.”'} We can’t verify that every part of your request was captured, and this is not ready to search.{#if reviewed.reviewed_relative_date} Calendar period: {reviewed.reviewed_relative_date.calendar_period}.{/if}</p>{/if}
+            {#if personResults && editor && JSON.stringify(buildAssembly(editor)) === personResultInput}
+              <PersonSearchCards page={personResults} />
+            {/if}
+            {#if reviewed}<p role="status">Your choices were checked. {reviewed.needs_review ? 'Some sections still need your attention.' : 'Nothing is left marked “Not sure.”'} We can’t verify that every part of your request was captured, and this review is not a general search approval.{#if reviewed.reviewed_relative_date} Calendar period: {reviewed.reviewed_relative_date.calendar_period}.{/if}</p>{/if}
           </section>
         {/if}
         <section class="review-panel" aria-label="Your private review drafts">

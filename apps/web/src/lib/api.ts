@@ -632,13 +632,13 @@ export function removePersonDocument(personId: string, documentId: string) {
   return request<void>(`/api/v1/persons/${personId}/documents/${documentId}`, { method: 'DELETE' });
 }
 
-export async function discoveryPreviewStatus(): Promise<{ available: boolean; diagnostics: boolean }> {
+export async function discoveryPreviewStatus(): Promise<{ available: boolean; diagnostics: boolean; personSearch: boolean }> {
   try {
-    const result = await request<{ preview_enabled: boolean; search_ready: boolean; plan_diagnostics_enabled?: boolean }>('/api/v1/discovery/status');
+    const result = await request<{ preview_enabled: boolean; search_ready: boolean; plan_diagnostics_enabled?: boolean; person_search_enabled?: boolean }>('/api/v1/discovery/status');
     const available = result.preview_enabled === true && result.search_ready === false;
-    return { available, diagnostics: available && result.plan_diagnostics_enabled === true };
+    return { available, diagnostics: available && result.plan_diagnostics_enabled === true, personSearch: available && result.person_search_enabled === true };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return { available: false, diagnostics: false };
+    if (error instanceof ApiError && error.status === 404) return { available: false, diagnostics: false, personSearch: false };
     throw error;
   }
 }
@@ -683,6 +683,24 @@ export function taxonomySearchOptions(): Promise<TaxonomyOptions> {
 }
 export function searchTaxonomy(input: { theme?: string; emotion?: string; cursor?: string; page_size?: number }): Promise<TaxonomySearchPage> {
   return request<TaxonomySearchPage>('/api/v1/discovery/taxonomy-search', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export type PersonSearchPage = { scope: 'reviewed_person_first_page'; notice: string; order: string; more_in_bounded_window: boolean; leads: { document_id: string; title: string; source_url: string; role: 'author' | 'mention'; reason: string }[] };
+function isPersonSearchPage(body: unknown): body is PersonSearchPage {
+  if (!body || typeof body !== 'object') return false;
+  const page = body as Record<string, unknown>;
+  return page.scope === 'reviewed_person_first_page' && typeof page.notice === 'string' && typeof page.order === 'string' &&
+    typeof page.more_in_bounded_window === 'boolean' && Array.isArray(page.leads) && page.leads.length <= 20 &&
+    page.leads.every((item: unknown) => {
+      if (!item || typeof item !== 'object') return false;
+      const lead = item as Record<string, unknown>;
+      return typeof lead.document_id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(lead.document_id) &&
+        lead.source_url === `/documents/${lead.document_id}` && typeof lead.title === 'string' && typeof lead.reason === 'string' &&
+        (lead.role === 'author' || lead.role === 'mention');
+    });
+}
+export function searchReviewedPerson(input: AssemblyInput): Promise<PersonSearchPage> {
+  return request<PersonSearchPage>('/api/v1/discovery/person-search', { method: 'POST', body: JSON.stringify(input) }, isPersonSearchPage);
 }
 
 export function discoveryTaxonomies(): Promise<TaxonomyOptions> {

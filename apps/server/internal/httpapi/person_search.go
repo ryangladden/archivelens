@@ -1,0 +1,37 @@
+package httpapi
+
+import (
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
+)
+
+func (h *DiscoveryHandler) PersonSearch(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12288)
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Invalid reviewed search request."})
+		return
+	}
+	input, err := discovery.ParseAssemblyRequest(body)
+	if err != nil {
+		writeValidationError(c, map[string]string{"body": "Invalid reviewed search request."})
+		return
+	}
+	page, err := h.personSearch.Search(c.Request.Context(), authenticatedUser(c).ID, input)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, page)
+	case errors.Is(err, discovery.ErrPersonSearchUnsupported):
+		writeErrorWithCause(c, http.StatusUnprocessableEntity, "unsupported_person_search", "Choose one reviewed Person as author or mentioned, without other search criteria.", err)
+	case errors.Is(err, discovery.ErrPersonSearchScopeChanged):
+		writeErrorWithCause(c, http.StatusConflict, "person_scope_changed", "Person access or selected name changed. Review your choice again.", err)
+	case errors.Is(err, discovery.ErrPersonSearchLimit):
+		writeErrorWithCause(c, http.StatusConflict, "person_search_limit", "This search exceeds the first-page work bound. No partial results were returned.", err)
+	default:
+		writeErrorWithCause(c, http.StatusServiceUnavailable, "person_search_unavailable", "Current Person results could not be checked. Try again later.", err)
+	}
+}

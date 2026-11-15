@@ -31,6 +31,7 @@ type Config struct {
 	WorkerURL                      string
 	WorkerServiceToken             string
 	DiscoveryTaxonomySearch        bool
+	DiscoveryPersonSearch          bool
 	DiscoveryFingerprintKey        []byte
 	DiscoveryMappingKey            []byte
 	DiscoveryPreview               bool
@@ -60,6 +61,7 @@ func Load() (Config, error) {
 		WorkerURL:                      env("WORKER_URL", "http://localhost:8000"),
 		WorkerServiceToken:             os.Getenv("WORKER_SERVICE_TOKEN"),
 		DiscoveryTaxonomySearch:        envBool("DISCOVERY_TAXONOMY_SEARCH_ENABLED", false),
+		DiscoveryPersonSearch:          envBool("DISCOVERY_PERSON_SEARCH_ENABLED", false),
 		DiscoveryPreview:               envBool("DISCOVERY_INTERPRET_PREVIEW", false),
 		DiscoveryDiagnostics:           envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
 		DiscoveryWindowCleanup:         envBool("DISCOVERY_WINDOW_CLEANUP_ENABLED", false),
@@ -84,6 +86,14 @@ func Load() (Config, error) {
 	}
 	if cfg.JobReconcileInterval <= 0 {
 		return Config{}, diagnostics.At(errors.New("JOB_RECONCILE_INTERVAL must be positive"))
+	}
+	if raw := os.Getenv("DISCOVERY_PERSON_SEARCH_ENABLED"); raw != "" {
+		if _, err := strconv.ParseBool(raw); err != nil {
+			return Config{}, diagnostics.At(errors.New("DISCOVERY_PERSON_SEARCH_ENABLED must be a boolean"))
+		}
+	}
+	if cfg.DiscoveryPersonSearch && !cfg.DiscoveryPreview {
+		return Config{}, diagnostics.At(errors.New("DISCOVERY_PERSON_SEARCH_ENABLED requires DISCOVERY_INTERPRET_PREVIEW=true"))
 	}
 	if raw := os.Getenv("DISCOVERY_TAXONOMY_SEARCH_ENABLED"); raw != "" {
 		if _, err := strconv.ParseBool(raw); err != nil {

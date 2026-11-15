@@ -94,6 +94,9 @@ func main() {
 			Drafts:  discovery.PostgresAssemblyDrafts{DB: db},
 		}
 		discoveryPreview = httpapi.NewDiscoveryHandler(service)
+		if cfg.DiscoveryPersonSearch {
+			discoveryPreview.EnablePersonSearch(discovery.PostgresPersonFirstPage{DB: db})
+		}
 		if cfg.DiscoveryDiagnostics {
 			discoveryPreview.EnablePlanDiagnostics(service, discovery.PostgresAutomaticPeople{DB: db})
 		}
