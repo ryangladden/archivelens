@@ -39,3 +39,36 @@ cited page; if a suitable no-page document exists, check the document-only
 fallback. A development pilot is not a production release. Commit, push,
 migration, secrets, rebuild/restart and either flag's enablement require
 separate owner approval.
+
+## Recovered-line reading-order boundary (local code, not deployed)
+
+A permission-scoped, repeatable-read **READ ONLY** development check found one
+selected `joy` candidate among 12 whose first span is a recovered line: its
+`(reading_order, ordinal)` bounds are forward, but its machine ordinals are
+reversed. The transcription, normalization and segmentation chain is current.
+This is consistent with `RecordSegmentation` in `apps/server/internal/jobs/postgres.go`,
+which accepts and assembles segment content in `(reading_order, ordinal)` order;
+`ordinal` alone is not passage order after recovered lines. No development data
+was changed by the diagnosis.
+
+The taxonomy route's `loadStructuredPassageTexts` (used for initial checked
+creation, current all-ordinal continuation and keyed excerpt/citation witnesses)
+now checks the **same tuple order** and derives linked pages only from that
+inclusive tuple range. It still refuses genuinely reversed tuple bounds and
+retains current permission/version, complete-run and 500-page witness limits.
+An isolated full-schema authenticated HTTP fixture with a confirmed recovered
+line shows the old ordinal-only reader refused a valid segment; the corrected
+reader cites only its two linked inside pages, not the linked outside page.
+This is committed local code, **not rebuilt into the development API**, not a
+live search result or source-viewer walkthrough.
+
+**Deferred, blocked for recovered-line cases (not silently treated as fixed):**
+`automatic_window_classified_create.go` still uses ordinal-only citation bounds
+for the older private classified window creation path; its metadata/classified
+cursor result is not authorized by the taxonomy route. `verified_span_ranges.go`
+still requires ascending machine ordinals for fused span-range verification;
+`ann_passage_text.go` still checks ordinal-only ANN excerpt bounds and page
+coverage. Those readers are internal and must not be used as evidence of a
+correct recovered-line passage or publicly delivered result until each path is
+separately corrected and tested. No ANN/Person-dependent taxonomy cursor or
+broader Discovery release is authorized here.
