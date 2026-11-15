@@ -23,13 +23,14 @@ import (
 
 // This test owns a disposable DATABASE, not the development application schema.
 // No stand-in tables: all ordered migrations and their real enums/FKs/checks.
-func TestPersonSearchRealHTTPPostgresFullMigrations(t *testing.T) {
+func personRealSchemaDB(t *testing.T) (context.Context, *pgxpool.Pool) {
+	t.Helper()
 	url := os.Getenv("ARCHIVELENS_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("ARCHIVELENS_TEST_DATABASE_URL is required")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	adminCfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		t.Fatal(err)
@@ -40,18 +41,18 @@ func TestPersonSearchRealHTTPPostgresFullMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(admin.Close)
 	name := "person_pilot_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if _, err = admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal("isolated test database unavailable", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		cleanup, c := context.WithTimeout(context.Background(), 15*time.Second)
 		defer c()
 		if _, e := admin.Exec(cleanup, "DROP DATABASE "+name+" WITH (FORCE)"); e != nil {
 			t.Error("disposable test database cleanup failed", e)
 		}
-	}()
+	})
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +67,7 @@ func TestPersonSearchRealHTTPPostgresFullMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close)
 	var actualDB string
 	if err = db.QueryRow(ctx, `SELECT current_database()`).Scan(&actualDB); err != nil || actualDB != name {
 		t.Fatal("refusing migrations outside the disposable database", err)
@@ -91,6 +92,12 @@ func TestPersonSearchRealHTTPPostgresFullMigrations(t *testing.T) {
 			t.Fatalf("isolated migration %s: %v", filepath.Base(path), err)
 		}
 	}
+	return ctx, db
+}
+
+func TestPersonSearchRealHTTPPostgresFullMigrations(t *testing.T) {
+	ctx, db := personRealSchemaDB(t)
+	var err error
 	var labels string
 	if err = db.QueryRow(ctx, `SELECT string_agg(enumlabel,',' ORDER BY enumsortorder) FROM pg_enum JOIN pg_type ON pg_type.oid=enumtypid WHERE typname='person_document_role'`).Scan(&labels); err != nil || labels != "author,mention" {
 		t.Fatal("real association enum mismatch", err)

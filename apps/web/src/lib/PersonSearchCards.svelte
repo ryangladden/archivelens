@@ -2,8 +2,9 @@
   import type { PersonSearchPage } from '#lib/api.ts';
   let { page }: { page: PersonSearchPage } = $props();
   // Only internal document routes for the checked document ID may be links.
-  const safeSource = (id: string, url: string) =>
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) && url === `/documents/${id}`;
+  const safeSource = (id: string, url: string, pages?: number[]) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) &&
+    url === (pages?.length ? `/documents/${id}#page=${pages[0]}` : `/documents/${id}`);
 </script>
 
 <section aria-label="Person search cards" class="person-results">
@@ -18,7 +19,12 @@
       <li><article class="person-card" aria-labelledby={`person-card-${lead.document_id}`}>
         <h4 id={`person-card-${lead.document_id}`}>{lead.title}</h4>
         <p><strong>Checked {lead.role === 'author' ? 'author' : 'mentioned Person'} role</strong> — {lead.reason}</p>
-        {#if safeSource(lead.document_id, lead.source_url)}<a href={lead.source_url} aria-label={`Open source document: ${lead.title}`}>Open source document</a>{/if}
+        {#if lead.exact_label && lead.snippet && lead.pages?.length}
+          <p><strong>Exact {lead.exact_label.kind}: {lead.exact_label.label}</strong> — selected passage support</p>
+          <blockquote>{lead.snippet}</blockquote>
+          <p>Cited {lead.pages.length === 1 ? 'page' : 'pages'}: {lead.pages.join(', ')}</p>
+        {/if}
+        {#if safeSource(lead.document_id, lead.source_url, lead.pages)}<a href={lead.source_url} aria-label={`Open ${lead.pages?.length ? 'cited page in' : 'source document:'} ${lead.title}`}>Open {lead.pages?.length ? 'cited source page' : 'source document'}</a>{/if}
       </article></li>
     {/each}
   </ul>

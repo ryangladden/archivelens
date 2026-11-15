@@ -21,11 +21,19 @@ const personFirstPageLimit = 20
 const personWorkLimit = 128
 
 type PersonLead struct {
-	DocumentID uuid.UUID `json:"document_id"`
-	Title      string    `json:"title"`
-	SourceURL  string    `json:"source_url"`
-	Role       string    `json:"role"`
-	Reason     string    `json:"reason"`
+	DocumentID uuid.UUID         `json:"document_id"`
+	Title      string            `json:"title"`
+	SourceURL  string            `json:"source_url"`
+	Role       string            `json:"role"`
+	Reason     string            `json:"reason"`
+	ExactLabel *PersonExactLabel `json:"exact_label,omitempty"`
+	Snippet    string            `json:"snippet,omitempty"`
+	Pages      []int             `json:"pages,omitempty"`
+}
+type PersonExactLabel struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	Tier  string `json:"tier"`
 }
 type PersonFirstPage struct {
 	Scope               string       `json:"scope"`
@@ -44,8 +52,21 @@ func (s PostgresPersonFirstPage) Search(ctx context.Context, owner uuid.UUID, in
 	if owner == uuid.Nil || ValidateAssembly(input) != nil {
 		return PersonFirstPage{}, ErrPersonSearchUnsupported
 	}
-	if len(input.AuthorAlternatives) > 0 || len(input.DocumentTypes) > 0 || input.Date != nil || input.Medium != nil || len(input.Emotions) > 0 || len(input.Themes) > 0 || input.SemanticQuery != "" {
+	if len(input.AuthorAlternatives) > 0 || len(input.DocumentTypes) > 0 || input.Date != nil || input.Medium != nil || input.SemanticQuery != "" || len(input.Emotions)+len(input.Themes) > 1 {
 		return PersonFirstPage{}, ErrPersonSearchUnsupported
+	}
+	var exact *PersonExactLabel
+	if len(input.Emotions) == 1 {
+		if input.Emotions[0].Match != "exact" {
+			return PersonFirstPage{}, ErrPersonSearchUnsupported
+		}
+		exact = &PersonExactLabel{Kind: "emotion", Label: input.Emotions[0].Label, Tier: "exact"}
+	}
+	if len(input.Themes) == 1 {
+		if input.Themes[0].Match != "exact" {
+			return PersonFirstPage{}, ErrPersonSearchUnsupported
+		}
+		exact = &PersonExactLabel{Kind: "theme", Label: input.Themes[0].Label, Tier: "exact"}
 	}
 	for _, decision := range input.Decisions {
 		if decision.Status == "needs_review" {
@@ -122,6 +143,15 @@ func (s PostgresPersonFirstPage) Search(ctx context.Context, owner uuid.UUID, in
 			return PersonFirstPage{}, err
 		}
 		return PersonFirstPage{}, diagnostics.At(err)
+	}
+	if exact != nil {
+		page.Leads, err = checkedPersonExactLabelTx(ctx, tx, owner, page.Leads, *exact)
+		if err != nil {
+			return PersonFirstPage{}, err
+		}
+		page.Scope = "reviewed_person_exact_label_first_page"
+		page.Notice = "Only documents with both a checked Person role and exact selected-passage label support are shown; this bounded result is not exhaustive."
+		page.Order = "Equal verified Person and exact-label evidence; deterministic document ID tie-break, not a calibrated relevance ranking."
 	}
 	if len(page.Leads) > personFirstPageLimit {
 		page.MoreInBoundedWindow = true

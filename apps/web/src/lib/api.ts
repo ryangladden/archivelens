@@ -685,18 +685,26 @@ export function searchTaxonomy(input: { theme?: string; emotion?: string; cursor
   return request<TaxonomySearchPage>('/api/v1/discovery/taxonomy-search', { method: 'POST', body: JSON.stringify(input) });
 }
 
-export type PersonSearchPage = { scope: 'reviewed_person_first_page'; notice: string; order: string; more_in_bounded_window: boolean; leads: { document_id: string; title: string; source_url: string; role: 'author' | 'mention'; reason: string }[] };
+export type PersonSearchPage = { scope: 'reviewed_person_first_page' | 'reviewed_person_exact_label_first_page'; notice: string; order: string; more_in_bounded_window: boolean; leads: { document_id: string; title: string; source_url: string; role: 'author' | 'mention'; reason: string; exact_label?: { kind: 'emotion' | 'theme'; label: string; tier: 'exact' }; snippet?: string; pages?: number[] }[] };
 function isPersonSearchPage(body: unknown): body is PersonSearchPage {
   if (!body || typeof body !== 'object') return false;
   const page = body as Record<string, unknown>;
-  return page.scope === 'reviewed_person_first_page' && typeof page.notice === 'string' && typeof page.order === 'string' &&
+  return (page.scope === 'reviewed_person_first_page' || page.scope === 'reviewed_person_exact_label_first_page') && typeof page.notice === 'string' && typeof page.order === 'string' &&
     typeof page.more_in_bounded_window === 'boolean' && Array.isArray(page.leads) && page.leads.length <= 20 &&
     page.leads.every((item: unknown) => {
       if (!item || typeof item !== 'object') return false;
       const lead = item as Record<string, unknown>;
+      const pages = lead.pages;
       return typeof lead.document_id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(lead.document_id) &&
-        lead.source_url === `/documents/${lead.document_id}` && typeof lead.title === 'string' && typeof lead.reason === 'string' &&
-        (lead.role === 'author' || lead.role === 'mention');
+        typeof lead.title === 'string' && typeof lead.reason === 'string' && (lead.role === 'author' || lead.role === 'mention') &&
+        (page.scope === 'reviewed_person_first_page'
+          ? lead.source_url === `/documents/${lead.document_id}` && lead.exact_label === undefined && lead.snippet === undefined && lead.pages === undefined
+          : !!lead.exact_label && typeof lead.exact_label === 'object' &&
+            ['emotion', 'theme'].includes((lead.exact_label as Record<string, unknown>).kind as string) &&
+            (lead.exact_label as Record<string, unknown>).tier === 'exact' && typeof (lead.exact_label as Record<string, unknown>).label === 'string' &&
+            typeof lead.snippet === 'string' && lead.snippet.length > 0 && Array.isArray(pages) && pages.length > 0 &&
+            pages.length <= 500 && pages.every((n: unknown, i: number) => Number.isSafeInteger(n) && (n as number) > 0 && (i === 0 || (n as number) > pages[i - 1])) &&
+            lead.source_url === `/documents/${lead.document_id}#page=${pages[0]}`);
     });
 }
 export function searchReviewedPerson(input: AssemblyInput): Promise<PersonSearchPage> {

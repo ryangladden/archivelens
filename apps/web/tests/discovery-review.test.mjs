@@ -206,6 +206,17 @@ test('Person result without bounded-more proof or a safe document link is reject
   await assert.rejects(searchReviewedPerson({}), (error) => error instanceof ApiError && error.code === 'invalid_response');
 });
 
+test('checked Person plus exact label API requires passage and cited source URL', async (t) => {
+  let source = `/documents/${draftId}#page=2`;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ scope: 'reviewed_person_exact_label_first_page', notice: 'Bounded',
+    order: 'Equal verified support, ID tie-break', more_in_bounded_window: false,
+    leads: [{ document_id: draftId, title: 'A source', role: 'mention', reason: 'Checked',
+      exact_label: { kind: 'emotion', label: 'joy', tier: 'exact' }, snippet: 'Checked passage', pages: [2], source_url: source }] }));
+  assert.equal((await searchReviewedPerson({})).leads[0].source_url, source);
+  source = `/documents/${draftId}#page=9`;
+  await assert.rejects(searchReviewedPerson({}), (error) => error instanceof ApiError && error.code === 'invalid_response');
+});
+
 test('opening a revoked private draft reports the server conflict without disclosing its input', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: {
     code: 'discovery_review_requires_refresh', message: 'Discovery review draft needs fresh review.'

@@ -26,10 +26,12 @@ func (h *DiscoveryHandler) PersonSearch(c *gin.Context) {
 	case err == nil:
 		c.JSON(http.StatusOK, page)
 	case errors.Is(err, discovery.ErrPersonSearchUnsupported):
-		writeErrorWithCause(c, http.StatusUnprocessableEntity, "unsupported_person_search", "Choose one reviewed Person as author or mentioned, without other search criteria.", err)
+		writeErrorWithCause(c, http.StatusUnprocessableEntity, "unsupported_person_search", "Choose one reviewed author or mentioned Person, optionally with one exact emotion or theme; no other criteria are supported.", err)
 	case errors.Is(err, discovery.ErrPersonSearchScopeChanged):
 		writeErrorWithCause(c, http.StatusConflict, "person_scope_changed", "Person access or selected name changed. Review your choice again.", err)
-	case errors.Is(err, discovery.ErrPersonSearchLimit):
+	case errors.Is(err, discovery.ErrStructuredEvidenceChanged):
+		writeErrorWithCause(c, http.StatusConflict, "person_evidence_changed", "Current evidence changed or is incomplete. Review and try again.", err)
+	case errors.Is(err, discovery.ErrPersonSearchLimit), errors.Is(err, discovery.ErrAutomaticCriteriaUnserved):
 		writeErrorWithCause(c, http.StatusConflict, "person_search_limit", "This search exceeds the first-page work bound. No partial results were returned.", err)
 	default:
 		writeErrorWithCause(c, http.StatusServiceUnavailable, "person_search_unavailable", "Current Person results could not be checked. Try again later.", err)

@@ -25,4 +25,12 @@ test('reviewed Person cards render bounded notice, role evidence and safe source
   assert.doesNotMatch(noMore, /further checked matches in this bounded window are not shown/);
   const unsafe = render(Cards, { props: { page: { ...page, leads: [{ ...page.leads[0], source_url: 'javascript:alert(1)' }] } } }).body;
   assert.doesNotMatch(unsafe, /href="javascript:/);
+  const supported = render(Cards, { props: { page: { ...page, scope: 'reviewed_person_exact_label_first_page',
+    leads: [{ ...page.leads[0], exact_label: { kind: 'theme', label: 'family_life', tier: 'exact' },
+      snippet: 'Recovered line and second line', pages: [2, 3], source_url: `/documents/${id}#page=2` }] } } }).body;
+  assert.match(supported, /Exact theme: family_life/);
+  assert.match(supported, /Recovered line and second line/);
+  assert.match(supported, /Cited pages: 2, 3/);
+  assert.match(supported, /href="\/documents\/00000000-0000-4000-8000-000000000001#page=2"/);
+  assert.match(supported, /Open cited source page/);
 });
