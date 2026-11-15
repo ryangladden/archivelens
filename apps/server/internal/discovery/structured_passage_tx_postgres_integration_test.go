@@ -25,7 +25,7 @@ func TestPostgresStructuredPassageTransactionSnapshotsRevocationAndCitationChang
 		`CREATE TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,emotion_taxonomy_version text,theme_taxonomy_version text)`,
 		`CREATE TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text,first_span_id uuid,last_span_id uuid)`,
-		`CREATE TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
+		`CREATE TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer,reading_order numeric GENERATED ALWAYS AS (ordinal) STORED)`,
 		`CREATE TABLE pages (id uuid PRIMARY KEY,document_id uuid,page_number integer)`,
 		`CREATE TABLE page_spans (page_id uuid,span_id uuid)`,
 		`CREATE TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text)`,

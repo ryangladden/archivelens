@@ -190,7 +190,9 @@ func loadStructuredPassageTexts(ctx context.Context, reader structuredPassageQue
           FROM document_spans span
           JOIN page_spans link ON link.span_id=span.id
           JOIN pages p ON p.id=link.page_id AND p.document_id=d.id
-          WHERE span.transcription_version_id=t.id AND span.ordinal>=first_span.ordinal AND span.ordinal<=last_span.ordinal
+          WHERE span.transcription_version_id=t.id
+            AND (span.reading_order,span.ordinal) BETWEEN (first_span.reading_order,first_span.ordinal)
+              AND (last_span.reading_order,last_span.ordinal)
           ORDER BY number LIMIT $3
         ) linked) AS pages
       FROM wanted JOIN document_segments seg ON seg.id=wanted.segment_id
@@ -200,7 +202,8 @@ func loadStructuredPassageTexts(ctx context.Context, reader structuredPassageQue
       JOIN normalization_versions n ON n.id=s.normalization_version_id AND n.document_id=d.id AND n.status='succeeded'
       JOIN transcription_versions t ON t.id=n.transcription_version_id AND t.document_id=d.id AND t.status='succeeded'
       JOIN document_spans first_span ON first_span.id=seg.first_span_id AND first_span.transcription_version_id=t.id
-      JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=t.id AND first_span.ordinal<=last_span.ordinal
+      JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=t.id
+        AND (first_span.reading_order,first_span.ordinal)<=(last_span.reading_order,last_span.ordinal)
       JOIN classification_runs c ON c.segmentation_run_id=s.id AND c.document_id=d.id AND c.status='succeeded'
         AND c.emotion_taxonomy_version='emotions-v2' AND c.theme_taxonomy_version='themes-v2'
       JOIN segment_classifications sc ON sc.classification_run_id=c.id AND sc.segment_id=seg.id

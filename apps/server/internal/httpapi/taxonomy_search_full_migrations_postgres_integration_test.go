@@ -166,4 +166,57 @@ func TestTaxonomySearchRealHTTPPostgresFullMigrations(t *testing.T) {
 		lead.SourceURL != "/documents/"+doc.String()+"#page=2" {
 		t.Fatal("full-schema lead invented support, snippet, page or source link", lead)
 	}
+	// The machine ordinals are 0,1; the confirmed recovered line is
+	// materialized later at ordinal 2 but is read before machine span 1.
+	// The passage covers recovered(2) -> machine(1), not the machine span(0)
+	// outside it. RecordSegmentation accepts and reconstructs this content in
+	// (reading_order,ordinal) order, not in machine ordinal order.
+	recovered, recoveredLine, pageInside, pageOutside := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	const orderedPassage = "Recovered line\nSecond line"
+	for _, entry := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE pages SET page_number=9 WHERE id=$1`, []any{page}},
+		{`INSERT INTO pages (id,document_id,page_number) VALUES ($1,$2,2),($3,$2,3)`, []any{pageOutside, doc, pageInside}},
+		{`INSERT INTO document_recovered_lines (id,document_id,page_number,polygon,content,reading_order,created_by) VALUES ($1,$2,2,'{}','Recovered line',0.5,$3)`, []any{recoveredLine, doc, owner}},
+		{`INSERT INTO document_spans (id,transcription_version_id,ordinal,reading_order,span_type,original_transcription,content,recovered_line_id) VALUES ($1,$2,2,0.5,'visual_line','Recovered line','Recovered line',$3)`, []any{recovered, trans, recoveredLine}},
+		{`INSERT INTO page_spans (page_id,span_id,ordinal_on_page) VALUES ($1,$2,0),($3,$4,0)`, []any{pageOutside, recovered, pageInside, last}},
+		{`INSERT INTO span_normalizations (normalization_version_id,span_id,normalized_content) VALUES ($1,$2,'Second line')`, []any{norm, last}},
+		{`UPDATE document_segments SET first_span_id=$2,last_span_id=$3,content=$4 WHERE id=$1`, []any{segment, recovered, last, orderedPassage}},
+		{`UPDATE segment_classifications SET content_sha256=encode(sha256(convert_to($2,'UTF8')),'hex') WHERE segment_id=$1`, []any{segment, orderedPassage}},
+	} {
+		if _, err = db.Exec(ctx, entry.sql, entry.args...); err != nil {
+			t.Fatal("recovered-order fixture unavailable", err)
+		}
+	}
+	// Verify this fixture's content against the exact source-span inclusion and
+	// ordering rule used by RecordSegmentation; do not accept fabricated text.
+	var reconstructed string
+	if err = db.QueryRow(ctx, `SELECT string_agg(COALESCE(sn.reviewed_content,sn.normalized_content,s.content),E'\n' ORDER BY s.reading_order,s.ordinal)
+		FROM document_spans s LEFT JOIN span_normalizations sn ON sn.span_id=s.id AND sn.normalization_version_id=$1
+		JOIN document_spans first_span ON first_span.id=$2 JOIN document_spans last_span ON last_span.id=$3
+		WHERE s.transcription_version_id=$4 AND (sn.span_id IS NOT NULL OR s.recovered_line_id IS NOT NULL)
+		AND (s.reading_order,s.ordinal) BETWEEN (first_span.reading_order,first_span.ordinal) AND (last_span.reading_order,last_span.ordinal)`, norm, recovered, last, trans).Scan(&reconstructed); err != nil || reconstructed != orderedPassage {
+		t.Fatal("recovered passage did not follow segmentation content rule")
+	}
+	searchRecovered := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/taxonomy-search", strings.NewReader(`{"emotion":"joy"}`))
+		request.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		return recorder
+	}
+	recorder = searchRecovered()
+	if err = json.Unmarshal(recorder.Body.Bytes(), &result); err != nil || recorder.Code != http.StatusOK || len(result.Leads) != 1 ||
+		result.Leads[0].Snippet != orderedPassage || len(result.Leads[0].Pages) != 2 || result.Leads[0].Pages[0] != 2 || result.Leads[0].Pages[1] != 3 {
+		t.Fatal("valid recovered reading order or exact cited-page bounds rejected", recorder.Code)
+	}
+	if _, err = db.Exec(ctx, `UPDATE document_spans SET reading_order=2 WHERE id=$1`, recovered); err != nil {
+		t.Fatal("reversed reading-order fixture unavailable")
+	}
+	recorder = searchRecovered()
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), `"taxonomy_restart"`) || strings.Contains(recorder.Body.String(), `"leads"`) {
+		t.Fatal("genuinely reversed reading order was treated as checked evidence", recorder.Code)
+	}
 }
