@@ -10,6 +10,11 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
+// These stage markers distinguish safe operational diagnostics without logging
+// the selected Person, label, document, passage, or source URL.
+var ErrPersonClassificationEvidence = errors.New("Person candidate classification evidence incomplete")
+var ErrPersonPassageEvidence = errors.New("Person selected passage evidence incomplete")
+
 // The caller has already checked the complete permitted Person set, its roles,
 // title and access in THIS repeatable-read transaction. Every candidate's
 // current complete classification is inspected before limiting response cards.
@@ -39,6 +44,13 @@ func checkedPersonExactLabelTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, 
 			return nil, ErrPersonSearchLimit
 		}
 		state, err := loadCompleteCandidateRankStateTx(ctx, tx, owner, candidate.DocumentID, remaining)
+		if errors.Is(err, ErrAutomaticCriteriaUnserved) {
+			// The complete-run reader uses a joined evidence error for its row cap.
+			return nil, ErrPersonSearchLimit
+		}
+		if errors.Is(err, ErrStructuredEvidenceChanged) {
+			return nil, errors.Join(err, ErrPersonClassificationEvidence)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -65,12 +77,15 @@ func checkedPersonExactLabelTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, 
 			return nil, err
 		}
 		if _, err = winningTaxonomySupport(state, winner.id, []taxonomyCursorCriterion{criterion}); err != nil {
+			if errors.Is(err, ErrStructuredEvidenceChanged) {
+				return nil, errors.Join(err, ErrPersonClassificationEvidence)
+			}
 			return nil, err
 		}
 		source := ClassifiedSegment{DocumentID: candidate.DocumentID, SegmentID: winner.id, ClassificationRunID: state.ClassificationRunID, SegmentationRunID: state.SegmentationRunID}
 		err = tx.QueryRow(ctx, `SELECT first_span_id,last_span_id FROM document_segments WHERE id=$1 AND segmentation_run_id=$2`, winner.id, state.SegmentationRunID).Scan(&source.FirstSpanID, &source.LastSpanID)
 		if err == pgx.ErrNoRows {
-			return nil, ErrStructuredEvidenceChanged
+			return nil, errors.Join(ErrStructuredEvidenceChanged, ErrPersonPassageEvidence)
 		}
 		if err != nil {
 			return nil, diagnostics.At(err)
@@ -87,15 +102,21 @@ func checkedPersonExactLabelTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, 
 		return []PersonLead{}, nil
 	}
 	excerpts, err := LoadStructuredPassageTextsTx(ctx, tx, owner, selected)
+	if errors.Is(err, ErrStructuredEvidenceChanged) {
+		return nil, errors.Join(err, ErrPersonPassageEvidence)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if len(excerpts) != len(matched) {
-		return nil, ErrStructuredEvidenceChanged
+		return nil, errors.Join(ErrStructuredEvidenceChanged, ErrPersonPassageEvidence)
 	}
 	for i, excerpt := range excerpts {
-		if excerpt.DocumentID != matched[i].DocumentID || excerpt.SegmentID != selected[i].SegmentID || excerpt.PagesLimited || len(excerpt.Pages) == 0 || excerpt.Snippet == "" {
-			return nil, errors.Join(ErrStructuredEvidenceChanged, ErrAutomaticCriteriaUnserved)
+		if excerpt.PagesLimited {
+			return nil, ErrPersonSearchLimit
+		}
+		if excerpt.DocumentID != matched[i].DocumentID || excerpt.SegmentID != selected[i].SegmentID || len(excerpt.Pages) == 0 || excerpt.Snippet == "" {
+			return nil, errors.Join(ErrStructuredEvidenceChanged, ErrPersonPassageEvidence)
 		}
 		support := label
 		matched[i].ExactLabel = &support
