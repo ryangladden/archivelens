@@ -8,6 +8,17 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestPersonRankDiagnosticsPreserveOriginalRankErrorIdentity(t *testing.T) {
+	for _, detail := range []error{ErrPersonRankUnavailable, ErrPersonRankUnknown, ErrPersonRankCountMismatch, ErrPersonRankRowsInvalid} {
+		if err := rankStateChanged(true, detail); !errors.Is(err, ErrStructuredEvidenceChanged) || !errors.Is(err, detail) {
+			t.Fatalf("Person candidate diagnostic lost original evidence error: %v", err)
+		}
+		if err := rankStateChanged(false, detail); err != ErrStructuredEvidenceChanged || errors.Is(err, detail) {
+			t.Fatalf("taxonomy/original-rank error identity changed: %v", err)
+		}
+	}
+}
+
 func TestPersonExactLabelRejectsUnservedReviewedCriteriaBeforeDatabase(t *testing.T) {
 	user, id := uuid.New(), uuid.New()
 	input := personRequest(id, "author")

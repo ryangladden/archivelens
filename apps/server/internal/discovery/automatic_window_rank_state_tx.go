@@ -16,6 +16,21 @@ import (
 // the next document; a partial sample is never a complete rank witness.
 const maxClassifiedWindowRankRows = 4096
 
+// Person-only candidate diagnostics: these fixed markers never include a
+// document, Person, label, SQL value, or source content. Original-rank callers
+// retain their existing error identity and behavior.
+var ErrPersonRankUnavailable = errors.New("current candidate rank unavailable")
+var ErrPersonRankUnknown = errors.New("current candidate rank status unknown")
+var ErrPersonRankCountMismatch = errors.New("current candidate rank count mismatch")
+var ErrPersonRankRowsInvalid = errors.New("current candidate rank rows invalid")
+
+func rankStateChanged(personDiagnostics bool, detail error) error {
+	if personDiagnostics {
+		return errors.Join(ErrStructuredEvidenceChanged, detail)
+	}
+	return ErrStructuredEvidenceChanged
+}
+
 // loadCompleteRankStatesTx refuses a partial order when any selected document
 // exceeds the remaining whole-window work budget. Its caller still must prove
 // that this transaction selected the original ranked order; collecting current
@@ -54,16 +69,22 @@ func loadCurrentCompleteRankStateTx(ctx context.Context, tx pgx.Tx, owner uuid.U
 	if source.SegmentID == uuid.Nil || source.SegmentationRunID == uuid.Nil || source.ClassificationRunID == uuid.Nil {
 		return classifiedRankState{}, ErrInvalidCandidate
 	}
-	return loadCompleteRankStateCoreTx(ctx, tx, owner, source, remaining, true)
+	return loadCompleteRankStateCoreTx(ctx, tx, owner, source, remaining, true, false)
 }
 
 // Only the original-ranking candidate source may omit the selected segment:
 // it chooses that segment from the complete run in this very transaction.
 func loadCompleteCandidateRankStateTx(ctx context.Context, tx pgx.Tx, owner, document uuid.UUID, remaining int) (classifiedRankState, error) {
-	return loadCompleteRankStateCoreTx(ctx, tx, owner, ClassifiedSegment{DocumentID: document}, remaining, false)
+	return loadCompleteRankStateCoreTx(ctx, tx, owner, ClassifiedSegment{DocumentID: document}, remaining, false, false)
 }
 
-func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, source ClassifiedSegment, remaining int, selectedRequired bool) (classifiedRankState, error) {
+// Only the Person-plus-label reader requests subreasons. Taxonomy and saved
+// original-rank readers retain their exact existing error identity.
+func loadPersonCandidateRankStateTx(ctx context.Context, tx pgx.Tx, owner, document uuid.UUID, remaining int) (classifiedRankState, error) {
+	return loadCompleteRankStateCoreTx(ctx, tx, owner, ClassifiedSegment{DocumentID: document}, remaining, false, true)
+}
+
+func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, source ClassifiedSegment, remaining int, selectedRequired, personDiagnostics bool) (classifiedRankState, error) {
 	if tx == nil || owner == uuid.Nil || source.DocumentID == uuid.Nil || remaining < 1 || remaining > maxClassifiedWindowRankRows {
 		return classifiedRankState{}, ErrInvalidCandidate
 	}
@@ -87,15 +108,19 @@ func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID
 		MaxStructuredDocuments, false, nil, nil).Scan(&runID, &segmentationID, &stateStatus, &count, &segmentationCount,
 		&emotionTaxonomy, &themeTaxonomy, &configuration)
 	if err == pgx.ErrNoRows {
-		return classifiedRankState{}, ErrStructuredEvidenceChanged
+		return classifiedRankState{}, rankStateChanged(personDiagnostics, ErrPersonRankUnavailable)
 	}
 	if err != nil {
 		return classifiedRankState{}, diagnostics.At(err)
 	}
-	if selectedRequired && (runID != source.ClassificationRunID || segmentationID != source.SegmentationRunID) ||
-		(stateStatus != "matched" && stateStatus != "not_matched") || count < 1 ||
-		count != segmentationCount {
+	if selectedRequired && (runID != source.ClassificationRunID || segmentationID != source.SegmentationRunID) {
 		return classifiedRankState{}, ErrStructuredEvidenceChanged
+	}
+	if stateStatus != "matched" && stateStatus != "not_matched" {
+		return classifiedRankState{}, rankStateChanged(personDiagnostics, ErrPersonRankUnknown)
+	}
+	if count < 1 || count != segmentationCount {
+		return classifiedRankState{}, rankStateChanged(personDiagnostics, ErrPersonRankCountMismatch)
 	}
 	if count > maxClassifiedWindowRunSegments || count > remaining {
 		return classifiedRankState{}, errors.Join(ErrStructuredEvidenceChanged, ErrAutomaticCriteriaUnserved)
@@ -118,12 +143,12 @@ func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID
 		}
 		if !bytes.HasPrefix(bases, []byte("[")) || !bytes.HasPrefix(themes, []byte("[")) ||
 			json.Unmarshal(bases, &row.BaseEmotions) != nil || json.Unmarshal(themes, &row.Themes) != nil {
-			err = ErrStructuredEvidenceChanged
+			err = rankStateChanged(personDiagnostics, ErrPersonRankRowsInvalid)
 			break
 		}
 		state.Rows = append(state.Rows, row)
 		if len(state.Rows) > count {
-			err = ErrStructuredEvidenceChanged
+			err = rankStateChanged(personDiagnostics, ErrPersonRankRowsInvalid)
 			break
 		}
 	}
@@ -132,13 +157,13 @@ func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID
 	}
 	rows.Close()
 	if err != nil {
-		if err == ErrStructuredEvidenceChanged {
+		if errors.Is(err, ErrStructuredEvidenceChanged) {
 			return classifiedRankState{}, err
 		}
 		return classifiedRankState{}, diagnostics.At(err)
 	}
 	if len(state.Rows) != count {
-		return classifiedRankState{}, ErrStructuredEvidenceChanged
+		return classifiedRankState{}, rankStateChanged(personDiagnostics, ErrPersonRankRowsInvalid)
 	}
 	if selectedRequired {
 		selectedFound := false

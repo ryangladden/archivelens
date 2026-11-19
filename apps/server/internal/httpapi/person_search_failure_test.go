@@ -17,12 +17,16 @@ import (
 
 func TestPersonSearchConflictsLogSafeReasonsAndClassifyBounds(t *testing.T) {
 	cases := []struct {
-		name, code, reason string
-		cause              error
+		name, code, reason, detail string
+		cause                      error
 	}{
-		{"classification", "person_evidence_changed", "classification_incomplete", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonClassificationEvidence)},
-		{"passage", "person_evidence_changed", "passage_incomplete", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrAutomaticCriteriaUnserved, discovery.ErrPersonPassageEvidence)},
-		{"work_bound", "person_search_limit", "work_bound", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonSearchLimit)},
+		{"current_run", "person_evidence_changed", "classification_incomplete", "current_run_unavailable", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonClassificationEvidence, discovery.ErrPersonRankUnavailable)},
+		{"unknown_status", "person_evidence_changed", "classification_incomplete", "classification_status_unknown", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonClassificationEvidence, discovery.ErrPersonRankUnknown)},
+		{"count", "person_evidence_changed", "classification_incomplete", "expected_count_mismatch", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonClassificationEvidence, discovery.ErrPersonRankCountMismatch)},
+		{"rows", "person_evidence_changed", "classification_incomplete", "classification_rows_invalid", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonClassificationEvidence, discovery.ErrPersonRankRowsInvalid)},
+		{"label_support", "person_evidence_changed", "classification_incomplete", "selected_label_support_unavailable", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonClassificationEvidence, discovery.ErrPersonLabelSupportUnavailable)},
+		{"passage", "person_evidence_changed", "passage_incomplete", "", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrAutomaticCriteriaUnserved, discovery.ErrPersonPassageEvidence)},
+		{"work_bound", "person_search_limit", "work_bound", "", errors.Join(discovery.ErrStructuredEvidenceChanged, discovery.ErrPersonSearchLimit)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,7 +55,7 @@ func TestPersonSearchConflictsLogSafeReasonsAndClassifyBounds(t *testing.T) {
 			if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
 				t.Fatal(err)
 			}
-			if event["request_id"] != body.Error.RequestID || event["code"] != tc.code || event["reason"] != tc.reason || event["code_location"] != "httpapi/person_search.go" {
+			if event["request_id"] != body.Error.RequestID || event["code"] != tc.code || event["reason"] != tc.reason || event["code_location"] != "httpapi/person_search.go" || (tc.detail != "" && event["detail"] != tc.detail) || (tc.detail == "" && event["detail"] != nil) {
 				t.Fatalf("missing safe conflict diagnostic: %v", event)
 			}
 			if strings.Contains(logs.String(), "private document") || strings.Contains(logs.String(), "secret URL") || strings.Contains(response.Body.String(), "private document") {

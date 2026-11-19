@@ -188,7 +188,7 @@ async def accept_artifact_job(job: ArtifactJobRequest, tasks: BackgroundTasks) -
         elif details.state not in ("accepted", "running"):
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
     except InvalidSource as error:
-        logger.warning("artifact job %s attempt %s rejected: %s", job.job_id, job.attempt_id, error)
+        logger.warning("artifact job %s attempt %s rejected: %s", job.job_id, job.attempt_id, _safe_log_summary(error))
         try:
             await backend.update_state(
                 job.job_id,
@@ -245,7 +245,7 @@ async def accept_transcription_job(job: ArtifactJobRequest, tasks: BackgroundTas
         elif details.state not in ("accepted", "running"):
             raise InvalidSource(f"job cannot be resumed from state {details.state}")
     except InvalidSource as error:
-        logger.warning("transcription job %s attempt %s rejected: %s", job.job_id, job.attempt_id, error)
+        logger.warning("transcription job %s attempt %s rejected: %s", job.job_id, job.attempt_id, _safe_log_summary(error))
         try:
             await backend.update_state(
                 job.job_id, job.attempt_id, "cancelled", retryable=False,

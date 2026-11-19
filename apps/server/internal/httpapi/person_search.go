@@ -57,8 +57,26 @@ func writePersonSearchFailure(c *gin.Context, err error) {
 // Log only fixed categories and the request ID; never log the reviewed input,
 // error text, document identifiers, excerpts, or pre-signed source URLs.
 func writePersonSearchConflict(c *gin.Context, code, message, reason string, cause error) {
-	log.Warn().Str("request_id", requestID(c)).Str("code_location", "httpapi/person_search.go").
-		Str("code", code).Str("reason", reason).Int("status", http.StatusConflict).
-		Msg("Person search refused")
+	// A fixed subreason lets operators distinguish unavailable current runs from
+	// unknown classification, inconsistent rows, and selected-label support.
+	detail := ""
+	switch {
+	case errors.Is(cause, discovery.ErrPersonRankUnavailable):
+		detail = "current_run_unavailable"
+	case errors.Is(cause, discovery.ErrPersonRankUnknown):
+		detail = "classification_status_unknown"
+	case errors.Is(cause, discovery.ErrPersonRankCountMismatch):
+		detail = "expected_count_mismatch"
+	case errors.Is(cause, discovery.ErrPersonRankRowsInvalid):
+		detail = "classification_rows_invalid"
+	case errors.Is(cause, discovery.ErrPersonLabelSupportUnavailable):
+		detail = "selected_label_support_unavailable"
+	}
+	event := log.Warn().Str("request_id", requestID(c)).Str("code_location", "httpapi/person_search.go").
+		Str("code", code).Str("reason", reason).Int("status", http.StatusConflict)
+	if detail != "" {
+		event = event.Str("detail", detail)
+	}
+	event.Msg("Person search refused")
 	writeErrorWithCause(c, http.StatusConflict, code, message, cause)
 }

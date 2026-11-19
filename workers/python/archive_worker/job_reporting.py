@@ -25,17 +25,32 @@ def safe_error_summary(error: Exception) -> str:
 
 
 def safe_log_summary(error: Exception) -> str:
-    locations: list[str] = []
-    traceback = error.__traceback__
+    """Bounded worker-only frame locations across explicit/implicit exception causes.
+
+    Never format the traceback itself: exception messages, source lines, locals,
+    dependency paths and request URLs are not safe to log.
+    """
     worker_directory = Path(__file__).parent
-    while traceback is not None:
-        code = traceback.tb_frame.f_code
-        filename = Path(code.co_filename)
-        if filename.parent == worker_directory:
-            locations.append(f"{filename.name}:{code.co_name}:{traceback.tb_lineno}")
-        traceback = traceback.tb_next
-    summary = safe_error_summary(error)
-    return f"{summary} at {' <- '.join(locations[-8:])}" if locations else summary
+    summaries: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = error
+    remaining_frames = 8
+    while current is not None and len(summaries) < 3 and id(current) not in seen:
+        seen.add(id(current))
+        locations: list[str] = []
+        traceback = current.__traceback__
+        while traceback is not None:
+            code = traceback.tb_frame.f_code
+            filename = Path(code.co_filename)
+            if filename.parent == worker_directory:
+                locations.append(f"{filename.name}:{code.co_name}:{traceback.tb_lineno}")
+            traceback = traceback.tb_next
+        locations = locations[-remaining_frames:] if remaining_frames else []
+        remaining_frames -= len(locations)
+        summary = safe_error_summary(current) if current is error else type(current).__name__
+        summaries.append(f"{summary} at {' <- '.join(locations)}" if locations else summary)
+        current = current.__cause__ or (current.__context__ if not current.__suppress_context__ else None)
+    return " caused_by=".join(summaries)
 
 
 async def report_processing_failure(

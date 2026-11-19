@@ -57,9 +57,10 @@ content, credentials, or implementation details to users. See
   exception causes with `raise ... from error` when translating exceptions.
 - Log at the job/attempt boundary with operation, job ID, attempt ID, and a safe
   exception summary. The worker's `job_reporting.safe_log_summary` includes exception type,
-  safe status/request ID when available, and bounded worker source locations;
-  it does not include exception text or traceback arguments. A backend
-  `X-Request-ID` is accepted only if it parses as a UUID. Do not log upstream
+  safe status/request ID when available, and up to eight worker-only source locations
+  across at most three chained exceptions (including safe cause types). It does not
+  include exception text, external frames, source lines, traceback arguments, or locals.
+  A backend `X-Request-ID` is accepted only if it parses as a UUID. Do not log upstream
   response bodies, source content, or presigned URLs.
 - Record background failure on the current durable attempt with `error_code`,
   a safe `error_message`, and explicit `retryable`. If reporting that failure

@@ -13,6 +13,7 @@ import (
 // These stage markers distinguish safe operational diagnostics without logging
 // the selected Person, label, document, passage, or source URL.
 var ErrPersonClassificationEvidence = errors.New("Person candidate classification evidence incomplete")
+var ErrPersonLabelSupportUnavailable = errors.New("Person selected label support unavailable")
 var ErrPersonPassageEvidence = errors.New("Person selected passage evidence incomplete")
 
 // The caller has already checked the complete permitted Person set, its roles,
@@ -43,7 +44,7 @@ func checkedPersonExactLabelTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, 
 		if remaining == 0 {
 			return nil, ErrPersonSearchLimit
 		}
-		state, err := loadCompleteCandidateRankStateTx(ctx, tx, owner, candidate.DocumentID, remaining)
+		state, err := loadPersonCandidateRankStateTx(ctx, tx, owner, candidate.DocumentID, remaining)
 		if errors.Is(err, ErrAutomaticCriteriaUnserved) {
 			// The complete-run reader uses a joined evidence error for its row cap.
 			return nil, ErrPersonSearchLimit
@@ -78,7 +79,7 @@ func checkedPersonExactLabelTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, 
 		}
 		if _, err = winningTaxonomySupport(state, winner.id, []taxonomyCursorCriterion{criterion}); err != nil {
 			if errors.Is(err, ErrStructuredEvidenceChanged) {
-				return nil, errors.Join(err, ErrPersonClassificationEvidence)
+				return nil, errors.Join(err, ErrPersonClassificationEvidence, ErrPersonLabelSupportUnavailable)
 			}
 			return nil, err
 		}
