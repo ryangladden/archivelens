@@ -9,6 +9,21 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
+type RouterOption func(*routerOptions)
+
+type routerOptions struct {
+	taxonomySearch   *TaxonomySearchHandler
+	discoveryQueryV1 *DiscoveryQueryV1Handler
+}
+
+func WithTaxonomySearch(handler *TaxonomySearchHandler) RouterOption {
+	return func(options *routerOptions) { options.taxonomySearch = handler }
+}
+
+func WithDiscoveryQueryV1(handler *DiscoveryQueryV1Handler) RouterOption {
+	return func(options *routerOptions) { options.discoveryQueryV1 = handler }
+}
+
 func NewRouter(
 	db *pgxpool.Pool,
 	authService *auth.Service,
@@ -19,8 +34,16 @@ func NewRouter(
 	internalJobHandler *InternalJobHandler,
 	internalToken string,
 	discoveryPreview *DiscoveryHandler,
-	taxonomySearch ...*TaxonomySearchHandler,
+	optionalDiscovery ...RouterOption,
 ) *gin.Engine {
+	var options routerOptions
+	for _, apply := range optionalDiscovery {
+		if apply != nil {
+			apply(&options)
+		}
+	}
+	taxonomySearch := options.taxonomySearch
+	discoveryQueryV1 := options.discoveryQueryV1
 	router := gin.New()
 	router.Use(RequestID())
 	router.Use(safeRecovery())
@@ -54,9 +77,12 @@ func NewRouter(
 	admin.POST("/jobs/retry", adminJobHandler.RetryAll)
 	admin.POST("/jobs/:job_id/retry", adminJobHandler.Retry)
 	protected.POST("/search", documentHandler.Search)
-	if len(taxonomySearch) > 0 && taxonomySearch[0] != nil {
-		protected.GET("/discovery/taxonomy-search/options", taxonomySearch[0].Options)
-		protected.POST("/discovery/taxonomy-search", taxonomySearch[0].Search)
+	if discoveryQueryV1 != nil {
+		protected.POST("/discovery/query", discoveryQueryV1.Search)
+	}
+	if taxonomySearch != nil {
+		protected.GET("/discovery/taxonomy-search/options", taxonomySearch.Options)
+		protected.POST("/discovery/taxonomy-search", taxonomySearch.Search)
 	}
 	if discoveryPreview != nil {
 		protected.GET("/discovery/status", discoveryPreview.Status)

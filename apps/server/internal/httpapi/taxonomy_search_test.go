@@ -41,7 +41,7 @@ func TestTaxonomySearchHTTPGateValidationAndSafeOutcomes(t *testing.T) {
 			service = auth.NewService(discoveryAuthStore{user: auth.User{ID: user, PasswordResetRequired: true}}, time.Hour)
 		}
 		if enabled {
-			return NewRouter(nil, service, nil, nil, nil, nil, nil, "internal", nil, NewTaxonomySearchHandler(mock))
+			return NewRouter(nil, service, nil, nil, nil, nil, nil, "internal", nil, WithTaxonomySearch(NewTaxonomySearchHandler(mock)))
 		}
 		return NewRouter(nil, service, nil, nil, nil, nil, nil, "internal", nil)
 	}

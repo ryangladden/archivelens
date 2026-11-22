@@ -38,7 +38,7 @@ func TestTaxonomyHTTPOnlyWritesCheckedSnapshotAndDoesNotReuseIt(t *testing.T) {
 	user := uuid.New()
 	authService := auth.NewService(discoveryAuthStore{user: auth.User{ID: user}}, time.Hour)
 	service := &snapshotTaxonomyService{snap: make(chan struct{}), release: make(chan struct{})}
-	router := NewRouter(nil, authService, nil, nil, nil, nil, nil, "internal", nil, NewTaxonomySearchHandler(service))
+	router := NewRouter(nil, authService, nil, nil, nil, nil, nil, "internal", nil, WithTaxonomySearch(NewTaxonomySearchHandler(service)))
 	post := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/taxonomy-search", strings.NewReader(`{"emotion":"joy"}`))
 		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "test-session"})

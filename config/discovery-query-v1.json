@@ -1,0 +1,35 @@
+{
+  "version": "discovery-query-v1-draft",
+  "score_version": "discovery-score-v1-draft",
+  "limits": {
+    "page_size": 20,
+    "max_eligible_documents": 1000,
+    "max_names_per_role": 12,
+    "max_mention_relationships_to_user": 12,
+    "max_adjacent_labels_per_kind": 12,
+    "max_context_chars": 512
+  },
+  "date": {
+    "near_window_years": 5
+  },
+  "weights": {
+    "author": 20,
+    "mention": 15,
+    "date": 5,
+    "feeling": {
+      "exact": 15,
+      "adjacent": 5
+    },
+    "theme": {
+      "exact": 15,
+      "adjacent": 5
+    },
+    "medium": 5,
+    "document_type": 5,
+    "context": 20
+  },
+  "context": {
+    "proposed_min_cosine_similarity": 0.3,
+    "requires_profile_validation_before_use": true
+  }
+}

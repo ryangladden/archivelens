@@ -82,7 +82,7 @@ func TestTaxonomySearchRealHTTPPostgresFullMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := discovery.PostgresAutomaticWindows{DB: db, FingerprintKey: bytes.Repeat([]byte{7}, 32), MappingKey: bytes.Repeat([]byte{11}, 32)}
-	router := NewRouter(db, auth.NewService(auth.NewPostgresStore(db), time.Hour), nil, nil, nil, nil, nil, "internal", nil, NewTaxonomySearchHandler(store))
+	router := NewRouter(db, auth.NewService(auth.NewPostgresStore(db), time.Hour), nil, nil, nil, nil, nil, "internal", nil, WithTaxonomySearch(NewTaxonomySearchHandler(store)))
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/discovery/taxonomy-search", strings.NewReader(`{"emotion":"joy"}`))
 	request.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
 	recorder := httptest.NewRecorder()

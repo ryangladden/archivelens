@@ -102,6 +102,14 @@ func main() {
 		}
 	}
 	var taxonomySearch *httpapi.TaxonomySearchHandler
+	var discoveryQueryV1 *httpapi.DiscoveryQueryV1Handler
+	if cfg.DiscoveryQueryV1Enabled {
+		var err error
+		discoveryQueryV1, err = httpapi.NewDiscoveryQueryV1Handler(db, cfg.DiscoveryQueryV1Policy)
+		if err != nil {
+			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("Discovery query v1 taxonomy startup check failed")
+		}
+	}
 	if cfg.DiscoveryTaxonomySearch {
 		if _, err := db.Exec(ctx, `SELECT taxonomy_mapping_format,taxonomy_mapping_sealed FROM discovery_result_windows LIMIT 0`); err != nil {
 			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("Discovery taxonomy schema preflight failed")
@@ -123,7 +131,8 @@ func main() {
 		internalJobHandler,
 		cfg.InternalServiceToken,
 		discoveryPreview,
-		taxonomySearch,
+		httpapi.WithTaxonomySearch(taxonomySearch),
+		httpapi.WithDiscoveryQueryV1(discoveryQueryV1),
 	)
 	server := &http.Server{
 		Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 10 * time.Second,

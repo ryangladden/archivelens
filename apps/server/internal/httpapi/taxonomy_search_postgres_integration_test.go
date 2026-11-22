@@ -125,7 +125,7 @@ func realTaxonomyHTTPDB(t *testing.T) *realTaxonomyHTTPFixture {
 	store := discovery.PostgresAutomaticWindows{DB: db, FingerprintKey: configured.DiscoveryFingerprintKey, MappingKey: configured.DiscoveryMappingKey}
 	session := auth.NewService(auth.NewPostgresStore(db), time.Hour)
 	docService := documents.NewService(documents.NewPostgresStore(db), nil, nil, 1<<20)
-	fixture.router = NewRouter(db, session, nil, NewDocumentHandler(docService, nil, nil), nil, nil, nil, "internal", nil, NewTaxonomySearchHandler(store))
+	fixture.router = NewRouter(db, session, nil, NewDocumentHandler(docService, nil, nil), nil, nil, nil, "internal", nil, WithTaxonomySearch(NewTaxonomySearchHandler(store)))
 	return fixture
 }
 func (f *realTaxonomyHTTPFixture) post(t *testing.T, body, token string) (int, discovery.TaxonomySearchPage, string) {
