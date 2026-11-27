@@ -1,17 +1,23 @@
 import asyncio
-from dataclasses import replace
 import importlib
 import logging
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
-from fastapi import BackgroundTasks
-from fastapi import HTTPException
-import httpx
 import pytest
+from fastapi import BackgroundTasks, HTTPException
 
-from archive_worker.backend import BackendError
 from archive_worker import artifact_generation
-from archive_worker.models import ArtifactJobRequest, DispatchDetails, EmbeddingInput, EmbeddingSegment, ProcessingInput, SignedRequest, TextSpan
+from archive_worker.backend import BackendError
+from archive_worker.models import (
+    ArtifactJobRequest,
+    DispatchDetails,
+    EmbeddingInput,
+    EmbeddingSegment,
+    ProcessingInput,
+    SignedRequest,
+    TextSpan,
+)
 
 
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation", "embedding"])
@@ -104,12 +110,56 @@ def test_embedding_job_persists_versioned_segment_vectors_and_completes(monkeypa
 
     payload = record.await_args.args[1]
     assert payload["provider_type"] == "ollama"
+    assert payload["embedding_space_id"].startswith("legacy-v1-")
     assert payload["model_version"] == "model-digest"
     assert payload["dimensions"] == 3 and payload["total_segments"] == 1
     assert payload["segments"][0]["segment_id"] == segment_id
     assert len(payload["segments"][0]["content_sha256"]) == 64
     complete.assert_awaited_once_with("document", "job", "embedding-test")
     assert "private segment text" not in caplog.text
+
+
+def test_paddleocr_uses_ollama_tasks_when_text_normalization_is_openai(monkeypatch, tmp_path) -> None:
+    worker = importlib.import_module("archive_worker.main")
+    settings = replace(worker.settings, default_normalization_provider="openai",
+        openai_endpoint="https://openai.example/v1", openai_api_key="openai-secret",
+        openai_normalization_model="remote-normalizer", ollama_endpoint="http://ollama:11434",
+        ocr_correction_model="ocr-corrector", ocr_person_model="ocr-people")
+    monkeypatch.setattr(worker, "settings", settings)
+    span = TextSpan(id="span-ocr", ordinal=0, content="private OCR text")
+    source = ProcessingInput(document_id="document", version_id="version", source_method="paddleocr", spans=[span])
+    monkeypatch.setattr(worker.backend, "processing_input", AsyncMock(return_value=source))
+    record = AsyncMock()
+    complete = AsyncMock()
+    monkeypatch.setattr(worker.backend, "record_normalization", record)
+    monkeypatch.setattr(worker.backend, "complete_processing", complete)
+    review = AsyncMock(return_value=[worker.NormalizedSpan(span_id=span.id, normalized_content=span.content)])
+    monkeypatch.setattr(worker, "review_ocr", review)
+    class FakeNormalizer:
+        def __init__(self, endpoint, model, timeout, *, provider, api_key="", ocr_backend="generic",
+                     ocr_thinking_enabled=False):
+            assert (endpoint, model, provider) == ("http://ollama:11434", "ocr-corrector", "ollama")
+            assert api_key == ""
+            assert ocr_backend == "generic"
+            assert not ocr_thinking_enabled
+
+        async def model_version(self):
+            return "ocr-model-digest"
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(worker, "OllamaNormalizer", FakeNormalizer)
+    details = DispatchDetails(job_id="job", attempt_id="attempt", document_id="document", job_type="normalization", state="accepted")
+    assert asyncio.run(worker._job_provider(details)) == "ollama"
+    asyncio.run(worker._process_normalization(details, tmp_path))
+
+    review.assert_awaited_once()
+    assert review.await_args.kwargs["correction_model"] == "ocr-corrector"
+    assert review.await_args.kwargs["person_model"] == "ocr-people"
+    assert record.await_args.kwargs["provider_type"] == "ollama"
+    assert record.await_args.kwargs["model"] == "ocr-corrector"
+    complete.assert_awaited_once_with("document", "job", "attempt")
 
 
 def test_backend_failure_log_and_job_error_include_request_id_not_body(monkeypatch, tmp_path, caplog) -> None:

@@ -2,31 +2,17 @@
 
 Implemented workers select deployment-wide providers independently for normalization,
 classification, and embeddings. Per-user overrides and configurable provider settings from the UI
-remain future work. Summarization and alternative OCR providers are not implemented.
+remain future work. Summarization and alternative OCR recognition providers are not implemented.
 
 ## Provider configuration
 
-Deployment-wide defaults are configured with worker environment variables. Current jobs use Ollama for normalization and classification by default; OpenAI-compatible normalization and direct Jev classification can be selected with provider defaults. Embedding jobs use the configured Ollama or OpenAI-compatible provider. Per-user overrides are future work.
+Provider routing is owned by the Python worker. Legacy deployments may continue to use the environment-variable defaults below. For new routing, set `WORKER_MODEL_CONFIG_PATH` to a read-only YAML file; when set, that file is authoritative and missing provider names, task assignments, or referenced credentials fail worker startup. Legacy provider environment variables never fill gaps in YAML. The Go API and browser receive neither provider credentials nor provider routing configuration. The Compose worker mounts `workers/python/model-providers.example.yaml` at `/etc/archivelens/model-providers.yaml` but leaves YAML mode inactive by default. To activate it, set `WORKER_MODEL_CONFIG_FILE=../workers/python/model-providers.yaml` and `WORKER_MODEL_CONFIG_PATH=/etc/archivelens/model-providers.yaml` in the Compose environment, then supply referenced credentials to the worker only (for example `HOSTED_OPENAI_API_KEY`, `LLAMA_SWAP_API_KEY`, and the existing `JEV_API_KEY`). Keep the config file and credentials out of Git.
 
-Each task configuration should include:
+Version 1 YAML has `providers`, optional per-task `defaults`, and per-task `tasks`. Every supported task must resolve to one provider and model: `normalization`, `classification`, `document_embedding`, `query_embedding`, `discovery_interpretation`, `discovery_decisions`, `ocr_correction`, and `ocr_person_suggestions`. Provider entries use `ollama`, `openai_compatible`, or `systemone_jev`, an absolute endpoint URL, and an optional `api_key_env` *name*, never an inline secret. OpenAI-compatible and SystemOne providers require their referenced nonempty credential at startup; Ollama may run without a key. Remote HTTPS and Ollama HTTP(S) endpoints are validated without embedding userinfo, query strings, or fragments. No provider failure triggers fallback. Discovery accepts only the `openai_compatible` + `systemone_jev` or `ollama` + `ollama` pairing. OCR correction and Person-suggestion tasks accept either Ollama or OpenAI-compatible providers, and both tasks must share the same provider connection. `systemone_jev` is not supported for OCR suggestions. Per-user overrides are future work.
 
-```text
-task
-provider_type
-model
-model_version
-endpoint
-authentication_secret
-device (cpu | gpu, for local providers)
-configuration
-enabled
-```
+Version 1 task assignments store provider references, task model names, and embedding `space_id`; provider entries carry endpoint URLs and optional credential environment-variable names, never inline secrets. An OpenAI-compatible provider may optionally declare `ocr_backend: llama_cpp` when its endpoint actually implements llama.cpp's compatible chat API. That marker enables llama.cpp-specific OCR schema and thinking parameters; unmarked OpenAI-compatible providers retain generic JSON-object mode. Observed model versions and vector dimensions come from the worker response and are recorded on the durable run. The YAML feature does not add per-user routing, device selection, or task-specific generation tuning; those remain future work. Secrets are never included in ordinary job payloads or processing results.
 
-Provider settings should support an installation default and an optional user-specific override. The effective configuration is the user's override when present, otherwise the installation default. Secrets are stored by reference in a secret store or protected configuration layer rather than in ordinary document or job records.
-
-Remote providers do not use the local device setting. Provider credentials are stored as secrets and are never included in ordinary job payloads or processing results.
-
-Only Ollama-bound normalization, classification, segment embedding, and semantic query embedding request admission from the authenticated Go internal API; identity-only OCR normalization does not. **Only the Go API talks to Valkey** and owns the shared lease (using its existing `VALKEY_ADDRESS`); Python has no Valkey connection or Redis dependency. Go renews/releases leases only for the current owner. The lease expires after 60 seconds if a worker disappears; renewal loss cancels work and fails closed. Waiting document attempts stay accepted and continue heartbeating; they become running only after admission. OpenAI-compatible and direct Jev jobs bypass admission and can run concurrently. All Go API replicas sharing one Ollama resource must use the same Valkey. A query waiting behind long Ollama work may hit the API timeout and return an unavailable error; it never falls back to lexical search.
+Ollama-bound normalization, classification, segment embedding, semantic query embedding, and OCR suggestion passes request admission from the authenticated Go internal API; identity-only OCR normalization does not. OpenAI-compatible OCR passes bypass the Ollama lease. **Only the Go API talks to Valkey** and owns the shared lease (using its existing `VALKEY_ADDRESS`); Python has no Valkey connection or Redis dependency. Go renews/releases leases only for the current owner. The lease expires after 60 seconds if a worker disappears; renewal loss cancels work and fails closed. Waiting document attempts stay accepted and continue heartbeating; they become running only after admission. OpenAI-compatible and direct Jev jobs bypass admission and can run concurrently. All Go API replicas sharing one Ollama resource must use the same Valkey. A query waiting behind long Ollama work may hit the API timeout and return an unavailable error; it never falls back to lexical search.
 
 Derived stages retain the provenance applicable to that stage. Current transcription and
 normalization records include provider, model, model version, and configuration/prompt
@@ -47,8 +33,11 @@ spelling changes and preserve names and historical spelling. New options are sou
 from the LLM; historical spellcheck options remain readable. The LLM's OCR
 `normalized_content` is ignored: OCR text remains unchanged until an editor accepts
 a suggestion or directly edits it. If the flag is off, OCR normalization passes text
-through unchanged without Ollama. PDFium/typed-text normalization still uses the
-configured provider regardless of the OCR flag. The configuration version records the flag.
+through unchanged without a model. When enabled, PaddleOCR correction and Person-suggestion
+passes use their shared `ocr_correction` / `ocr_person_suggestions` provider assignment,
+independently of the typed-text normalization provider. PDFium/typed-text normalization still
+uses the `normalization` assignment regardless of the OCR flag. The configuration version records
+the flag and OCR provider/model profile.
 
 ## OCR and handwriting recognition
 
@@ -125,31 +114,20 @@ still required before user release. The local Ollama alternative requires
 matching model digests; hosted providers use their explicitly different
 provenance rules and fail closed on unsupported provider pairs.
 
-## Ollama OCR suggestion passes
+## OCR suggestion passes
 
-For OCR normalization, the Ollama worker uses separate structured-output calls for
-corrections and Person mentions. `OCR_CORRECTION_MODEL` and `OCR_PERSON_MODEL` default to
-`qwen3.5:9b` independently of the typed-text `OLLAMA_NORMALIZATION_MODEL` setting.
-Both configured models should be installed on the Ollama host with `ollama pull MODEL`.
-Defaults: `OCR_OLLAMA_NUM_CTX=8192`, `OCR_OLLAMA_NUM_PREDICT=2048`,
-`OCR_WINDOW_TARGETS=20`, `OCR_WINDOW_CONTEXT=5`, `OCR_INPUT_TOKEN_BUDGET=3200`
-(conservative character estimate), `OCR_OUTPUT_RETRIES=1`. Temperature is zero and
-thinking disabled. Very long spans are split into temporary, source-mapped chunks; only
-original span IDs and worker-computed code-point offsets are persisted. Neither OCR pass
-asks the model for offsets. For corrections, Person, relationship, and location suggestions,
-the worker anchors an exact quote only when it occurs once in the whole original source
-span and inside the target chunk. Absent, repeated, or context-only text is never guessed.
-All corrections require human review; no Person ID is automatically assigned.
-A chunk boundary can still lose cross-boundary phrase context if no safe whitespace
-boundary is available.
-One worker holds the shared Ollama admission lease; when configured with two different
-models, it completes correction windows before running mention windows to avoid per-window
-model swapping. Check `ollama ps` for actual offloading. Keep the input budget, output budget,
-and reserved schema overhead within `num_ctx`; configuration validation enforces this.
-The baseline remains configurable; no model is assumed superior without evaluation.
-Back up previous configuration and revert by redeploying the previous worker image;
-old normalization attempts remain versioned. Non-Ollama and typed-document paths retain
-existing behavior.
+OCR normalization uses separate structured-output calls for corrections and Person mentions.
+In YAML mode, `ocr_correction` and `ocr_person_suggestions` may use either Ollama or an
+OpenAI-compatible endpoint, but must share one provider connection; each task may select its
+own model. In legacy environment mode they continue to use Ollama with
+`OCR_CORRECTION_MODEL` and `OCR_PERSON_MODEL` (default `qwen3.5:9b`), independently of the
+typed-text `OLLAMA_NORMALIZATION_MODEL` setting.
+
+Ollama uses its native `/api/chat` request with the Pydantic JSON schema in `format` and `think` set from `OCR_THINKING_ENABLED` (default `false`). An OpenAI-compatible provider marked `ocr_backend: llama_cpp` uses `/chat/completions`, Pydantic-derived strict `json_schema`, and `chat_template_kwargs.enable_thinking`; an unmarked provider uses the portable `json_object` response format and receives no llama.cpp-only parameter. Thinking can be enabled explicitly for supported backends with `OCR_THINKING_ENABLED=true`. Every response is still parsed and validated locally with the strict Pydantic models. Both passes use temperature zero. The configured LlamaSwap route accepted the llama.cpp request shape in a synthetic probe; its proxy did not expose a llama.cpp build version. The development Compose stack does not manage an Ollama service.
+
+`OCR_OLLAMA_NUM_PREDICT` sets the output-token cap for either protocol; `OCR_OLLAMA_NUM_CTX` applies to Ollama only. `OCR_WINDOW_TARGETS=20`, `OCR_WINDOW_CONTEXT=5`, `OCR_INPUT_TOKEN_BUDGET=3200`, and `OCR_OUTPUT_RETRIES=1` are configurable. Targets count `TextSpan` objects, not physical lines: PaddleOCR and PDFium generally provide visual-line spans, while continuous-text extraction provides paragraph-like blocks of up to about 2,000 characters. The window budget applies to target and context span text, estimated at three characters per token; long-span splitting uses the same limit. Settings reserve 1,280 tokens for the measured prompt/schema and span-JSON overhead, then separately reserve the configured completion cap within Ollama's context size.
+
+Very long spans are split into temporary, non-overlapping source-mapped chunks; only original span IDs and worker-computed Unicode code-point offsets are persisted. Neither OCR pass asks the model for offsets. An exact quote must occur once inside the identified target chunk and map back code-point-for-code-point to the original span. A repeat inside that chunk, invalid span ID, or context-only quote is rejected; the temporary chunk ID disambiguates the same quote when it occurs in a different target chunk. No fuzzy anchoring is used. All corrections require human review; no Person ID is automatically assigned. Chunk boundaries can still lose phrase context when no safe whitespace boundary is available. Ollama tasks use the shared Ollama admission lease; OpenAI-compatible tasks bypass it. With distinct correction and mention models, correction windows complete before mention windows to avoid per-window model swapping for local inference. The default 20/5 window remains a configurable baseline, not an asserted optimum; compare smaller windows before changing it. Reverting provider configuration creates no destructive edit: earlier normalization attempts remain versioned. Alternative OCR recognition providers remain future work.
 
 Nimble classification uses `OLLAMA_TIMEOUT_SECONDS` (default `300`) to allow longer CPU inference. The selected provider, model, taxonomy versions, and effective threshold are recorded on classification runs.
 

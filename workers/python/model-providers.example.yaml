@@ -1,0 +1,46 @@
+# Example worker-only provider routing. Copy this file to an operator-managed
+# path, set WORKER_MODEL_CONFIG_FILE and WORKER_MODEL_CONFIG_PATH, and provide
+# referenced credentials through the worker container environment.
+version: 1
+providers:
+  local_ollama:
+    type: ollama
+    endpoint: http://ollama:11434
+  hosted_openai:
+    type: openai_compatible
+    endpoint: https://api.openai.com/v1
+    api_key_env: HOSTED_OPENAI_API_KEY
+    # Set ocr_backend: llama_cpp only when this endpoint is llama.cpp-compatible.
+    # That enables its chat_template_kwargs and json_schema OCR request format.
+  systemone:
+    type: systemone_jev
+    endpoint: https://api.typesafe.ai/v1/systemone
+    api_key_env: JEV_API_KEY
+
+tasks:
+  normalization:
+    provider: local_ollama
+    model: qwen3:4b
+  classification:
+    provider: local_ollama
+    model: nimble
+  document_embedding:
+    provider: local_ollama
+    model: bge-m3
+    space_id: archive-bge-m3-v1
+  query_embedding:
+    provider: local_ollama
+    model: bge-m3
+    space_id: archive-bge-m3-v1
+  discovery_interpretation:
+    provider: hosted_openai
+    model: gpt-6-luna
+  discovery_decisions:
+    provider: systemone
+    model: jev-latest
+  ocr_correction:
+    provider: local_ollama
+    model: qwen3.5:9b
+  ocr_person_suggestions:
+    provider: local_ollama
+    model: qwen3.5:9b

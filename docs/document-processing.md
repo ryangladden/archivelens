@@ -112,16 +112,17 @@ source PDF's page navigation. Historical Tika PDF text is still associated with 
 ## Normalization and suggestions
 
 Typed `text_block` spans (PDFium and historical Tika) are normalized through the configured model provider.
-OCR spans use two independent, schema-constrained Ollama passes for conservative correction
-and exact-source Person-mention proposals when LLM suggestions are enabled. Target spans are
-processed once in ordered windows (up to 20 targets, up to five read-only neighbors on each side,
-with a conservative token estimate); context is limited to the same known page using the
-existing page-span links. The model supplies exact quoted source substrings and target span IDs, never offsets.
-The worker calculates Unicode code-point offsets only when the quote occurs exactly once
-in the original target span and within the model's target chunk. Invalid targets, absent
-or repeated substrings (even across chunks of one original span), and overlapping edits
-are omitted, never guessed or applied. This rule also applies to relationship and location
-mentions. Explicit personal names are inventoried across every target span, including
+OCR spans use two independent, schema-constrained passes through the configured Ollama or
+OpenAI-compatible provider for conservative correction and exact-source Person-mention proposals
+when LLM suggestions are enabled. Target spans are processed once in ordered windows (up to 20
+`TextSpan` targets, up to five read-only neighbors on each side, with a conservative token estimate);
+`TextSpan` can be a visual line or a paragraph-like block, not necessarily one physical line.
+Context is limited to the same known page. The model supplies exact quoted source substrings and target
+span IDs, never offsets. The worker calculates Unicode code-point offsets only when the quote occurs
+exactly once in the identified target chunk and maps exactly back to the original span. Invalid targets,
+absent or repeated-in-chunk substrings, and overlapping corrections are omitted, never guessed or applied.
+A quote repeated in a different non-overlapping chunk can be anchored by its temporary chunk ID. This
+rule also applies to relationship and location mentions. Explicit personal names are inventoried across every target span, including
 lists and signatures; recognizing a name does not resolve the person's identity.
 Identity matching stays in the existing user-scoped Person picker and requires an editor's
 explicit decision; no candidate is automatically resolved. The mention pass also retains

@@ -1,36 +1,56 @@
 import asyncio
+import logging
+import shutil
+import tempfile
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import date
 from hashlib import sha256
-import logging
 from pathlib import Path
-import shutil
-import tempfile
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Response, status
 import httpx
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Response,
+    status,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
-from .artifacts import InvalidSource
 from .artifact_generation import generate_artifact_files
+from .artifacts import InvalidSource
 from .backend import BackendClient, BackendError
+from .classification import ClassificationConfig, JevClassifier
 from .config import Settings
 from .discovery_query import interpret as interpret_discovery
-from .classification import ClassificationConfig, JevClassifier
 from .embeddings import SegmentEmbedder
-from .models import ArtifactJobRequest, DispatchDetails, GeneratedArtifact, NormalizedSpan, PortraitValidationRequest, TranscriptionSpan
-from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
+from .job_reporting import report_processing_failure
+from .job_reporting import safe_log_summary as _safe_log_summary
 from .job_sources import download_artifact_sources, download_transcription_sources
-from .job_reporting import report_processing_failure, safe_log_summary as _safe_log_summary
-from .normalization import OllamaNormalizer, PROMPT_VERSION, TYPED_PROMPT_VERSION, retryable_provider_error
-from .pdf_text import PDFIUM_ARTIFACT_FORMAT, decode_pdfium_spans
+from .line_recovery import InvalidLineSelection, InvalidLineSource, crop_line
+from .models import (
+    ArtifactJobRequest,
+    DispatchDetails,
+    GeneratedArtifact,
+    NormalizedSpan,
+    PortraitValidationRequest,
+    TranscriptionSpan,
+)
+from .normalization import (
+    PROMPT_VERSION,
+    TYPED_PROMPT_VERSION,
+    OllamaNormalizer,
+    retryable_provider_error,
+)
 from .ocr import ImageTranscriber
 from .ocr_suggestions import review_ocr
 from .ollama_admission import OllamaAdmission
+from .pdf_text import PDFIUM_ARTIFACT_FORMAT, decode_pdfium_spans
 from .portraits import validate_person_portrait
 from .segmentation import segment_spans
-
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 # httpx INFO messages include full URLs, including temporary S3 signatures.
@@ -318,27 +338,26 @@ async def interpret_discovery_query(request: DiscoveryInterpretRequest) -> dict:
     query = request.query.strip()
     if not query or any(ord(character) < 32 or ord(character) == 127 for character in query):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
-    provider = settings.discovery_query_provider
-    endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
-    key = settings.openai_api_key if provider == "openai" else settings.ollama_api_key
-    decision_endpoint = settings.jev_endpoint if settings.discovery_decision_provider == "jev" else settings.ollama_endpoint
-    decision_key = settings.jev_api_key if settings.discovery_decision_provider == "jev" else settings.ollama_api_key
-    if not endpoint or not decision_endpoint or (provider == "openai" and not key) or (settings.discovery_decision_provider == "jev" and not decision_key):
+    interpretation = settings.resolve_task("discovery_interpretation")
+    decisions = settings.resolve_task("discovery_decisions")
+    provider, endpoint, key = interpretation.protocol, interpretation.endpoint, interpretation.api_key
+    decision_provider, decision_endpoint, decision_key = decisions.protocol, decisions.endpoint, decisions.api_key
+    if not endpoint or not decision_endpoint or (provider in {"openai", "jev"} and not key) or (decision_provider == "jev" and not decision_key):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Discovery interpretation unavailable")
     try:
         # Go's worker client times out at 90s. Bound the entire interpretation,
         # including queueing and all taxonomy batches, below that deadline.
         async with asyncio.timeout(75):
-            async with _model_slot(provider):
-                return await interpret_discovery(query, endpoint, settings.discovery_query_model,
+            async with _model_slot("ollama" if "ollama" in {provider, decision_provider} else provider):
+                return await interpret_discovery(query, endpoint, interpretation.model,
                                                  min(settings.ollama_timeout_seconds, 60.0), key,
-                                                 settings.discovery_decision_model,
+                                                 decisions.model,
                                                  provider=provider,
-                                                 decision_provider=settings.discovery_decision_provider,
+                                                 decision_provider=decision_provider,
                                                  decision_endpoint=decision_endpoint,
                                                  decision_api_key=decision_key,
                                                  gate_threshold=(settings.jev_classification_yes_threshold
-                                                                 if settings.discovery_decision_provider == "jev" else 0.5),
+                                                                 if decision_provider == "jev" else 0.5),
                                                  reference_date=request.reference_date.isoformat(),
                                                  relationship_options=request.relationship_options)
     except Exception as error:
@@ -352,23 +371,22 @@ async def suggest_discovery_criteria(request: DiscoveryCriteriaSuggestionRequest
     query = request.query
     if not query.strip() or any(ord(character) < 32 or ord(character) == 127 for character in query):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
-    provider = settings.discovery_query_provider
-    endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
-    key = settings.openai_api_key if provider == "openai" else settings.ollama_api_key
-    decision_endpoint = settings.jev_endpoint if settings.discovery_decision_provider == "jev" else settings.ollama_endpoint
-    decision_key = settings.jev_api_key if settings.discovery_decision_provider == "jev" else settings.ollama_api_key
-    if not endpoint or not decision_endpoint or (provider == "openai" and not key) or (settings.discovery_decision_provider == "jev" and not decision_key):
+    interpretation = settings.resolve_task("discovery_interpretation")
+    decisions = settings.resolve_task("discovery_decisions")
+    provider, endpoint, key = interpretation.protocol, interpretation.endpoint, interpretation.api_key
+    decision_provider, decision_endpoint, decision_key = decisions.protocol, decisions.endpoint, decisions.api_key
+    if not endpoint or not decision_endpoint or (provider in {"openai", "jev"} and not key) or (decision_provider == "jev" and not decision_key):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Discovery suggestions unavailable")
     try:
         async with asyncio.timeout(75):
-            async with _model_slot(provider):
+            async with _model_slot("ollama" if "ollama" in {provider, decision_provider} else provider):
                 return await interpret_discovery(
-                    query, endpoint, settings.discovery_query_model, min(settings.ollama_timeout_seconds, 60.0), key,
-                    settings.discovery_decision_model, provider=provider,
-                    decision_provider=settings.discovery_decision_provider, decision_endpoint=decision_endpoint,
+                    query, endpoint, interpretation.model, min(settings.ollama_timeout_seconds, 60.0), key,
+                    decisions.model, provider=provider,
+                    decision_provider=decision_provider, decision_endpoint=decision_endpoint,
                     decision_api_key=decision_key,
                     gate_threshold=(settings.jev_classification_yes_threshold
-                                    if settings.discovery_decision_provider == "jev" else 0.5),
+                                    if decision_provider == "jev" else 0.5),
                     reference_date=request.reference_date.isoformat(),
                     relationship_options=request.relationship_options, assisted=True)
     except Exception as error:
@@ -382,11 +400,9 @@ async def embed_query(request: QueryEmbeddingRequest) -> dict[str, object]:
     query = request.query.strip()
     if not query or len(query) > 512 or any(ord(character) < 32 or ord(character) == 127 for character in query):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
-    provider = settings.default_embedding_provider
-    model = settings.ollama_embedding_model if provider == "ollama" else settings.openai_embedding_model
-    endpoint = settings.ollama_endpoint if provider == "ollama" else settings.openai_endpoint
-    api_key = settings.ollama_api_key if provider == "ollama" else settings.openai_api_key
-    embedder = SegmentEmbedder(provider, endpoint, model, settings.ollama_timeout_seconds, api_key=api_key)
+    task = settings.resolve_task("query_embedding")
+    provider, model = task.protocol, task.model
+    embedder = SegmentEmbedder(provider, task.endpoint, model, settings.ollama_timeout_seconds, api_key=task.api_key)
     try:
         async with _model_slot(provider):
             vectors, model_version = await embedder.embed([query])
@@ -394,6 +410,7 @@ async def embed_query(request: QueryEmbeddingRequest) -> dict[str, object]:
         return {
             "provider_type": provider,
             "model": model,
+            "embedding_space_id": task.embedding_space_id,
             "model_version": model_version,
             "configuration_version": "segment-content-v1",
             "dimensions": len(vector),
@@ -588,17 +605,23 @@ async def _model_slot(provider: str):
 
 async def _job_provider(details: DispatchDetails) -> str:
     if details.job_type == "normalization":
-        provider = settings.default_normalization_provider
-        if not settings.llm_transcription_suggestions and provider == "ollama":
-            # OCR correction suggestions can be disabled without requiring a model.
+        normalization_provider = settings.resolve_task("normalization").protocol
+        if settings.llm_transcription_suggestions:
+            ocr_provider = settings.resolve_task("ocr_correction").protocol
+            if ocr_provider != normalization_provider:
+                # Select admission for the actual PaddleOCR task provider. This
+                # extra input lookup is needed only when the configured providers differ.
+                source = await backend.processing_input(details.job_id, details.attempt_id)
+                if source.source_method == "paddleocr":
+                    return ocr_provider
+        if not settings.llm_transcription_suggestions and normalization_provider == "ollama":
+            # Identity-only PaddleOCR does not need a model or Ollama admission.
             source = await backend.processing_input(details.job_id, details.attempt_id)
             if source.source_method == "paddleocr":
                 return "local"
-        return provider
-    return {
-        "classification": settings.default_classification_provider,
-        "embedding": settings.default_embedding_provider,
-    }[details.job_type]
+        return normalization_provider
+    task_name = {"classification": "classification", "embedding": "document_embedding"}[details.job_type]
+    return settings.resolve_task(task_name).protocol
 
 
 # Hold the distributed slot for the entire Ollama stage. Remote providers do not
@@ -638,51 +661,65 @@ async def process_normalization(details: DispatchDetails, temporary_directory: P
     await _run_serialized_model_job(_process_normalization, details, temporary_directory)
 
 
+def _normalization_uses_llm(source_method: str, suggestions_enabled: bool) -> bool:
+    if source_method in ("tika", "pdfium"):
+        return True
+    return source_method == "paddleocr" and suggestions_enabled
+
+
+async def _review_ocr_normalization(normalizer, spans, details, correction_task, people_task):
+    normalizer.ocr_num_ctx = settings.ocr_num_ctx
+    normalizer.ocr_num_predict = settings.ocr_num_predict
+    return await review_ocr(normalizer, spans,
+        targets=settings.ocr_window_targets, context=settings.ocr_window_context,
+        budget=settings.ocr_input_token_budget, retries=settings.ocr_output_retries,
+        correction_model=correction_task.model, person_model=people_task.model,
+        job_id=details.job_id, attempt_id=details.attempt_id)
+
+
 async def _process_normalization(details: DispatchDetails, temporary_directory: Path) -> None:
     normalizer: OllamaNormalizer | None = None
     try:
         source = await backend.processing_input(details.job_id, details.attempt_id)
-        use_llm = source.source_method in ("tika", "pdfium") or settings.llm_transcription_suggestions
-        provider = settings.default_normalization_provider
-        ocr_split = use_llm and provider == "ollama" and source.source_method == "paddleocr"
-        model = settings.openai_normalization_model if provider == "openai" else (settings.ocr_correction_model if ocr_split else settings.ollama_model)
-        endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
-        api_key = settings.openai_api_key if provider == "openai" else settings.ollama_api_key
-        if use_llm and (not endpoint or (provider == "openai" and not api_key)):
-            missing = "OPENAI_API_KEY/OPENAI_ENDPOINT" if provider == "openai" else "OLLAMA_ENDPOINT"
+        normalization_task = settings.resolve_task("normalization")
+        provider = normalization_task.protocol
+        use_llm = _normalization_uses_llm(source.source_method, settings.llm_transcription_suggestions)
+        ocr_correction = settings.resolve_task("ocr_correction")
+        ocr_people = settings.resolve_task("ocr_person_suggestions")
+        ocr_split = use_llm and source.source_method == "paddleocr"
+        active_task = ocr_correction if ocr_split else normalization_task
+        ocr_thinking_applied = settings.ocr_thinking_enabled and (
+            active_task.protocol == "ollama" or active_task.ocr_backend == "llama_cpp"
+        )
+        model, endpoint, api_key = active_task.model, active_task.endpoint, active_task.api_key
+        if use_llm and (not endpoint or (active_task.protocol in {"openai", "jev"} and not api_key)):
+            missing = "provider endpoint or credential"
             await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=False,
-                error_code=f"{provider}_not_configured", error_message=f"{missing} is not configured")
+                error_code=f"{active_task.protocol}_not_configured", error_message=f"{missing} is not configured")
             logger.warning("normalization job %s attempt %s stopped: %s is not configured", details.job_id, details.attempt_id, missing)
             return
         if use_llm:
             normalizer = OllamaNormalizer(endpoint, model, settings.ollama_timeout_seconds,
-                provider=provider, api_key=api_key)
+                provider=active_task.protocol, api_key=api_key, ocr_backend=active_task.ocr_backend,
+                ocr_thinking_enabled=ocr_thinking_applied)
             model_version = await normalizer.model_version()
-        else:
-            model_version = "identity-v1"
-        if ocr_split:
-            normalizer.ocr_num_ctx = settings.ocr_num_ctx
-            normalizer.ocr_num_predict = settings.ocr_num_predict
-            all_normalized = await review_ocr(normalizer, source.spans,
-                targets=settings.ocr_window_targets, context=settings.ocr_window_context,
-                budget=settings.ocr_input_token_budget, retries=settings.ocr_output_retries,
-                correction_model=settings.ocr_correction_model, person_model=settings.ocr_person_model,
-                job_id=details.job_id, attempt_id=details.attempt_id)
-        else:
-            all_normalized = []
-            for start in range(0, len(source.spans), 20):
-                batch = source.spans[start:start + 20]
-                if normalizer is not None:
+            if ocr_split:
+                all_normalized = await _review_ocr_normalization(normalizer, source.spans, details, ocr_correction, ocr_people)
+            else:
+                all_normalized = []
+                for start in range(0, len(source.spans), 20):
+                    batch = source.spans[start:start + 20]
                     all_normalized.extend(await normalizer.normalize_resilient(batch, source_method=source.source_method,
                         transcription_suggestions=settings.llm_transcription_suggestions))
-                else:
-                    all_normalized.extend(NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in batch)
-        prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else ("archive-ocr-two-pass-v4-conservative-punctuation" if ocr_split else PROMPT_VERSION if use_llm else "archive-identity-v1")
-        config_version = (f"ocr-two-pass-v4-{settings.ocr_correction_model}-{settings.ocr_person_model}-ctx{settings.ocr_num_ctx}-out{settings.ocr_num_predict}-targets{settings.ocr_window_targets}-context{settings.ocr_window_context}-budget{settings.ocr_input_token_budget}"
+        else:
+            model_version = "identity-v1"
+            all_normalized = [NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in source.spans]
+        prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else ("archive-ocr-two-pass-v6-structured-conservative" if ocr_split else PROMPT_VERSION if use_llm else "archive-identity-v1")
+        config_version = (f"ocr-two-pass-v6-{active_task.protocol}-{active_task.ocr_backend}-{ocr_correction.model}-{ocr_people.model}-think{int(ocr_thinking_applied)}-ctx{settings.ocr_num_ctx}-out{settings.ocr_num_predict}-targets{settings.ocr_window_targets}-context{settings.ocr_window_context}-budget{settings.ocr_input_token_budget}"
             if ocr_split else f"structured-span-batches-v4-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}")
         for start in range(0, len(all_normalized), 100):
             await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, all_normalized[start:start + 100], len(source.spans), model_version, prompt_version,
-                provider_type=provider if use_llm else "identity",
+                provider_type=active_task.protocol if use_llm else "identity",
                 model=model if use_llm else "identity",
                 configuration_version=config_version)
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)
@@ -714,17 +751,10 @@ async def process_classification(details: DispatchDetails, temporary_directory: 
 async def _process_classification(details: DispatchDetails, temporary_directory: Path) -> None:
     classifier: JevClassifier | None = None
     try:
-        provider = settings.default_classification_provider
+        task = settings.resolve_task("classification")
+        provider, endpoint, api_key, model = task.protocol, task.endpoint, task.api_key, task.model
         if provider == "ollama":
-            endpoint = settings.ollama_endpoint
-            if endpoint:
-                endpoint = endpoint if endpoint.endswith("/v1/systemone") else f"{endpoint}/v1/systemone"
-            api_key = settings.ollama_api_key
-            model = settings.ollama_classification_model
-        else:
-            endpoint = settings.jev_endpoint
-            api_key = settings.jev_api_key
-            model = settings.jev_model
+            endpoint = endpoint if endpoint.endswith("/v1/systemone") else f"{endpoint}/v1/systemone"
         if not endpoint or (provider == "jev" and not api_key):
             missing = "OLLAMA_ENDPOINT" if provider == "ollama" else "JEV_ENDPOINT/JEV_API_KEY"
             await backend.update_state(details.job_id, details.attempt_id, "failed", retryable=False,
@@ -824,11 +854,9 @@ async def _process_embeddings(details: DispatchDetails, temporary_directory: Pat
         source = await backend.embedding_input(details.job_id, details.attempt_id)
         if not source.segments:
             raise RuntimeError("embedding input was empty")
-        provider = settings.default_embedding_provider
-        model = settings.ollama_embedding_model if provider == "ollama" else settings.openai_embedding_model
-        endpoint = settings.ollama_endpoint if provider == "ollama" else settings.openai_endpoint
-        api_key = settings.ollama_api_key if provider == "ollama" else settings.openai_api_key
-        embedder = SegmentEmbedder(provider, endpoint, model, settings.ollama_timeout_seconds, api_key=api_key)
+        task = settings.resolve_task("document_embedding")
+        provider, model = task.protocol, task.model
+        embedder = SegmentEmbedder(provider, task.endpoint, model, settings.ollama_timeout_seconds, api_key=task.api_key)
         model_version = await embedder.model_version()
         total_segments = len(source.segments)
         for start in range(0, total_segments, 32):
@@ -845,6 +873,7 @@ async def _process_embeddings(details: DispatchDetails, temporary_directory: Pat
                 "model": model,
                 "model_version": model_version,
                 "configuration_version": "segment-content-v1",
+                "embedding_space_id": task.embedding_space_id,
                 "dimensions": dimensions,
                 "metric": "cosine",
                 "total_segments": total_segments,

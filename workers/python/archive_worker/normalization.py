@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
 
-
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
 PROMPT_VERSION = "archive-normalization-v7-contextual-ocr"
 TYPED_PROMPT_VERSION = "archive-normalization-typed-v5-conservative-extracted"
@@ -137,16 +136,22 @@ SCHEMA = ModelResult.model_json_schema()
 
 
 class OllamaNormalizer:
-    def __init__(self, endpoint: str, model: str, timeout: float, *, provider: str = "ollama", api_key: str = ""):
+    def __init__(self, endpoint: str, model: str, timeout: float, *, provider: str = "ollama", api_key: str = "",
+                 ocr_backend: str = "generic", ocr_thinking_enabled: bool = False):
         if not endpoint:
             raise RuntimeError(f"{provider.upper()} endpoint is not configured")
         if provider not in {"ollama", "openai"}:
             raise ValueError("unsupported normalization provider")
         if provider == "openai" and not api_key:
             raise RuntimeError("OPENAI_API_KEY is required for OpenAI normalization")
+        if (not isinstance(ocr_backend, str) or ocr_backend not in {"generic", "llama_cpp"}
+                or (ocr_backend != "generic" and provider != "openai")):
+            raise ValueError("unsupported OCR provider backend")
         self.endpoint = endpoint.rstrip("/")
         self.model = model
         self.provider = provider
+        self.ocr_backend = ocr_backend
+        self.ocr_thinking_enabled = ocr_thinking_enabled
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), headers=headers)
 
@@ -232,16 +237,16 @@ class OllamaNormalizer:
             content = body["choices"][0]["message"]["content"] if self.provider == "openai" else body["message"]["content"]
             result = ModelResult.model_validate_json(content)
         except ValidationError as error:
-            raise IncompleteSpanSetError("Ollama returned an incomplete normalization response") from error
+            raise IncompleteSpanSetError("model provider returned an incomplete normalization response") from error
         by_id = {item.span_id: item for item in result.spans}
         if len(result.spans) != len(source) or set(by_id) != set(source):
-            raise IncompleteSpanSetError("Ollama returned an incomplete or unexpected span set")
+            raise IncompleteSpanSetError("model provider returned an incomplete or unexpected span set")
         normalized: list[NormalizedSpan] = []
         for span in spans:
             item = by_id[span.id]
             effective_content = item.normalized_content if typed_text else span.content
             if not effective_content.strip():
-                raise RuntimeError("Ollama returned empty normalized content")
+                raise RuntimeError("model provider returned empty normalized content")
             suggestions: list[Suggestion] = []
             alignment = SequenceMatcher(a=span.content, b=effective_content)
             alignment_opcodes = alignment.get_opcodes()

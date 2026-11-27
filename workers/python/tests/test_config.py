@@ -16,9 +16,10 @@ def environment(monkeypatch, **values):
         "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "TEXT_SEGMENTATION_TARGET_TOKENS",
         "TEXT_SEGMENTATION_OVERLAP", "OLLAMA_CLASSIFICATION_YES_THRESHOLD", "OLLAMA_CLASSIFICATION_NUM_CTX", "JEV_CLASSIFICATION_YES_THRESHOLD",
         "LLM_TRANSCRIPTION_SUGGESTIONS", "MAXIMUM_SOURCE_BYTES", "MAXIMUM_TRANSCRIPTION_SOURCE_BYTES",
-        "OCR_OLLAMA_NUM_CTX", "OCR_OLLAMA_NUM_PREDICT", "OCR_INPUT_TOKEN_BUDGET",
+        "OCR_OLLAMA_NUM_CTX", "OCR_OLLAMA_NUM_PREDICT", "OCR_INPUT_TOKEN_BUDGET", "OCR_THINKING_ENABLED",
         "OCR_CORRECTION_MODEL", "OCR_PERSON_MODEL", "OCR_WINDOW_TARGETS", "OCR_WINDOW_CONTEXT", "OCR_OUTPUT_RETRIES",
         "DISCOVERY_QUERY_PROVIDER", "DISCOVERY_QUERY_MODEL", "DISCOVERY_DECISION_PROVIDER", "DISCOVERY_DECISION_MODEL",
+        "WORKER_MODEL_CONFIG_PATH", "HOSTED_OPENAI_API_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
     for key, value in {**defaults, **values}.items():
@@ -46,6 +47,7 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert (settings.discovery_query_provider, settings.discovery_query_model) == ("openai", "gpt-6-luna")
     assert (settings.discovery_decision_provider, settings.discovery_decision_model) == ("jev", "jev-latest")
     assert (settings.ocr_num_ctx, settings.ocr_num_predict, settings.ocr_window_targets, settings.ocr_window_context, settings.ocr_input_token_budget) == (8192, 2048, 20, 5, 3200)
+    assert settings.ocr_thinking_enabled is False
 
 
 def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
@@ -115,6 +117,24 @@ def test_discovery_parser_model_can_be_configured_independently(monkeypatch):
     settings = Settings.from_environment()
     assert settings.discovery_query_model == "query:latest"
     assert settings.ocr_person_model == "qwen3.5:9b"
+
+
+def test_ocr_thinking_is_explicitly_configurable_and_validated(monkeypatch):
+    environment(monkeypatch, OCR_THINKING_ENABLED="true")
+    assert Settings.from_environment().ocr_thinking_enabled is True
+    environment(monkeypatch, OCR_THINKING_ENABLED="sometimes")
+    with pytest.raises(ValueError, match="OCR_THINKING_ENABLED"):
+        Settings.from_environment()
+
+
+def test_ocr_context_budget_accepts_exact_reservation_and_rejects_one_over(monkeypatch):
+    environment(monkeypatch, OCR_OLLAMA_NUM_CTX="8192", OCR_OLLAMA_NUM_PREDICT="2048",
+                OCR_INPUT_TOKEN_BUDGET="4864")
+    assert Settings.from_environment().ocr_input_token_budget == 4864
+    environment(monkeypatch, OCR_OLLAMA_NUM_CTX="8192", OCR_OLLAMA_NUM_PREDICT="2048",
+                OCR_INPUT_TOKEN_BUDGET="4865")
+    with pytest.raises(ValueError, match="context budget"):
+        Settings.from_environment()
 
 
 def test_ocr_context_reserves_room_for_structured_output(monkeypatch):

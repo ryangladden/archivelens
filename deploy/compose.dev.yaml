@@ -201,6 +201,12 @@ services:
     pids_limit: 1024
     volumes:
       - paddle-model-cache:/var/lib/archivelens/paddle-cache
+      - type: bind
+        source: ${WORKER_MODEL_CONFIG_FILE:-../workers/python/model-providers.example.yaml}
+        target: /etc/archivelens/model-providers.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     build:
       context: ..
       dockerfile: workers/python/Dockerfile
@@ -212,6 +218,8 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-archivelens-development-service-token}
       WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:-archivelens-development-worker-token}
       WORKER_ID: artifact-worker-1
+      WORKER_MODEL_CONFIG_PATH: ${WORKER_MODEL_CONFIG_PATH:-}
+      HOSTED_OPENAI_API_KEY: ${HOSTED_OPENAI_API_KEY:-}
       MAXIMUM_SOURCE_BYTES: ${DOCUMENT_MAXIMUM_UPLOAD_BYTES:-262144000}
       MAXIMUM_TRANSCRIPTION_SOURCE_BYTES: ${DOCUMENT_MAXIMUM_TRANSCRIPTION_SOURCE_BYTES:-1073741824}
       OCR_LANGUAGE: en
@@ -228,6 +236,7 @@ services:
       DISCOVERY_DECISION_MODEL: ${DISCOVERY_DECISION_MODEL:-jev-latest}
       OCR_OLLAMA_NUM_CTX: ${OCR_OLLAMA_NUM_CTX:-8192}
       OCR_OLLAMA_NUM_PREDICT: ${OCR_OLLAMA_NUM_PREDICT:-2048}
+      OCR_THINKING_ENABLED: ${OCR_THINKING_ENABLED:-false}
       OCR_WINDOW_TARGETS: ${OCR_WINDOW_TARGETS:-20}
       OCR_WINDOW_CONTEXT: ${OCR_WINDOW_CONTEXT:-5}
       OCR_INPUT_TOKEN_BUDGET: ${OCR_INPUT_TOKEN_BUDGET:-3200}
@@ -235,6 +244,7 @@ services:
       OLLAMA_CLASSIFICATION_MODEL: ${OLLAMA_CLASSIFICATION_MODEL:-nimble-32k}
       OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-qwen3-embedding:4b}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LLAMA_SWAP_API_KEY: ${LLAMA_SWAP_API_KEY:-}
       OPENAI_ENDPOINT: ${OPENAI_ENDPOINT:-https://api.openai.com/v1}
       OPENAI_NORMALIZATION_MODEL: ${OPENAI_NORMALIZATION_MODEL:-gpt-6-luna}
       OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}

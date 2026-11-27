@@ -9,7 +9,8 @@ import logging
 import re
 from difflib import SequenceMatcher
 
-from pydantic import BaseModel, ConfigDict, Field
+import httpx
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
 from .normalization import IncompleteSpanSetError, minimal_word_change
@@ -45,51 +46,56 @@ class Relationship(BaseModel):
 class Mentions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     person_mentions: list[Mention]
-    relationship_mentions: list[Relationship] = Field(default_factory=list)
-    location_mentions: list[Mention] = Field(default_factory=list)
+    relationship_mentions: list[Relationship]
+    location_mentions: list[Mention]
 
 
 CORRECTION_PROMPT = (
-    "You analyze OCR of written documents, not speech. Identify probable recognition errors supported by context. "
-    "Examine EVERY target span, including ordinary words, names, organizations and document terminology. "
-    "Look for supported OCR confusions such as 1/i/l, 0/o, rn/m, cl/d, and broken or merged words, "
-    "but do not assume a plausible confusion is an actual error. Return minimal independently reviewable "
-    "substring replacements, one per independent error even when two errors share a line. "
-    "Never return an unchanged proposal or a whole sentence when smaller edits suffice. "
-    "Preserve the writer's wording and grammar, including nonstandard grammar and pronoun choice: "
-    "never change 'I' to 'me', 'we' to 'us', or other grammatical forms for fluency. "
-    "Preserve historical spellings (connexion, honour, to-day), names, capitalization, spacing, "
-    "and line-break conventions unless clearly misrecognized. "
-    "Suggest missing or misrecognized commas, apostrophes, em dashes, and other punctuation only when "
-    "the source clearly supports them; do not repunctuate for style. Never copyedit, modernize, or invent text. "
-    "Use CONTEXT for evidence only: return proposals exclusively for TARGET spans. "
-    "Quote the exact original substring and its target span_id; do not supply an offset. "
-    "Prefer omission to speculative corrections. Output only schema-conforming JSON."
+    "Review OCR of written documents for probable character-recognition errors, not copyediting. Examine every TARGET "
+    "span completely, including ordinary words, names, and terminology. Use CONTEXT and repeated words or names as "
+    "evidence, but do not automatically normalize inconsistent names. A spelling that differs from modern standard "
+    "English is not by itself an OCR error: preserve plausible original misspellings, historical spelling (connexion, "
+    "honour, to-day), grammar, unusual wording, punctuation, capitalization, and line breaks unless character "
+    "misrecognition is supported. Do not invent missing words or repair grammar. Look for possible OCR confusions "
+    "(1/i/l, 0/o, rn/m, cl/d, broken or merged words) without assuming they are errors. Return minimal exact-source "
+    "substring replacements, one per independent error; preserve the writer's wording and pronoun case. Use CONTEXT "
+    "for evidence only; corrections may target TARGET spans only. Do not provide offsets. Prefer omission when the "
+    "source is ambiguous. Do not loop or repeatedly reconsider candidates; evaluate each target once, then return "
+    "the final JSON immediately.\n\n"
+    "Return exactly this JSON object, with no other text:\n"
+    '{"corrections":[{"span_id":"example-span","original":"rnission","replacement":"mission"}]}\n'
+    "Each correction must contain exactly the three string fields span_id, original, and replacement. Quote original "
+    "exactly as it appears in that target span. If no correction is justified, return {\"corrections\":[]}."
 )
 MENTION_PROMPT = (
-    "Extract references to people from OCR of written documents, not speech. "
-    "Examine EVERY TARGET span: report every explicit personal-name occurrence, including single names, "
-    "OCR-distorted spellings, lists, greetings, signoffs, and signatures. Do not stop after the first name. "
-    "Return one separate mention per person, never a joined phrase such as 'Alice Doe and Bob Roe'. "
-    "Quote each name exactly as written with its target span_id; do not supply an offset. "
-    "Uncertain identity is not a reason to omit a recognizable textual name, but omit ambiguous OCR text "
-    "that is not recognizably a name. Do not infer identity, author, addressee, signatory, or missing name parts. "
-    "Include complete names when present; exclude honorifics such as Mr., Mrs. or Dr. when the remaining name "
-    "is independently identifiable. Do not mistake locations, organizations, or common nouns for names. "
-    "Only report exact substrings in TARGET spans; CONTEXT spans are read-only. "
-    "Also report explicit kinship phrases (such as 'my sister') in relationship_mentions; relationship is "
-    "only the concise kinship term, not an inferred person's identity. Report explicit named places in "
-    "location_mentions without inferring a location from context. "
-    "For every mention quote the exact original substring and its target span_id, with no offset. "
-    "If none are present return empty arrays. Output only schema-conforming JSON."
+    "Extract explicit textual mentions from OCR of written documents. Examine every TARGET span completely. Return "
+    "each explicit personal-name occurrence separately, including single names, OCR-distorted spellings, lists, "
+    "greetings, signoffs, and signatures; do not join people into one mention. Quote exact substrings and target "
+    "span IDs. Do not infer identity, author, addressee, signatory, missing name parts, or a name from context. "
+    "Omit ambiguous OCR text that is not recognizably a name; exclude honorifics when the name is independently "
+    "identifiable, and do not treat locations, organizations, or common nouns as people. Report explicit kinship "
+    "phrases in relationship_mentions, with relationship as only the concise kinship term, not an inferred identity. "
+    "Report explicit named places in location_mentions without inferring a location. CONTEXT is read-only; all quotes "
+    "must be exact substrings in TARGET spans. Do not provide offsets.\n\n"
+    "Return exactly this JSON object, with no other text:\n"
+    '{"person_mentions":[{"span_id":"example-span","text":"William Smith"}],'
+    '"relationship_mentions":[{"span_id":"example-span","text":"my brother","relationship":"brother"}],'
+    '"location_mentions":[{"span_id":"example-span","text":"Brazil"}]}\n'
+    "Each field in each mention must be a string. If nothing is found, return {\"person_mentions\":[],"
+    "\"relationship_mentions\":[],\"location_mentions\":[]}."
 )
+
+
+def _estimated_tokens(span: TextSpan) -> int:
+    return max(1, (len(span.content) + 2) // 3)
 
 
 def windows(spans: list[TextSpan], targets: int = 20, context: int = 5, budget: int = 3200):
-    """Bound per-request input with a conservative character-to-token estimate.
+    """Bound target/context text using the shared conservative 3-char token estimate.
 
-    Keep contexts on the same known page. The caller provides one document;
-    when page membership is missing, use ordinal order only among unknown-page spans.
+    ``budget`` is reserved for span text; Settings separately reserves prompt/schema
+    overhead and the completion allowance in the model context. Keep context on the
+    same page. If page membership is absent, use ordinal order only among unknowns.
     """
     if targets < 1 or context < 0 or budget < 1:
         raise ValueError("invalid OCR window settings")
@@ -98,7 +104,9 @@ def windows(spans: list[TextSpan], targets: int = 20, context: int = 5, budget: 
         end = index
         used = 0
         while end < len(spans) and end - index < targets and spans[end].page_number == spans[index].page_number:
-            estimate = max(1, (len(spans[end].content) + 2) // 3)
+            estimate = _estimated_tokens(spans[end])
+            if estimate > budget:
+                raise ValueError("OCR target exceeds window budget; split long spans first")
             if end > index and used + estimate > budget:
                 break
             used += estimate
@@ -108,7 +116,7 @@ def windows(spans: list[TextSpan], targets: int = 20, context: int = 5, budget: 
         for candidate in reversed(spans[max(0, index - context):index]):
             if candidate.page_number != spans[index].page_number:
                 break
-            estimate = max(1, (len(candidate.content) + 2) // 3)
+            estimate = _estimated_tokens(candidate)
             if estimate > remaining:
                 break
             before.insert(0, candidate)
@@ -116,7 +124,7 @@ def windows(spans: list[TextSpan], targets: int = 20, context: int = 5, budget: 
         for candidate in spans[end:end + context]:
             if candidate.page_number != spans[index].page_number:
                 break
-            estimate = max(1, (len(candidate.content) + 2) // 3)
+            estimate = _estimated_tokens(candidate)
             if estimate > remaining:
                 break
             after.append(candidate)
@@ -126,14 +134,16 @@ def windows(spans: list[TextSpan], targets: int = 20, context: int = 5, budget: 
 
 
 def _unique_exact_position(content: str, chunk: str, base: int, text: str) -> int | None:
-    """Recover only a unique exact source occurrence inside the model's target chunk."""
-    if not text.strip():
+    """Map a unique exact quote in this identified target chunk to source code points."""
+    if not text.strip() or base < 0 or content[base:base + len(chunk)] != chunk:
         return None
-    position = content.find(text)
-    if (position < base or position + len(text) > base + len(chunk)
-            or position < 0 or content.find(text, position + 1) >= 0):
+    position = chunk.find(text)
+    if position < 0 or chunk.find(text, position + 1) >= 0:
         return None
-    return position
+    absolute = base + position
+    if content[absolute:absolute + len(text)] != text:
+        return None
+    return absolute
 
 
 def _independent_edits(original: str, replacement: str) -> list[tuple[int, str, str]]:
@@ -163,11 +173,16 @@ def _independent_edits(original: str, replacement: str) -> list[tuple[int, str, 
                      and source_tokens[b] == target_tokens[d]
                      and bool(re.fullmatch(r"\w+", source_tokens[b])))
             if before and not before.strip() and left and right:
-                a -= 1; b += 1; c -= 1; d += 1
+                a -= 1
+                b += 1
+                c -= 1
+                d += 1
             elif left:
-                a -= 1; c -= 1
+                a -= 1
+                c -= 1
             elif right:
-                b += 1; d += 1
+                b += 1
+                d += 1
             else:
                 return []
             before, after = "".join(source_tokens[a:b]), "".join(target_tokens[c:d])
@@ -216,7 +231,9 @@ def _split_long_spans(spans: list[TextSpan], budget: int) -> tuple[list[TextSpan
     Prefer whitespace boundaries. A chunk's temporary ID and local offset are mapped
     back to the original span before it can be persisted.
     """
-    maximum = max(1, budget * 2)
+    # Match windows()' conservative ceil(chars / 3) estimate: each chunk fits
+    # within the span-text token budget before prompt/schema overhead is added.
+    maximum = max(1, budget * 3)
     chunks: list[TextSpan] = []
     origins: dict[str, tuple[str, int]] = {}
     for span in spans:
@@ -257,6 +274,8 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
         payload = json.dumps({"target": [s.model_dump() for s in target],
                               "context": [s.model_dump() for s in nearby]}, ensure_ascii=False)
         prepared.append((target, lookup, payload))
+    if seen_ids != {span.id for span in chunks}:
+        raise ValueError("OCR windowing omitted a target span")
     # Two distinct large models must not alternate on every window: finish one
     # model's requests before loading the next on a memory-constrained GPU.
     distinct_models = (correction_model or normalizer.model) != (person_model or normalizer.model)
@@ -342,32 +361,136 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
                         content_offset=offset, content_length=len(text), original_text=text,
                         suggested_text=proposed, confidence=0.5))
         if rejected_corrections or rejected_mentions:
-            logger.warning("OCR review job %s attempt %s discarded %d corrections and %d mentions with invalid or conflicting anchors",
-                           job_id, attempt_id, rejected_corrections, rejected_mentions)
+            logger.warning(
+                "OCR review job %s attempt %s provider=%s backend=%s correction_model=%s person_model=%s discarded %d corrections and %d mentions validation_failure=invalid_or_conflicting_anchor",
+                job_id, attempt_id, getattr(normalizer, "provider", "ollama"),
+                getattr(normalizer, "ocr_backend", "generic"),
+                _safe_metadata_value(correction_model or normalizer.model),
+                _safe_metadata_value(person_model or normalizer.model),
+                rejected_corrections, rejected_mentions,
+            )
     return [output[span.id] for span in spans]
 
 
+def _safe_metadata_value(value, *, maximum: int = 80) -> str:
+    if not isinstance(value, str):
+        return "missing" if value is None else "other"
+    return re.sub(r"[^A-Za-z0-9_.:-]", "_", value[:maximum]) or "missing"
+
+
+def _token_count(value) -> int | str:
+    return value if type(value) is int and value >= 0 else "unknown"
+
+
 async def _request(normalizer, prompt: str, payload: str, schema: type[BaseModel], retries: int, model: str):
+    provider = getattr(normalizer, "provider", "ollama")
+    backend = getattr(normalizer, "ocr_backend", "generic") if provider == "openai" else "ollama"
+    thinking_enabled = bool(getattr(normalizer, "ocr_thinking_enabled", False))
+    if provider not in {"ollama", "openai"}:
+        raise ValueError("unsupported OCR suggestion provider")
+    model_name = model or normalizer.model
+    pass_name = schema.__name__
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": payload}]
     for attempt in range(retries + 1):
-        response = await normalizer.client.post(f"{normalizer.endpoint}/api/chat", json={
-            "model": model or normalizer.model, "stream": False, "think": False,
-            "format": schema.model_json_schema(), "options": {
-                "temperature": 0, "num_ctx": normalizer.ocr_num_ctx, "num_predict": normalizer.ocr_num_predict,
-            }, "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": payload}],
-        })
-        response.raise_for_status()
+        if provider == "openai":
+            request_url = f"{normalizer.endpoint}/chat/completions"
+            request_body = {
+                "model": model_name,
+                "messages": messages,
+                "temperature": 0,
+                "max_completion_tokens": normalizer.ocr_num_predict,
+                "response_format": {"type": "json_object"},
+            }
+            if backend == "llama_cpp":
+                request_body["chat_template_kwargs"] = {"enable_thinking": thinking_enabled}
+                request_body["response_format"] = {"type": "json_schema", "json_schema": {
+                    "name": schema.__name__, "strict": True, "schema": schema.model_json_schema(),
+                }}
+        else:
+            request_url = f"{normalizer.endpoint}/api/chat"
+            request_body = {
+                "model": model_name, "stream": False, "think": thinking_enabled,
+                "format": schema.model_json_schema(), "options": {
+                    "temperature": 0, "num_ctx": normalizer.ocr_num_ctx, "num_predict": normalizer.ocr_num_predict,
+                }, "messages": messages,
+            }
+        try:
+            response = await normalizer.client.post(request_url, json=request_body)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            logger.warning(
+                "OCR provider request failed provider=%s backend=%s model=%s pass=%s status=%d retry_attempt=%d category=http_error",
+                provider, backend, _safe_metadata_value(model_name), pass_name,
+                error.response.status_code, attempt + 1,
+            )
+            raise
+        except httpx.RequestError:
+            logger.warning(
+                "OCR provider request failed provider=%s backend=%s model=%s pass=%s retry_attempt=%d category=transport_error",
+                provider, backend, _safe_metadata_value(model_name), pass_name, attempt + 1,
+            )
+            raise
+
         body = None
+        reason: str = "missing"
+        prompt_tokens: int | str = "unknown"
+        completion_tokens: int | str = "unknown"
+        failure_category = "invalid_provider_response"
         try:
             body = response.json()
-            result = schema.model_validate_json(body["message"]["content"])
-            return result
-        except (ValueError, KeyError, TypeError):
+            if provider == "openai":
+                usage = body.get("usage") if isinstance(body, dict) else None
+                prompt_tokens = _token_count(usage.get("prompt_tokens")) if isinstance(usage, dict) else "unknown"
+                completion_tokens = _token_count(usage.get("completion_tokens")) if isinstance(usage, dict) else "unknown"
+                choices = body.get("choices") if isinstance(body, dict) else None
+                if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                    failure_category = "missing_completion_choice"
+                    raise ValueError("missing completion choice")
+                choice = choices[0]
+                reason_value = choice.get("finish_reason")
+                reason = _safe_metadata_value(reason_value, maximum=40)
+                if isinstance(reason_value, str) and reason_value.strip().casefold() == "length":
+                    failure_category = "truncated_generation"
+                    raise ValueError("incomplete generation")
+                message = choice.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+            else:
+                message = body.get("message") if isinstance(body, dict) else None
+                content = message.get("content") if isinstance(message, dict) else None
+                reason_value = body.get("done_reason") if isinstance(body, dict) else None
+                reason = _safe_metadata_value(reason_value, maximum=40)
+                prompt_tokens = _token_count(body.get("prompt_eval_count")) if isinstance(body, dict) else "unknown"
+                completion_tokens = _token_count(body.get("eval_count")) if isinstance(body, dict) else "unknown"
+                if ((isinstance(reason_value, str) and reason_value.strip().casefold() == "length") or
+                        (isinstance(body, dict) and body.get("done") is False)):
+                    failure_category = "truncated_generation"
+                    raise ValueError("incomplete generation")
+            if not isinstance(content, str) or not content.strip():
+                failure_category = "empty_content"
+                raise ValueError("missing structured content")
+            try:
+                parsed = json.loads(content)
+            except (json.JSONDecodeError, TypeError):
+                failure_category = "malformed_json"
+                raise ValueError("malformed JSON") from None
+            try:
+                return schema.model_validate(parsed)
+            except ValidationError:
+                failure_category = "schema_validation"
+                raise
+        except (ValueError, KeyError, TypeError, IndexError, ValidationError):
+            logger.warning(
+                "OCR structured response rejected provider=%s backend=%s model=%s pass=%s finish_reason=%s prompt_tokens=%s completion_tokens=%s retry_attempt=%d validation_failure=%s",
+                provider, backend, _safe_metadata_value(model_name), pass_name, reason,
+                prompt_tokens, completion_tokens, attempt + 1, failure_category,
+            )
             if attempt == retries:
                 failure = IncompleteSpanSetError("OCR review returned invalid structured output")
-                # Metadata only: never emit a provider response or OCR text.
-                reason = body.get("done_reason", "unknown") if isinstance(body, dict) else "unknown"
-                if reason not in ("stop", "length"):
-                    reason = "other"
-                failure.diagnostic_summary = f"ocr_pass={schema.__name__} done_reason={reason} retries={retries}"
+                failure.diagnostic_summary = (
+                    f"ocr_pass={pass_name} provider={provider} backend={backend} "
+                    f"model={_safe_metadata_value(model_name)} finish_reason={reason} "
+                    f"prompt_tokens={prompt_tokens} completion_tokens={completion_tokens} "
+                    f"retry_attempt={attempt + 1} validation_failure={failure_category}"
+                )
                 raise failure from None
     raise AssertionError("unreachable")
