@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "source_note": "User-provided OCR excerpts for exploratory comparison only. No source image or verified transcription is available; do not score proposed edits as ground truth.",
+  "cases": [
+    {
+      "id": "faddis-spirit-excerpt",
+      "verified": false,
+      "text": "Brother Faddis goes with usto\nevery single lesson and just frings\nsuch a powerful spirit with him."
+    },
+    {
+      "id": "faddis-ambiguous-excerpt",
+      "verified": false,
+      "text": "and Brather Faddis has e been a pelol\nfor a cong time, and now he instreects, to\nTason starts w with him on friday."
+    }
+  ]
+}
