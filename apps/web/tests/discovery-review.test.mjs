@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildAssembly, discoveryCategories, fromPreview, fromSaved, newReviewedPerson } from '../src/lib/discovery-review.ts';
-import { ApiError, discoveryPreviewAvailable, discoveryPreviewStatus, discoveryPlanDiagnostics, searchReviewedPerson, interpretDiscovery, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview } from '../src/lib/api.ts';
+import { ApiError, discoveryPreviewAvailable, discoveryPreviewStatus, discoveryPlanDiagnostics, searchReviewedPerson, interpretDiscovery, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview, getDiscoveryQueryOptions, searchDiscoveryQuery } from '../src/lib/api.ts';
 
 const personId = '00000000-0000-4000-8000-000000000001';
 const draftId = '00000000-0000-4000-8000-000000000002';
@@ -215,6 +215,63 @@ test('checked Person plus exact label API requires passage and cited source URL'
   assert.equal((await searchReviewedPerson({})).leads[0].source_url, source);
   source = `/documents/${draftId}#page=9`;
   await assert.rejects(searchReviewedPerson({}), (error) => error instanceof ApiError && error.code === 'invalid_response');
+});
+
+test('confirmed Discovery query uses only reviewed dropdown criteria and validates checked results', async (t) => {
+  const paths = [];
+  const criteria = {
+    authors: { names: ['Ada'], relationship_to_user: '' },
+    mentions: { names: [], relationship_to_author: '', relationships_to_user: [] },
+    date: { min: '', max: '' }, feelings: { exact: 'joy', adjacent: [] },
+    themes: { exact: '', adjacent: [] }, medium: '', document_type: 'letter', context: ''
+  };
+  const response = { score_version: 'discovery-score-v1-increment-3', effective_criteria: criteria, unserved_criteria: [],
+    possible_points: 45, candidate_limited: false,
+    taxonomy_cohort: { result_scope: 'top 20 among currently classified documents', excluded_unclassified_documents: 2, excluded_document_count_available: true },
+    cards: [{ document_id: draftId, title: 'Checked source', score: 30,
+      components: { feeling: { points: 15, possible: 15, status: 'matched' } },
+      people_evidence: [{ option: 'authors.names', points: 20, people: [{ person_id: personId, person_name: 'Ada Example', role: 'author', matched_by: 'name' }] }],
+      classification_evidence: [{ criterion: 'feeling', label: 'joy', tier: 'exact', snippet: 'Checked passage', truncated: false,
+        segment_id: personId, transcription_version_id: personId, normalization_version_id: personId,
+        segmentation_run_id: personId, classification_run_id: personId, first_span_id: personId, last_span_id: personId,
+        pages: [2], pages_truncated: false, source_url: `/documents/${draftId}?search_span=${personId}` }],
+      source_url: `/documents/${draftId}` }]
+  };
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    paths.push(path);
+    assert.equal(init.credentials, 'include');
+    if (path === '/api/v1/discovery/query/options') return Response.json({ feelings: ['joy'], themes: ['family_life'], relationships: ['sister'], document_types: ['journal', 'letter'] });
+    if (path === '/api/v1/discovery/query') {
+      assert.equal(init.method, 'POST');
+      assert.deepEqual(JSON.parse(init.body), { version: 'discovery-query-v1', criteria });
+      return Response.json(response);
+    }
+    throw new Error('Unexpected route');
+  });
+  assert.deepEqual((await getDiscoveryQueryOptions()).feelings, ['joy']);
+  const result = await searchDiscoveryQuery(criteria);
+  assert.equal(result.taxonomy_cohort.result_scope, 'top 20 among currently classified documents');
+  assert.equal(result.cards[0].classification_evidence[0].snippet, 'Checked passage');
+  response.cards[0].source_url = 'javascript:alert(1)';
+  await assert.rejects(searchDiscoveryQuery(criteria), (error) => error instanceof ApiError && error.code === 'invalid_response');
+  assert.equal(paths.includes('/api/v1/discovery/interpret'), false);
+  assert.equal(paths.includes('/api/v1/discovery/plan-diagnostics'), false);
+});
+
+test('confirmed Discovery query stays unavailable when the gated options route is absent', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: { code: 'not_found', message: 'Not found.' } }, { status: 404 }));
+  await assert.rejects(getDiscoveryQueryOptions(), (error) => error instanceof ApiError && error.status === 404);
+});
+
+test('confirmed Discovery query rejects unsafe source navigation or unavailable cohort counts', async (t) => {
+  const criteria = { authors: { names: [], relationship_to_user: '' }, mentions: { names: [], relationship_to_author: '', relationships_to_user: [] },
+    date: { min: '', max: '' }, feelings: { exact: 'joy', adjacent: [] }, themes: { exact: '', adjacent: [] }, medium: '', document_type: '', context: '' };
+  const response = { score_version: 'v1', effective_criteria: criteria, unserved_criteria: [], possible_points: 15, candidate_limited: false,
+    taxonomy_cohort: { result_scope: 'top 20 among currently classified documents', excluded_unclassified_documents: null, excluded_document_count_available: false }, cards: [] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(response));
+  assert.equal((await searchDiscoveryQuery(criteria)).taxonomy_cohort.excluded_unclassified_documents, null);
+  response.taxonomy_cohort.excluded_document_count_available = true;
+  await assert.rejects(searchDiscoveryQuery(criteria), (error) => error instanceof ApiError && error.code === 'invalid_response');
 });
 
 test('opening a revoked private draft reports the server conflict without disclosing its input', async (t) => {

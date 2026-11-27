@@ -685,6 +685,93 @@ export function searchTaxonomy(input: { theme?: string; emotion?: string; cursor
   return request<TaxonomySearchPage>('/api/v1/discovery/taxonomy-search', { method: 'POST', body: JSON.stringify(input) });
 }
 
+export type DiscoveryQueryCriteria = {
+  authors: { names: string[]; relationship_to_user: string };
+  mentions: { names: string[]; relationship_to_author: string; relationships_to_user: string[] };
+  date: { min: string; max: string };
+  feelings: { exact: string; adjacent: string[] };
+  themes: { exact: string; adjacent: string[] };
+  medium: string;
+  document_type: string;
+  context: string;
+};
+export type DiscoveryQueryOptions = { feelings: string[]; themes: string[]; relationships: string[]; document_types: string[] };
+export type DiscoveryQueryComponent = { points: number; possible: number; status: string };
+export type DiscoveryQueryPerson = { person_id: string; person_name: string; role: string; matched_by: string; relationship?: string; related_person_name?: string };
+export type DiscoveryQueryClassEvidence = {
+  criterion: 'feeling' | 'theme'; label: string; tier: 'exact' | 'adjacent'; snippet: string; truncated: boolean;
+  segment_id: string; transcription_version_id: string; normalization_version_id: string; segmentation_run_id: string;
+  classification_run_id: string; first_span_id: string; last_span_id: string; pages: number[]; pages_truncated: boolean; source_url: string;
+};
+export type DiscoveryQueryCard = {
+  document_id: string; title: string; score: number; components: Record<string, DiscoveryQueryComponent>;
+  people_evidence: { option: string; points: number; people: DiscoveryQueryPerson[] }[];
+  classification_evidence: DiscoveryQueryClassEvidence[]; source_url: string;
+};
+export type DiscoveryQueryResult = {
+  score_version: string; effective_criteria: DiscoveryQueryCriteria; unserved_criteria: { criterion: string }[];
+  possible_points: number; candidate_limited: boolean;
+  taxonomy_cohort?: { result_scope: string; excluded_unclassified_documents: number | null; excluded_document_count_available: boolean };
+  cards: DiscoveryQueryCard[];
+};
+
+export function getDiscoveryQueryOptions(): Promise<DiscoveryQueryOptions> {
+  return request<DiscoveryQueryOptions>('/api/v1/discovery/query/options', {}, isDiscoveryQueryOptions);
+}
+export function searchDiscoveryQuery(criteria: DiscoveryQueryCriteria): Promise<DiscoveryQueryResult> {
+  return request<DiscoveryQueryResult>('/api/v1/discovery/query', {
+    method: 'POST', body: JSON.stringify({ version: 'discovery-query-v1', criteria })
+  }, isDiscoveryQueryResult);
+}
+function isDiscoveryQueryOptions(value: unknown): value is DiscoveryQueryOptions {
+  return isRecord(value) && ['feelings', 'themes', 'relationships', 'document_types'].every((key) =>
+    Array.isArray(value[key]) && (value[key] as unknown[]).every((item) => typeof item === 'string'));
+}
+function isDiscoveryQueryResult(value: unknown): value is DiscoveryQueryResult {
+  if (!isRecord(value) || typeof value.score_version !== 'string' || !isDiscoveryQueryCriteria(value.effective_criteria) ||
+    !Array.isArray(value.unserved_criteria) || !value.unserved_criteria.every((item) => isRecord(item) && typeof item.criterion === 'string') ||
+    typeof value.possible_points !== 'number' || !Number.isFinite(value.possible_points) || typeof value.candidate_limited !== 'boolean' ||
+    !Array.isArray(value.cards) || value.cards.length > 20) return false;
+  if (value.taxonomy_cohort !== undefined) {
+    const cohort = value.taxonomy_cohort;
+    if (!isRecord(cohort) || cohort.result_scope !== 'top 20 among currently classified documents' ||
+      typeof cohort.excluded_document_count_available !== 'boolean' ||
+      !(cohort.excluded_unclassified_documents === null || (Number.isInteger(cohort.excluded_unclassified_documents) && (cohort.excluded_unclassified_documents as number) >= 0)) ||
+      (cohort.excluded_document_count_available !== (typeof cohort.excluded_unclassified_documents === 'number'))) return false;
+  }
+  return value.cards.every((card) => isDiscoveryQueryCard(card));
+}
+function isDiscoveryQueryCriteria(value: unknown): value is DiscoveryQueryCriteria {
+  if (!isRecord(value) || !isRecord(value.authors) || !isRecord(value.mentions) || !isRecord(value.date) ||
+    !isRecord(value.feelings) || !isRecord(value.themes)) return false;
+  return Array.isArray(value.authors.names) && value.authors.names.every((item) => typeof item === 'string') &&
+    typeof value.authors.relationship_to_user === 'string' && Array.isArray(value.mentions.names) && value.mentions.names.every((item) => typeof item === 'string') &&
+    typeof value.mentions.relationship_to_author === 'string' && Array.isArray(value.mentions.relationships_to_user) && value.mentions.relationships_to_user.every((item) => typeof item === 'string') &&
+    typeof value.date.min === 'string' && typeof value.date.max === 'string' && typeof value.feelings.exact === 'string' &&
+    Array.isArray(value.feelings.adjacent) && value.feelings.adjacent.every((item) => typeof item === 'string') &&
+    typeof value.themes.exact === 'string' && Array.isArray(value.themes.adjacent) && value.themes.adjacent.every((item) => typeof item === 'string') &&
+    typeof value.medium === 'string' && typeof value.document_type === 'string' && typeof value.context === 'string';
+}
+function isDiscoveryQueryCard(value: unknown): value is DiscoveryQueryCard {
+  if (!isRecord(value) || typeof value.document_id !== 'string' || !uuidPattern.test(value.document_id) ||
+    typeof value.title !== 'string' || typeof value.score !== 'number' || !Number.isFinite(value.score) ||
+    !isRecord(value.components) || !Array.isArray(value.people_evidence) || value.people_evidence.length > 10000 ||
+    !Array.isArray(value.classification_evidence) || value.classification_evidence.length > 2 ||
+    value.source_url !== `/documents/${value.document_id}`) return false;
+  if (!Object.values(value.components).every((component) => isRecord(component) && typeof component.points === 'number' &&
+    Number.isFinite(component.points) && typeof component.possible === 'number' && Number.isFinite(component.possible) && typeof component.status === 'string')) return false;
+  if (!value.people_evidence.every((entry) => isRecord(entry) && typeof entry.option === 'string' && typeof entry.points === 'number' &&
+    Array.isArray(entry.people) && entry.people.every((person) => isRecord(person) && typeof person.person_id === 'string' && uuidPattern.test(person.person_id) &&
+      typeof person.person_name === 'string' && typeof person.role === 'string' && typeof person.matched_by === 'string'))) return false;
+  return value.classification_evidence.every((entry) => isRecord(entry) &&
+    (entry.criterion === 'feeling' || entry.criterion === 'theme') && typeof entry.label === 'string' &&
+    (entry.tier === 'exact' || entry.tier === 'adjacent') && typeof entry.snippet === 'string' && typeof entry.truncated === 'boolean' &&
+    [entry.segment_id, entry.transcription_version_id, entry.normalization_version_id, entry.segmentation_run_id,
+      entry.classification_run_id, entry.first_span_id, entry.last_span_id].every((id) => typeof id === 'string' && uuidPattern.test(id)) &&
+    Array.isArray(entry.pages) && entry.pages.every(isPositiveInteger) && typeof entry.pages_truncated === 'boolean' &&
+    entry.source_url === `/documents/${value.document_id}?search_span=${entry.first_span_id}`);
+}
+
 export type PersonSearchPage = { scope: 'reviewed_person_first_page' | 'reviewed_person_exact_label_first_page'; notice: string; order: string; more_in_bounded_window: boolean; leads: { document_id: string; title: string; source_url: string; role: 'author' | 'mention'; reason: string; exact_label?: { kind: 'emotion' | 'theme'; label: string; tier: 'exact' }; snippet?: string; pages?: number[] }[] };
 function isPersonSearchPage(body: unknown): body is PersonSearchPage {
   if (!body || typeof body !== 'object') return false;

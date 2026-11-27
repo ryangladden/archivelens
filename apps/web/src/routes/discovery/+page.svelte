@@ -226,6 +226,7 @@
     <main class="discovery-page">
       <header><p class="eyebrow">Experimental · no document search</p><h1>Review your request</h1>
         <p class="muted">Tell us what you meant. Suggestions are only a starting point; nothing here searches your documents or changes who can see them. Your request may be sent to the configured model providers.</p>
+        <p><a class="button" href="/discovery/query">Try confirmed dropdown query (no model calls)</a></p>
       </header>
       {#if !available}
         <p role="status">This review preview is not available right now. Regular document search still works.</p>
