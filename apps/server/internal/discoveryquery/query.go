@@ -146,8 +146,8 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 	c := r.Criteria
 	typeGroup := c.DocumentType == "letter" || c.DocumentType == "journal"
 	dateGroup := date.MinStart != nil || date.MaxEnd != nil
-	feelingGroup := c.Feelings.Exact != "" || len(c.Feelings.Adjacent) > 0
-	themeGroup := c.Themes.Exact != "" || len(c.Themes.Adjacent) > 0
+	feelingGroup := len(exactTaxonomyLabels(c.Feelings.Exact, c.Feelings.ExactLabels)) > 0 || len(c.Feelings.Adjacent) > 0
+	themeGroup := len(exactTaxonomyLabels(c.Themes.Exact, c.Themes.ExactLabels)) > 0 || len(c.Themes.Adjacent) > 0
 	taxonomyGroup := feelingGroup || themeGroup
 	contextGroup := strings.TrimSpace(c.Context) != ""
 	var contextEmbedding *ContextEmbedding
@@ -232,7 +232,8 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		s.Policy.Limits.PageSize, c.Authors.Names, c.Authors.RelationshipToUser, c.Mentions.Names,
 		c.Mentions.RelationshipsToUser, c.Mentions.RelationshipToAuthor, authorOptionCount,
 		mentionOptionCount, s.Policy.Weights.Author, s.Policy.Weights.Mention, s.Policy.Limits.MaxPersonEvidenceRows+1,
-		c.Feelings.Exact, c.Feelings.Adjacent, c.Themes.Exact, c.Themes.Adjacent,
+		exactTaxonomyLabels(c.Feelings.Exact, c.Feelings.ExactLabels), c.Feelings.Adjacent,
+		exactTaxonomyLabels(c.Themes.Exact, c.Themes.ExactLabels), c.Themes.Adjacent,
 		s.Policy.Limits.MaxClassificationDocuments+1, s.Policy.Limits.MaxClassificationEvidenceRows+1,
 		s.Policy.Weights.Feeling.Exact, s.Policy.Weights.Feeling.Adjacent,
 		s.Policy.Weights.Theme.Exact, s.Policy.Weights.Theme.Adjacent, taxonomyGroup,
@@ -740,15 +741,17 @@ const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
     JOIN segment_classifications sc ON sc.classification_run_id=cd.classification_run_id AND sc.segment_id=seg.id
       AND sc.content_sha256=encode(sha256(convert_to(seg.content,'UTF8')),'hex')
     CROSS JOIN LATERAL (
-      SELECT 'feeling'::text AS criterion,$22::text AS label,'exact'::text AS tier
-      WHERE $22::text<>'' AND (sc.base_emotions ? $22::text OR sc.secondary_emotion=$22::text)
+      SELECT 'feeling'::text AS criterion,selected_feeling_exact.label,'exact'::text AS tier
+      FROM unnest($22::text[]) AS selected_feeling_exact(label)
+      WHERE sc.base_emotions ? selected_feeling_exact.label OR sc.secondary_emotion=selected_feeling_exact.label
       UNION ALL
       SELECT 'feeling',selected_feeling_adjacent.label,'adjacent'
       FROM unnest($23::text[]) AS selected_feeling_adjacent(label)
       WHERE sc.base_emotions ? selected_feeling_adjacent.label OR sc.secondary_emotion=selected_feeling_adjacent.label
       UNION ALL
-      SELECT 'theme',$24::text,'exact'
-      WHERE $24::text<>'' AND sc.themes ? $24::text
+      SELECT 'theme',selected_theme_exact.label,'exact'
+      FROM unnest($24::text[]) AS selected_theme_exact(label)
+      WHERE sc.themes ? selected_theme_exact.label
       UNION ALL
       SELECT 'theme',selected_theme_adjacent.label,'adjacent'
       FROM unnest($25::text[]) AS selected_theme_adjacent(label)
@@ -904,10 +907,10 @@ const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
       CASE WHEN $3::boolean AND d.document_type=$4 THEN $10::float8 ELSE 0::float8 END AS type_points,
       ps.author_points,ps.mention_points,
       COALESCE(cgs.feeling_points,0)::float8 AS feeling_points,
-      CASE WHEN $22::text<>'' OR cardinality($23::text[])>0
+      CASE WHEN cardinality($22::text[])>0 OR cardinality($23::text[])>0
         THEN CASE WHEN COALESCE(cgs.feeling_matched,false) THEN 'matched' ELSE 'no_verified_match' END ELSE 'not_requested' END AS feeling_status,
       COALESCE(cgs.theme_points,0)::float8 AS theme_points,
-      CASE WHEN $24::text<>'' OR cardinality($25::text[])>0
+      CASE WHEN cardinality($24::text[])>0 OR cardinality($25::text[])>0
         THEN CASE WHEN COALESCE(cgs.theme_matched,false) THEN 'matched' ELSE 'no_verified_match' END ELSE 'not_requested' END AS theme_status,
       COALESCE(context.context_points,0)::float8 AS context_points,context.similarity AS context_similarity
     FROM eligible e JOIN documents d ON d.id=e.id JOIN person_scores ps ON ps.id=e.id

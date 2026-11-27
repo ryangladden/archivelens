@@ -80,6 +80,40 @@ class DiscoveryDecisionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 asyncio.run(decisions.interpret_content('Letters about politics', 'http://provider', 'nimble-32k', 10))
 
+    def test_assisted_multibatch_missing_vote_is_explicit_and_never_negative(self):
+        requests = []
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            async def post(self, url, json):
+                requests.append(json)
+                if "theme_intent" in json["questions"]:
+                    answers = {key: {"type": "noul", "noul": 0.99} for key in json["questions"]}
+                else:
+                    answers = {key: {"type": "noul", "noul": 0.95} for key in json["questions"]}
+                    if len(requests) == 3:
+                        answers.pop(next(iter(json["questions"])))
+                return httpx.Response(200, json={"model": json["model"], "answers": answers},
+                                      request=httpx.Request("POST", url))
+
+        inspection = []
+        with patch.object(decisions.httpx, "AsyncClient", FakeClient):
+            emotions, themes, _version, complete = asyncio.run(decisions.interpret_content(
+                "Letters about politics that sound angry", "http://ollama", "nimble-32k", 10,
+                inspection=inspection, model_version="a" * 64))
+        self.assertFalse(complete)
+        self.assertEqual((emotions, themes), ([], []))
+        detail_calls = [call for call in inspection if call["stage"] == "decision_labels"]
+        self.assertEqual(len(detail_calls), 6)
+        self.assertEqual({call["batch_count"] for call in detail_calls}, {6})
+        self.assertTrue(all(1 <= len(call["input"]["questions"]) <= decisions.MAX_QUESTIONS for call in detail_calls))
+        missing = [vote for call in detail_calls for vote in call["output"]["votes"] if vote["status"] == "omitted"]
+        self.assertEqual(len(missing), 1)
+        self.assertNotIn("signal", missing[0])
+        self.assertEqual(len(requests), 7)
+
     def test_gate_is_binary_at_default_half_and_can_honor_configured_threshold(self):
         calls = []
         async def decide(_client, _endpoint, request, _provider):

@@ -87,6 +87,13 @@ class DiscoveryInterpretRequest(BaseModel):
     relationship_options: list[str] = Field(min_length=1, max_length=128)
 
 
+class DiscoveryCriteriaSuggestionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=200)
+    reference_date: date
+    relationship_options: list[str] = Field(min_length=1, max_length=128)
+
+
 async def authenticate(authorization: str | None = Header(default=None)) -> None:
     if authorization != f"Bearer {settings.worker_service_token}":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid worker credentials")
@@ -338,6 +345,36 @@ async def interpret_discovery_query(request: DiscoveryInterpretRequest) -> dict:
         logger.error("Discovery interpretation failed: %s", _safe_log_summary(error))
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Discovery interpretation unavailable") from error
+
+
+@app.post("/v1/discovery/criteria-suggestions", dependencies=[Depends(authenticate)])
+async def suggest_discovery_criteria(request: DiscoveryCriteriaSuggestionRequest) -> dict:
+    query = request.query
+    if not query.strip() or any(ord(character) < 32 or ord(character) == 127 for character in query):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
+    provider = settings.discovery_query_provider
+    endpoint = settings.openai_endpoint if provider == "openai" else settings.ollama_endpoint
+    key = settings.openai_api_key if provider == "openai" else settings.ollama_api_key
+    decision_endpoint = settings.jev_endpoint if settings.discovery_decision_provider == "jev" else settings.ollama_endpoint
+    decision_key = settings.jev_api_key if settings.discovery_decision_provider == "jev" else settings.ollama_api_key
+    if not endpoint or not decision_endpoint or (provider == "openai" and not key) or (settings.discovery_decision_provider == "jev" and not decision_key):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Discovery suggestions unavailable")
+    try:
+        async with asyncio.timeout(75):
+            async with _model_slot(provider):
+                return await interpret_discovery(
+                    query, endpoint, settings.discovery_query_model, min(settings.ollama_timeout_seconds, 60.0), key,
+                    settings.discovery_decision_model, provider=provider,
+                    decision_provider=settings.discovery_decision_provider, decision_endpoint=decision_endpoint,
+                    decision_api_key=decision_key,
+                    gate_threshold=(settings.jev_classification_yes_threshold
+                                    if settings.discovery_decision_provider == "jev" else 0.5),
+                    reference_date=request.reference_date.isoformat(),
+                    relationship_options=request.relationship_options, assisted=True)
+    except Exception as error:
+        logger.error("Discovery criteria suggestion failed: %s", _safe_log_summary(error))
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Discovery suggestions unavailable") from error
 
 
 @app.post("/v1/embeddings/query", dependencies=[Depends(authenticate)])

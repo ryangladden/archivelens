@@ -97,6 +97,29 @@ func TestDiscoveryQueryV1EnabledMissingOrInvalidPolicyFailsClosed(t *testing.T) 
 	}
 }
 
+func TestDiscoveryAssistedCriteriaAlphaHasSeparateStrictGate(t *testing.T) {
+	setQueryConfigEnvironment(t, "false")
+	t.Setenv("DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED", "true")
+	if _, err := Load(); err == nil {
+		t.Fatal("assisted criteria alpha enabled without the query-v1 form")
+	}
+
+	setQueryConfigEnvironment(t, "true")
+	t.Setenv("DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED", "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid assisted-criteria flag was accepted")
+	}
+
+	root := findRepositoryRoot(t)
+	t.Chdir(filepath.Join(root, "apps", "server"))
+	setQueryConfigEnvironment(t, "true")
+	t.Setenv("DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED", "true")
+	cfg, err := Load()
+	if err != nil || !cfg.DiscoveryQueryV1Enabled || !cfg.DiscoveryAssistedCriteriaAlphaEnabled {
+		t.Fatalf("separate alpha gate did not load: enabled=%v err=%v", cfg.DiscoveryAssistedCriteriaAlphaEnabled, err)
+	}
+}
+
 func TestDiscoveryQueryV1FlagIsValidatedBeforePolicyLoad(t *testing.T) {
 	setQueryConfigEnvironment(t, "invalid")
 	called := false
@@ -117,7 +140,7 @@ func setQueryConfigEnvironment(t *testing.T, enabled string) {
 		"INTERNAL_SERVICE_TOKEN": "unused", "DISCOVERY_TAXONOMY_SEARCH_ENABLED": "false",
 		"DISCOVERY_WINDOW_CLEANUP_ENABLED": "false", "DISCOVERY_INTERPRET_PREVIEW": "false",
 		"DISCOVERY_PERSON_SEARCH_ENABLED": "false", "DISCOVERY_PLAN_DIAGNOSTICS": "false",
-		"DISCOVERY_QUERY_V1_ENABLED": enabled,
+		"DISCOVERY_QUERY_V1_ENABLED": enabled, "DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED": "false",
 	} {
 		t.Setenv(key, value)
 	}

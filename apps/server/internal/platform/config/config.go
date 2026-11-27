@@ -15,34 +15,35 @@ import (
 )
 
 type Config struct {
-	Address                        string
-	DatabaseURL                    string
-	RedisAddress                   string
-	S3Endpoint                     string
-	S3PublicEndpoint               string
-	S3Region                       string
-	S3Bucket                       string
-	S3AccessKeyID                  string
-	S3SecretAccessKey              string
-	S3UsePathStyle                 bool
-	CookieSecure                   bool
-	SessionLifetime                time.Duration
-	PresignLifetime                time.Duration
-	MaximumUploadBytes             int64
-	InternalServiceToken           string
-	WorkerURL                      string
-	WorkerServiceToken             string
-	DiscoveryTaxonomySearch        bool
-	DiscoveryPersonSearch          bool
-	DiscoveryFingerprintKey        []byte
-	DiscoveryMappingKey            []byte
-	DiscoveryPreview               bool
-	DiscoveryDiagnostics           bool
-	DiscoveryQueryV1Enabled        bool
-	DiscoveryQueryV1Policy         discoveryquery.Policy
-	DiscoveryWindowCleanup         bool
-	DiscoveryWindowCleanupInterval time.Duration
-	JobReconcileInterval           time.Duration
+	Address                               string
+	DatabaseURL                           string
+	RedisAddress                          string
+	S3Endpoint                            string
+	S3PublicEndpoint                      string
+	S3Region                              string
+	S3Bucket                              string
+	S3AccessKeyID                         string
+	S3SecretAccessKey                     string
+	S3UsePathStyle                        bool
+	CookieSecure                          bool
+	SessionLifetime                       time.Duration
+	PresignLifetime                       time.Duration
+	MaximumUploadBytes                    int64
+	InternalServiceToken                  string
+	WorkerURL                             string
+	WorkerServiceToken                    string
+	DiscoveryTaxonomySearch               bool
+	DiscoveryPersonSearch                 bool
+	DiscoveryFingerprintKey               []byte
+	DiscoveryMappingKey                   []byte
+	DiscoveryPreview                      bool
+	DiscoveryDiagnostics                  bool
+	DiscoveryQueryV1Enabled               bool
+	DiscoveryAssistedCriteriaAlphaEnabled bool
+	DiscoveryQueryV1Policy                discoveryquery.Policy
+	DiscoveryWindowCleanup                bool
+	DiscoveryWindowCleanupInterval        time.Duration
+	JobReconcileInterval                  time.Duration
 }
 
 func Load() (Config, error) {
@@ -58,33 +59,45 @@ func loadWithQueryV1Policy(loadPolicy func() (discoveryquery.Policy, error)) (Co
 		}
 		queryV1Enabled = parsed
 	}
+	assistedAlphaEnabled := false
+	if raw := os.Getenv("DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED"); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, diagnostics.At(errors.New("DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED must be a boolean"))
+		}
+		assistedAlphaEnabled = parsed
+	}
+	if assistedAlphaEnabled && !queryV1Enabled {
+		return Config{}, diagnostics.At(errors.New("assisted criteria alpha requires Discovery query v1"))
+	}
 
 	cfg := Config{
-		Address:                        env("ARCHIVELENS_ADDRESS", ":8080"),
-		DatabaseURL:                    os.Getenv("DATABASE_URL"),
-		RedisAddress:                   os.Getenv("VALKEY_ADDRESS"),
-		S3Endpoint:                     os.Getenv("S3_ENDPOINT"),
-		S3PublicEndpoint:               os.Getenv("S3_PUBLIC_ENDPOINT"),
-		S3Region:                       env("S3_REGION", "us-east-1"),
-		S3Bucket:                       os.Getenv("S3_BUCKET"),
-		S3AccessKeyID:                  os.Getenv("S3_ACCESS_KEY_ID"),
-		S3SecretAccessKey:              os.Getenv("S3_SECRET_ACCESS_KEY"),
-		S3UsePathStyle:                 envBool("S3_USE_PATH_STYLE", true),
-		CookieSecure:                   envBool("COOKIE_SECURE", true),
-		SessionLifetime:                envDuration("SESSION_LIFETIME", 30*24*time.Hour),
-		PresignLifetime:                envDuration("PRESIGN_LIFETIME", 15*time.Minute),
-		MaximumUploadBytes:             envInt64("MAXIMUM_UPLOAD_BYTES", 250<<20),
-		InternalServiceToken:           os.Getenv("INTERNAL_SERVICE_TOKEN"),
-		WorkerURL:                      env("WORKER_URL", "http://localhost:8000"),
-		WorkerServiceToken:             os.Getenv("WORKER_SERVICE_TOKEN"),
-		DiscoveryTaxonomySearch:        envBool("DISCOVERY_TAXONOMY_SEARCH_ENABLED", false),
-		DiscoveryPersonSearch:          envBool("DISCOVERY_PERSON_SEARCH_ENABLED", false),
-		DiscoveryPreview:               envBool("DISCOVERY_INTERPRET_PREVIEW", false),
-		DiscoveryDiagnostics:           envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
-		DiscoveryQueryV1Enabled:        queryV1Enabled,
-		DiscoveryWindowCleanup:         envBool("DISCOVERY_WINDOW_CLEANUP_ENABLED", false),
-		DiscoveryWindowCleanupInterval: envDuration("DISCOVERY_WINDOW_CLEANUP_INTERVAL", time.Minute),
-		JobReconcileInterval:           envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
+		Address:                               env("ARCHIVELENS_ADDRESS", ":8080"),
+		DatabaseURL:                           os.Getenv("DATABASE_URL"),
+		RedisAddress:                          os.Getenv("VALKEY_ADDRESS"),
+		S3Endpoint:                            os.Getenv("S3_ENDPOINT"),
+		S3PublicEndpoint:                      os.Getenv("S3_PUBLIC_ENDPOINT"),
+		S3Region:                              env("S3_REGION", "us-east-1"),
+		S3Bucket:                              os.Getenv("S3_BUCKET"),
+		S3AccessKeyID:                         os.Getenv("S3_ACCESS_KEY_ID"),
+		S3SecretAccessKey:                     os.Getenv("S3_SECRET_ACCESS_KEY"),
+		S3UsePathStyle:                        envBool("S3_USE_PATH_STYLE", true),
+		CookieSecure:                          envBool("COOKIE_SECURE", true),
+		SessionLifetime:                       envDuration("SESSION_LIFETIME", 30*24*time.Hour),
+		PresignLifetime:                       envDuration("PRESIGN_LIFETIME", 15*time.Minute),
+		MaximumUploadBytes:                    envInt64("MAXIMUM_UPLOAD_BYTES", 250<<20),
+		InternalServiceToken:                  os.Getenv("INTERNAL_SERVICE_TOKEN"),
+		WorkerURL:                             env("WORKER_URL", "http://localhost:8000"),
+		WorkerServiceToken:                    os.Getenv("WORKER_SERVICE_TOKEN"),
+		DiscoveryTaxonomySearch:               envBool("DISCOVERY_TAXONOMY_SEARCH_ENABLED", false),
+		DiscoveryPersonSearch:                 envBool("DISCOVERY_PERSON_SEARCH_ENABLED", false),
+		DiscoveryPreview:                      envBool("DISCOVERY_INTERPRET_PREVIEW", false),
+		DiscoveryDiagnostics:                  envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
+		DiscoveryQueryV1Enabled:               queryV1Enabled,
+		DiscoveryAssistedCriteriaAlphaEnabled: assistedAlphaEnabled,
+		DiscoveryWindowCleanup:                envBool("DISCOVERY_WINDOW_CLEANUP_ENABLED", false),
+		DiscoveryWindowCleanupInterval:        envDuration("DISCOVERY_WINDOW_CLEANUP_INTERVAL", time.Minute),
+		JobReconcileInterval:                  envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
 	}
 
 	if cfg.DiscoveryQueryV1Enabled {

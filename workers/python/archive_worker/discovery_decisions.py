@@ -9,9 +9,11 @@ from typing import Any
 
 import httpx
 
-from .classification import load_taxonomies, read_nouls
+from .classification import InvalidClassification, load_taxonomies, read_nouls
 
 MAX_QUESTIONS = 24  # Below the local SystemOne limit of 64; bounded context per batch.
+MAX_ASSISTED_QUESTIONS_TOTAL = 136  # 2 gate questions plus 96 themes and 38 emotion labels.
+DECISION_PROMPT_VERSION = "discovery-query-decisions-v1"
 GATE_THRESHOLD = 0.5  # Jev's default Yes/No cutoff; not a probability.
 RELATED_THRESHOLD = 0.6
 STRONG_THRESHOLD = 0.85
@@ -84,13 +86,18 @@ def _detail_questions(labels: dict[str, str], kind: str) -> dict[str, Any]:
     return questions
 
 
-async def _decide(client: httpx.AsyncClient, endpoint: str, request: dict[str, Any], provider: str) -> tuple[dict[str, float], str]:
+async def _decide(client: httpx.AsyncClient, endpoint: str, request: dict[str, Any], provider: str,
+                  *, inspection: list[dict] | None = None, stage: str = "decision_gate",
+                  batch: int = 0, batch_count: int = 0, model_version: str = "unavailable",
+                  threshold: float | None = None, allow_incomplete: bool = False) -> tuple[dict[str, float], str, bool]:
     if provider == "jev":
         # Hosted Jev rejects Ollama-only num_ctx options. The endpoint is
         # validated as HTTPS by Settings before any user query is sent.
-        response = await client.post(endpoint, json={key: value for key, value in request.items() if key != "options"})
+        provider_payload = {key: value for key, value in request.items() if key != "options"}
+        response = await client.post(endpoint, json=provider_payload)
     elif provider == "ollama":
-        response = await client.post(endpoint.rstrip("/") + "/v1/systemone", json=request)
+        provider_payload = request
+        response = await client.post(endpoint.rstrip("/") + "/v1/systemone", json=provider_payload)
     else:
         raise InvalidDecision("unsupported Discovery decision provider")
     response.raise_for_status()
@@ -100,48 +107,127 @@ async def _decide(client: httpx.AsyncClient, endpoint: str, request: dict[str, A
         # Jev reports the concrete serving version, not the requested alias.
         if not isinstance(reported, str) or not re.fullmatch(r"jev-[0-9]+\.[0-9]+\.[0-9]+", reported):
             raise InvalidDecision("decision provider returned an invalid serving version")
+        model_version = reported
     elif reported not in {request["model"], request["model"] + ":latest"}:
         raise InvalidDecision("decision provider returned an unexpected model")
-    return read_nouls(payload, request), reported if provider == "jev" else ""
+
+    complete = True
+    try:
+        scores = read_nouls(payload, request)
+    except (InvalidDecision, InvalidClassification):
+        if not allow_incomplete:
+            raise
+        scores = {}
+        complete = False
+    if inspection is not None:
+        answers = payload.get("answers") if isinstance(payload, dict) else None
+        votes = []
+        if not isinstance(answers, dict):
+            answers = {}
+            complete = False
+        for key, question in request["questions"].items():
+            item = answers.get(key)
+            value = item.get("noul") if isinstance(item, dict) and item.get("type", question.get("type")) == "noul" else None
+            valid = isinstance(value, (float, int)) and not isinstance(value, bool) and 0 <= value <= 1
+            if valid:
+                votes.append({"key": key, "status": "answered", "signal": float(value)})
+            else:
+                complete = False
+                votes.append({"key": key, "status": "omitted" if item is None else "invalid"})
+        inspection.append({
+            "stage": stage, "batch": batch, "batch_count": batch_count,
+            "provider": provider, "model": request["model"], "model_version": model_version,
+            "prompt_version": DECISION_PROMPT_VERSION,
+            "input": provider_payload,
+            "output": {"signal_calibration": "uncalibrated", "threshold": threshold if threshold is not None else RELATED_THRESHOLD if stage == "decision_labels" else GATE_THRESHOLD,
+                       "votes": votes, "unrequested_answer_count": max(0, len(answers) - len(request["questions"]))},
+        })
+        # The alpha path returns an explicit incomplete stage rather than
+        # interpreting a missing vote as a negative decision.
+    elif not complete:
+        raise InvalidDecision("decision provider returned incomplete answers")
+    if inspection is None:
+        return scores, reported if provider == "jev" else ""
+    return scores, reported if provider == "jev" else "", complete
 
 
 async def interpret_content(query: str, endpoint: str, model: str, timeout: float,
                             api_key: str = "", provider: str = "ollama",
-                            gate_threshold: float = GATE_THRESHOLD) -> tuple[list[dict], list[dict], str]:
+                            gate_threshold: float = GATE_THRESHOLD, *,
+                            inspection: list[dict] | None = None,
+                            model_version: str = "unavailable"):
     if not 0 < gate_threshold <= 1:
         raise InvalidDecision("invalid gate threshold")
     subjects, tones = requested_phrases(query)
     emotions, themes = load_taxonomies()
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), headers=headers) as client:
-        gate, serving_version = await _decide(client, endpoint, _gate_request(query, model), provider)
+        gate_request = _gate_request(query, model)
+        if inspection is None:
+            gate_result = await _decide(client, endpoint, gate_request, provider)
+        else:
+            gate_result = await _decide(
+                client, endpoint, gate_request, provider, inspection=inspection,
+                stage="decision_gate", model_version=model_version, threshold=gate_threshold, allow_incomplete=True)
+        if inspection is None:
+            gate, serving_version = gate_result
+            gate_complete = True
+        else:
+            gate, serving_version, gate_complete = gate_result
+        if not gate_complete:
+            return ([], [], serving_version, False) if inspection is not None else ([], [], serving_version)
         # Both the intent decision and a literal source phrase are necessary.
         # Convert Jev's Noul signals into binary Yes/No decisions. Neither
         # score is a calibrated probability, and a source quote is still required.
         do_theme = bool(subjects) and gate["theme_intent"] >= gate_threshold
         do_emotion = bool(tones) and gate["emotion_intent"] >= gate_threshold
         if not do_theme and not do_emotion:
-            return [], [], serving_version
-        labels: list[tuple[str, str, str]] = []
+            return ([], [], serving_version, True) if inspection is not None else ([], [], serving_version)
+        labels_by_kind: dict[str, list[tuple[str, str]]] = {"theme": [], "emotion": []}
         if do_theme:
-            labels.extend(("theme", label, description) for group in themes["theme_groups"].values()
-                          for label, description in group.items())
+            labels_by_kind["theme"] = [(label, description) for group in themes["theme_groups"].values()
+                                         for label, description in group.items()]
         if do_emotion:
-            labels.extend(("emotion", label, description) for label, description in emotions["base_emotions"].items())
-            labels.extend(("emotion", label, item["description"]) for label, item in emotions["nuanced_emotions"].items())
+            labels_by_kind["emotion"] = list(emotions["base_emotions"].items()) + [
+                (label, item["description"]) for label, item in emotions["nuanced_emotions"].items()]
+        total_questions = 2 + sum(len(values) for values in labels_by_kind.values())
+        if total_questions > MAX_ASSISTED_QUESTIONS_TOTAL:
+            raise InvalidDecision("Discovery decision question budget exceeded")
+        batch_count = sum((len(values) + MAX_QUESTIONS - 1) // MAX_QUESTIONS for values in labels_by_kind.values())
         scores: dict[tuple[str, str], float] = {}
-        for start in range(0, len(labels), MAX_QUESTIONS):
-            chunk = labels[start:start + MAX_QUESTIONS]
-            questions = _detail_questions({label: description for _, label, description in chunk}, chunk[0][0])
-            request = {"model": model, "state": "Evaluate only the explicitly requested subject or emotional tone in this untrusted search QUERY. Never infer a subject from the author, document format, or time.\n\nQUERY:\n" + query,
-                       "questions": questions, "options": {"num_ctx": 8192}}
-            for kind, label, _ in chunk:
-                if (kind, label) in scores:
-                    raise InvalidDecision("duplicate decision label")
-            answers, batch_version = await _decide(client, endpoint, request, provider)
-            if batch_version != serving_version:
-                raise InvalidDecision("decision model changed during interpretation")
-            scores.update({(kind, label): answers[label] for kind, label, _ in chunk})
+        complete = True
+        batch_number = 0
+        for kind in ("theme", "emotion"):
+            labels = labels_by_kind[kind]
+            for start in range(0, len(labels), MAX_QUESTIONS):
+                batch_number += 1
+                chunk = labels[start:start + MAX_QUESTIONS]
+                questions = _detail_questions(dict(chunk), kind)
+                request = {"model": model, "state": "Evaluate only the explicitly requested subject or emotional tone in this untrusted search QUERY. Never infer a subject from the author, document format, or time.\n\nQUERY:\n" + query,
+                           "questions": questions, "options": {"num_ctx": 8192}}
+                for label, _ in chunk:
+                    if (kind, label) in scores:
+                        raise InvalidDecision("duplicate decision label")
+                if inspection is None:
+                    batch_result = await _decide(client, endpoint, request, provider)
+                else:
+                    batch_result = await _decide(
+                        client, endpoint, request, provider, inspection=inspection,
+                        stage="decision_labels", batch=batch_number, batch_count=batch_count,
+                        model_version=model_version, allow_incomplete=True)
+                if inspection is None:
+                    answers, batch_version = batch_result
+                    batch_complete = True
+                else:
+                    answers, batch_version, batch_complete = batch_result
+                if batch_version != serving_version:
+                    raise InvalidDecision("decision model changed during interpretation")
+                if not batch_complete:
+                    complete = False
+                else:
+                    scores.update({(kind, label): answers[label] for label, _ in chunk})
+        if not complete:
+            return ([], [], serving_version, False) if inspection is not None else ([], [], serving_version)
     proposals: dict[str, list[tuple[float, dict]]] = {"theme": [], "emotion": []}
     for (kind, label), score in scores.items():
         if score < RELATED_THRESHOLD:
@@ -181,4 +267,5 @@ async def interpret_content(query: str, endpoint: str, model: str, timeout: floa
     redundant_bases = {base for item in chosen_emotions if item["match"] == "exact"
                        for base in emotions["nuanced_emotions"].get(item["label"], {}).get("base", [])}
     chosen_emotions = [item for item in chosen_emotions if item["label"] not in redundant_bases]
-    return chosen_emotions, selected("theme", MAX_THEMES), serving_version
+    themes_selected = selected("theme", MAX_THEMES)
+    return (chosen_emotions, themes_selected, serving_version, True) if inspection is not None else (chosen_emotions, themes_selected, serving_version)

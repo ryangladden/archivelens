@@ -689,13 +689,32 @@ export type DiscoveryQueryCriteria = {
   authors: { names: string[]; relationship_to_user: string };
   mentions: { names: string[]; relationship_to_author: string; relationships_to_user: string[] };
   date: { min: string; max: string };
-  feelings: { exact: string; adjacent: string[] };
-  themes: { exact: string; adjacent: string[] };
+  feelings: { exact: string; exact_labels?: string[]; adjacent: string[] };
+  themes: { exact: string; exact_labels?: string[]; adjacent: string[] };
   medium: string;
   document_type: string;
   context: string;
 };
-export type DiscoveryQueryOptions = { feelings: string[]; themes: string[]; relationships: string[]; document_types: string[] };
+export type DiscoveryQueryOptions = {
+  feelings: string[]; themes: string[]; relationships: string[]; document_types: string[];
+  assisted_entry_enabled?: boolean;
+  limits?: { max_names_per_role: number; max_taxonomy_labels_per_kind: number };
+};
+export type AssistedCriteriaField = {
+  field: string; value?: string; source_phrase?: string;
+  status: 'proposed' | 'rejected' | 'unresolved' | 'unserved'; reason_code: string;
+};
+export type AssistedModelCall = {
+  stage: 'interpretation' | 'decision_gate' | 'decision_labels'; batch?: number; batch_count?: number;
+  provider: string; model: string; model_version: string; prompt_version: string;
+  input: Record<string, unknown>; output: Record<string, unknown>;
+};
+export type AssistedCriteriaProposal = {
+  proposal_version: string; reference_date: string; query: string; criterion_coverage: 'unverified'; coverage_notice: string;
+  provenance: { interpretation: { provider: string; model: string; model_version: string; prompt_version: string };
+    decision: { provider: string; model: string; model_version: string; prompt_version: string } };
+  proposed_criteria: DiscoveryQueryCriteria; fields: AssistedCriteriaField[]; inspection: AssistedModelCall[];
+};
 export type DiscoveryQueryComponent = { points: number; possible: number; status: string };
 export type DiscoveryQueryPerson = { person_id: string; person_name: string; role: string; matched_by: string; relationship?: string; related_person_name?: string };
 export type DiscoveryQueryContextEvidence = {
@@ -734,9 +753,43 @@ export function searchDiscoveryQuery(criteria: DiscoveryQueryCriteria): Promise<
     method: 'POST', body: JSON.stringify({ version: 'discovery-query-v1', criteria })
   }, isDiscoveryQueryResult);
 }
+export function suggestDiscoveryCriteria(query: string): Promise<AssistedCriteriaProposal> {
+  return request<AssistedCriteriaProposal>('/api/v1/discovery/query/suggestions', {
+    method: 'POST', body: JSON.stringify({ query })
+  }, isAssistedCriteriaProposal);
+}
+function isAssistedCriteriaProposal(value: unknown): value is AssistedCriteriaProposal {
+  const validProvenance = (stage: unknown) => isRecord(stage) && ['provider', 'model', 'model_version', 'prompt_version'].every((key) =>
+    typeof stage[key] === 'string' && (stage[key] as string).length <= 120);
+  if (!isRecord(value) || value.proposal_version !== 'discovery-query-criteria-proposal-v1' ||
+    typeof value.reference_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.reference_date) ||
+    typeof value.query !== 'string' || !value.query.trim() || Array.from(value.query).length > 200 ||
+    value.criterion_coverage !== 'unverified' || typeof value.coverage_notice !== 'string' ||
+    !isDiscoveryQueryCriteria(value.proposed_criteria) || !Array.isArray(value.fields) || value.fields.length > 256 ||
+    !Array.isArray(value.inspection) || value.inspection.length < 2 || value.inspection.length > 8 || !isRecord(value.provenance) ||
+    !validProvenance(value.provenance.interpretation) || !validProvenance(value.provenance.decision)) return false;
+  const calls = value.inspection as unknown[];
+  if (!calls.every((call) => isRecord(call) && ['interpretation', 'decision_gate', 'decision_labels'].includes(String(call.stage)) &&
+    typeof call.provider === 'string' && call.provider.length <= 16 && typeof call.model === 'string' && call.model.length <= 120 &&
+    typeof call.model_version === 'string' && call.model_version.length <= 120 && typeof call.prompt_version === 'string' &&
+    call.prompt_version.length <= 120 && isRecord(call.input) && isRecord(call.output) &&
+    (call.batch === undefined || Number.isInteger(call.batch)) && (call.batch_count === undefined || Number.isInteger(call.batch_count)))) return false;
+  const parsed = value as unknown as AssistedCriteriaProposal;
+  const [extraction, gate, ...batches] = parsed.inspection;
+  if (extraction.stage !== 'interpretation' || gate.stage !== 'decision_gate' || batches.some((call) => call.stage !== 'decision_labels')) return false;
+  return parsed.fields.every((field) => isRecord(field) && typeof field.field === 'string' &&
+    ['proposed', 'rejected', 'unresolved', 'unserved'].includes(field.status) && typeof field.reason_code === 'string' &&
+    (field.value === undefined || typeof field.value === 'string') &&
+    (field.source_phrase === undefined || typeof field.source_phrase === 'string')) &&
+    new TextEncoder().encode(JSON.stringify(parsed.inspection)).byteLength <= 256 * 1024;
+}
 function isDiscoveryQueryOptions(value: unknown): value is DiscoveryQueryOptions {
-  return isRecord(value) && ['feelings', 'themes', 'relationships', 'document_types'].every((key) =>
-    Array.isArray(value[key]) && (value[key] as unknown[]).every((item) => typeof item === 'string'));
+  if (!isRecord(value) || !['feelings', 'themes', 'relationships', 'document_types'].every((key) =>
+    Array.isArray(value[key]) && (value[key] as unknown[]).every((item) => typeof item === 'string')) ||
+    value.assisted_entry_enabled !== undefined && typeof value.assisted_entry_enabled !== 'boolean') return false;
+  if (value.limits === undefined) return true;
+  return isRecord(value.limits) && isPositiveInteger(value.limits.max_names_per_role) &&
+    isPositiveInteger(value.limits.max_taxonomy_labels_per_kind);
 }
 function isDiscoveryQueryResult(value: unknown): value is DiscoveryQueryResult {
   if (!isRecord(value) || typeof value.score_version !== 'string' || !isDiscoveryQueryCriteria(value.effective_criteria) ||
@@ -763,12 +816,15 @@ function isDiscoveryQueryResult(value: unknown): value is DiscoveryQueryResult {
 function isDiscoveryQueryCriteria(value: unknown): value is DiscoveryQueryCriteria {
   if (!isRecord(value) || !isRecord(value.authors) || !isRecord(value.mentions) || !isRecord(value.date) ||
     !isRecord(value.feelings) || !isRecord(value.themes)) return false;
+  const exactLabelsValid = (group: Record<string, unknown>) => (group.exact_labels === undefined ||
+    (Array.isArray(group.exact_labels) && group.exact_labels.every((item) => typeof item === 'string'))) &&
+    !(typeof group.exact === 'string' && group.exact !== '' && Array.isArray(group.exact_labels) && group.exact_labels.length > 0);
   return Array.isArray(value.authors.names) && value.authors.names.every((item) => typeof item === 'string') &&
     typeof value.authors.relationship_to_user === 'string' && Array.isArray(value.mentions.names) && value.mentions.names.every((item) => typeof item === 'string') &&
     typeof value.mentions.relationship_to_author === 'string' && Array.isArray(value.mentions.relationships_to_user) && value.mentions.relationships_to_user.every((item) => typeof item === 'string') &&
     typeof value.date.min === 'string' && typeof value.date.max === 'string' && typeof value.feelings.exact === 'string' &&
-    Array.isArray(value.feelings.adjacent) && value.feelings.adjacent.every((item) => typeof item === 'string') &&
-    typeof value.themes.exact === 'string' && Array.isArray(value.themes.adjacent) && value.themes.adjacent.every((item) => typeof item === 'string') &&
+    exactLabelsValid(value.feelings) && Array.isArray(value.feelings.adjacent) && value.feelings.adjacent.every((item) => typeof item === 'string') &&
+    typeof value.themes.exact === 'string' && exactLabelsValid(value.themes) && Array.isArray(value.themes.adjacent) && value.themes.adjacent.every((item) => typeof item === 'string') &&
     typeof value.medium === 'string' && typeof value.document_type === 'string' && typeof value.context === 'string';
 }
 function isDiscoveryQueryCard(value: unknown): value is DiscoveryQueryCard {

@@ -20,6 +20,9 @@ type DiscoveryQueryV1Handler struct {
 	store                           discoveryquery.Store
 	queryEmbedder                   documents.QueryEmbedder
 	emotions, themes, relationships map[string]bool
+	assistedParser                  discoveryquery.AssistedProposalParser
+	assistedLimiter                 *assistedSuggestionLimiter
+	assistedNow                     func() time.Time
 }
 
 func NewDiscoveryQueryV1Handler(db *pgxpool.Pool, policy discoveryquery.Policy, embedders ...documents.QueryEmbedder) (*DiscoveryQueryV1Handler, error) {
@@ -55,7 +58,77 @@ func (h *DiscoveryQueryV1Handler) Options(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"feelings": keys(h.emotions), "themes": keys(h.themes),
 		"relationships": keys(h.relationships), "document_types": []string{"journal", "letter"},
+		"assisted_entry_enabled": h.AssistedEntryEnabled(),
+		"limits": gin.H{
+			"max_names_per_role":           h.store.Policy.Limits.MaxNamesPerRole,
+			"max_taxonomy_labels_per_kind": h.store.Policy.Limits.MaxAdjacentLabelsPerKind + 1,
+		},
 	})
+}
+
+func (h *DiscoveryQueryV1Handler) EnableAssistedEntry(parser discoveryquery.AssistedProposalParser) {
+	if parser == nil {
+		return
+	}
+	h.assistedParser = parser
+	h.assistedLimiter = newAssistedSuggestionLimiter()
+	h.assistedNow = time.Now
+}
+
+func (h *DiscoveryQueryV1Handler) AssistedEntryEnabled() bool {
+	return h != nil && h.assistedParser != nil
+}
+
+func (h *DiscoveryQueryV1Handler) Suggestions(c *gin.Context) {
+	if !h.AssistedEntryEnabled() {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
+	data, err := io.ReadAll(c.Request.Body)
+	query, parseErr := discoveryquery.ParseAssistedSuggestionRequest(data)
+	if err != nil || parseErr != nil {
+		writeValidationError(c, map[string]string{"body": "Enter a request of at most 200 characters."})
+		return
+	}
+	user := authenticatedUser(c)
+	release, err := h.assistedLimiter.acquire(user.ID)
+	if err != nil {
+		writeError(c, http.StatusTooManyRequests, "discovery_suggestions_limited", "Please wait before requesting more suggestions.")
+		return
+	}
+	defer release()
+	now := h.assistedNow
+	if now == nil {
+		now = time.Now
+	}
+	referenceDate := now().UTC().Format("2006-01-02")
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 80*time.Second)
+	defer cancel()
+	worker, err := h.assistedParser.Propose(ctx, query, referenceDate)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			serverErrorEvent(c, http.StatusGatewayTimeout, "discovery_suggestions_timeout", err).Msg("criteria suggestion request exceeded its deadline")
+			writeError(c, http.StatusGatewayTimeout, "discovery_suggestions_timeout", "Suggestions exceeded their time limit; your query and manual criteria are unchanged.")
+			return
+		}
+		if errors.Is(err, discoveryquery.ErrInvalidAssistedProposal) {
+			serverErrorEvent(c, http.StatusBadGateway, "discovery_suggestions_invalid", err).Msg("worker returned an invalid criteria proposal")
+			writeError(c, http.StatusBadGateway, "discovery_suggestions_invalid", "Suggestions could not be validated; your query and manual criteria are unchanged.")
+			return
+		}
+		serverErrorEvent(c, http.StatusServiceUnavailable, "discovery_suggestions_unavailable", err).Msg("criteria suggestion worker unavailable")
+		writeError(c, http.StatusServiceUnavailable, "discovery_suggestions_unavailable", "Suggestions are unavailable; Manual Search remains available.")
+		return
+	}
+	proposal, err := discoveryquery.TranslateAssistedProposal(query, referenceDate, worker,
+		discoveryquery.AssistedTranslationOptions{Policy: h.store.Policy, Emotions: h.emotions, Themes: h.themes, Relationships: h.relationships})
+	if err != nil {
+		serverErrorEvent(c, http.StatusBadGateway, "discovery_suggestions_invalid", err).Msg("worker proposal failed Go validation")
+		writeError(c, http.StatusBadGateway, "discovery_suggestions_invalid", "Suggestions could not be validated; your query and manual criteria are unchanged.")
+		return
+	}
+	c.JSON(http.StatusOK, proposal)
 }
 
 func (h *DiscoveryQueryV1Handler) Search(c *gin.Context) {
@@ -126,7 +199,8 @@ func (h *DiscoveryQueryV1Handler) Search(c *gin.Context) {
 
 func queryTaxonomyCohort(request discoveryquery.Request, result discoveryquery.Result) *discoveryquery.TaxonomyCohort {
 	criteria := request.Criteria
-	if criteria.Feelings.Exact == "" && len(criteria.Feelings.Adjacent) == 0 && criteria.Themes.Exact == "" && len(criteria.Themes.Adjacent) == 0 {
+	if criteria.Feelings.Exact == "" && len(criteria.Feelings.ExactLabels) == 0 && len(criteria.Feelings.Adjacent) == 0 &&
+		criteria.Themes.Exact == "" && len(criteria.Themes.ExactLabels) == 0 && len(criteria.Themes.Adjacent) == 0 {
 		return nil
 	}
 	if result.TaxonomyCohort != nil {

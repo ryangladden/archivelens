@@ -2,6 +2,7 @@ package discoveryquery
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
 
@@ -57,6 +58,39 @@ func TestRequestRejectsDuplicateUnknownMalformedAndInvertedOptions(t *testing.T)
 		}
 	}
 }
+func TestRequestSupportsBackwardCompatibleAndMultiExactTaxonomyLabels(t *testing.T) {
+	policy := queryTestPolicy()
+	emotions := map[string]bool{"excited": true, "hopeful": true, "anxious": true, "sadness": true}
+	themes := map[string]bool{"family_life": true, "political_civic_life": true, "war_military_service": true}
+	legacy, _, _, err := ParseRequest([]byte(`{"version":"discovery-query-v1","criteria":{"feelings":{"exact":"excited"}}}`), policy, emotions, themes, map[string]bool{})
+	if err != nil || legacy.Criteria.Feelings.Exact != "excited" {
+		t.Fatalf("legacy singular exact request changed behavior: %#v %v", legacy.Criteria.Feelings, err)
+	}
+	multi, _, _, err := ParseRequest([]byte(`{"version":"discovery-query-v1","criteria":{"feelings":{"exact_labels":["excited","hopeful"],"adjacent":["anxious","sadness"]},"themes":{"exact_labels":["family_life","political_civic_life"],"adjacent":["war_military_service"]}}}`), policy, emotions, themes, map[string]bool{})
+	if err != nil || len(multi.Criteria.Feelings.ExactLabels) != 2 || len(multi.Criteria.Feelings.Adjacent) != 2 || len(multi.Criteria.Themes.ExactLabels) != 2 {
+		t.Fatalf("multiple exact/adjacent taxonomy selections rejected: %#v %v", multi.Criteria, err)
+	}
+	for _, body := range []string{
+		`{"version":"discovery-query-v1","criteria":{"feelings":{"exact_labels":["excited","excited"]}}}`,
+		`{"version":"discovery-query-v1","criteria":{"feelings":{"exact_labels":["excited"],"adjacent":["excited"]}}}`,
+		`{"version":"discovery-query-v1","criteria":{"feelings":{"exact":"excited","exact_labels":["hopeful"]}}}`,
+		`{"version":"discovery-query-v1","criteria":{"themes":{"exact_labels":["family_life","invented"]}}}`,
+	} {
+		if _, _, _, err := ParseRequest([]byte(body), policy, emotions, themes, map[string]bool{}); err == nil {
+			t.Fatalf("conflicting or invalid taxonomy request accepted: %s", body)
+		}
+	}
+	options := map[string]bool{}
+	labels := make([]string, 14)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("label_%02d", i)
+		options[labels[i]] = true
+	}
+	if validTaxonomy("", labels, nil, policy.Limits.MaxAdjacentLabelsPerKind, options) {
+		t.Fatal("exact taxonomy selections exceeded the existing bounded total")
+	}
+}
+
 func TestRequestServesContextAlongsideOtherSupportedCriteria(t *testing.T) {
 	request, unserved, _, err := ParseRequest([]byte(`{"version":"discovery-query-v1","criteria":{"authors":{"names":["Alex"]},"context":"a checked passage"}}`), queryTestPolicy(), map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if err != nil || len(unserved) != 0 || request.Criteria.Context != "a checked passage" {

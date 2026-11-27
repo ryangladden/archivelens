@@ -12,7 +12,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "prepare": "svelte-kit sync",
-    "test": "npm run test:unit && npm run test:discovery-query-form",
+    "test": "npm run test:unit && npm run test:discovery-query-form && npm run test:assisted-entry",
+    "test:assisted-entry": "node --test tests/discovery-assisted-entry.browser.mjs",
     "test:unit": "node --experimental-transform-types --test tests/*.test.mjs",
     "test:discovery-query-form": "node --test tests/discovery-query-form.browser.mjs",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"

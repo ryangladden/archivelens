@@ -80,6 +80,9 @@ func NewRouter(
 	if discoveryQueryV1 != nil {
 		protected.GET("/discovery/query/options", discoveryQueryV1.Options)
 		protected.POST("/discovery/query", discoveryQueryV1.Search)
+		if discoveryQueryV1.AssistedEntryEnabled() {
+			protected.POST("/discovery/query/suggestions", discoveryQueryV1.Suggestions)
+		}
 	}
 	if taxonomySearch != nil {
 		protected.GET("/discovery/taxonomy-search/options", taxonomySearch.Options)

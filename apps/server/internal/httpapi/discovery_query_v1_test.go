@@ -11,6 +11,7 @@ func TestDiscoveryQueryV1RouteIsAbsentWithoutExplicitHandler(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/discovery/query"},
 		{http.MethodGet, "/api/v1/discovery/query/options"},
+		{http.MethodPost, "/api/v1/discovery/query/suggestions"},
 	} {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(route.method, route.path, nil))

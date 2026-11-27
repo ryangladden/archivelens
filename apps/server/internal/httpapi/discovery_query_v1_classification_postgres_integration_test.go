@@ -160,14 +160,21 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 	best := addDocument(owner, "best mixed evidence", []queryV1ClassificationSegmentFixture{
 		{Content: "emotion citation passage", Emotions: []string{"excited"}, Pages: []int{5, 2, 5}, RecoveredAt: 1},
 		{Content: "theme citation passage", Themes: []string{"family_life"}, Pages: []int{7}},
-		{Content: "repeated exact and adjacent evidence", Emotions: []string{"excited", "anxious"}, Themes: []string{"family_life", "war_military_service"}, Pages: []int{9}},
+		{Content: "repeated exact and adjacent evidence", Emotions: []string{"excited", "hopeful", "anxious"}, Themes: []string{"family_life", "war_military_service"}, Pages: []int{9}},
 	}, true)
+	alternateExact := addDocument(owner, "alternate exact labels", []queryV1ClassificationSegmentFixture{{
+		Content: "alternate exact citation", Emotions: []string{"hopeful"}, Themes: []string{"political_civic_life"}, Pages: []int{11},
+	}}, true)
+	hiddenExact := addDocument(other, "inaccessible exact labels", []queryV1ClassificationSegmentFixture{{
+		Content: "hidden exact citation", Emotions: []string{"hopeful"}, Themes: []string{"political_civic_life"}, Pages: []int{13},
+	}}, true)
 	metadataOnly := addDocument(owner, "metadata-only complete classification", []queryV1ClassificationSegmentFixture{{Content: "no selected labels", Pages: []int{4}}}, true)
 	newlyUploaded := addNewlyUploaded(owner, "newly uploaded without processing runs")
 	person := uuid.New()
-	run(`INSERT INTO persons(id,first_name,portrait_filename,portrait_mime_type) VALUES ($1,'Ada','fixture.png','image/png')`, person)
-	run(`INSERT INTO person_permissions(person_id,user_id,permission) VALUES ($1,$2,'read')`, person, owner)
-	run(`INSERT INTO persons_documents(person_id,document_id,role) VALUES ($1,$2,'author')`, person, best.DocumentID)
+	authorAlternate, mentionFirst, mentionSecond := uuid.New(), uuid.New(), uuid.New()
+	run(`INSERT INTO persons(id,first_name,portrait_filename,portrait_mime_type) VALUES ($1,'Ada','fixture.png','image/png'),($2,'Grace','fixture.png','image/png'),($3,'Mia','fixture.png','image/png'),($4,'Noah','fixture.png','image/png')`, person, authorAlternate, mentionFirst, mentionSecond)
+	run(`INSERT INTO person_permissions(person_id,user_id,permission) VALUES ($1,$2,'read'),($3,$2,'read'),($4,$2,'read'),($5,$2,'read')`, person, owner, authorAlternate, mentionFirst, mentionSecond)
+	run(`INSERT INTO persons_documents(person_id,document_id,role) VALUES ($1,$2,'author'),($3,$4,'author'),($5,$2,'mention'),($6,$4,'mention')`, person, best.DocumentID, authorAlternate, alternateExact.DocumentID, mentionFirst, mentionSecond)
 	unclassifiedPersonDocument := addDocument(owner, "unclassified Person match", []queryV1ClassificationSegmentFixture{{Content: "person-only before classification", Pages: []int{6}}}, false).DocumentID
 	run(`INSERT INTO persons_documents(person_id,document_id,role) VALUES ($1,$2,'author')`, person, unclassifiedPersonDocument)
 	addNewlyUploaded(emptyOwner, "only unclassified document")
@@ -223,10 +230,15 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 		Themes        []string `json:"themes"`
 		Relationships []string `json:"relationships"`
 		DocumentTypes []string `json:"document_types"`
+		Limits        struct {
+			MaxNamesPerRole          int `json:"max_names_per_role"`
+			MaxTaxonomyLabelsPerKind int `json:"max_taxonomy_labels_per_kind"`
+		} `json:"limits"`
 	}
 	if optionsResponse.Code != http.StatusOK || json.Unmarshal(optionsResponse.Body.Bytes(), &queryOptions) != nil ||
 		!slices.Contains(queryOptions.Feelings, "joy") || !slices.Contains(queryOptions.Themes, "family_life") ||
-		!slices.Contains(queryOptions.Relationships, "sister") || !slices.Contains(queryOptions.DocumentTypes, "letter") {
+		!slices.Contains(queryOptions.Relationships, "sister") || !slices.Contains(queryOptions.DocumentTypes, "letter") ||
+		queryOptions.Limits.MaxNamesPerRole != 12 || queryOptions.Limits.MaxTaxonomyLabelsPerKind != 13 {
 		t.Fatal("authenticated query-v1 dropdown options were incomplete")
 	}
 	emptyStatus, emptyCohort, _ := queryAs(router, `{"feelings":{"exact":"joy"}}`, emptyToken)
@@ -280,6 +292,54 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 		emotionCitation.SegmentID == themeCitation.SegmentID || len(emotionCitation.Pages) != 2 || emotionCitation.Pages[0] != 2 || emotionCitation.Pages[1] != 5 ||
 		themeCitation.Pages[0] != 7 || !strings.Contains(emotionCitation.SourceURL, "search_span=") {
 		t.Fatal("classification citations were merged, stale, or not ordered through recovered spans")
+	}
+
+	multiCriteria := `{"authors":{"names":["Ada","Grace"]},"mentions":{"names":["Mia","Noah"]},"feelings":{"exact_labels":["excited","hopeful"],"adjacent":["anxious"]},"themes":{"exact_labels":["family_life","political_civic_life"],"adjacent":["war_military_service"]}}`
+	multiStatus, multiResult, _ := query(router, multiCriteria)
+	bestMulti := findQueryV1Card(multiResult, best.DocumentID)
+	alternateMulti := findQueryV1Card(multiResult, alternateExact.DocumentID)
+	if multiStatus != http.StatusOK || multiResult.PossiblePoints != 65 || bestMulti == nil || alternateMulti == nil ||
+		bestMulti.Components["feeling"].Points != 15 || bestMulti.Components["theme"].Points != 15 || bestMulti.Score != 65 ||
+		alternateMulti.Components["feeling"].Points != 15 || alternateMulti.Components["theme"].Points != 15 || alternateMulti.Score != 65 {
+		t.Fatal("multi-label OR matching or once-per-group scoring failed")
+	}
+	multiCitations := func(card *discoveryquery.Card) map[string]discoveryquery.ClassificationEvidence {
+		citations := map[string]discoveryquery.ClassificationEvidence{}
+		for _, evidence := range card.ClassificationEvidence {
+			citations[evidence.Criterion] = evidence
+		}
+		return citations
+	}
+	bestMultiCitations, alternateMultiCitations := multiCitations(bestMulti), multiCitations(alternateMulti)
+	if len(bestMulti.ClassificationEvidence) != 2 || bestMultiCitations["feeling"].Tier != "exact" || bestMultiCitations["feeling"].Label != "excited" ||
+		bestMultiCitations["feeling"].Snippet != "emotion citation passage" || bestMultiCitations["theme"].Label != "family_life" ||
+		len(alternateMulti.ClassificationEvidence) != 2 || alternateMultiCitations["feeling"].Label != "hopeful" || alternateMultiCitations["theme"].Label != "political_civic_life" {
+		t.Fatal("deterministic selected-label citations or exact-over-adjacent precedence failed")
+	}
+	peopleCountByOption := func(card *discoveryquery.Card) map[string]int {
+		counts := map[string]int{}
+		for _, option := range card.PeopleEvidence {
+			counts[option.Option] += len(option.People)
+		}
+		return counts
+	}
+	bestPeople, alternatePeople := peopleCountByOption(bestMulti), peopleCountByOption(alternateMulti)
+	if bestPeople["authors.names"] == 0 || bestPeople["mentions.names"] == 0 ||
+		alternatePeople["authors.names"] == 0 || alternatePeople["mentions.names"] == 0 {
+		t.Fatal("author and mention alternatives were not independently OR-matched")
+	}
+	if findQueryV1Card(multiResult, hiddenExact.DocumentID) != nil {
+		t.Fatal("inaccessible multi-label match entered the authorized result set")
+	}
+	run(`INSERT INTO document_permissions(document_id,user_id,permission) VALUES ($1,$2,'read')`, hiddenExact.DocumentID, owner)
+	status, afterGrant, _ := query(router, multiCriteria)
+	if status != http.StatusOK || findQueryV1Card(afterGrant, hiddenExact.DocumentID) == nil {
+		t.Fatal("newly authorized multi-label match did not enter the current result set")
+	}
+	run(`DELETE FROM document_permissions WHERE document_id=$1 AND user_id=$2`, hiddenExact.DocumentID, owner)
+	status, afterMultiRevoke, body := query(router, multiCriteria)
+	if status != http.StatusOK || findQueryV1Card(afterMultiRevoke, hiddenExact.DocumentID) != nil || bytes.Contains(body, []byte(hiddenExact.DocumentID.String())) {
+		t.Fatal("revoked multi-label evidence leaked into a fresh result")
 	}
 	run(`UPDATE documents SET document_date='2018-02-03' WHERE id=$1`, metadataOnly.DocumentID)
 	status, metadataResult, _ := query(router, `{"date":{"min":"2018","max":"2018"},"feelings":{"exact":"joy"},"themes":{"exact":"family_life"}}`)
@@ -362,7 +422,7 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 	// Both classification output limits use limit+1 and suppress every card.
 	policy := loadQueryTestPolicy(t)
 	policy.Limits.MaxClassificationDocuments = 1
-	status, _, body := query(makeRouter(policy), criteria)
+	status, _, body = query(makeRouter(policy), criteria)
 	if status != http.StatusUnprocessableEntity || !bytes.Contains(body, []byte(`"classification_limited":true`)) || bytes.Contains(body, []byte(`"cards"`)) ||
 		!bytes.Contains(body, []byte(`"result_scope":"top 20 among currently classified documents"`)) ||
 		!bytes.Contains(body, []byte(`"excluded_unclassified_documents":null`)) || !bytes.Contains(body, []byte(`"excluded_document_count_available":false`)) {

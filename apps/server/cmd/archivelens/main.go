@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
+	"github.com/ryangladden/archivelens/apps/server/internal/discoveryquery"
 	"github.com/ryangladden/archivelens/apps/server/internal/documents"
 	"github.com/ryangladden/archivelens/apps/server/internal/httpapi"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
@@ -109,6 +110,9 @@ func main() {
 		discoveryQueryV1, err = httpapi.NewDiscoveryQueryV1Handler(db, cfg.DiscoveryQueryV1Policy, queryEmbedder)
 		if err != nil {
 			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("Discovery query v1 taxonomy startup check failed")
+		}
+		if cfg.DiscoveryAssistedCriteriaAlphaEnabled {
+			discoveryQueryV1.EnableAssistedEntry(discoveryquery.NewAssistedWorkerParser(cfg.WorkerURL, cfg.WorkerServiceToken))
 		}
 	}
 	if cfg.DiscoveryTaxonomySearch {

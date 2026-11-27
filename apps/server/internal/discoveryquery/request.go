@@ -17,31 +17,37 @@ type Request struct {
 	Version  string   `json:"version"`
 	Criteria Criteria `json:"criteria"`
 }
+type PersonCriteria struct {
+	Names              []string `json:"names"`
+	RelationshipToUser string   `json:"relationship_to_user"`
+}
+
+type MentionCriteria struct {
+	Names                []string `json:"names"`
+	RelationshipToAuthor string   `json:"relationship_to_author"`
+	RelationshipsToUser  []string `json:"relationships_to_user"`
+}
+
+type DateCriteria struct {
+	Min string `json:"min"`
+	Max string `json:"max"`
+}
+
+type TaxonomyCriteria struct {
+	Exact       string   `json:"exact"`
+	ExactLabels []string `json:"exact_labels,omitempty"`
+	Adjacent    []string `json:"adjacent"`
+}
+
 type Criteria struct {
-	Authors struct {
-		Names              []string `json:"names"`
-		RelationshipToUser string   `json:"relationship_to_user"`
-	} `json:"authors"`
-	Mentions struct {
-		Names                []string `json:"names"`
-		RelationshipToAuthor string   `json:"relationship_to_author"`
-		RelationshipsToUser  []string `json:"relationships_to_user"`
-	} `json:"mentions"`
-	Date struct {
-		Min string `json:"min"`
-		Max string `json:"max"`
-	} `json:"date"`
-	Feelings struct {
-		Exact    string   `json:"exact"`
-		Adjacent []string `json:"adjacent"`
-	} `json:"feelings"`
-	Themes struct {
-		Exact    string   `json:"exact"`
-		Adjacent []string `json:"adjacent"`
-	} `json:"themes"`
-	Medium       string `json:"medium"`
-	DocumentType string `json:"document_type"`
-	Context      string `json:"context"`
+	Authors      PersonCriteria   `json:"authors"`
+	Mentions     MentionCriteria  `json:"mentions"`
+	Date         DateCriteria     `json:"date"`
+	Feelings     TaxonomyCriteria `json:"feelings"`
+	Themes       TaxonomyCriteria `json:"themes"`
+	Medium       string           `json:"medium"`
+	DocumentType string           `json:"document_type"`
+	Context      string           `json:"context"`
 }
 
 type Unserved struct {
@@ -65,8 +71,8 @@ func ParseRequest(data []byte, policy Policy, emotionLabels, themeLabels, relati
 	if !validNames(c.Authors.Names, policy.Limits.MaxNamesPerRole) || !validNames(c.Mentions.Names, policy.Limits.MaxNamesPerRole) ||
 		!validStringList(c.Mentions.RelationshipsToUser, policy.Limits.MaxMentionRelationshipsToUser, relationships) ||
 		!validOptionalChoice(c.Authors.RelationshipToUser, relationships) || !validOptionalChoice(c.Mentions.RelationshipToAuthor, relationships) ||
-		!validTaxonomy(c.Feelings.Exact, c.Feelings.Adjacent, policy.Limits.MaxAdjacentLabelsPerKind, emotionLabels) ||
-		!validTaxonomy(c.Themes.Exact, c.Themes.Adjacent, policy.Limits.MaxAdjacentLabelsPerKind, themeLabels) ||
+		!validTaxonomy(c.Feelings.Exact, c.Feelings.ExactLabels, c.Feelings.Adjacent, policy.Limits.MaxAdjacentLabelsPerKind, emotionLabels) ||
+		!validTaxonomy(c.Themes.Exact, c.Themes.ExactLabels, c.Themes.Adjacent, policy.Limits.MaxAdjacentLabelsPerKind, themeLabels) ||
 		!validOptionalChoice(c.DocumentType, map[string]bool{"letter": true, "journal": true, "audio": true}) ||
 		!validOptionalChoice(c.Medium, map[string]bool{"script": true, "audio": true}) || !validText(c.Context, policy.Limits.MaxContextChars) {
 		return Request{}, nil, DateRange{}, ErrInvalidRequest
@@ -76,7 +82,7 @@ func ParseRequest(data []byte, policy Policy, emotionLabels, themeLabels, relati
 		return Request{}, nil, DateRange{}, ErrInvalidRequest
 	}
 	selected := hasDate || len(c.Authors.Names) > 0 || c.Authors.RelationshipToUser != "" || len(c.Mentions.Names) > 0 || c.Mentions.RelationshipToAuthor != "" || len(c.Mentions.RelationshipsToUser) > 0 ||
-		c.Feelings.Exact != "" || len(c.Feelings.Adjacent) > 0 || c.Themes.Exact != "" || len(c.Themes.Adjacent) > 0 || c.Medium != "" || c.DocumentType != "" || strings.TrimSpace(c.Context) != ""
+		len(exactTaxonomyLabels(c.Feelings.Exact, c.Feelings.ExactLabels)) > 0 || len(c.Feelings.Adjacent) > 0 || len(exactTaxonomyLabels(c.Themes.Exact, c.Themes.ExactLabels)) > 0 || len(c.Themes.Adjacent) > 0 || c.Medium != "" || c.DocumentType != "" || strings.TrimSpace(c.Context) != ""
 	if !selected {
 		return Request{}, nil, DateRange{}, ErrInvalidRequest
 	}
@@ -116,13 +122,30 @@ func validStringList(values []string, limit int, options map[string]bool) bool {
 	}
 	return true
 }
-func validTaxonomy(exact string, adjacent []string, limit int, options map[string]bool) bool {
-	if len(adjacent) > limit || exact != "" && !options[exact] {
+func exactTaxonomyLabels(legacyExact string, exactLabels []string) []string {
+	if len(exactLabels) > 0 {
+		return exactLabels
+	}
+	if legacyExact != "" {
+		return []string{legacyExact}
+	}
+	return nil
+}
+
+func validTaxonomy(legacyExact string, exactLabels, adjacent []string, limit int, options map[string]bool) bool {
+	if legacyExact != "" && len(exactLabels) > 0 || len(adjacent) > limit || len(exactLabels)+len(adjacent) > limit+1 {
+		return false
+	}
+	selectedExact := exactTaxonomyLabels(legacyExact, exactLabels)
+	if len(selectedExact) > limit+1 {
 		return false
 	}
 	seen := map[string]bool{}
-	if exact != "" {
-		seen[exact] = true
+	for _, v := range selectedExact {
+		if !options[v] || seen[v] {
+			return false
+		}
+		seen[v] = true
 	}
 	for _, v := range adjacent {
 		if !options[v] || seen[v] {

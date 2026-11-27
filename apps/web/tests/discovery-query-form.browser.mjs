@@ -14,10 +14,11 @@ const user = {
 };
 
 const queryOptions = {
-  feelings: ['joy', 'sadness'],
-  themes: ['family_life'],
+  feelings: ['joy', 'sadness', 'anxious', 'fear'],
+  themes: ['family_life', 'political_civic_life', 'war_military_service'],
   relationships: ['sister'],
-  document_types: ['letter']
+  document_types: ['letter'],
+  limits: { max_names_per_role: 12, max_taxonomy_labels_per_kind: 13 }
 };
 
 test('confirmed Discovery query updates its summary and resets confirmation/results on edits', { timeout: 120_000 }, async (t) => {
@@ -87,10 +88,26 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
   assert.equal(await confirmation.isDisabled(), true);
   assert.equal(await submit.isDisabled(), true);
 
+  await page.getByRole('textbox', { name: 'Author name 1' }).fill('Alex');
+  await page.getByRole('button', { name: 'Add another author name' }).click();
+  await page.getByRole('textbox', { name: 'Author name 2' }).fill('alex');
+  await page.getByText('Name alternatives must be unique within each role (case-insensitively).').waitFor();
+  assert.equal(await confirmation.isDisabled(), true, 'duplicate names should not be confirmable');
+  await page.getByRole('textbox', { name: 'Author name 2' }).fill('Casey');
+  await page.getByRole('textbox', { name: 'Mentioned Person name 1' }).fill('Sam');
+  await page.getByRole('button', { name: 'Add another mentioned Person name' }).click();
+  await page.getByRole('textbox', { name: 'Mentioned Person name 2' }).fill('Morgan');
   await page.getByLabel('Describe the passage meaning to check').fill('a family journey');
   await page.getByText('Semantic context: a family journey', { exact: true }).waitFor();
-  await page.getByLabel('Exact feeling').selectOption('joy');
-  await page.getByText('Exact feeling: joy', { exact: true }).waitFor();
+  await page.getByRole('checkbox', { name: 'Exact feeling: joy' }).check();
+  await page.getByRole('checkbox', { name: 'Exact feeling: sadness' }).check();
+  await page.getByRole('checkbox', { name: 'Adjacent feeling: anxious' }).check();
+  assert.equal(await page.getByRole('checkbox', { name: 'Adjacent feeling: joy' }).isDisabled(), true, 'the same label cannot be exact and adjacent');
+  await page.getByRole('checkbox', { name: 'Exact theme: family_life' }).check();
+  await page.getByRole('checkbox', { name: 'Exact theme: political_civic_life' }).check();
+  await page.getByRole('checkbox', { name: 'Adjacent theme: war_military_service' }).check();
+  await page.getByText('Exact feelings (any): joy, sadness', { exact: true }).waitFor();
+  await page.getByText('Exact themes (any): family_life, political_civic_life', { exact: true }).waitFor();
   assert.equal(await confirmation.isEnabled(), true, 'selection should enable the confirmation checkbox');
   assert.equal(await submit.isDisabled(), true, 'query must remain disabled until confirmation');
 
@@ -99,7 +116,12 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
   await submit.click();
   await page.getByRole('heading', { name: 'Checked results' }).waitFor();
   assert.equal(submittedCriteria.length, 1);
-  assert.equal(submittedCriteria[0].feelings.exact, 'joy');
+  assert.deepEqual(submittedCriteria[0].authors.names, ['Alex', 'Casey']);
+  assert.deepEqual(submittedCriteria[0].mentions.names, ['Sam', 'Morgan']);
+  assert.deepEqual(submittedCriteria[0].feelings.exact_labels, ['joy', 'sadness']);
+  assert.deepEqual(submittedCriteria[0].feelings.adjacent, ['anxious']);
+  assert.deepEqual(submittedCriteria[0].themes.exact_labels, ['family_life', 'political_civic_life']);
+  assert.deepEqual(submittedCriteria[0].themes.adjacent, ['war_military_service']);
   assert.equal(submittedCriteria[0].context, 'a family journey');
 
   await page.getByLabel('Describe the passage meaning to check').fill('another safe test phrase');

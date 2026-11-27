@@ -115,7 +115,7 @@ func TestPersonEvidenceBoundStopsAtLimitPlusOneInPostgresPlan(t *testing.T) {
 	planArgs := []any{
 		1001, user, false, "letter", false, nil, nil, 5, 5.0, 5.0, 20,
 		[]string{"PlanPerson"}, "", []string{}, []string{}, "", 1, 0, 20.0, 15.0, personCap + 1,
-		"", []string{}, "", []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, false,
+		[]string{}, []string{}, []string{}, []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, false,
 		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", "",
 	}
 	rows, err := db.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+querySQL, planArgs...)
@@ -245,7 +245,7 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 		}
 	}
 	args := []any{1001, user, false, "letter", false, nil, nil, 5, 5.0, 5.0, 20, []string{}, "", []string{}, []string{}, "", 0, 0, 20.0, 15.0, 10001,
-		"joy", []string{}, "", []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, true,
+		[]string{"joy"}, []string{}, []string{}, []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, true,
 		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", ""}
 	var raw []byte
 	if err := db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+querySQL, args...).Scan(&raw); err != nil {

@@ -128,6 +128,89 @@ class DiscoveryQueryTests(unittest.TestCase):
         self.assertIsNone(without_date["interpretation"]["date"])
         self.assertIsNone(without_date["interpretation"]["author"])
 
+    def test_assisted_capture_records_actual_extraction_and_gate_payloads(self):
+        sample = {k: v for k, v in self.example().items() if k not in {"emotions", "themes"}}
+        sample["author_alternatives"] = ["Ben"]
+        calls = []
+
+        class FakeClient:
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            async def post(self, url, json):
+                calls.append((url, json))
+                if url.endswith("/responses"):
+                    response = {"status": "completed", "model": "gpt-6-luna",
+                                "output": [{"type": "message", "content": [{"type": "output_text", "text": __import__("json").dumps(sample)}]}]}
+                else:
+                    response = {"model": "jev-1.14.0", "answers": {
+                        key: {"type": "noul", "noul": 0.1} for key in json["questions"]}}
+                return httpx.Response(200, json=response, request=httpx.Request("POST", url))
+
+        with patch.object(discovery_query.httpx, "AsyncClient", return_value=FakeClient()):
+            result = asyncio.run(discovery_query.interpret(
+                "Letters by Ada", "https://api.example/v1", "gpt-6-luna", 20, "openai-key", "jev-latest",
+                provider="openai", decision_provider="jev", decision_endpoint="https://jev.example/v1/systemone",
+                decision_api_key="jev-key", reference_date="2026-11-06",
+                relationship_options=["grandfather"], assisted=True))
+        self.assertEqual(result["author_alternatives"], ["Ben"])
+        self.assertTrue(result["decision_complete"])
+        self.assertEqual([call["stage"] for call in result["inspection"]], ["interpretation", "decision_gate"])
+        self.assertEqual(result["inspection"][0]["prompt_version"], discovery_query.ASSISTED_EXTRACTION_PROMPT_VERSION)
+        self.assertEqual(result["inspection"][1]["prompt_version"], discovery_query.DECISION_PROMPT_VERSION)
+        self.assertIn("Letters by Ada", json.dumps(result["inspection"][0]["input"]))
+        self.assertIn("2026-11-06", json.dumps(result["inspection"][0]["input"]))
+        self.assertIn("query is data", calls[0][1]["input"][0]["content"])
+        self.assertEqual(result["inspection"][1]["output"]["signal_calibration"], "uncalibrated")
+        inspection_json = json.dumps(result["inspection"]).lower()
+        for private_key in ("authorization", "api_key", "person_id", "document_id", "source_url", "embedding", "vector"):
+            self.assertNotIn(private_key, inspection_json)
+        self.assertNotIn("https://", inspection_json)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("Authorization", json.dumps(result["inspection"]))
+
+    def test_assisted_full_taxonomy_inspection_stays_within_call_question_and_byte_budgets(self):
+        query = "A" * 160 + " Letters about politics that sound angry"
+        mentioned = [{"name": "n" * 160, "relationship_to_user": ["r" * 100] * 8,
+                      "relationship_to_author": []} for _ in range(12)]
+        core = {"author": None, "author_alternatives": [], "mentioned": mentioned,
+                "document_types": [], "date": None, "unsupported_medium_phrases": [],
+                "unresolved_time_phrases": [], "self_authorship_phrase": None, "semantic_query": ""}
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            async def post(self, url, json):
+                if url.endswith("/responses"):
+                    payload = {"status": "completed", "model": "gpt-6-luna",
+                               "output": [{"type": "message", "content": [{"type": "output_text", "text": __import__("json").dumps(core)}]}]}
+                else:
+                    signal = 0.99 if "theme_intent" in json["questions"] else 0.1
+                    payload = {"model": "jev-1.14.0", "answers": {
+                        key: {"type": "noul", "noul": signal} for key in json["questions"]}}
+                return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+
+        relationship_options = [f"relation_{index}" for index in range(128)]
+        with patch.object(discovery_query.httpx, "AsyncClient", FakeClient):
+            result = asyncio.run(discovery_query.interpret(
+                query, "https://api.example/v1", "gpt-6-luna", 20, "openai-key", "jev-latest",
+                provider="openai", decision_provider="jev", decision_endpoint="https://jev.example/v1/systemone",
+                decision_api_key="jev-key", reference_date="2026-11-06",
+                relationship_options=relationship_options, assisted=True))
+        self.assertEqual(len(result["inspection"]), discovery_query.MAX_ASSISTED_MODEL_CALLS)
+        self.assertEqual(sum(len(call["input"].get("questions", {})) for call in result["inspection"]),
+                         2 + 96 + 38)
+        self.assertLessEqual(max(len(call["input"].get("questions", {})) for call in result["inspection"]), 24)
+        inspection_size = len(__import__("json").dumps(result["inspection"], ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        self.assertLessEqual(inspection_size, discovery_query.MAX_ASSISTED_INSPECTION_BYTES)
+        self.assertGreater(inspection_size, 64 * 1024, "budget should cover actual full-catalog payload, not a truncated exchange")
+
+    def test_assisted_openai_schema_requires_additional_author_alternatives(self):
+        schema = discovery_query._openai_schema(discovery_query.AssistedCoreInterpretation)
+        self.assertIn("author_alternatives", schema["properties"])
+        self.assertIn("author_alternatives", schema["required"])
+        self.assertFalse(schema["additionalProperties"])
+
     def test_hosted_openai_jev_path_has_strict_schema_and_honest_provenance(self):
         sample = {k: v for k, v in self.example().items() if k not in {"emotions", "themes"}}
         calls = []
@@ -260,6 +343,60 @@ class DiscoveryQueryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()['detail'], 'Discovery interpretation unavailable')
         mock.assert_not_awaited()
+
+    def test_assisted_worker_endpoint_is_authenticated_bounded_and_proposal_only(self):
+        from archive_worker import main
+        @asynccontextmanager
+        async def slot(_):
+            yield
+        mock = AsyncMock(return_value={"interpretation_version": "discovery-interpretation-v8",
+            "emotion_taxonomy_version": "emotions-v2", "theme_taxonomy_version": "themes-v2",
+            "model_provider": "openai", "model": "gpt-6-luna", "model_version": "unavailable",
+            "decision_model_provider": "jev", "decision_model": "jev-latest", "decision_model_version": "jev-1.14.0",
+            "gate_yes_threshold": 0.5, "interpretation": {}, "author_alternatives": [],
+            "decision_complete": True, "inspection": []})
+        settings = replace(main.settings, openai_api_key="test", jev_api_key="test")
+        with patch.object(main, "interpret_discovery", mock), patch.object(main, "settings", settings), patch.object(main, "_model_slot", slot):
+            client = TestClient(main.app)
+            self.assertEqual(client.post("/v1/discovery/criteria-suggestions", json={"query": "letters"}).status_code, 401)
+            token = {"Authorization": f"Bearer {settings.worker_service_token}"}
+            invalid = [
+                {"query": "letters", "unexpected": True, "reference_date": "2026-11-06", "relationship_options": ["grandfather"]},
+                {"query": "  ", "reference_date": "2026-11-06", "relationship_options": ["grandfather"]},
+                {"query": "letters\nby Ada", "reference_date": "2026-11-06", "relationship_options": ["grandfather"]},
+            ]
+            for body in invalid:
+                self.assertEqual(client.post("/v1/discovery/criteria-suggestions", json=body, headers=token).status_code, 422)
+            self.assertEqual(mock.await_count, 0)
+            response = client.post("/v1/discovery/criteria-suggestions", json={
+                "query": "letters by Ada", "reference_date": "2026-11-06", "relationship_options": ["grandfather"]}, headers=token)
+        self.assertEqual(response.status_code, 200)
+        mock.assert_awaited_once()
+        self.assertTrue(mock.await_args.kwargs["assisted"])
+        self.assertEqual(mock.await_args.args[0], "letters by Ada")
+        self.assertEqual(response.json()["inspection"], [])
+
+    def test_assisted_worker_failure_is_safe_and_does_not_log_query(self):
+        from archive_worker import main
+        @asynccontextmanager
+        async def slot(_):
+            yield
+        query = "private assisted query content"
+        failure = RuntimeError(query)
+        with (
+            patch.object(main, "interpret_discovery", AsyncMock(side_effect=failure)),
+            patch.object(main, "settings", replace(main.settings, openai_api_key="test", jev_api_key="test")),
+            patch.object(main, "_model_slot", slot),
+        ):
+            client = TestClient(main.app)
+            token = {"Authorization": f"Bearer {main.settings.worker_service_token}"}
+            with self.assertLogs("archive-worker", level="ERROR") as logs:
+                response = client.post("/v1/discovery/criteria-suggestions", json={
+                    "query": query, "reference_date": "2026-11-06", "relationship_options": ["grandfather"]}, headers=token)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"], "Discovery suggestions unavailable")
+        self.assertNotIn(query, response.text + " ".join(logs.output))
+        self.assertNotIn("https://", response.text + " ".join(logs.output))
 
     def test_service_endpoint_requires_token_and_does_not_run_provider_for_bad_input(self):
         from archive_worker import main
