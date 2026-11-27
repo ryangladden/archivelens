@@ -25,11 +25,13 @@ POST /v1/jobs/normalization
 POST /v1/jobs/segmentation
 POST /v1/jobs/classification
 POST /v1/jobs/embedding
-POST /v1/embeddings/query
+POST /v1/embeddings/query  # authenticated query embedding for semantic context
 POST /v1/discovery/interpret  # preliminary service-only interpretation; no public Discovery search yet
 POST /v1/validate/person-portrait
 POST /v1/transcribe/line
 ```
+
+The authenticated `POST /v1/embeddings/query` request accepts only `{ "query": "..." }` (up to 512 characters); it rejects extra fields, including client-supplied vectors. Go sends the selected context once per confirmed context search using the worker-service bearer token and a finite request deadline. The worker returns the query vector with provider, model, model-version, configuration-version, dimensions, and metric metadata. Go validates this profile and vector before use; it does not log query text or vector data. This query-embedding call is not Discovery intent interpretation.
 
 The authenticated Discovery interpretation request is `{ "query": "...",
 "reference_date": "YYYY-MM-DD", "relationship_options": ["..."] }`;

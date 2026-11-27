@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -115,6 +116,7 @@ func TestPersonEvidenceBoundStopsAtLimitPlusOneInPostgresPlan(t *testing.T) {
 		1001, user, false, "letter", false, nil, nil, 5, 5.0, 5.0, 20,
 		[]string{"PlanPerson"}, "", []string{}, []string{}, "", 1, 0, 20.0, 15.0, personCap + 1,
 		"", []string{}, "", []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, false,
+		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", "",
 	}
 	rows, err := db.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+querySQL, planArgs...)
 	if err != nil {
@@ -122,6 +124,9 @@ func TestPersonEvidenceBoundStopsAtLimitPlusOneInPostgresPlan(t *testing.T) {
 	}
 	defer rows.Close()
 	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			t.Fatalf("bounded Discovery SQL plan returned no profile: %v", err)
+		}
 		t.Fatal("bounded Discovery SQL plan returned no profile")
 	}
 	var planJSON []byte
@@ -167,7 +172,7 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 		}
 		return job, attempt
 	}
-	for i := 0; i < 250; i++ {
+	for i := 0; i < 1000; i++ {
 		document, artifact, transcription, normalization, segmentation, classification := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 		if _, err := db.Exec(ctx, `INSERT INTO documents(id,title,document_type,medium,original_filename,declared_mime_type,upload_state) VALUES ($1,'low-match profile','letter','visual','source.png','image/png','uploaded')`, document); err != nil {
 			t.Fatal("isolated low-match profile document setup failed")
@@ -182,6 +187,7 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 		normJob, normAttempt := insertJob(document, "normalization")
 		segJob, segAttempt := insertJob(document, "segmentation")
 		classJob, classAttempt := insertJob(document, "classification")
+		embedJob, embedAttempt := insertJob(document, "embedding")
 		stamp := time.Date(2026, time.January, 1, 0, 0, i, 0, time.UTC)
 		if _, err := db.Exec(ctx, `INSERT INTO transcription_versions(id,document_id,source_artifact_id,job_id,method,provider_type,model,model_version,configuration_version,status,attempt_id,expected_span_count,updated_at) VALUES ($1,$2,$3,$4,'fixture','fixture','fixture','fixture','fixture','succeeded',$5,1,$6)`, transcription, document, artifact, transJob, transAttempt, stamp); err != nil {
 			t.Fatal("isolated low-match profile transcription setup failed")
@@ -219,9 +225,28 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 		if _, err := db.Exec(ctx, `INSERT INTO segment_classifications(id,classification_run_id,segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores) VALUES ($1,$2,$3,$4,$5::jsonb,'{}'::jsonb,'','[]'::jsonb,'[]'::jsonb,'{}'::jsonb)`, uuid.New(), classification, segment, hash, label); err != nil {
 			t.Fatal("isolated low-match profile evidence setup failed")
 		}
+		embeddingRun := uuid.New()
+		if _, err := db.Exec(ctx, `INSERT INTO embedding_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,dimensions,metric,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'ollama','bge-m3','sha256:profile','segment-content-v1',768,'cosine',1,'succeeded',$6)`, embeddingRun, document, segmentation, embedJob, embedAttempt, stamp); err != nil {
+			t.Fatal("isolated low-match embedding run setup failed")
+		}
+		similarity := 0.1
+		if i == 0 {
+			similarity = 0.9
+		}
+		vectorValues := make([]string, 768)
+		vectorValues[0] = fmt.Sprintf("%.8f", similarity)
+		vectorValues[1] = fmt.Sprintf("%.8f", math.Sqrt(1-similarity*similarity))
+		for j := 2; j < len(vectorValues); j++ {
+			vectorValues[j] = "0"
+		}
+		vectorLiteral := "[" + strings.Join(vectorValues, ",") + "]"
+		if _, err := db.Exec(ctx, `INSERT INTO segment_embeddings(id,embedding_run_id,segment_id,content_sha256,dimensions,embedding,is_current) VALUES ($1,$2,$3,$4,768,$5::vector,true)`, uuid.New(), embeddingRun, segment, hash, vectorLiteral); err != nil {
+			t.Fatal("isolated low-match embedding setup failed")
+		}
 	}
 	args := []any{1001, user, false, "letter", false, nil, nil, 5, 5.0, 5.0, 20, []string{}, "", []string{}, []string{}, "", 0, 0, 20.0, 15.0, 10001,
-		"joy", []string{}, "", []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, true}
+		"joy", []string{}, "", []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, true,
+		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", ""}
 	var raw []byte
 	if err := db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+querySQL, args...).Scan(&raw); err != nil {
 		t.Fatal("low-match full-query plan failed")
@@ -237,7 +262,27 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 	if err := json.Unmarshal(raw, &profile); err != nil || len(profile) != 1 || profile[0].Plan.ActualRows != 1 {
 		t.Fatalf("low-match profile did not produce its single checked candidate: %v", err)
 	}
-	t.Logf("synthetic low-match classification query: 250 complete authorized documents, 1 matching segment, output_rows=1, execution_ms=%.3f, shared_hits=%d, shared_reads=%d; not production latency", profile[0].ExecutionTime, profile[0].Plan.SharedHitBlocks, profile[0].Plan.SharedReadBlocks)
+	t.Logf("synthetic low-match classification query: 1000 complete authorized documents, 1 matching segment, output_rows=1, execution_ms=%.3f, shared_hits=%d, shared_reads=%d; not production latency", profile[0].ExecutionTime, profile[0].Plan.SharedHitBlocks, profile[0].Plan.SharedReadBlocks)
+
+	contextArgs := append([]any(nil), args...)
+	contextArgs[32], contextArgs[33], contextArgs[34] = true, 10001, 100001
+	contextArgs[35], contextArgs[36] = 0.3, 20.0
+	contextArgs[37], contextArgs[38], contextArgs[39], contextArgs[40] = "ollama", "bge-m3", "sha256:profile", "segment-content-v1"
+	contextArgs[41], contextArgs[42] = 768, "cosine"
+	queryVector := make([]string, 768)
+	queryVector[0] = "1"
+	for i := 1; i < len(queryVector); i++ {
+		queryVector[i] = "0"
+	}
+	contextArgs[43] = "[" + strings.Join(queryVector, ",") + "]"
+	if err := db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+querySQL, contextArgs...).Scan(&raw); err != nil {
+		t.Fatal("low-match exact-context plan failed")
+	}
+	profile = nil
+	if err := json.Unmarshal(raw, &profile); err != nil || len(profile) != 1 || profile[0].Plan.ActualRows != 1 {
+		t.Fatalf("exact context profile did not return its one checked hit: %v", err)
+	}
+	t.Logf("synthetic exact-context profile: 1000 authorized classified documents/segments, 1 above-cutoff hit, exact full-scope scan, output_rows=1, execution_ms=%.3f, shared_hits=%d, shared_reads=%d; not production latency", profile[0].ExecutionTime, profile[0].Plan.SharedHitBlocks, profile[0].Plan.SharedReadBlocks)
 }
 
 func verifyQueryDeadlineWithoutPartialCards(t *testing.T, ctx context.Context, db *pgxpool.Pool, user uuid.UUID) {

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from archive_worker import main
 
@@ -44,6 +45,14 @@ def test_query_embedding_uses_the_configured_segment_profile(monkeypatch):
         "metric": "cosine",
         "embedding": [0.1, 0.2],
     }
+
+
+def test_query_embedding_request_accepts_configured_length_and_rejects_client_vectors():
+    assert len(main.QueryEmbeddingRequest(query="x" * 512).query) == 512
+    with pytest.raises(ValidationError):
+        main.QueryEmbeddingRequest(query="x" * 513)
+    with pytest.raises(ValidationError):
+        main.QueryEmbeddingRequest(query="safe", embedding=[1.0, 0.0])
 
 
 def test_query_embedding_rejects_empty_or_control_text():

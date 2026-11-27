@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -17,7 +18,17 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
 	"github.com/ryangladden/archivelens/apps/server/internal/discoveryquery"
+	"github.com/ryangladden/archivelens/apps/server/internal/documents"
 )
+
+type fixedDiscoveryQueryEmbedder struct{ calls int }
+
+func (e *fixedDiscoveryQueryEmbedder) EmbedQuery(_ context.Context, _ string) (documents.QueryEmbedding, error) {
+	e.calls++
+	vector := make([]float64, 768)
+	vector[0] = 1
+	return documents.QueryEmbedding{ProviderType: "ollama", Model: "bge-m3", ModelVersion: "sha256:test", ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Embedding: vector}, nil
+}
 
 func loadQueryTestPolicy(t *testing.T) discoveryquery.Policy {
 	t.Helper()
@@ -61,7 +72,8 @@ func TestDiscoveryQueryV1FullSchemaScoresAllEligibleBeforeTop20(t *testing.T) {
 	// This high-scoring but inaccessible row must not enter candidate scoring.
 	private := id(901)
 	run(`INSERT INTO documents(id,title,document_type,medium,document_date,document_date_precision,original_filename,declared_mime_type,upload_state) VALUES ($1,'private','letter','visual','2020-01-01','day','x','text/plain','uploaded')`, private)
-	handler, err := NewDiscoveryQueryV1Handler(db, loadQueryTestPolicy(t))
+	embedder := &fixedDiscoveryQueryEmbedder{}
+	handler, err := NewDiscoveryQueryV1Handler(db, loadQueryTestPolicy(t), embedder)
 	if err != nil {
 		t.Fatal("v1 option vocabulary unavailable", err)
 	}
@@ -128,14 +140,14 @@ func TestDiscoveryQueryV1FullSchemaScoresAllEligibleBeforeTop20(t *testing.T) {
 	if status != 200 || len(out["cards"].([]any)) != 0 {
 		t.Fatalf("valid empty search was not an empty success (status=%d)", status)
 	}
-	// Unsupported-only is 422, distinct from the valid empty success.
+	// Context-only search is served by one worker stub and discloses incomplete coverage.
 	status, out = call(`{"version":"discovery-query-v1","criteria":{"context":"journey"}}`)
-	if status != 422 || out["unserved_criteria"] == nil {
-		t.Fatalf("unsupported-only search was not disclosed (status=%d)", status)
+	if status != 200 || out["context_coverage"] == nil || len(out["cards"].([]any)) != 0 || embedder.calls != 1 {
+		t.Fatalf("context-only query did not return checked empty coverage (status=%d calls=%d)", status, embedder.calls)
 	}
 	status, out = call(`{"version":"discovery-query-v1","criteria":{"authors":{"names":["Ryan"]},"context":"journey"}}`)
-	if status != 200 || len(out["unserved_criteria"].([]any)) != 1 {
-		t.Fatalf("supported Person query did not disclose its unsupported addition (status=%d)", status)
+	if status != 200 || len(out["unserved_criteria"].([]any)) != 0 || embedder.calls != 2 {
+		t.Fatalf("mixed context and Person query was not served once (status=%d calls=%d)", status, embedder.calls)
 	}
 	// Overflow is signaled before returning any top-20 subset.
 	policy := loadQueryTestPolicy(t)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +24,10 @@ var (
 	ErrPersonEvidenceLimit         = errors.New("Discovery Person evidence row limit exceeded")
 	ErrClassificationDocumentLimit = errors.New("Discovery classification document limit exceeded")
 	ErrClassificationEvidenceLimit = errors.New("Discovery classification evidence row limit exceeded")
+	ErrContextDocumentLimit        = errors.New("Discovery context document limit exceeded")
+	ErrContextSegmentLimit         = errors.New("Discovery context segment limit exceeded")
+	ErrContextProfileUnavailable   = errors.New("Discovery context embedding profile unavailable")
+	ErrContextUnavailable          = errors.New("Discovery context unavailable")
 	ErrQueryTimeout                = errors.New("Discovery SQL query deadline exceeded")
 	ErrUnavailable                 = errors.New("Discovery query unavailable")
 )
@@ -64,6 +70,36 @@ type ClassificationEvidence struct {
 	PagesTruncated         bool      `json:"pages_truncated"`
 	SourceURL              string    `json:"source_url"`
 }
+type ContextEmbedding struct {
+	ProviderType         string
+	Model                string
+	ModelVersion         string
+	ConfigurationVersion string
+	Dimensions           int
+	Metric               string
+	Vector               []float64
+}
+type ContextEvidence struct {
+	Similarity             float64   `json:"similarity"`
+	Points                 float64   `json:"points"`
+	Snippet                string    `json:"snippet"`
+	Truncated              bool      `json:"truncated"`
+	SegmentID              uuid.UUID `json:"segment_id"`
+	TranscriptionVersionID uuid.UUID `json:"transcription_version_id"`
+	NormalizationVersionID uuid.UUID `json:"normalization_version_id"`
+	SegmentationRunID      uuid.UUID `json:"segmentation_run_id"`
+	EmbeddingRunID         uuid.UUID `json:"embedding_run_id"`
+	FirstSpanID            uuid.UUID `json:"first_span_id"`
+	LastSpanID             uuid.UUID `json:"last_span_id"`
+	Pages                  []int     `json:"pages"`
+	PagesTruncated         bool      `json:"pages_truncated"`
+	SourceURL              string    `json:"source_url"`
+}
+type ContextCoverage struct {
+	ResultScope                    string `json:"result_scope"`
+	MissingEmbeddingDocuments      *int   `json:"missing_embedding_documents"`
+	MissingEmbeddingCountAvailable bool   `json:"missing_embedding_count_available"`
+}
 type Card struct {
 	DocumentID             uuid.UUID                `json:"document_id"`
 	Title                  string                   `json:"title"`
@@ -71,10 +107,14 @@ type Card struct {
 	Components             map[string]Component     `json:"components"`
 	PeopleEvidence         []PersonOptionEvidence   `json:"people_evidence"`
 	ClassificationEvidence []ClassificationEvidence `json:"classification_evidence"`
+	ContextEvidence        *ContextEvidence         `json:"context_evidence,omitempty"`
 	SourceURL              string                   `json:"source_url"`
 }
 
-const TaxonomyCohortResultScope = "top 20 among currently classified documents"
+const (
+	TaxonomyCohortResultScope = "top 20 among currently classified documents"
+	ContextResultScope        = "top 20 by currently verified evidence"
+)
 
 type TaxonomyCohort struct {
 	ResultScope                    string `json:"result_scope"`
@@ -82,13 +122,14 @@ type TaxonomyCohort struct {
 	ExcludedDocumentCountAvailable bool   `json:"excluded_document_count_available"`
 }
 type Result struct {
-	ScoreVersion      string          `json:"score_version"`
-	EffectiveCriteria Criteria        `json:"effective_criteria"`
-	Unserved          []Unserved      `json:"unserved_criteria"`
-	PossiblePoints    float64         `json:"possible_points"`
-	CandidateLimited  bool            `json:"candidate_limited"`
-	TaxonomyCohort    *TaxonomyCohort `json:"taxonomy_cohort,omitempty"`
-	Cards             []Card          `json:"cards"`
+	ScoreVersion      string           `json:"score_version"`
+	EffectiveCriteria Criteria         `json:"effective_criteria"`
+	Unserved          []Unserved       `json:"unserved_criteria"`
+	PossiblePoints    float64          `json:"possible_points"`
+	CandidateLimited  bool             `json:"candidate_limited"`
+	TaxonomyCohort    *TaxonomyCohort  `json:"taxonomy_cohort,omitempty"`
+	ContextCoverage   *ContextCoverage `json:"context_coverage,omitempty"`
+	Cards             []Card           `json:"cards"`
 }
 type Store struct {
 	DB     *pgxpool.Pool
@@ -98,7 +139,7 @@ type Store struct {
 // Search scores every member of the complete bounded eligible set in one
 // repeatable-read snapshot. Taxonomy queries rank only the complete current-classification
 // cohort; Person and classification evidence are bounded at max+1 before materialization.
-func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved []Unserved, date DateRange) (Result, error) {
+func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved []Unserved, date DateRange, embeddings ...ContextEmbedding) (Result, error) {
 	if s.DB == nil || user == uuid.Nil || s.Policy.Validate() != nil {
 		return Result{}, ErrUnavailable
 	}
@@ -108,9 +149,22 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 	feelingGroup := c.Feelings.Exact != "" || len(c.Feelings.Adjacent) > 0
 	themeGroup := c.Themes.Exact != "" || len(c.Themes.Adjacent) > 0
 	taxonomyGroup := feelingGroup || themeGroup
+	contextGroup := strings.TrimSpace(c.Context) != ""
+	var contextEmbedding *ContextEmbedding
+	if len(embeddings) > 1 {
+		return Result{}, ErrContextUnavailable
+	}
+	if contextGroup {
+		if len(embeddings) != 1 || !validContextEmbedding(embeddings[0]) {
+			return Result{}, ErrContextUnavailable
+		}
+		contextEmbedding = &embeddings[0]
+	} else if len(embeddings) != 0 {
+		return Result{}, ErrContextUnavailable
+	}
 	authorOptionCount := boolInt(len(c.Authors.Names) > 0) + boolInt(c.Authors.RelationshipToUser != "")
 	mentionOptionCount := boolInt(len(c.Mentions.Names) > 0) + len(c.Mentions.RelationshipsToUser) + boolInt(c.Mentions.RelationshipToAuthor != "")
-	if !typeGroup && !dateGroup && !feelingGroup && !themeGroup && authorOptionCount == 0 && mentionOptionCount == 0 {
+	if !typeGroup && !dateGroup && !feelingGroup && !themeGroup && !contextGroup && authorOptionCount == 0 && mentionOptionCount == 0 {
 		return Result{}, ErrNoServiceableCriteria
 	}
 	possible := 0.0
@@ -132,10 +186,16 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 	if themeGroup {
 		possible += s.Policy.Weights.Theme.Exact
 	}
+	if contextGroup {
+		possible += s.Policy.Weights.Context
+	}
 	result := Result{ScoreVersion: s.Policy.ScoreVersion, EffectiveCriteria: c,
 		Unserved: append([]Unserved{}, unserved...), PossiblePoints: possible, Cards: []Card{}}
 	if taxonomyGroup {
 		result.TaxonomyCohort = &TaxonomyCohort{ResultScope: TaxonomyCohortResultScope}
+	}
+	if contextGroup {
+		result.ContextCoverage = &ContextCoverage{ResultScope: ContextResultScope}
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, time.Duration(s.Policy.Limits.SQLQueryTimeoutMS)*time.Millisecond)
@@ -159,6 +219,13 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 	if !typeGroup {
 		databaseType = "letter" // valid enum sentinel; unsupported audio is not queried
 	}
+	contextProvider, contextModel, contextModelVersion, contextConfiguration, contextMetric, vectorLiteral := "", "", "", "", "", ""
+	contextDimensions := 768
+	if contextEmbedding != nil {
+		contextProvider, contextModel, contextModelVersion = contextEmbedding.ProviderType, contextEmbedding.Model, contextEmbedding.ModelVersion
+		contextConfiguration, contextMetric, contextDimensions = contextEmbedding.ConfigurationVersion, contextEmbedding.Metric, contextEmbedding.Dimensions
+		vectorLiteral = pgVectorLiteral(contextEmbedding.Vector)
+	}
 	queryRows, err := tx.Query(queryCtx, querySQL,
 		s.Policy.Limits.MaxEligibleDocuments+1, user, typeGroup, databaseType, dateGroup, min, max,
 		s.Policy.Date.NearWindowYears, s.Policy.Weights.Date, s.Policy.Weights.DocumentType,
@@ -168,28 +235,55 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		c.Feelings.Exact, c.Feelings.Adjacent, c.Themes.Exact, c.Themes.Adjacent,
 		s.Policy.Limits.MaxClassificationDocuments+1, s.Policy.Limits.MaxClassificationEvidenceRows+1,
 		s.Policy.Weights.Feeling.Exact, s.Policy.Weights.Feeling.Adjacent,
-		s.Policy.Weights.Theme.Exact, s.Policy.Weights.Theme.Adjacent, taxonomyGroup)
+		s.Policy.Weights.Theme.Exact, s.Policy.Weights.Theme.Adjacent, taxonomyGroup,
+		contextGroup, s.Policy.Limits.MaxContextDocuments+1, s.Policy.Limits.MaxContextSegments+1,
+		s.Policy.Context.ProvisionalMinCosineSimilarity, s.Policy.Weights.Context, contextProvider, contextModel,
+		contextModelVersion, contextConfiguration, contextDimensions, contextMetric, vectorLiteral)
 	if err != nil {
 		return withQueryDeadline(queryCtx, result, err)
 	}
 	for queryRows.Next() {
 		var personEvidenceLimited, classificationDocumentsLimited, classificationEvidenceLimited bool
+		var contextDocumentsLimited, contextSegmentsLimited, contextProfileIncompatible bool
+		var contextMissingCount pgtype.Int8
 		var excludedUnclassifiedCount pgtype.Int8
 		var eligibleCount pgtype.Int8
 		var id pgtype.UUID
 		var title, statusType, statusDate pgtype.Text
-		var datePoints, typePoints, authorPoints, mentionPoints, feelingPoints, themePoints, score pgtype.Float8
+		var datePoints, typePoints, authorPoints, mentionPoints, feelingPoints, themePoints, contextPoints, contextSimilarity, score pgtype.Float8
 		var feelingStatus, themeStatus pgtype.Text
-		var evidenceJSON, classificationEvidenceJSON []byte
+		var evidenceJSON, classificationEvidenceJSON, contextEvidenceJSON []byte
 		if err = queryRows.Scan(&personEvidenceLimited, &classificationDocumentsLimited, &classificationEvidenceLimited,
+			&contextDocumentsLimited, &contextSegmentsLimited, &contextProfileIncompatible, &contextMissingCount,
 			&eligibleCount, &id, &title, &statusType, &statusDate,
-			&datePoints, &typePoints, &authorPoints, &mentionPoints, &feelingPoints, &feelingStatus, &themePoints, &themeStatus, &score,
-			&evidenceJSON, &classificationEvidenceJSON, &excludedUnclassifiedCount); err != nil {
+			&datePoints, &typePoints, &authorPoints, &mentionPoints, &feelingPoints, &feelingStatus, &themePoints, &themeStatus, &contextPoints, &contextSimilarity, &score,
+			&evidenceJSON, &classificationEvidenceJSON, &contextEvidenceJSON, &excludedUnclassifiedCount); err != nil {
 			break
 		}
 		if classificationDocumentsLimited {
 			err = ErrClassificationDocumentLimit
 			break
+		}
+		if contextGroup {
+			if contextDocumentsLimited {
+				err = ErrContextDocumentLimit
+				break
+			}
+			if contextSegmentsLimited {
+				err = ErrContextSegmentLimit
+				break
+			}
+			if contextProfileIncompatible {
+				err = ErrContextProfileUnavailable
+				break
+			}
+			if !contextMissingCount.Valid || contextMissingCount.Int64 < 0 {
+				err = errors.New("invalid internal Discovery context coverage")
+				break
+			}
+			missing := int(contextMissingCount.Int64)
+			result.ContextCoverage.MissingEmbeddingDocuments = &missing
+			result.ContextCoverage.MissingEmbeddingCountAvailable = true
 		}
 		if result.TaxonomyCohort != nil {
 			if !excludedUnclassifiedCount.Valid {
@@ -266,6 +360,16 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		if themeGroup {
 			components["theme"] = Component{themePoints.Float64, s.Policy.Weights.Theme.Exact, themeStatus.String}
 		}
+		if contextGroup {
+			status := personStatusUnknown
+			if contextSimilarity.Valid {
+				status = personStatusNoVerifiedMatch
+				if contextSimilarity.Float64 > s.Policy.Context.ProvisionalMinCosineSimilarity {
+					status = personStatusMatched
+				}
+			}
+			components["context"] = Component{contextPoints.Float64, s.Policy.Weights.Context, status}
+		}
 		classificationEvidence := []ClassificationEvidence{}
 		if len(classificationEvidenceJSON) > 0 {
 			if err = json.Unmarshal(classificationEvidenceJSON, &classificationEvidence); err != nil {
@@ -293,9 +397,28 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		if err != nil {
 			break
 		}
+		var contextEvidence *ContextEvidence
+		if len(contextEvidenceJSON) > 0 && string(contextEvidenceJSON) != "null" {
+			var citation ContextEvidence
+			if err = json.Unmarshal(contextEvidenceJSON, &citation); err != nil || citation.SegmentID == uuid.Nil || citation.TranscriptionVersionID == uuid.Nil ||
+				citation.NormalizationVersionID == uuid.Nil || citation.SegmentationRunID == uuid.Nil || citation.EmbeddingRunID == uuid.Nil || citation.FirstSpanID == uuid.Nil || citation.LastSpanID == uuid.Nil ||
+				math.IsNaN(citation.Similarity) || math.IsInf(citation.Similarity, 0) || citation.Similarity < -1 || citation.Similarity > 1 ||
+				math.IsNaN(citation.Points) || math.IsInf(citation.Points, 0) || citation.Points < 0 || citation.Points > s.Policy.Weights.Context {
+				err = errors.New("invalid internal Discovery context source")
+				break
+			}
+			citation.Snippet, citation.Truncated = boundedCitationSnippet(citation.Snippet, citation.Truncated)
+			citation.Pages = append([]int{}, citation.Pages...)
+			if len(citation.Pages) > 500 {
+				citation.Pages = citation.Pages[:500]
+				citation.PagesTruncated = true
+			}
+			citation.SourceURL = "/documents/" + documentID.String() + "?search_span=" + citation.FirstSpanID.String()
+			contextEvidence = &citation
+		}
 		result.Cards = append(result.Cards, Card{DocumentID: documentID, Title: title.String, Score: score.Float64,
 			Components: components, PeopleEvidence: peopleEvidence, ClassificationEvidence: classificationEvidence,
-			SourceURL: "/documents/" + documentID.String()})
+			ContextEvidence: contextEvidence, SourceURL: "/documents/" + documentID.String()})
 	}
 	if err == nil {
 		err = queryRows.Err()
@@ -305,6 +428,7 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		result.Cards = []Card{}
 		if deadlineErr := queryDeadlineError(queryCtx, err); deadlineErr != nil {
 			clearExcludedCount(result.TaxonomyCohort)
+			clearContextCount(result.ContextCoverage)
 			return result, deadlineErr
 		}
 		if errors.Is(err, ErrCandidateLimit) {
@@ -319,12 +443,25 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		if errors.Is(err, ErrClassificationEvidenceLimit) {
 			return result, ErrClassificationEvidenceLimit
 		}
+		if errors.Is(err, ErrContextDocumentLimit) {
+			clearContextCount(result.ContextCoverage)
+			return result, ErrContextDocumentLimit
+		}
+		if errors.Is(err, ErrContextSegmentLimit) {
+			clearContextCount(result.ContextCoverage)
+			return result, ErrContextSegmentLimit
+		}
+		if errors.Is(err, ErrContextProfileUnavailable) {
+			clearContextCount(result.ContextCoverage)
+			return result, ErrContextProfileUnavailable
+		}
 		return result, diagnostics.At(err)
 	}
 	if err = tx.Commit(queryCtx); err != nil {
 		result.Cards = []Card{}
 		if deadlineErr := queryDeadlineError(queryCtx, err); deadlineErr != nil {
 			clearExcludedCount(result.TaxonomyCohort)
+			clearContextCount(result.ContextCoverage)
 			return result, deadlineErr
 		}
 		return result, diagnostics.At(err)
@@ -336,6 +473,7 @@ func withQueryDeadline(ctx context.Context, result Result, err error) (Result, e
 	if deadlineErr := queryDeadlineError(ctx, err); deadlineErr != nil {
 		result.Cards = []Card{}
 		clearExcludedCount(result.TaxonomyCohort)
+		clearContextCount(result.ContextCoverage)
 		return result, deadlineErr
 	}
 	return result, diagnostics.At(err)
@@ -360,6 +498,37 @@ func clearExcludedCount(cohort *TaxonomyCohort) {
 	}
 	cohort.ExcludedUnclassifiedDocuments = nil
 	cohort.ExcludedDocumentCountAvailable = false
+}
+func clearContextCount(coverage *ContextCoverage) {
+	if coverage == nil {
+		return
+	}
+	coverage.MissingEmbeddingDocuments = nil
+	coverage.MissingEmbeddingCountAvailable = false
+}
+func validContextEmbedding(profile ContextEmbedding) bool {
+	if profile.ProviderType != "ollama" && profile.ProviderType != "openai" || profile.Model == "" || !validText(profile.Model, 200) || strings.TrimSpace(profile.Model) != profile.Model ||
+		profile.ModelVersion == "" || !validText(profile.ModelVersion, 200) || strings.TrimSpace(profile.ModelVersion) != profile.ModelVersion || profile.ConfigurationVersion != "segment-content-v1" ||
+		(profile.Dimensions != 768 && profile.Dimensions != 1024 && profile.Dimensions != 1536) || profile.Metric != "cosine" || len(profile.Vector) != profile.Dimensions {
+		return false
+	}
+	nonzero := false
+	for _, value := range profile.Vector {
+		if math.IsNaN(value) || math.IsInf(value, 0) || math.Abs(value) > math.MaxFloat32 {
+			return false
+		}
+		if float32(value) != 0 {
+			nonzero = true
+		}
+	}
+	return nonzero
+}
+func pgVectorLiteral(vector []float64) string {
+	values := make([]string, len(vector))
+	for i, value := range vector {
+		values[i] = strconv.FormatFloat(value, 'g', -1, 64)
+	}
+	return "[" + strings.Join(values, ",") + "]"
 }
 
 const (
@@ -395,10 +564,10 @@ func boolInt(value bool) int {
 	return 0
 }
 
-// Person-match, classification-document, and selected classification-evidence
-// production are cut off at policy limit plus one before materialization. Taxonomy
-// queries exclude documents outside the complete current-classification cohort;
-// every eligible cohort member is scored before top-20 ordering.
+// Person-match, classification-document/evidence, context-document, and current
+// embedding-segment production are cut off at policy limit plus one before full
+// scoring. Taxonomy queries exclude documents outside the complete current cohort;
+// context hits join the other supported candidates before top-20 ordering.
 const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
     SELECT a.document_id, 'authors.names'::text AS option_key, 'authors.names'::text AS criterion,
            p.id AS person_id, concat_ws(' ',p.first_name,p.last_name) AS person_name, 'author'::text AS role,
@@ -619,6 +788,64 @@ const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
 ), metadata_candidates AS MATERIALIZED (
     SELECT m.id FROM metadata_candidates_raw m
     WHERE NOT $32::boolean OR EXISTS (SELECT 1 FROM classification_cohort cohort WHERE cohort.document_id=m.id)
+), context_documents_raw AS NOT MATERIALIZED (
+    SELECT d.id AS document_id FROM documents d
+    JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$2
+    WHERE $33::boolean AND d.upload_state='uploaded' AND d.medium='visual'
+      AND (NOT $32::boolean OR EXISTS (SELECT 1 FROM classification_cohort cohort WHERE cohort.document_id=d.id))
+), context_documents_bounded AS MATERIALIZED (
+    SELECT document_id FROM context_documents_raw LIMIT $34::int
+), context_segments_raw AS NOT MATERIALIZED (
+    SELECT docs.document_id,seg.id AS segment_id,transcription.id AS transcription_version_id,
+      normalized.id AS normalization_version_id,segmentation.id AS segmentation_run_id,embedding_run.id AS embedding_run_id,
+      segmentation.expected_segment_count,seg.first_span_id,seg.last_span_id,seg.content,embedding_run.provider_type,embedding_run.model,
+      embedding_run.model_version,embedding_run.configuration_version,embedding_run.dimensions,embedding_run.metric,
+      e.id AS embedding_id
+    FROM context_documents_bounded docs
+    JOIN documents d ON d.id=docs.document_id
+    JOIN LATERAL (SELECT id FROM transcription_versions t WHERE t.document_id=d.id AND t.status='succeeded'
+      ORDER BY t.updated_at DESC,t.id DESC LIMIT 1) transcription ON true
+    JOIN LATERAL (SELECT id FROM normalization_versions n WHERE n.document_id=d.id AND n.status='succeeded'
+      AND n.transcription_version_id=transcription.id ORDER BY n.updated_at DESC,n.id DESC LIMIT 1) normalized ON true
+    JOIN LATERAL (SELECT id,expected_segment_count FROM segmentation_runs sr WHERE sr.document_id=d.id
+      AND sr.normalization_version_id=normalized.id AND sr.status='succeeded'
+      ORDER BY sr.updated_at DESC,sr.id DESC LIMIT 1) segmentation ON true
+    JOIN document_segments seg ON seg.segmentation_run_id=segmentation.id
+    JOIN document_spans first_span ON first_span.id=seg.first_span_id AND first_span.transcription_version_id=transcription.id
+    JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=transcription.id
+      AND (first_span.reading_order,first_span.ordinal)<=(last_span.reading_order,last_span.ordinal)
+    JOIN embedding_runs embedding_run ON embedding_run.document_id=d.id AND embedding_run.segmentation_run_id=segmentation.id
+      AND embedding_run.status='succeeded' AND embedding_run.expected_segment_count=segmentation.expected_segment_count
+    JOIN segment_embeddings e ON e.embedding_run_id=embedding_run.id AND e.segment_id=seg.id AND e.is_current
+      AND e.dimensions=embedding_run.dimensions AND vector_dims(e.embedding)=embedding_run.dimensions
+      AND e.content_sha256=encode(sha256(convert_to(seg.content,'UTF8')),'hex')
+), context_segments_bounded AS MATERIALIZED (
+    SELECT * FROM context_segments_raw LIMIT $35::int
+), context_segments_counted AS NOT MATERIALIZED (
+    SELECT bounded.*,count(*) OVER (PARTITION BY document_id,embedding_run_id,expected_segment_count)::int AS observed_segment_count
+    FROM context_segments_bounded bounded
+), context_segments_complete AS MATERIALIZED (
+    SELECT * FROM context_segments_counted
+    WHERE observed_segment_count=expected_segment_count
+), context_embedding_summary AS MATERIALIZED (
+    SELECT (SELECT count(*)::int FROM context_segments_bounded) AS row_count,count(*)::int AS complete_row_count,
+      count(*) FILTER (WHERE source.provider_type=$38::text AND source.model=$39::text AND source.model_version=$40::text
+        AND source.configuration_version=$41::text AND source.dimensions=$42::int AND source.metric=$43::text)::int AS profile_count
+    FROM context_segments_complete source
+), context_matches_raw AS NOT MATERIALIZED (
+    SELECT source.*,1.0-(e.embedding <=> NULLIF($44::text,'')::vector) AS similarity
+    FROM context_segments_complete source
+    JOIN segment_embeddings e ON e.id=source.embedding_id
+    WHERE source.provider_type=$38::text AND source.model=$39::text AND source.model_version=$40::text
+      AND source.configuration_version=$41::text AND source.dimensions=$42::int AND source.metric=$43::text
+), context_best AS MATERIALIZED (
+    SELECT DISTINCT ON (document_id) *,
+      CASE WHEN similarity>$36::float8 THEN $37::float8*(similarity-$36::float8)/(1.0-$36::float8) ELSE 0::float8 END AS context_points
+    FROM context_matches_raw ORDER BY document_id,similarity DESC,segment_id ASC
+), context_census_summary AS MATERIALIZED (
+    SELECT count(*)::int AS row_count,
+      count(*) FILTER (WHERE best.document_id IS NULL)::int AS missing_count
+    FROM context_documents_bounded docs LEFT JOIN context_best best ON best.document_id=docs.document_id
 ), eligible AS MATERIALIZED (
     SELECT candidate.id FROM (
       SELECT id FROM metadata_candidates
@@ -626,6 +853,8 @@ const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
       SELECT document_id AS id FROM person_matches_bounded
       UNION
       SELECT document_id AS id FROM classification_matches_bounded
+      UNION
+      SELECT document_id AS id FROM context_best WHERE similarity>$36::float8
     ) candidate LIMIT $1::int
 ), classification_group_scores AS MATERIALIZED (
     SELECT document_id,
@@ -679,24 +908,34 @@ const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
         THEN CASE WHEN COALESCE(cgs.feeling_matched,false) THEN 'matched' ELSE 'no_verified_match' END ELSE 'not_requested' END AS feeling_status,
       COALESCE(cgs.theme_points,0)::float8 AS theme_points,
       CASE WHEN $24::text<>'' OR cardinality($25::text[])>0
-        THEN CASE WHEN COALESCE(cgs.theme_matched,false) THEN 'matched' ELSE 'no_verified_match' END ELSE 'not_requested' END AS theme_status
+        THEN CASE WHEN COALESCE(cgs.theme_matched,false) THEN 'matched' ELSE 'no_verified_match' END ELSE 'not_requested' END AS theme_status,
+      COALESCE(context.context_points,0)::float8 AS context_points,context.similarity AS context_similarity
     FROM eligible e JOIN documents d ON d.id=e.id JOIN person_scores ps ON ps.id=e.id
     LEFT JOIN classification_group_scores cgs ON cgs.document_id=e.id
+    LEFT JOIN context_best context ON context.document_id=e.id
 ), ranked AS MATERIALIZED (
-    SELECT *,date_points+type_points+author_points+mention_points+feeling_points+theme_points AS total_score,count(*) OVER() AS eligible_count
+    SELECT *,date_points+type_points+author_points+mention_points+feeling_points+theme_points+context_points AS total_score,count(*) OVER() AS eligible_count
     FROM scored ORDER BY total_score DESC,id ASC LIMIT $11::int
 )
 SELECT checked.row_count >= $21::int AS person_evidence_limited,
        census.row_count >= $26::int AS classification_documents_limited,
        class_evidence.row_count >= $27::int AS classification_evidence_limited,
+       context_census.row_count >= $34::int AS context_documents_limited,
+       context_embeddings.row_count >= $35::int AS context_segments_limited,
+       context_embeddings.complete_row_count>0 AND context_embeddings.profile_count=0 AS context_profile_incompatible,
+       context_census.missing_count AS context_missing_count,
        r.eligible_count,r.id,r.title,r.type_status,r.date_status,r.date_points,r.type_points,
-       r.author_points,r.mention_points,r.feeling_points,r.feeling_status,r.theme_points,r.theme_status,r.total_score,
-       COALESCE(evidence.data,'[]'::jsonb),COALESCE(classification_evidence.data,'[]'::jsonb),census.excluded_count
+       r.author_points,r.mention_points,r.feeling_points,r.feeling_status,r.theme_points,r.theme_status,r.context_points,r.context_similarity,r.total_score,
+       COALESCE(evidence.data,'[]'::jsonb),COALESCE(classification_evidence.data,'[]'::jsonb),context_evidence.data,census.excluded_count
 FROM person_evidence_summary checked
 CROSS JOIN classification_census_summary census
 CROSS JOIN classification_evidence_summary class_evidence
+CROSS JOIN context_embedding_summary context_embeddings
+CROSS JOIN context_census_summary context_census
 LEFT JOIN ranked r ON checked.row_count < $21::int AND census.row_count < $26::int
   AND class_evidence.row_count < $27::int
+  AND context_census.row_count < $34::int AND context_embeddings.row_count < $35::int
+  AND NOT (context_embeddings.complete_row_count>0 AND context_embeddings.profile_count=0)
 LEFT JOIN LATERAL (
     SELECT jsonb_agg(jsonb_build_object('option',option_key,'points',points,'people',people) ORDER BY option_key) AS data
     FROM (
@@ -738,4 +977,25 @@ LEFT JOIN LATERAL (
       AND seg.segmentation_run_id=support.segmentation_run_id
     WHERE support.document_id=r.id
 ) classification_evidence ON true
+LEFT JOIN LATERAL (
+    SELECT jsonb_build_object(
+      'similarity',best.similarity,'points',best.context_points,'snippet',left(seg.content,401),'truncated',char_length(seg.content)>400,
+      'segment_id',seg.id,'transcription_version_id',best.transcription_version_id,'normalization_version_id',best.normalization_version_id,
+      'segmentation_run_id',best.segmentation_run_id,'embedding_run_id',best.embedding_run_id,
+      'first_span_id',seg.first_span_id,'last_span_id',seg.last_span_id,
+      'pages',ARRAY(SELECT linked.page_number FROM (
+        SELECT DISTINCT page.page_number FROM document_spans span
+        JOIN page_spans page_link ON page_link.span_id=span.id
+        JOIN pages page ON page.id=page_link.page_id AND page.document_id=r.id
+        WHERE span.transcription_version_id=best.transcription_version_id
+          AND (span.reading_order,span.ordinal) BETWEEN (first_span.reading_order,first_span.ordinal)
+            AND (last_span.reading_order,last_span.ordinal)
+        ORDER BY page.page_number LIMIT 501
+      ) linked ORDER BY linked.page_number)
+    ) AS data
+    FROM context_best best JOIN document_segments seg ON seg.id=best.segment_id AND seg.segmentation_run_id=best.segmentation_run_id
+    JOIN document_spans first_span ON first_span.id=seg.first_span_id AND first_span.transcription_version_id=best.transcription_version_id
+    JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=best.transcription_version_id
+    WHERE best.document_id=r.id AND best.similarity>$36::float8
+) context_evidence ON true
 ORDER BY r.total_score DESC,r.id ASC`

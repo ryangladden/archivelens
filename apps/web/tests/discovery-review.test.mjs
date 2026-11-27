@@ -225,7 +225,7 @@ test('confirmed Discovery query uses only reviewed dropdown criteria and validat
     date: { min: '', max: '' }, feelings: { exact: 'joy', adjacent: [] },
     themes: { exact: '', adjacent: [] }, medium: '', document_type: 'letter', context: ''
   };
-  const response = { score_version: 'discovery-score-v1-increment-3', effective_criteria: criteria, unserved_criteria: [],
+  const response = { score_version: 'discovery-score-v1-increment-4', effective_criteria: criteria, unserved_criteria: [],
     possible_points: 45, candidate_limited: false,
     taxonomy_cohort: { result_scope: 'top 20 among currently classified documents', excluded_unclassified_documents: 2, excluded_document_count_available: true },
     cards: [{ document_id: draftId, title: 'Checked source', score: 30,

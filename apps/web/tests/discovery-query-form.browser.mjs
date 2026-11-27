@@ -58,15 +58,20 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
       const body = route.request().postDataJSON();
       submittedCriteria.push(body.criteria);
       await route.fulfill({ json: {
-        score_version: 'discovery-score-v1-increment-3',
+        score_version: 'discovery-score-v1-increment-4',
         effective_criteria: body.criteria,
         unserved_criteria: [],
-        possible_points: 15,
+        possible_points: 35,
         candidate_limited: false,
         taxonomy_cohort: {
           result_scope: 'top 20 among currently classified documents',
           excluded_unclassified_documents: 0,
           excluded_document_count_available: true
+        },
+        context_coverage: {
+          result_scope: 'top 20 by currently verified evidence',
+          missing_embedding_documents: 2,
+          missing_embedding_count_available: true
         },
         cards: []
       } });
@@ -82,6 +87,8 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
   assert.equal(await confirmation.isDisabled(), true);
   assert.equal(await submit.isDisabled(), true);
 
+  await page.getByLabel('Describe the passage meaning to check').fill('a family journey');
+  await page.getByText('Semantic context: a family journey', { exact: true }).waitFor();
   await page.getByLabel('Exact feeling').selectOption('joy');
   await page.getByText('Exact feeling: joy', { exact: true }).waitFor();
   assert.equal(await confirmation.isEnabled(), true, 'selection should enable the confirmation checkbox');
@@ -93,9 +100,10 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
   await page.getByRole('heading', { name: 'Checked results' }).waitFor();
   assert.equal(submittedCriteria.length, 1);
   assert.equal(submittedCriteria[0].feelings.exact, 'joy');
+  assert.equal(submittedCriteria[0].context, 'a family journey');
 
-  await page.getByLabel('Exact feeling').selectOption('sadness');
-  await page.getByText('Exact feeling: sadness', { exact: true }).waitFor();
+  await page.getByLabel('Describe the passage meaning to check').fill('another safe test phrase');
+  await page.getByText('Semantic context: another safe test phrase', { exact: true }).waitFor();
   assert.equal(await confirmation.isChecked(), false, 'changing a selection must clear confirmation');
   assert.equal(await submit.isDisabled(), true, 'changed criteria require confirmation again');
   assert.equal(await page.getByRole('heading', { name: 'Checked results' }).count(), 0, 'changing a selection must clear prior results');

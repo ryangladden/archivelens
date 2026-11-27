@@ -8,7 +8,7 @@ import (
 func queryTestPolicy() Policy {
 	p := Policy{}
 	p.Version = "discovery-query-v1-draft"
-	p.ScoreVersion = "discovery-score-v1-increment-3"
+	p.ScoreVersion = "discovery-score-v1-increment-4"
 	p.Limits.PageSize = 20
 	p.Limits.MaxEligibleDocuments = 1000
 	p.Limits.MaxPersonEvidenceRows = 10000
@@ -18,6 +18,8 @@ func queryTestPolicy() Policy {
 	p.Limits.MaxMentionRelationshipsToUser = 12
 	p.Limits.MaxAdjacentLabelsPerKind = 12
 	p.Limits.MaxContextChars = 512
+	p.Limits.MaxContextDocuments = 500
+	p.Limits.MaxContextSegments = 5000
 	p.Limits.SQLQueryTimeoutMS = 5000
 	p.Date.NearWindowYears = 5
 	p.Weights.Author = 20
@@ -55,6 +57,13 @@ func TestRequestRejectsDuplicateUnknownMalformedAndInvertedOptions(t *testing.T)
 		}
 	}
 }
+func TestRequestServesContextAlongsideOtherSupportedCriteria(t *testing.T) {
+	request, unserved, _, err := ParseRequest([]byte(`{"version":"discovery-query-v1","criteria":{"authors":{"names":["Alex"]},"context":"a checked passage"}}`), queryTestPolicy(), map[string]bool{}, map[string]bool{}, map[string]bool{})
+	if err != nil || len(unserved) != 0 || request.Criteria.Context != "a checked passage" {
+		t.Fatalf("context criterion is not served: %#v %v", unserved, err)
+	}
+}
+
 func TestRequestServesPersonCriteriaAndKeepsUnsupportedCriteriaUnserved(t *testing.T) {
 	body := []byte(`{"version":"discovery-query-v1","criteria":{"authors":{"names":["Alex","Private alias"],"relationship_to_user":"sister"},"mentions":{"names":["Sam"],"relationship_to_author":"brother","relationships_to_user":["friend","wife"]},"feelings":{"exact":"excited"}}}`)
 	request, unserved, _, err := ParseRequest(body, queryTestPolicy(), map[string]bool{"excited": true}, map[string]bool{}, map[string]bool{"sister": true, "brother": true, "friend": true, "wife": true})

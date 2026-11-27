@@ -46,9 +46,15 @@ func (w *WorkerQueryEmbedder) EmbedQuery(ctx context.Context, query string) (Que
 	if response.StatusCode != http.StatusOK {
 		return QueryEmbedding{}, fmt.Errorf("query embedding worker returned HTTP %d", response.StatusCode)
 	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
+	if err != nil || len(data) > 2<<20 {
+		return QueryEmbedding{}, fmt.Errorf("query embedding worker returned an invalid response")
+	}
 	var result QueryEmbedding
-	if err := json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&result); err != nil {
-		return QueryEmbedding{}, fmt.Errorf("query embedding worker returned an invalid response: %w", err)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&result) != nil || decoder.Decode(new(any)) != io.EOF {
+		return QueryEmbedding{}, fmt.Errorf("query embedding worker returned an invalid response")
 	}
 	return result, nil
 }

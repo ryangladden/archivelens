@@ -26,6 +26,7 @@
   let themeExact = '';
   let themeAdjacent = '';
   let documentType = '';
+  let contextText = '';
 
   onMount(() => { void initialize(); });
   async function initialize() {
@@ -62,6 +63,7 @@
     if (value.themes.exact) selected.push(`Exact theme: ${value.themes.exact}`);
     if (value.themes.adjacent.length) selected.push(`Adjacent theme: ${value.themes.adjacent.join(', ')}`);
     if (value.document_type) selected.push(`Document type: ${value.document_type}`);
+    if (value.context) selected.push(`Semantic context: ${value.context}`);
     return selected;
   }
   $: draftCriteria = {
@@ -70,7 +72,7 @@
     date: { min: minDate.trim(), max: maxDate.trim() },
     feelings: { exact: feelingExact, adjacent: feelingAdjacent ? [feelingAdjacent] : [] },
     themes: { exact: themeExact, adjacent: themeAdjacent ? [themeAdjacent] : [] },
-    medium: '', document_type: documentType, context: ''
+    medium: '', document_type: documentType, context: contextText.trim()
   } satisfies DiscoveryQueryCriteria;
   $: draftSummary = selectionSummary(draftCriteria);
   $: taxonomyConflict = (draftCriteria.feelings.exact !== '' && draftCriteria.feelings.exact === draftCriteria.feelings.adjacent[0]) ||
@@ -104,7 +106,7 @@
   <AppShell {user} active="discovery">
     <main class="query-page">
       <header>
-        <p class="eyebrow">Development test · no model calls</p>
+        <p class="eyebrow">Confirmed query · context uses one authenticated embedding request</p>
         <h1>Confirmed Discovery query</h1>
         <p class="muted">Choose only criteria this query version checks. Review the exact selections and explicitly confirm before sending them. Names are search text, not confirmed identity; the server checks current permissions and evidence.</p>
       </header>
@@ -129,6 +131,11 @@
               <label>Through (inclusive; YYYY or YYYY-MM-DD)<input bind:value={maxDate} maxlength="10" placeholder="2024-12-31" oninput={resetConfirmation} /></label></div>
           </fieldset>
           <fieldset disabled={busy}>
+            <legend>Semantic context</legend>
+            <label>Describe the passage meaning to check<textarea bind:value={contextText} maxlength="512" rows="4" oninput={resetConfirmation} autocomplete="off"></textarea></label>
+            <p class="hint">The exact text is sent to the authenticated embedding worker once per search. It is not interpreted as a query plan. Context matches require checked current evidence.</p>
+          </fieldset>
+          <fieldset disabled={busy}>
             <legend>Current classification labels</legend>
             <div class="label-grid">
               <label>Exact feeling<select bind:value={feelingExact} onchange={resetConfirmation}><option value="">Not selected</option>{#each options?.feelings ?? [] as label}<option value={label} disabled={label === feelingAdjacent}>{label.replaceAll('_', ' ')}</option>{/each}</select></label>
@@ -145,7 +152,7 @@
             <label class="confirm-row"><input type="checkbox" bind:checked={confirmed} disabled={busy || draftSummary.length === 0 || taxonomyConflict} /> I confirm these are the criteria I want to search.</label>
             <button class="button primary" type="submit" disabled={!canSubmit}>{busy ? 'Checking current evidence…' : 'Run confirmed query'}</button>
           </section>
-          <details class="notice"><summary>Not served by this query</summary><p>Medium (including audio), audio document type, and semantic context are not searched. No model interpretation or provider call is made.</p></details>
+          <details class="notice"><summary>Not served by this query</summary><p>Medium (including audio) and audio document type are not searched. Context search uses one query-embedding worker call; it does not use Discovery interpretation.</p></details>
         </form>
         {#if error}<p role="alert" class="error">{error}</p>{/if}
         {#if result}
@@ -154,6 +161,14 @@
             <p>Effective criteria ({result.score_version}):</p>
             {#if selectionSummary(result.effective_criteria).length}<ul>{#each selectionSummary(result.effective_criteria) as item}<li>{item}</li>{/each}</ul>{:else}<p>No serviceable effective criteria were returned.</p>{/if}
             {#if result.unserved_criteria.length}<div class="notice"><h3>Not searched</h3><ul>{#each result.unserved_criteria as item}<li>{componentName(item.criterion)} is not served by this version.</li>{/each}</ul></div>{/if}
+            {#if result.context_coverage}
+              <div class="notice" role="status"><p>Context scope: <strong>{result.context_coverage.result_scope}</strong>.</p>
+                {#if result.context_coverage.missing_embedding_count_available && result.context_coverage.missing_embedding_documents !== null}
+                  <p>{result.context_coverage.missing_embedding_documents} permitted uploaded visual documents in this context scope have no usable current embedding{#if result.taxonomy_cohort} within the currently classified cohort{/if}.</p>
+                  {#if result.context_coverage.missing_embedding_documents > 0}<p>Embedding coverage is incomplete; an empty result is not an archive-wide no-match.</p>{/if}
+                {:else}<p>Missing-embedding count unavailable because the complete context census or evidence set exceeded its work bound.</p>{/if}
+              </div>
+            {/if}
             {#if result.taxonomy_cohort}
               <div class="notice" role="status"><p>Scope: <strong>{result.taxonomy_cohort.result_scope}</strong>.</p>
                 {#if result.taxonomy_cohort.excluded_document_count_available && result.taxonomy_cohort.excluded_unclassified_documents !== null}
@@ -170,6 +185,15 @@
                   <h3>{card.title}</h3><p><strong>{card.score} / {result.possible_points} points</strong></p>
                   <h4>Score reasons</h4><ul class="reasons">{#each Object.entries(card.components) as [key, component]}<li><strong>{componentName(key)}:</strong> {component.points} / {component.possible} · {component.status.replaceAll('_', ' ')}</li>{/each}</ul>
                   {#if card.people_evidence.length}<h4>Checked Person evidence</h4><ul>{#each card.people_evidence as evidence}<li>{componentName(evidence.option)}: {evidence.people.map((person) => person.person_name).join(', ')}{#if evidence.people.some((person) => person.relationship)} ({evidence.people.filter((person) => person.relationship).map((person) => person.relationship).join(', ')}){/if}</li>{/each}</ul>{/if}
+                  {#if card.context_evidence}
+                    <h4>Checked context evidence</h4>
+                    <div class="citation"><p><strong>Context: {card.components.context?.points ?? card.context_evidence.points} / {card.components.context?.possible ?? 20} points</strong></p>
+                      <p>Raw cosine similarity: {card.context_evidence.similarity.toFixed(3)} (uncalibrated; not a relevance percentage).</p>
+                      <blockquote>{card.context_evidence.snippet}{#if card.context_evidence.truncated}…{/if}</blockquote>
+                      {#if card.context_evidence.pages.length}<p>Cited pages: {card.context_evidence.pages.join(', ')}{#if card.context_evidence.pages_truncated} (list truncated){/if}</p>{/if}
+                      <a href={card.context_evidence.source_url}>Open checked context passage</a>
+                    </div>
+                  {/if}
                   {#if card.classification_evidence.length}<h4>Checked classification citations</h4>
                     {#each card.classification_evidence as evidence}
                       <div class="citation"><p><strong>{componentName(evidence.criterion)} · {evidence.tier} · {evidence.label.replaceAll('_', ' ')}</strong></p>
@@ -198,7 +222,8 @@
   fieldset { border: 1px solid var(--border, #ccd2d9); border-radius: .6rem; margin: .8rem 0; padding: .8rem 1rem; display: grid; gap: .65rem; }
   legend { font-weight: 650; padding: 0 .3rem; }
   label { display: grid; gap: .3rem; }
-  input:not([type="checkbox"]), select { width: 100%; max-width: 38rem; min-height: 2.5rem; padding: .45rem .55rem; border: 1px solid #83909a; border-radius: .35rem; color: inherit; background: var(--surface, #fff); font: inherit; }
+  input:not([type="checkbox"]), select, textarea { width: 100%; max-width: 38rem; min-height: 2.5rem; padding: .45rem .55rem; border: 1px solid #83909a; border-radius: .35rem; color: inherit; background: var(--surface, #fff); font: inherit; }
+  textarea { resize: vertical; }
   .date-grid, .label-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; }
   .confirmation { border-top: 1px solid var(--border, #ccd2d9); margin-top: 1rem; padding-top: .7rem; }
   .confirm-row { display: flex; align-items: flex-start; gap: .5rem; margin: 1rem 0; }

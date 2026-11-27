@@ -23,6 +23,8 @@ type Policy struct {
 		MaxMentionRelationshipsToUser int `json:"max_mention_relationships_to_user"`
 		MaxAdjacentLabelsPerKind      int `json:"max_adjacent_labels_per_kind"`
 		MaxContextChars               int `json:"max_context_chars"`
+		MaxContextDocuments           int `json:"max_context_documents"`
+		MaxContextSegments            int `json:"max_context_segments"`
 		SQLQueryTimeoutMS             int `json:"sql_query_timeout_ms"`
 	} `json:"limits"`
 	Date struct {
@@ -45,7 +47,7 @@ type Policy struct {
 		Context      float64 `json:"context"`
 	} `json:"weights"`
 	Context struct {
-		ProposedMinCosineSimilarity        float64 `json:"proposed_min_cosine_similarity"`
+		ProvisionalMinCosineSimilarity     float64 `json:"provisional_min_cosine_similarity"`
 		RequiresProfileValidationBeforeUse bool    `json:"requires_profile_validation_before_use"`
 	} `json:"context"`
 }
@@ -64,13 +66,14 @@ func LoadPolicy(reader io.Reader) (Policy, error) {
 	return p, nil
 }
 func (p Policy) Validate() error {
-	if p.Version != "discovery-query-v1-draft" || p.ScoreVersion != "discovery-score-v1-increment-3" ||
+	if p.Version != "discovery-query-v1-draft" || p.ScoreVersion != "discovery-score-v1-increment-4" ||
 		p.Limits.PageSize != 20 || p.Limits.MaxEligibleDocuments < 1 || p.Limits.MaxEligibleDocuments > 10000 ||
 		p.Limits.MaxPersonEvidenceRows < 1 || p.Limits.MaxPersonEvidenceRows > 100000 ||
 		p.Limits.MaxClassificationDocuments < 1 || p.Limits.MaxClassificationDocuments > 100000 ||
 		p.Limits.MaxClassificationEvidenceRows < 1 || p.Limits.MaxClassificationEvidenceRows > 100000 ||
 		p.Limits.MaxNamesPerRole < 1 || p.Limits.MaxNamesPerRole > 100 || p.Limits.MaxMentionRelationshipsToUser < 1 || p.Limits.MaxMentionRelationshipsToUser > 100 ||
 		p.Limits.MaxAdjacentLabelsPerKind < 1 || p.Limits.MaxAdjacentLabelsPerKind > 100 || p.Limits.MaxContextChars < 1 || p.Limits.MaxContextChars > 4096 ||
+		p.Limits.MaxContextDocuments < 1 || p.Limits.MaxContextDocuments > 100000 || p.Limits.MaxContextSegments < 1 || p.Limits.MaxContextSegments > 1000000 ||
 		p.Limits.SQLQueryTimeoutMS < 100 || p.Limits.SQLQueryTimeoutMS > 60000 ||
 		p.Date.NearWindowYears < 1 || p.Date.NearWindowYears > 100 {
 		return ErrInvalidPolicy
@@ -83,7 +86,7 @@ func (p Policy) Validate() error {
 	}
 	if p.Weights.Feeling.Adjacent > p.Weights.Feeling.Exact || p.Weights.Theme.Adjacent > p.Weights.Theme.Exact ||
 		p.Weights.Author+p.Weights.Mention+p.Weights.Date+p.Weights.Feeling.Exact+p.Weights.Theme.Exact+p.Weights.Medium+p.Weights.DocumentType+p.Weights.Context != 100 ||
-		math.IsNaN(p.Context.ProposedMinCosineSimilarity) || math.IsInf(p.Context.ProposedMinCosineSimilarity, 0) || p.Context.ProposedMinCosineSimilarity < -1 || p.Context.ProposedMinCosineSimilarity > 1 || !p.Context.RequiresProfileValidationBeforeUse {
+		math.IsNaN(p.Context.ProvisionalMinCosineSimilarity) || math.IsInf(p.Context.ProvisionalMinCosineSimilarity, 0) || p.Context.ProvisionalMinCosineSimilarity < -1 || p.Context.ProvisionalMinCosineSimilarity >= 1 || !p.Context.RequiresProfileValidationBeforeUse {
 		return ErrInvalidPolicy
 	}
 	return nil

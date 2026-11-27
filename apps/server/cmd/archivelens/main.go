@@ -54,7 +54,8 @@ func main() {
 	documentService := documents.NewService(
 		documents.NewPostgresStore(db), objectStorage, jobQueue, cfg.MaximumUploadBytes,
 	)
-	documentService.SetQueryEmbedder(documents.NewWorkerQueryEmbedder(cfg.WorkerURL, cfg.WorkerServiceToken))
+	queryEmbedder := documents.NewWorkerQueryEmbedder(cfg.WorkerURL, cfg.WorkerServiceToken)
+	documentService.SetQueryEmbedder(queryEmbedder)
 	personService := persons.NewService(
 		persons.NewPostgresStore(db), objectStorage,
 		persons.NewWorkerValidator(cfg.WorkerURL, cfg.WorkerServiceToken), cfg.MaximumUploadBytes,
@@ -105,7 +106,7 @@ func main() {
 	var discoveryQueryV1 *httpapi.DiscoveryQueryV1Handler
 	if cfg.DiscoveryQueryV1Enabled {
 		var err error
-		discoveryQueryV1, err = httpapi.NewDiscoveryQueryV1Handler(db, cfg.DiscoveryQueryV1Policy)
+		discoveryQueryV1, err = httpapi.NewDiscoveryQueryV1Handler(db, cfg.DiscoveryQueryV1Policy, queryEmbedder)
 		if err != nil {
 			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("Discovery query v1 taxonomy startup check failed")
 		}

@@ -88,9 +88,6 @@ func ParseRequest(data []byte, policy Policy, emotionLabels, themeLabels, relati
 	if c.DocumentType == "audio" {
 		unserved = append(unserved, Unserved{"document_type"})
 	}
-	if strings.TrimSpace(c.Context) != "" {
-		unserved = append(unserved, Unserved{"context"})
-	}
 	return r, unserved, date, nil
 }
 func validNames(values []string, limit int) bool {

@@ -76,7 +76,8 @@ class LineTranscriptionRequest(BaseModel):
 
 
 class QueryEmbeddingRequest(BaseModel):
-    query: str
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=512)
 
 
 class DiscoveryInterpretRequest(BaseModel):
@@ -342,7 +343,7 @@ async def interpret_discovery_query(request: DiscoveryInterpretRequest) -> dict:
 @app.post("/v1/embeddings/query", dependencies=[Depends(authenticate)])
 async def embed_query(request: QueryEmbeddingRequest) -> dict[str, object]:
     query = request.query.strip()
-    if not query or len(query) > 200 or any(ord(character) < 32 or ord(character) == 127 for character in query):
+    if not query or len(query) > 512 or any(ord(character) < 32 or ord(character) == 127 for character in query):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
     provider = settings.default_embedding_provider
     model = settings.ollama_embedding_model if provider == "ollama" else settings.openai_embedding_model

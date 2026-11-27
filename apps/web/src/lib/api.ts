@@ -698,6 +698,16 @@ export type DiscoveryQueryCriteria = {
 export type DiscoveryQueryOptions = { feelings: string[]; themes: string[]; relationships: string[]; document_types: string[] };
 export type DiscoveryQueryComponent = { points: number; possible: number; status: string };
 export type DiscoveryQueryPerson = { person_id: string; person_name: string; role: string; matched_by: string; relationship?: string; related_person_name?: string };
+export type DiscoveryQueryContextEvidence = {
+  similarity: number; points: number; snippet: string; truncated: boolean;
+  segment_id: string; transcription_version_id: string; normalization_version_id: string; segmentation_run_id: string; embedding_run_id: string;
+  first_span_id: string; last_span_id: string; pages: number[]; pages_truncated: boolean; source_url: string;
+};
+export type DiscoveryQueryContextCoverage = {
+  result_scope: 'top 20 by currently verified evidence';
+  missing_embedding_documents: number | null;
+  missing_embedding_count_available: boolean;
+};
 export type DiscoveryQueryClassEvidence = {
   criterion: 'feeling' | 'theme'; label: string; tier: 'exact' | 'adjacent'; snippet: string; truncated: boolean;
   segment_id: string; transcription_version_id: string; normalization_version_id: string; segmentation_run_id: string;
@@ -706,12 +716,13 @@ export type DiscoveryQueryClassEvidence = {
 export type DiscoveryQueryCard = {
   document_id: string; title: string; score: number; components: Record<string, DiscoveryQueryComponent>;
   people_evidence: { option: string; points: number; people: DiscoveryQueryPerson[] }[];
-  classification_evidence: DiscoveryQueryClassEvidence[]; source_url: string;
+  classification_evidence: DiscoveryQueryClassEvidence[]; context_evidence?: DiscoveryQueryContextEvidence; source_url: string;
 };
 export type DiscoveryQueryResult = {
   score_version: string; effective_criteria: DiscoveryQueryCriteria; unserved_criteria: { criterion: string }[];
   possible_points: number; candidate_limited: boolean;
   taxonomy_cohort?: { result_scope: string; excluded_unclassified_documents: number | null; excluded_document_count_available: boolean };
+  context_coverage?: DiscoveryQueryContextCoverage;
   cards: DiscoveryQueryCard[];
 };
 
@@ -732,6 +743,14 @@ function isDiscoveryQueryResult(value: unknown): value is DiscoveryQueryResult {
     !Array.isArray(value.unserved_criteria) || !value.unserved_criteria.every((item) => isRecord(item) && typeof item.criterion === 'string') ||
     typeof value.possible_points !== 'number' || !Number.isFinite(value.possible_points) || typeof value.candidate_limited !== 'boolean' ||
     !Array.isArray(value.cards) || value.cards.length > 20) return false;
+  if (value.context_coverage !== undefined) {
+    const coverage = value.context_coverage;
+    if (!isRecord(coverage) || coverage.result_scope !== 'top 20 by currently verified evidence' ||
+      typeof coverage.missing_embedding_count_available !== 'boolean' ||
+      !(coverage.missing_embedding_documents === null || (Number.isInteger(coverage.missing_embedding_documents) && (coverage.missing_embedding_documents as number) >= 0)) ||
+      coverage.missing_embedding_count_available !== (typeof coverage.missing_embedding_documents === 'number')) return false;
+  }
+  if ((value.effective_criteria.context !== '') !== (value.context_coverage !== undefined)) return false;
   if (value.taxonomy_cohort !== undefined) {
     const cohort = value.taxonomy_cohort;
     if (!isRecord(cohort) || cohort.result_scope !== 'top 20 among currently classified documents' ||
@@ -763,6 +782,20 @@ function isDiscoveryQueryCard(value: unknown): value is DiscoveryQueryCard {
   if (!value.people_evidence.every((entry) => isRecord(entry) && typeof entry.option === 'string' && typeof entry.points === 'number' &&
     Array.isArray(entry.people) && entry.people.every((person) => isRecord(person) && typeof person.person_id === 'string' && uuidPattern.test(person.person_id) &&
       typeof person.person_name === 'string' && typeof person.role === 'string' && typeof person.matched_by === 'string'))) return false;
+  const contextEvidence = value.context_evidence;
+  const contextComponent = value.components.context;
+  if (contextEvidence !== undefined) {
+    if (!isRecord(contextEvidence)) return false;
+    const contextPages = contextEvidence.pages;
+    if (typeof contextEvidence.similarity !== 'number' || !Number.isFinite(contextEvidence.similarity) || contextEvidence.similarity < -1 || contextEvidence.similarity > 1 ||
+      typeof contextEvidence.points !== 'number' || !Number.isFinite(contextEvidence.points) || contextEvidence.points < 0 || contextEvidence.points > 20 ||
+      typeof contextEvidence.snippet !== 'string' || typeof contextEvidence.truncated !== 'boolean' ||
+      [contextEvidence.segment_id, contextEvidence.transcription_version_id, contextEvidence.normalization_version_id, contextEvidence.segmentation_run_id,
+        contextEvidence.embedding_run_id, contextEvidence.first_span_id, contextEvidence.last_span_id].some((id) => typeof id !== 'string' || !uuidPattern.test(id)) ||
+      !Array.isArray(contextPages) || contextPages.length > 500 || !contextPages.every((page, index) => isPositiveInteger(page) && (index === 0 || page > contextPages[index - 1])) || typeof contextEvidence.pages_truncated !== 'boolean' ||
+      contextEvidence.source_url !== `/documents/${value.document_id}?search_span=${contextEvidence.first_span_id}`) return false;
+    if (!isRecord(contextComponent) || contextComponent.status !== 'matched' || contextComponent.points !== contextEvidence.points) return false;
+  } else if (isRecord(contextComponent) && contextComponent.status === 'matched') return false;
   return value.classification_evidence.every((entry) => isRecord(entry) &&
     (entry.criterion === 'feeling' || entry.criterion === 'theme') && typeof entry.label === 'string' &&
     (entry.tier === 'exact' || entry.tier === 'adjacent') && typeof entry.snippet === 'string' && typeof entry.truncated === 'boolean' &&
