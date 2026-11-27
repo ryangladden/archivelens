@@ -12,7 +12,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "prepare": "svelte-kit sync",
-    "test": "node --experimental-transform-types --test tests/*.test.mjs",
+    "test": "npm run test:unit && npm run test:discovery-query-form",
+    "test:unit": "node --experimental-transform-types --test tests/*.test.mjs",
+    "test:discovery-query-form": "node --test tests/discovery-query-form.browser.mjs",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
@@ -21,6 +23,7 @@
     "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@tailwindcss/vite": "4.3.3",
     "@types/nspell": "^2.1.6",
+    "playwright": "1.62.1",
     "svelte": "5.57.2",
     "svelte-check": "4.7.6",
     "tailwindcss": "4.3.3",

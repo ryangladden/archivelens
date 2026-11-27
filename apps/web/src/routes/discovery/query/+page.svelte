@@ -49,17 +49,7 @@
     result = null;
     error = '';
   }
-  function criteria(): DiscoveryQueryCriteria {
-    return {
-      authors: { names: authorName.trim() ? [authorName.trim()] : [], relationship_to_user: authorRelationship },
-      mentions: { names: mentionName.trim() ? [mentionName.trim()] : [], relationship_to_author: mentionToAuthor, relationships_to_user: mentionToUser ? [mentionToUser] : [] },
-      date: { min: minDate.trim(), max: maxDate.trim() },
-      feelings: { exact: feelingExact, adjacent: feelingAdjacent ? [feelingAdjacent] : [] },
-      themes: { exact: themeExact, adjacent: themeAdjacent ? [themeAdjacent] : [] },
-      medium: '', document_type: documentType, context: ''
-    };
-  }
-  function selectionSummary(value = criteria()): string[] {
+  function selectionSummary(value: DiscoveryQueryCriteria): string[] {
     const selected: string[] = [];
     if (value.authors.names.length) selected.push(`Author name: ${value.authors.names.join(', ')}`);
     if (value.authors.relationship_to_user) selected.push(`Author relationship to you: ${value.authors.relationship_to_user}`);
@@ -74,7 +64,14 @@
     if (value.document_type) selected.push(`Document type: ${value.document_type}`);
     return selected;
   }
-  $: draftCriteria = criteria();
+  $: draftCriteria = {
+    authors: { names: authorName.trim() ? [authorName.trim()] : [], relationship_to_user: authorRelationship },
+    mentions: { names: mentionName.trim() ? [mentionName.trim()] : [], relationship_to_author: mentionToAuthor, relationships_to_user: mentionToUser ? [mentionToUser] : [] },
+    date: { min: minDate.trim(), max: maxDate.trim() },
+    feelings: { exact: feelingExact, adjacent: feelingAdjacent ? [feelingAdjacent] : [] },
+    themes: { exact: themeExact, adjacent: themeAdjacent ? [themeAdjacent] : [] },
+    medium: '', document_type: documentType, context: ''
+  } satisfies DiscoveryQueryCriteria;
   $: draftSummary = selectionSummary(draftCriteria);
   $: taxonomyConflict = (draftCriteria.feelings.exact !== '' && draftCriteria.feelings.exact === draftCriteria.feelings.adjacent[0]) ||
     (draftCriteria.themes.exact !== '' && draftCriteria.themes.exact === draftCriteria.themes.adjacent[0]);
@@ -84,7 +81,7 @@
     event.preventDefault();
     if (!canSubmit) return;
     busy = true; error = ''; result = null;
-    try { result = await searchDiscoveryQuery(criteria()); }
+    try { result = await searchDiscoveryQuery(draftCriteria); }
     catch (cause) { error = formatApiError(cause, 'The query could not be checked. No results were displayed.'); }
     finally { busy = false; }
   }
