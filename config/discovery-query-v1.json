@@ -1,13 +1,17 @@
 {
   "version": "discovery-query-v1-draft",
-  "score_version": "discovery-score-v1-draft",
+  "score_version": "discovery-score-v1-increment-3",
   "limits": {
     "page_size": 20,
     "max_eligible_documents": 1000,
+    "max_person_evidence_rows": 10000,
+    "max_classification_documents": 10000,
+    "max_classification_evidence_rows": 10000,
     "max_names_per_role": 12,
     "max_mention_relationships_to_user": 12,
     "max_adjacent_labels_per_kind": 12,
-    "max_context_chars": 512
+    "max_context_chars": 512,
+    "sql_query_timeout_ms": 5000
   },
   "date": {
     "near_window_years": 5

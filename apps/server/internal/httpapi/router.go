@@ -78,6 +78,7 @@ func NewRouter(
 	admin.POST("/jobs/:job_id/retry", adminJobHandler.Retry)
 	protected.POST("/search", documentHandler.Search)
 	if discoveryQueryV1 != nil {
+		protected.GET("/discovery/query/options", discoveryQueryV1.Options)
 		protected.POST("/discovery/query", discoveryQueryV1.Search)
 	}
 	if taxonomySearch != nil {

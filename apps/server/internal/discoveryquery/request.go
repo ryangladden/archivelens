@@ -81,28 +81,7 @@ func ParseRequest(data []byte, policy Policy, emotionLabels, themeLabels, relati
 		return Request{}, nil, DateRange{}, ErrInvalidRequest
 	}
 	unserved := []Unserved{}
-	// Increment 1 serves only document type and explicit date metadata.
-	if len(c.Authors.Names) > 0 {
-		unserved = append(unserved, Unserved{"authors.names"})
-	}
-	if c.Authors.RelationshipToUser != "" {
-		unserved = append(unserved, Unserved{"authors.relationship_to_user"})
-	}
-	if len(c.Mentions.Names) > 0 {
-		unserved = append(unserved, Unserved{"mentions.names"})
-	}
-	if c.Mentions.RelationshipToAuthor != "" {
-		unserved = append(unserved, Unserved{"mentions.relationship_to_author"})
-	}
-	if len(c.Mentions.RelationshipsToUser) > 0 {
-		unserved = append(unserved, Unserved{"mentions.relationships_to_user"})
-	}
-	if c.Feelings.Exact != "" || len(c.Feelings.Adjacent) > 0 {
-		unserved = append(unserved, Unserved{"feelings"})
-	}
-	if c.Themes.Exact != "" || len(c.Themes.Adjacent) > 0 {
-		unserved = append(unserved, Unserved{"themes"})
-	}
+	// Author, mention, and current-run taxonomy options are served by checked evidence.
 	if c.Medium != "" {
 		unserved = append(unserved, Unserved{"medium"})
 	}

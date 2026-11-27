@@ -8,13 +8,17 @@ import (
 func queryTestPolicy() Policy {
 	p := Policy{}
 	p.Version = "discovery-query-v1-draft"
-	p.ScoreVersion = "discovery-score-v1-draft"
+	p.ScoreVersion = "discovery-score-v1-increment-3"
 	p.Limits.PageSize = 20
 	p.Limits.MaxEligibleDocuments = 1000
+	p.Limits.MaxPersonEvidenceRows = 10000
+	p.Limits.MaxClassificationDocuments = 10000
+	p.Limits.MaxClassificationEvidenceRows = 10000
 	p.Limits.MaxNamesPerRole = 12
 	p.Limits.MaxMentionRelationshipsToUser = 12
 	p.Limits.MaxAdjacentLabelsPerKind = 12
 	p.Limits.MaxContextChars = 512
+	p.Limits.SQLQueryTimeoutMS = 5000
 	p.Date.NearWindowYears = 5
 	p.Weights.Author = 20
 	p.Weights.Mention = 15
@@ -51,9 +55,45 @@ func TestRequestRejectsDuplicateUnknownMalformedAndInvertedOptions(t *testing.T)
 		}
 	}
 }
+func TestRequestServesPersonCriteriaAndKeepsUnsupportedCriteriaUnserved(t *testing.T) {
+	body := []byte(`{"version":"discovery-query-v1","criteria":{"authors":{"names":["Alex","Private alias"],"relationship_to_user":"sister"},"mentions":{"names":["Sam"],"relationship_to_author":"brother","relationships_to_user":["friend","wife"]},"feelings":{"exact":"excited"}}}`)
+	request, unserved, _, err := ParseRequest(body, queryTestPolicy(), map[string]bool{"excited": true}, map[string]bool{}, map[string]bool{"sister": true, "brother": true, "friend": true, "wife": true})
+	if err != nil || len(unserved) != 0 || len(request.Criteria.Authors.Names) != 2 || len(request.Criteria.Mentions.RelationshipsToUser) != 2 {
+		t.Fatal("Person and taxonomy evidence should be served independently of unsupported criteria")
+	}
+}
+
+func TestPersonEvidenceStatusesRequireCompletenessForNegativeMatch(t *testing.T) {
+	for _, test := range []struct {
+		matched  bool
+		complete bool
+		want     string
+	}{
+		{matched: true, complete: true, want: personStatusMatched},
+		{matched: false, complete: true, want: personStatusNoVerifiedMatch},
+		{matched: false, complete: false, want: personStatusUnknown},
+	} {
+		if got := personEvidenceStatus(test.matched, test.complete); got != test.want {
+			t.Fatalf("Person evidence status = %q, want %q", got, test.want)
+		}
+	}
+}
+
 func TestRequestMarksKnownButUnsupportedSelections(t *testing.T) {
 	r, unserved, date, err := ParseRequest([]byte(`{"version":"discovery-query-v1","criteria":{"authors":{"names":["Ryan"]},"feelings":{"exact":"excited"},"medium":"script","document_type":"audio"}}`), queryTestPolicy(), map[string]bool{"excited": true}, map[string]bool{}, map[string]bool{})
-	if err != nil || len(unserved) != 4 || r.Criteria.Authors.Names[0] != "Ryan" || date.MinStart != nil {
-		t.Fatal("supported vocabularies weren't disclosed as unserved", unserved, err)
+	if err != nil || len(unserved) != 2 || r.Criteria.Authors.Names[0] != "Ryan" || date.MinStart != nil {
+		t.Fatal("unsupported options weren't disclosed", unserved, err)
+	}
+	unservedKinds := map[string]bool{}
+	for _, item := range unserved {
+		unservedKinds[item.Criterion] = true
+	}
+	if !unservedKinds["medium"] || !unservedKinds["document_type"] {
+		t.Fatal("taxonomy criteria should be served while future medium/type remain disclosed")
+	}
+	for _, item := range unserved {
+		if item.Criterion == "authors.names" {
+			t.Fatal("Person-name criterion remains marked unserved")
+		}
 	}
 }

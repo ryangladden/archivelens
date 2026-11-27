@@ -16,10 +16,14 @@ type Policy struct {
 	Limits       struct {
 		PageSize                      int `json:"page_size"`
 		MaxEligibleDocuments          int `json:"max_eligible_documents"`
+		MaxPersonEvidenceRows         int `json:"max_person_evidence_rows"`
+		MaxClassificationDocuments    int `json:"max_classification_documents"`
+		MaxClassificationEvidenceRows int `json:"max_classification_evidence_rows"`
 		MaxNamesPerRole               int `json:"max_names_per_role"`
 		MaxMentionRelationshipsToUser int `json:"max_mention_relationships_to_user"`
 		MaxAdjacentLabelsPerKind      int `json:"max_adjacent_labels_per_kind"`
 		MaxContextChars               int `json:"max_context_chars"`
+		SQLQueryTimeoutMS             int `json:"sql_query_timeout_ms"`
 	} `json:"limits"`
 	Date struct {
 		NearWindowYears int `json:"near_window_years"`
@@ -60,10 +64,14 @@ func LoadPolicy(reader io.Reader) (Policy, error) {
 	return p, nil
 }
 func (p Policy) Validate() error {
-	if p.Version != "discovery-query-v1-draft" || p.ScoreVersion != "discovery-score-v1-draft" ||
+	if p.Version != "discovery-query-v1-draft" || p.ScoreVersion != "discovery-score-v1-increment-3" ||
 		p.Limits.PageSize != 20 || p.Limits.MaxEligibleDocuments < 1 || p.Limits.MaxEligibleDocuments > 10000 ||
+		p.Limits.MaxPersonEvidenceRows < 1 || p.Limits.MaxPersonEvidenceRows > 100000 ||
+		p.Limits.MaxClassificationDocuments < 1 || p.Limits.MaxClassificationDocuments > 100000 ||
+		p.Limits.MaxClassificationEvidenceRows < 1 || p.Limits.MaxClassificationEvidenceRows > 100000 ||
 		p.Limits.MaxNamesPerRole < 1 || p.Limits.MaxNamesPerRole > 100 || p.Limits.MaxMentionRelationshipsToUser < 1 || p.Limits.MaxMentionRelationshipsToUser > 100 ||
 		p.Limits.MaxAdjacentLabelsPerKind < 1 || p.Limits.MaxAdjacentLabelsPerKind > 100 || p.Limits.MaxContextChars < 1 || p.Limits.MaxContextChars > 4096 ||
+		p.Limits.SQLQueryTimeoutMS < 100 || p.Limits.SQLQueryTimeoutMS > 60000 ||
 		p.Date.NearWindowYears < 1 || p.Date.NearWindowYears > 100 {
 		return ErrInvalidPolicy
 	}

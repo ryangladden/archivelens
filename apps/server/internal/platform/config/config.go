@@ -46,6 +46,19 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	return loadWithQueryV1Policy(loadDiscoveryQueryV1Policy)
+}
+
+func loadWithQueryV1Policy(loadPolicy func() (discoveryquery.Policy, error)) (Config, error) {
+	queryV1Enabled := false
+	if raw := os.Getenv("DISCOVERY_QUERY_V1_ENABLED"); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, diagnostics.At(errors.New("DISCOVERY_QUERY_V1_ENABLED must be a boolean"))
+		}
+		queryV1Enabled = parsed
+	}
+
 	cfg := Config{
 		Address:                        env("ARCHIVELENS_ADDRESS", ":8080"),
 		DatabaseURL:                    os.Getenv("DATABASE_URL"),
@@ -68,21 +81,18 @@ func Load() (Config, error) {
 		DiscoveryPersonSearch:          envBool("DISCOVERY_PERSON_SEARCH_ENABLED", false),
 		DiscoveryPreview:               envBool("DISCOVERY_INTERPRET_PREVIEW", false),
 		DiscoveryDiagnostics:           envBool("DISCOVERY_PLAN_DIAGNOSTICS", false),
-		DiscoveryQueryV1Enabled:        envBool("DISCOVERY_QUERY_V1_ENABLED", false),
+		DiscoveryQueryV1Enabled:        queryV1Enabled,
 		DiscoveryWindowCleanup:         envBool("DISCOVERY_WINDOW_CLEANUP_ENABLED", false),
 		DiscoveryWindowCleanupInterval: envDuration("DISCOVERY_WINDOW_CLEANUP_INTERVAL", time.Minute),
 		JobReconcileInterval:           envDuration("JOB_RECONCILE_INTERVAL", 30*time.Second),
 	}
 
-	policy, err := loadDiscoveryQueryV1Policy()
-	if err != nil {
-		return Config{}, diagnostics.At(err)
-	}
-	cfg.DiscoveryQueryV1Policy = policy
-	if raw := os.Getenv("DISCOVERY_QUERY_V1_ENABLED"); raw != "" {
-		if _, err := strconv.ParseBool(raw); err != nil {
-			return Config{}, diagnostics.At(errors.New("DISCOVERY_QUERY_V1_ENABLED must be a boolean"))
+	if cfg.DiscoveryQueryV1Enabled {
+		policy, err := loadPolicy()
+		if err != nil {
+			return Config{}, diagnostics.At(err)
 		}
+		cfg.DiscoveryQueryV1Policy = policy
 	}
 	if cfg.DatabaseURL == "" || cfg.RedisAddress == "" || cfg.S3Endpoint == "" || cfg.S3Bucket == "" {
 		return Config{}, diagnostics.At(errors.New("DATABASE_URL, VALKEY_ADDRESS, S3_ENDPOINT, and S3_BUCKET are required"))
@@ -193,26 +203,51 @@ func envInt64(name string, fallback int64) int64 {
 const discoveryQueryV1ContainerPolicyPath = "/etc/archivelens/discovery-query-v1.json"
 
 func loadDiscoveryQueryV1Policy() (discoveryquery.Policy, error) {
-	if policy, err := loadPolicyFile(discoveryQueryV1ContainerPolicyPath); err == nil {
+	return loadDiscoveryQueryV1PolicyUsing(discoveryQueryV1ContainerPolicyPath, os.Getwd)
+}
+
+func loadDiscoveryQueryV1PolicyUsing(containerPath string, getWorkingDirectory func() (string, error)) (discoveryquery.Policy, error) {
+	if policy, err := loadPolicyFile(containerPath); err == nil {
+		return policy, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return discoveryquery.Policy{}, errors.New("Discovery query v1 container policy is invalid")
+	}
+	workingDirectory, err := getWorkingDirectory()
+	if err != nil {
+		return discoveryquery.Policy{}, errors.New("Discovery query v1 policy unavailable")
+	}
+	return loadDiscoveryQueryV1PolicyInDirectories("", policySearchDirectories(workingDirectory))
+}
+
+func loadDiscoveryQueryV1PolicyFrom(containerPath, workingDirectory string) (discoveryquery.Policy, error) {
+	return loadDiscoveryQueryV1PolicyInDirectories(containerPath, policySearchDirectories(workingDirectory))
+}
+
+func policySearchDirectories(workingDirectory string) []string {
+	var directories []string
+	for directory := workingDirectory; ; directory = filepath.Dir(directory) {
+		directories = append(directories, directory)
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return directories
+		}
+	}
+}
+
+func loadDiscoveryQueryV1PolicyInDirectories(containerPath string, directories []string) (discoveryquery.Policy, error) {
+	if policy, err := loadPolicyFile(containerPath); err == nil {
 		return policy, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return discoveryquery.Policy{}, errors.New("Discovery query v1 container policy is invalid")
 	}
 	// Local `make server-run` starts in apps/server. Walk upward for the
 	// repository-owned config asset instead of assuming a fixed directory depth.
-	workingDirectory, err := os.Getwd()
-	if err == nil {
-		for directory := workingDirectory; ; directory = filepath.Dir(directory) {
-			path := filepath.Join(directory, "config", "discovery-query-v1.json")
-			if policy, loadErr := loadPolicyFile(path); loadErr == nil {
-				return policy, nil
-			} else if !errors.Is(loadErr, os.ErrNotExist) {
-				return discoveryquery.Policy{}, errors.New("Discovery query v1 repository policy is invalid")
-			}
-			parent := filepath.Dir(directory)
-			if parent == directory {
-				break
-			}
+	for _, directory := range directories {
+		path := filepath.Join(directory, "config", "discovery-query-v1.json")
+		if policy, loadErr := loadPolicyFile(path); loadErr == nil {
+			return policy, nil
+		} else if !errors.Is(loadErr, os.ErrNotExist) {
+			return discoveryquery.Policy{}, errors.New("Discovery query v1 repository policy is invalid")
 		}
 	}
 	return discoveryquery.Policy{}, errors.New("Discovery query v1 policy unavailable")
