@@ -21,13 +21,28 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/documents"
 )
 
-type fixedDiscoveryQueryEmbedder struct{ calls int }
+type fixedDiscoveryQueryEmbedder struct {
+	calls        int
+	providerType string
+	model        string
+	dimensions   int
+}
 
 func (e *fixedDiscoveryQueryEmbedder) EmbedQuery(_ context.Context, _ string) (documents.QueryEmbedding, error) {
 	e.calls++
-	vector := make([]float64, 768)
+	providerType, model, dimensions := e.providerType, e.model, e.dimensions
+	if providerType == "" {
+		providerType = "ollama"
+	}
+	if model == "" {
+		model = "bge-m3"
+	}
+	if dimensions == 0 {
+		dimensions = 768
+	}
+	vector := make([]float64, dimensions)
 	vector[0] = 1
-	return documents.QueryEmbedding{ProviderType: "ollama", Model: "bge-m3", ModelVersion: "sha256:test", ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Embedding: vector}, nil
+	return documents.QueryEmbedding{ProviderType: providerType, Model: model, ModelVersion: "sha256:test", ConfigurationVersion: "segment-content-v1", Dimensions: dimensions, Metric: "cosine", Embedding: vector}, nil
 }
 
 func loadQueryTestPolicy(t *testing.T) discoveryquery.Policy {

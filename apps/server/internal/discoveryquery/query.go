@@ -509,7 +509,7 @@ func clearContextCount(coverage *ContextCoverage) {
 func validContextEmbedding(profile ContextEmbedding) bool {
 	if profile.ProviderType != "ollama" && profile.ProviderType != "openai" || profile.Model == "" || !validText(profile.Model, 200) || strings.TrimSpace(profile.Model) != profile.Model ||
 		profile.ModelVersion == "" || !validText(profile.ModelVersion, 200) || strings.TrimSpace(profile.ModelVersion) != profile.ModelVersion || profile.ConfigurationVersion != "segment-content-v1" ||
-		(profile.Dimensions != 768 && profile.Dimensions != 1024 && profile.Dimensions != 1536) || profile.Metric != "cosine" || len(profile.Vector) != profile.Dimensions {
+		(profile.Dimensions != 768 && profile.Dimensions != 1024 && profile.Dimensions != 1536 && profile.Dimensions != 2560) || profile.Metric != "cosine" || len(profile.Vector) != profile.Dimensions {
 		return false
 	}
 	nonzero := false

@@ -11,6 +11,32 @@ func validEmbeddingFixture() ContextEmbedding {
 	return ContextEmbedding{ProviderType: "ollama", Model: "bge-m3", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Vector: vector}
 }
 
+func TestContextEmbeddingAcceptsQwen2560ProfileAndRejectsInvalidDimensions(t *testing.T) {
+	profile := validEmbeddingFixture()
+	profile.ProviderType = "openai"
+	profile.Model = "qwen3-embedding"
+	profile.Dimensions = 2560
+	profile.Vector = make([]float64, profile.Dimensions)
+	profile.Vector[0] = 1
+	if !validContextEmbedding(profile) {
+		t.Fatal("valid 2560-dimensional OpenAI-compatible profile rejected")
+	}
+
+	wrongLength := profile
+	wrongLength.Vector = wrongLength.Vector[:2559]
+	if validContextEmbedding(wrongLength) {
+		t.Fatal("2560-dimensional profile accepted a vector with the wrong length")
+	}
+
+	unsupportedDimensions := profile
+	unsupportedDimensions.Dimensions = 2561
+	unsupportedDimensions.Vector = make([]float64, unsupportedDimensions.Dimensions)
+	unsupportedDimensions.Vector[0] = 1
+	if validContextEmbedding(unsupportedDimensions) {
+		t.Fatal("unsupported vector dimensions accepted")
+	}
+}
+
 func TestContextEmbeddingProfileAndVectorValidation(t *testing.T) {
 	profile := validEmbeddingFixture()
 	if !validContextEmbedding(profile) {
@@ -31,7 +57,7 @@ func TestContextEmbeddingProfileAndVectorValidation(t *testing.T) {
 		{"nonfinite vector", func(p *ContextEmbedding) { p.Vector[3] = math.NaN() }},
 		{"infinite vector", func(p *ContextEmbedding) { p.Vector[3] = math.Inf(1) }},
 		{"float32 overflow", func(p *ContextEmbedding) { p.Vector[3] = math.MaxFloat64 }},
-		{"underflowed magnitude", func(p *ContextEmbedding) { p.Vector = make([]float64,768); p.Vector[0] = math.SmallestNonzeroFloat64 }},
+		{"underflowed magnitude", func(p *ContextEmbedding) { p.Vector = make([]float64, 768); p.Vector[0] = math.SmallestNonzeroFloat64 }},
 		{"control in model profile", func(p *ContextEmbedding) { p.ModelVersion = "bad\nprofile" }},
 		{"padded model profile", func(p *ContextEmbedding) { p.Model = " bge-m3" }},
 	}
