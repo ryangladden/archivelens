@@ -17,7 +17,7 @@ classified temporary windows lacking provenance. Migration 000036 stores a keyed
 non-text selected-excerpt fingerprint of full content and a complete linked-page
 citation list (only when at most 500 pages) on checked-classification references; it retires older classified
 windows without the witness. No raw content/page/hash or Person data is stored.
-Migrations 000035–000038 were explicitly applied to the existing development database;
+Migrations 000035–000038 were explicitly applied to the existing development database; migrations 000039–000041 are implemented and tested on disposable PostgreSQL but not yet applied there;
 other environments must check their own migration state. Migration 000037 retires classified temporary
 windows lacking original-ranking proof and adds an optional 32-byte
 `classified_rank_fingerprint` only for classified references. A NULL value is
@@ -505,7 +505,7 @@ IDs within a segmentation run.
 ```text
 embedding_runs
 - id, document_id, segmentation_run_id, job_id, attempt_id
-- provider_type, model, model_version, configuration_version
+- provider_type, model, model_version, configuration_version, embedding_space_id
 - dimensions, metric (cosine), expected_segment_count, status
 
 segment_embeddings
@@ -517,7 +517,7 @@ Embeddings are versioned by run and tied to a source segmentation. Content hashe
 are validated before writes; superseded vectors remain historical and are not silently reused.
 Partial HNSW cosine indexes cover 768-, 1024-, and 1536-dimensional cosine vectors. Semantic
 retrieval selects only the latest eligible normalization/segmentation and matching successful
-embedding profile, with document permission enforced inside candidate SQL.
+embedding profile, including the operator-managed embedding-space identity, with document permission enforced inside candidate SQL. Migration 000039 backfills existing runs with a deterministic legacy provider/model ID; explicit YAML `space_id` values are persisted on new runs and must match exactly for semantic and Discovery context retrieval.
 
 Planned summary records will retain model, prompt version, source revision, and confidence. If the
 normalized transcription changes, dependent summaries must be regenerated.
@@ -533,7 +533,8 @@ classification_runs
 - id, document_id, segmentation_run_id, job_id, attempt_id (unique)
 - provider_type, model, model_version
 - emotion_taxonomy_version, theme_taxonomy_version, configuration_version
-- base_threshold, theme_threshold, expected_segment_count
+- base_threshold, theme_threshold, taxonomy_manifest (migration 000040)
+- expected_segment_count
 - status (processing | succeeded | failed)
 - created_at, updated_at
 
@@ -541,12 +542,28 @@ segment_classifications
 - id, classification_run_id, segment_id
 - content_sha256
 - base_emotions, base_scores
-- secondary_emotion, secondary_bases
+- secondary_emotion, secondary_bases, secondary_scores (nullable legacy column; migration 000041)
 - themes, theme_scores
 - created_at
 ```
 
 Each run retains segment-level base emotion scores, the selected nuanced/secondary emotion,
-selected themes, evaluated theme scores, provider/model provenance, thresholds, taxonomy versions,
-and the source segmentation identity. Classification can be retried independently of embeddings;
-older runs are retained.
+its parent bases, the bounded scores for every eligible secondary candidate, selected themes,
+evaluated theme scores, provider/model provenance, thresholds, taxonomy versions, and the source
+segmentation identity. `secondary_scores` is nullable: SQL NULL means a legacy row whose candidate
+scores were never persisted; `{}` is a genuine new assessment with no eligible candidates. Never
+backfill NULL from the selected winner. The run-level `taxonomy_manifest` records the canonical
+configuration hash, emotion/theme catalog keys and per-label definition hashes, plus a `complete`
+set for keys scored on every segment. New secondary-label completeness is derived only from the
+persisted candidate scores across the full expected run. `neutral` is not a scored candidate; its
+fallback is complete only when every segment has a persisted, valid map for its eligible candidates.
+Discovery may call a miss a nonmatch only if every requested key is in that complete set; otherwise
+its status is unknown. Same-key positive evidence remains compatible across definition revisions;
+manifest hashes preserve provenance. Migration 000040 added the manifest and backfilled coverage
+derivable from historical base/theme maps. Migration 000041 adds nullable secondary-score storage
+and repairs `complete.emotions` to retain only coverage established by persisted base score maps.
+Historical selected secondary labels and definition identities are unchanged, but missing legacy
+candidate scores cannot be reconstructed, so historical secondary absences—including neutral—remain
+unknown. Neither migration has been applied to an existing database. Classification can be retried
+independently of embeddings; older runs are retained. Taxonomy changes never trigger automatic
+reclassification.

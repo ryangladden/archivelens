@@ -312,7 +312,18 @@ mapping alone does not prove document evidence. An adjacent proposal with suppor
 classification remains `near` (the *mapping* is approximate), never ✓;
 without support it is `unverified` or `unknown`. Classifications are
 independent of document metadata: an author match cannot manufacture a topical passage. A missing
-classification or embedding is unknown/unavailable, not evidence of absence.
+classification or embedding is unknown/unavailable, not evidence of absence. Classification runs
+carry catalog/definition provenance and a per-label complete-score manifest. A current, hash-checked
+stored positive for a requested key remains positive evidence across definition revisions; preserve
+the old definition hash and do not imply the old and current definitions had identical meaning. A
+missing label may be called `not_matched` only if that key was scored for every segment in the
+complete current run. Otherwise its per-label status is `unknown`—not a verified negative. OR
+alternatives combine so any checked positive wins, while unassessed alternatives remain unknown.
+The query response reports per-label coverage counts over the current classified cohort and each
+returned card reports each selected label's `matched`/`not_matched`/`unknown` status. Historical
+secondary-emotion candidate scores were not stored, so their absence cannot establish a legacy
+negative. Migration 000041 removes unsupported historical secondary-label completeness claims but
+does not invent scores or change stored positive winners.
 Author, mention, and document type criteria cannot earn fractional `near`
 credit: only confirmed permitted roles/types are verified, while missing or
 unconfirmed roles remain unknown. `near` applies only to calibrated context,

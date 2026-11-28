@@ -111,10 +111,16 @@ Deployment configuration should provide:
 - external Ollama endpoint and task-specific normalization/classification/embedding models;
 - OpenAI-compatible endpoint, API key, and normalization/embedding models;
 - Jev endpoint, API key, and classification model;
-- task defaults (`DEFAULT_NORMALIZATION_PROVIDER`, `DEFAULT_CLASSIFICATION_PROVIDER`, `DEFAULT_EMBEDDING_PROVIDER`), segmentation target/overlap, and classification thresholds;
-- model-provider configuration and secret references;
+- worker-owned provider routing (`workers/python/model-providers.yaml`) and secret references;
+- segmentation target/overlap and the same non-secret classification taxonomy file mounted into both API and worker;
 - upload size and processing limits;
 - public origin and cookie/session settings.
+
+### Shared classification taxonomy
+
+`config/classification-taxonomy.example.yaml` documents the non-secret deployment-wide taxonomy. Operators may set `CLASSIFICATION_TAXONOMY_CONFIG_FILE` in Compose to select a replacement; the Compose file bind-mounts the same source into the API and Python worker as `/etc/archivelens/classification-taxonomy.yaml`. Both processes must use identical contents or the API will reject worker results. Keep provider/model assignments and credentials in the separate worker-owned model-provider configuration. The YAML supports global and per-tag thresholds, include-defaults and gating options, built-in field overrides, custom tags with separate classification and query criteria, and one parent/child level. Unknown fields, duplicates, invalid references, out-of-range values, and oversized configurations fail closed at startup. Custom tags require both criteria; query criteria are not document evidence.
+
+The active canonical SHA-256 hash and per-label definition hashes are recorded with classification runs. Run manifests separately record which labels were scored for every segment. Discovery may treat a miss as a nonmatch only when all requested keys have complete score coverage; otherwise it remains unknown. A taxonomy change does not automatically reclassify any document. A changed definition for an existing key does not erase same-key positive historical evidence. Review the inventory and separately approve any reclassification plan.
 
 `DISCOVERY_INTERPRET_PREVIEW` is **false by default** in Compose and Go. Turning
 it on adds only the authenticated, password-reset-protected interpretation
@@ -171,8 +177,7 @@ The development Compose file mounts all current migrations into PostgreSQL initi
 a fresh volume. This does not migrate an existing volume. Existing installations must apply
 ordered migrations explicitly before starting an incompatible API version. A production
 deployment should use a dedicated migration step rather than relying on initialization mounts.
-The ordered migration set currently ends at `000036_discovery_classified_excerpt_witness.up.sql`. Existing databases
-must apply every unapplied migration in order. The later migrations add continuous text, reviewable
+The ordered migration set currently includes `000041_secondary_classification_scores.up.sql`. Existing databases must apply only unapplied migrations in order after checking their actual current version. Development is last confirmed at 000038; migrations 000039–000041 have been tested on disposable PostgreSQL but are not applied there. Migration 000039 adds embedding-space identity. Migration 000040 adds the assessed-label manifest to classification runs and backfills known keys on historical runs. Migration 000041 persists new secondary-candidate scores and removes historical secondary-label completeness claims that cannot be proven from stored scores; it does not reconstruct missing candidate scores or change historical selected labels. These migrations are mounted for fresh Compose volumes but do not migrate an existing volume. Apply only after separate approval, reviewing each migration, and verifying the target database is exactly at the preceding migration. The later migrations add continuous text, reviewable
 suggestions, recovered lines/drafts, segment classification, durable embeddings, and profile-specific
 HNSW indexes; migration 000031 adds private, preview-gated Discovery review drafts,
 and 000032 adds a private per-user self Person designation. Migration 000032 was applied

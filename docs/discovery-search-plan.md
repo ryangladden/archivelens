@@ -38,8 +38,10 @@ claiming that the first 64 were all People; later reads recheck detected
 permission/alias/relationship changes. Model-only mappings, semantic wording,
 unsupported media and unresolved time remain explicit unserved intent.
 A separate **internal Phase 3 segment ANN source** accepts only a finite,
-nonzero worker query embedding with an exact supported cosine profile. It
-filters currently permitted, uploaded visual documents, current transcription
+nonzero worker query embedding with an exact supported cosine profile (provider,
+model, model version, configuration, dimensions, cosine metric, and the exact
+operator-managed embedding-space ID). It filters currently permitted, uploaded
+visual documents, current transcription
 → normalization → segmentation, active succeeded embedding runs, matching
 segment content hashes, and explicit hard dates **before** its HNSW candidate
 limit. It returns at most 256 current segment references with raw cosine,
@@ -725,10 +727,21 @@ first-person author cue and current Person permission; no relationship called
   It rechecks document permission before the per-document passage cap; tests
   cover revision changes, stale hashes, incompatible taxonomies, revocation,
   and cap reporting. A separate, unused, single-statement status query now
-  distinguishes a complete current `matched`/`not_matched` classification
-  from `unknown` (missing run, incomplete segments, stale hash/taxonomy or
-  newer transcription). A bounded-ID filter retains only verified current
-  matches from an input candidate set. A new **independent** taxonomy-only
+  distinguishes a current positive `matched` classification, a `not_matched`
+  status only when every requested label was scored on every segment, and
+  `unknown` for unassessed labels, missing/incomplete runs, stale hashes or
+  taxonomy, or a newer transcription. It combines OR labels per key: one
+  hash-checked positive wins while unassessed alternatives remain unknown.
+  Run manifests preserve historical catalog keys and definition hashes
+  separately from per-label full-segment score coverage; same-key positive
+  evidence survives a definition override without rewriting provenance or
+  asserting identical meaning. Migration 000041 now persists candidate scores
+  for new runs and repairs historical emotion completeness using only stored
+  base-score maps; it never fabricates missing secondary scores or changes
+  selected labels. Unstored legacy secondary-candidate scores cannot establish
+  a negative. A bounded-ID filter retains
+  only verified current matches from
+  an input candidate set. A new **independent** taxonomy-only
   candidate SQL source shares that same permission/current-run/completeness
   relation but scans the user's authorized documents for deployed emotion/theme
   matches before applying its 201-row source limit; it flags truncation and
@@ -791,13 +804,20 @@ first-person author cue and current Person permission; no relationship called
   sources fail the window. Unit and PostgreSQL tests cover these paths, hidden
   and stale taxonomy rows, aliases, and unknown metadata classification. This
   is **not** a fully scored, explainable result or public search response.
-  A bounded, permission-scoped per-label reader now distinguishes current
-  `matched`, complete-run `not_matched`, and incomplete/stale `unknown` for
-  **each** requested emotion and theme. The window cross-checks this list
-  against its independent document-level status read and fails closed on
-  missing, duplicate, or contradictory coverage; PostgreSQL tests cover
-  secondary emotions, themes, hash/taxonomy/transcription changes, missing
-  runs, and revoked documents. A three-passage preview is never treated as
+  A bounded, permission-scoped per-label reader distinguishes current
+  positive `matched`, fully-scored `not_matched`, and `unknown` for
+  **each** requested emotion and theme. A run-level manifest records catalog
+  keys/definition hashes and which labels were scored on every segment; it
+  does not gate positive same-key evidence. A missing key or incomplete
+  coverage leaves its absent match `unknown`.
+  Migration 000041 removes historical secondary-label completeness claims
+  unsupported by persisted per-segment maps. Legacy secondary-emotion scores
+  were not persisted, so historical absence cannot prove a negative and those
+  scores cannot be reconstructed. The window cross-checks per-label results against
+  its independent document-level status read and fails closed on missing,
+  duplicate, or contradictory coverage; PostgreSQL tests cover secondary
+  emotions, themes, hash/taxonomy/transcription changes, missing runs, and
+  revoked documents. A three-passage preview is never treated as
   a complete nonmatch. The internal window can now attach up to three matching
   **segment references** per document only for a fully verified current run;
   each cited run ID and requested label must agree with independently checked

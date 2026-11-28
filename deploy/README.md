@@ -59,7 +59,7 @@ For a new empty database, apply the complete ordered migration set with `make mi
 For an existing database, apply only migrations that have not already been applied, in
 order, using the individual `make migrate-*` targets listed in the repository-root
 [`AGENTS.md`](../AGENTS.md). Compose initialization mounts do not migrate an existing volume.
-The latest ordered migration currently is `000038_discovery_taxonomy_mapping_seal.up.sql`.
+The latest ordered migration currently is `000041_secondary_classification_scores.up.sql`; the existing development database is last confirmed at 000038 and still needs 000039–000041 applied in order after a separate approved preflight.
 The existing local development database received 000034–000038 in order after
 000033; 000038's columns and constraint were verified there. Before the pilot,
 zero nonterminal jobs and result-window/item/cursor rows were checked. Do not
