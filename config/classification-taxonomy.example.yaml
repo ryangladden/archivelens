@@ -1,0 +1,13 @@
+version: 1
+classification:
+  thresholds:
+    emotion: 0.5
+    theme: 0.5
+  emotions:
+    include_defaults: true
+    gated: true
+    tags: {}
+  themes:
+    include_defaults: true
+    gated: false
+    tags: {}

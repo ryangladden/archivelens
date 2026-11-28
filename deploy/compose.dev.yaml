@@ -50,6 +50,9 @@ services:
       - ../apps/server/migrations/000036_discovery_classified_excerpt_witness.up.sql:/docker-entrypoint-initdb.d/036-discovery-classified-excerpt-witness.sql:ro
       - ../apps/server/migrations/000037_discovery_classified_rank_witness.up.sql:/docker-entrypoint-initdb.d/037-discovery-classified-rank-witness.sql:ro
       - ../apps/server/migrations/000038_discovery_taxonomy_mapping_seal.up.sql:/docker-entrypoint-initdb.d/038-discovery-taxonomy-mapping-seal.sql:ro
+      - ../apps/server/migrations/000039_embedding_space_identity.up.sql:/docker-entrypoint-initdb.d/039-embedding-space-identity.sql:ro
+      - ../apps/server/migrations/000040_classification_taxonomy_manifest.up.sql:/docker-entrypoint-initdb.d/040-classification-taxonomy-manifest.sql:ro
+      - ../apps/server/migrations/000041_secondary_classification_scores.up.sql:/docker-entrypoint-initdb.d/041-secondary-classification-scores.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -165,6 +168,13 @@ services:
         condition: service_completed_successfully
       python-worker:
         condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${CLASSIFICATION_TAXONOMY_CONFIG_FILE:-../config/classification-taxonomy.example.yaml}
+        target: /etc/archivelens/classification-taxonomy.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       ARCHIVELENS_ADDRESS: :8080
       DATABASE_URL: postgres://${POSTGRES_USER:-archivelens}:${POSTGRES_PASSWORD:-archivelens-dev-password}@postgres:5432/${POSTGRES_DB:-archivelens}
@@ -179,6 +189,7 @@ services:
       COOKIE_SECURE: "false"
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-archivelens-development-service-token}
       WORKER_URL: http://python-worker:8000
+      CLASSIFICATION_TAXONOMY_CONFIG_PATH: /etc/archivelens/classification-taxonomy.yaml
       DISCOVERY_QUERY_V1_ENABLED: ${DISCOVERY_QUERY_V1_ENABLED:-false}
       DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED: ${DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED:-false}
       DISCOVERY_INTERPRET_PREVIEW: ${DISCOVERY_INTERPRET_PREVIEW:-false}
@@ -207,6 +218,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ${CLASSIFICATION_TAXONOMY_CONFIG_FILE:-../config/classification-taxonomy.example.yaml}
+        target: /etc/archivelens/classification-taxonomy.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     build:
       context: ..
       dockerfile: workers/python/Dockerfile
@@ -214,6 +231,7 @@ services:
       - path: .env.jev
         required: false
     environment:
+      CLASSIFICATION_TAXONOMY_CONFIG_PATH: /etc/archivelens/classification-taxonomy.yaml
       BACKEND_URL: http://api:8080
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-archivelens-development-service-token}
       WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:-archivelens-development-worker-token}
@@ -255,10 +273,10 @@ services:
       JEV_CLASSIFICATION_MODEL: ${JEV_CLASSIFICATION_MODEL:-jev-latest}
       TEXT_SEGMENTATION_TARGET_TOKENS: ${TEXT_SEGMENTATION_TARGET_TOKENS:-375}
       TEXT_SEGMENTATION_OVERLAP: ${TEXT_SEGMENTATION_OVERLAP:-100}
-      OLLAMA_CLASSIFICATION_YES_THRESHOLD: ${OLLAMA_CLASSIFICATION_YES_THRESHOLD:-0.6}
       OLLAMA_CLASSIFICATION_NUM_CTX: ${OLLAMA_CLASSIFICATION_NUM_CTX:-32768}
       JEV_CLASSIFICATION_YES_THRESHOLD: ${JEV_CLASSIFICATION_YES_THRESHOLD:-0.5}
       OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-300}
+      JEV_TIMEOUT_SECONDS: ${JEV_TIMEOUT_SECONDS:-120}
       PADDLEX_HOME: /var/lib/archivelens/paddle-cache
       PADDLEX_CACHE_DIR: /tmp/paddlex/temp
       PADDLE_PDX_CACHE_HOME: /var/lib/archivelens/paddle-cache

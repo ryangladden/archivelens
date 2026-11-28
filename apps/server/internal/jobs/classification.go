@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"sort"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,7 @@ type ClassificationResult struct {
 	SecondaryBases   []string           `json:"secondary_bases"`
 	Themes           []string           `json:"themes"`
 	ThemeScores      map[string]float64 `json:"theme_scores"`
+	SecondaryScores  map[string]float64 `json:"secondary_scores"`
 }
 type ClassificationBatch struct {
 	JobID                  uuid.UUID              `json:"job_id"`
@@ -44,6 +46,7 @@ type ClassificationBatch struct {
 	EmotionTaxonomyVersion string                 `json:"emotion_taxonomy_version"`
 	ThemeTaxonomyVersion   string                 `json:"theme_taxonomy_version"`
 	ConfigurationVersion   string                 `json:"configuration_version"`
+	TaxonomyHash           string                 `json:"taxonomy_hash"`
 	BaseThreshold          float64                `json:"base_threshold"`
 	ThemeThreshold         float64                `json:"theme_threshold"`
 	TotalSegments          int                    `json:"total_segments"`
@@ -159,7 +162,36 @@ const CurrentThemeTaxonomyVersion = "themes-v3"
 // DiscoveryTaxonomyLabels exposes the current deployed classification vocabulary
 // to query validation; a model may not invent search labels.
 func DiscoveryTaxonomyLabels() (map[string]bool, map[string]bool, error) {
-	return DiscoveryTaxonomyLabelsForThemeVersion(CurrentThemeTaxonomyVersion)
+	taxonomy := ActiveClassificationTaxonomy()
+	emotions, themes := map[string]bool{}, map[string]bool{}
+	for label := range taxonomy.BaseEmotions {
+		emotions[label] = true
+	}
+	for label := range taxonomy.SecondaryEmotions {
+		emotions[label] = true
+	}
+	for label := range taxonomy.Themes {
+		themes[label] = true
+	}
+	return emotions, themes, nil
+}
+
+func LegacyTaxonomyLabels() (map[string]bool, map[string]bool, map[string]bool) {
+	variants, _, base, themeV2, _ := classificationLabelsForThemeVersion("themes-v2")
+	_, _, _, themeV3, _ := classificationLabelsForThemeVersion("themes-v3")
+	for label := range variants {
+		base[label] = true
+	}
+	return base, themeV2, themeV3
+}
+
+func SortedTaxonomyKeys(values map[string]bool) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func DiscoveryTaxonomyLabelsForThemeVersion(themeVersion string) (map[string]bool, map[string]bool, error) {
@@ -203,89 +235,180 @@ func validScores(scores map[string]float64) bool {
 	}
 	return true
 }
+
+func eligibleSecondaryLabels(taxonomy *EffectiveClassificationTaxonomy, baseScores map[string]float64) map[string]bool {
+	selectedBases := map[string]bool{}
+	for label, tag := range taxonomy.BaseEmotions {
+		if baseScores[label] >= tag.Threshold {
+			selectedBases[label] = true
+		}
+	}
+	eligible := map[string]bool{}
+	for label, tag := range taxonomy.SecondaryEmotions {
+		if label == "neutral" { // Reserved fallback; it is never scored as a candidate.
+			continue
+		}
+		if !taxonomy.EmotionGated || len(tag.Parents) == 0 || secondaryParentsPass(tag, selectedBases) {
+			eligible[label] = true
+		}
+	}
+	return eligible
+}
+
+func secondaryWinner(taxonomy *EffectiveClassificationTaxonomy, baseScores, secondaryScores map[string]float64) (string, bool) {
+	if secondaryScores == nil || len(baseScores) != len(taxonomy.BaseEmotions) || !validScores(baseScores) || !validScores(secondaryScores) {
+		return "", false
+	}
+	for label := range baseScores {
+		if _, ok := taxonomy.BaseEmotions[label]; !ok {
+			return "", false
+		}
+	}
+	eligible := eligibleSecondaryLabels(taxonomy, baseScores)
+	if len(secondaryScores) != len(eligible) {
+		return "", false
+	}
+	winner, winnerScore, found := "", -1.0, false
+	for label, score := range secondaryScores {
+		tag, ok := taxonomy.SecondaryEmotions[label]
+		if !ok || !eligible[label] {
+			return "", false
+		}
+		if score >= tag.Threshold && (!found || score > winnerScore || score == winnerScore && label < winner) {
+			winner, winnerScore, found = label, score, true
+		}
+	}
+	if !found {
+		return "neutral", true
+	}
+	return winner, true
+}
+
+func validClassificationResult(taxonomy *EffectiveClassificationTaxonomy, result ClassificationResult) bool {
+	if len(result.ContentSHA256) != 64 || len(result.BaseScores) != len(taxonomy.BaseEmotions) ||
+		!validScores(result.BaseScores) || !validScores(result.ThemeScores) || result.SecondaryScores == nil {
+		return false
+	}
+	selectedBases := map[string]bool{}
+	for _, label := range result.BaseEmotions {
+		tag, exists := taxonomy.BaseEmotions[label]
+		if !exists || selectedBases[label] || result.BaseScores[label] < tag.Threshold {
+			return false
+		}
+		selectedBases[label] = true
+	}
+	for label, tag := range taxonomy.BaseEmotions {
+		score, exists := result.BaseScores[label]
+		if !exists || (score >= tag.Threshold) != selectedBases[label] {
+			return false
+		}
+	}
+	for label := range result.BaseScores {
+		if _, ok := taxonomy.BaseEmotions[label]; !ok {
+			return false
+		}
+	}
+	winner, ok := secondaryWinner(taxonomy, result.BaseScores, result.SecondaryScores)
+	if !ok || result.SecondaryEmotion != winner {
+		return false
+	}
+	var winnerParents []string
+	if winner != "neutral" {
+		winnerParents = taxonomy.SecondaryEmotions[winner].Parents
+	}
+	if len(winnerParents) != len(result.SecondaryBases) {
+		return false
+	}
+	for i, label := range winnerParents {
+		if result.SecondaryBases[i] != label {
+			return false
+		}
+	}
+	expectedThemeScores := map[string]bool{}
+	for label, tag := range taxonomy.Themes {
+		if !taxonomy.ThemeGated || len(tag.Parents) == 0 || themeParentsPass(tag, result.ThemeScores, taxonomy.Themes) {
+			expectedThemeScores[label] = true
+		}
+	}
+	if len(result.ThemeScores) != len(expectedThemeScores) {
+		return false
+	}
+	selectedThemes := map[string]bool{}
+	for label, tag := range taxonomy.Themes {
+		score, exists := result.ThemeScores[label]
+		if expectedThemeScores[label] != exists {
+			return false
+		}
+		if exists && score >= tag.Threshold {
+			selectedThemes[label] = true
+		}
+	}
+	if len(selectedThemes) != len(result.Themes) {
+		return false
+	}
+	for _, label := range result.Themes {
+		if !selectedThemes[label] {
+			return false
+		}
+		delete(selectedThemes, label)
+	}
+	return true
+}
 func (s *Service) ClassificationInput(ctx context.Context, jobID, attemptID uuid.UUID) (ClassificationInput, error) {
 	return s.store.ClassificationInput(ctx, jobID, attemptID)
 }
 func (s *Service) RecordClassification(ctx context.Context, documentID uuid.UUID, input ClassificationBatch) error {
+	taxonomy := ActiveClassificationTaxonomy()
 	if input.JobID == uuid.Nil || input.AttemptID == uuid.Nil || input.SegmentationRunID == uuid.Nil || input.TotalSegments < 1 || len(input.Segments) == 0 ||
 		(input.ProviderType != "jev" && input.ProviderType != "ollama") || input.Model == "" || input.ModelVersion == "" || input.ConfigurationVersion == "" ||
-		input.EmotionTaxonomyVersion != "emotions-v2" || (input.ThemeTaxonomyVersion != "themes-v2" && input.ThemeTaxonomyVersion != "themes-v3") ||
-		math.IsNaN(input.BaseThreshold) || input.BaseThreshold < 0 || input.BaseThreshold > 1 ||
-		math.IsNaN(input.ThemeThreshold) || input.ThemeThreshold < 0 || input.ThemeThreshold > 1 {
+		input.EmotionTaxonomyVersion != "emotions-v2" || input.ThemeTaxonomyVersion != CurrentThemeTaxonomyVersion || input.TaxonomyHash != taxonomy.Hash ||
+		input.BaseThreshold != taxonomy.EmotionThreshold || input.ThemeThreshold != taxonomy.ThemeThreshold {
 		return ErrInvalidArtifact
-	}
-	variants, requiresAllBase, baseEmotionNames, themeLabels, err := classificationLabelsForThemeVersion(input.ThemeTaxonomyVersion)
-	if err != nil {
-		return diagnostics.At(err)
 	}
 	seenSegments := map[uuid.UUID]bool{}
 	for _, result := range input.Segments {
-		if result.SegmentID == uuid.Nil || seenSegments[result.SegmentID] || len(result.ContentSHA256) != 64 || !validScores(result.BaseScores) || len(result.BaseScores) != len(baseEmotionNames) || !validScores(result.ThemeScores) {
+		if result.SegmentID == uuid.Nil || seenSegments[result.SegmentID] || !validClassificationResult(taxonomy, result) {
 			return ErrInvalidArtifact
 		}
 		seenSegments[result.SegmentID] = true
-		for label := range result.BaseScores {
-			if !baseEmotionNames[label] {
-				return ErrInvalidArtifact
-			}
-		}
-		for label := range result.ThemeScores {
-			if !themeLabels[label] {
-				return ErrInvalidArtifact
-			}
-		}
-		allowedBases, ok := variants[result.SecondaryEmotion]
-		if !ok || len(allowedBases) != len(result.SecondaryBases) {
-			return ErrInvalidArtifact
-		}
-		for i, label := range allowedBases {
-			if result.SecondaryBases[i] != label {
-				return ErrInvalidArtifact
-			}
-		}
-		selectedBases := map[string]bool{}
-		for _, label := range result.BaseEmotions {
-			if !baseEmotionNames[label] || selectedBases[label] || result.BaseScores[label] < input.BaseThreshold {
-				return ErrInvalidArtifact
-			}
-			selectedBases[label] = true
-		}
-		// Secondary labels may describe more than one plausible base (for example,
-		// hopeful spans joy and fear). The secondary pass permits any overlapping
-		// base unless its taxonomy entry explicitly requires all bases; selected
-		// base labels are still independently checked against the scores above.
-		if requiresAllBase[result.SecondaryEmotion] {
-			for _, label := range allowedBases {
-				if !selectedBases[label] {
-					return ErrInvalidArtifact
-				}
-			}
-		} else if len(allowedBases) > 0 {
-			matched := false
-			for _, label := range allowedBases {
-				if selectedBases[label] {
-					matched = true
-				}
-			}
-			if !matched {
-				return ErrInvalidArtifact
-			}
-		}
-		selectedThemes := map[string]bool{}
-		for _, label := range result.Themes {
-			score, exists := result.ThemeScores[label]
-			if !themeLabels[label] || !exists || selectedThemes[label] || score < input.ThemeThreshold {
-				return ErrInvalidArtifact
-			}
-			selectedThemes[label] = true
-		}
-		for label, score := range result.ThemeScores {
-			if (score >= input.ThemeThreshold) != selectedThemes[label] {
-				return ErrInvalidArtifact
-			}
-		}
 	}
 	return s.store.RecordClassification(ctx, documentID, input)
+}
+func secondaryParentsPass(tag EffectiveTag, selected map[string]bool) bool {
+	if tag.RequiresAllBase {
+		for _, p := range tag.Parents {
+			if !selected[p] {
+				return false
+			}
+		}
+		return len(tag.Parents) > 0
+	}
+	for _, p := range tag.Parents {
+		if selected[p] {
+			return true
+		}
+	}
+	return false
+}
+func themeParentsPass(tag EffectiveTag, scores map[string]float64, definitions map[string]EffectiveTag) bool {
+	parentPasses := func(parent string) bool {
+		definition, ok := definitions[parent]
+		return ok && scores[parent] >= definition.Threshold
+	}
+	if tag.RequiresAllBase {
+		for _, parent := range tag.Parents {
+			if !parentPasses(parent) {
+				return false
+			}
+		}
+		return len(tag.Parents) > 0
+	}
+	for _, parent := range tag.Parents {
+		if parentPasses(parent) {
+			return true
+		}
+	}
+	return false
 }
 func (s *Service) CompleteClassification(ctx context.Context, documentID, jobID, attemptID uuid.UUID) error {
 	return s.store.CompleteClassification(ctx, documentID, jobID, attemptID)
@@ -323,6 +446,14 @@ func (s *PostgresStore) ClassificationInput(ctx context.Context, jobID, attemptI
 }
 
 func (s *PostgresStore) RecordClassification(ctx context.Context, documentID uuid.UUID, input ClassificationBatch) error {
+	taxonomy := ActiveClassificationTaxonomy()
+	if input.TaxonomyHash != taxonomy.Hash {
+		return ErrInvalidArtifact
+	}
+	manifestJSON, err := json.Marshal(classificationRunManifest(taxonomy, nil, input.TotalSegments))
+	if err != nil {
+		return diagnostics.At(err)
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return diagnostics.At(err)
@@ -340,7 +471,7 @@ func (s *PostgresStore) RecordClassification(ctx context.Context, documentID uui
 		return ErrInvalidArtifact
 	}
 	var runID uuid.UUID
-	err = tx.QueryRow(ctx, `INSERT INTO classification_runs (id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'processing') ON CONFLICT (attempt_id) DO UPDATE SET updated_at=now() WHERE classification_runs.segmentation_run_id=EXCLUDED.segmentation_run_id AND classification_runs.model=EXCLUDED.model AND classification_runs.model_version=EXCLUDED.model_version AND classification_runs.emotion_taxonomy_version=EXCLUDED.emotion_taxonomy_version AND classification_runs.theme_taxonomy_version=EXCLUDED.theme_taxonomy_version AND classification_runs.configuration_version=EXCLUDED.configuration_version AND classification_runs.base_threshold=EXCLUDED.base_threshold AND classification_runs.theme_threshold=EXCLUDED.theme_threshold AND classification_runs.expected_segment_count=EXCLUDED.expected_segment_count AND classification_runs.status='processing' RETURNING id`, uuid.New(), documentID, input.SegmentationRunID, input.JobID, input.AttemptID, input.ProviderType, input.Model, input.ModelVersion, input.EmotionTaxonomyVersion, input.ThemeTaxonomyVersion, input.ConfigurationVersion, input.BaseThreshold, input.ThemeThreshold, input.TotalSegments).Scan(&runID)
+	err = tx.QueryRow(ctx, `INSERT INTO classification_runs (id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,taxonomy_manifest,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'processing') ON CONFLICT (attempt_id) DO UPDATE SET updated_at=now() WHERE classification_runs.segmentation_run_id=EXCLUDED.segmentation_run_id AND classification_runs.model=EXCLUDED.model AND classification_runs.model_version=EXCLUDED.model_version AND classification_runs.emotion_taxonomy_version=EXCLUDED.emotion_taxonomy_version AND classification_runs.theme_taxonomy_version=EXCLUDED.theme_taxonomy_version AND classification_runs.configuration_version=EXCLUDED.configuration_version AND classification_runs.base_threshold=EXCLUDED.base_threshold AND classification_runs.theme_threshold=EXCLUDED.theme_threshold AND classification_runs.expected_segment_count=EXCLUDED.expected_segment_count AND (classification_runs.taxonomy_manifest - 'complete')=(EXCLUDED.taxonomy_manifest - 'complete') AND classification_runs.status='processing' RETURNING id`, uuid.New(), documentID, input.SegmentationRunID, input.JobID, input.AttemptID, input.ProviderType, input.Model, input.ModelVersion, input.EmotionTaxonomyVersion, input.ThemeTaxonomyVersion, input.ConfigurationVersion, input.BaseThreshold, input.ThemeThreshold, input.TotalSegments, manifestJSON).Scan(&runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidArtifact
 	}
@@ -365,12 +496,95 @@ func (s *PostgresStore) RecordClassification(ctx context.Context, documentID uui
 		secondary, _ := json.Marshal(item.SecondaryBases)
 		themes, _ := json.Marshal(item.Themes)
 		themeScores, _ := json.Marshal(item.ThemeScores)
-		_, err = tx.Exec(ctx, `INSERT INTO segment_classifications (id,classification_run_id,segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (classification_run_id,segment_id) DO UPDATE SET content_sha256=EXCLUDED.content_sha256,base_emotions=EXCLUDED.base_emotions,base_scores=EXCLUDED.base_scores,secondary_emotion=EXCLUDED.secondary_emotion,secondary_bases=EXCLUDED.secondary_bases,themes=EXCLUDED.themes,theme_scores=EXCLUDED.theme_scores`, uuid.New(), runID, item.SegmentID, item.ContentSHA256, base, scores, item.SecondaryEmotion, secondary, themes, themeScores)
+		secondaryScores, _ := json.Marshal(item.SecondaryScores)
+		_, err = tx.Exec(ctx, `INSERT INTO segment_classifications (id,classification_run_id,segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores,secondary_scores) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (classification_run_id,segment_id) DO UPDATE SET content_sha256=EXCLUDED.content_sha256,base_emotions=EXCLUDED.base_emotions,base_scores=EXCLUDED.base_scores,secondary_emotion=EXCLUDED.secondary_emotion,secondary_bases=EXCLUDED.secondary_bases,themes=EXCLUDED.themes,theme_scores=EXCLUDED.theme_scores,secondary_scores=EXCLUDED.secondary_scores`, uuid.New(), runID, item.SegmentID, item.ContentSHA256, base, scores, item.SecondaryEmotion, secondary, themes, themeScores, secondaryScores)
 		if err != nil {
 			return diagnostics.At(err)
 		}
 	}
+	var storedCount int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM segment_classifications WHERE classification_run_id=$1`, runID).Scan(&storedCount); err != nil {
+		return diagnostics.At(err)
+	}
+	if storedCount > input.TotalSegments {
+		return ErrInvalidArtifact
+	}
+	manifest := classificationRunManifest(taxonomy, nil, input.TotalSegments)
+	if storedCount == input.TotalSegments {
+		storedResults, loadErr := loadClassificationResults(ctx, tx, runID)
+		if loadErr != nil {
+			return loadErr
+		}
+		manifest = classificationRunManifest(taxonomy, storedResults, input.TotalSegments)
+	}
+	persistedManifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return diagnostics.At(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE classification_runs SET taxonomy_manifest=$2 WHERE id=$1`, runID, persistedManifestJSON); err != nil {
+		return diagnostics.At(err)
+	}
 	return diagnostics.At(tx.Commit(ctx))
+}
+
+func sameClassificationTaxonomyIdentity(a, b TaxonomyManifest) bool {
+	if a.Version != b.Version || a.Hash != b.Hash || len(a.Emotions) != len(b.Emotions) || len(a.Themes) != len(b.Themes) {
+		return false
+	}
+	for key, value := range a.Emotions {
+		if b.Emotions[key] != value {
+			return false
+		}
+	}
+	for key, value := range a.Themes {
+		if b.Themes[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func loadClassificationResults(ctx context.Context, tx pgx.Tx, runID uuid.UUID) ([]ClassificationResult, error) {
+	rows, err := tx.Query(ctx, `SELECT segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores,secondary_scores
+		FROM segment_classifications WHERE classification_run_id=$1 ORDER BY segment_id`, runID)
+	if err != nil {
+		return nil, diagnostics.At(err)
+	}
+	defer rows.Close()
+	results := []ClassificationResult{}
+	for rows.Next() {
+		var result ClassificationResult
+		var baseEmotionsJSON, baseScoresJSON, secondaryBasesJSON, themesJSON, themeScoresJSON, secondaryScoresJSON []byte
+		if err := rows.Scan(&result.SegmentID, &result.ContentSHA256, &baseEmotionsJSON, &baseScoresJSON, &result.SecondaryEmotion,
+			&secondaryBasesJSON, &themesJSON, &themeScoresJSON, &secondaryScoresJSON); err != nil {
+			return nil, diagnostics.At(err)
+		}
+		if err := json.Unmarshal(baseEmotionsJSON, &result.BaseEmotions); err != nil {
+			return nil, ErrInvalidArtifact
+		}
+		if err := json.Unmarshal(baseScoresJSON, &result.BaseScores); err != nil {
+			return nil, ErrInvalidArtifact
+		}
+		if err := json.Unmarshal(secondaryBasesJSON, &result.SecondaryBases); err != nil {
+			return nil, ErrInvalidArtifact
+		}
+		if err := json.Unmarshal(themesJSON, &result.Themes); err != nil {
+			return nil, ErrInvalidArtifact
+		}
+		if err := json.Unmarshal(themeScoresJSON, &result.ThemeScores); err != nil {
+			return nil, ErrInvalidArtifact
+		}
+		if secondaryScoresJSON != nil {
+			if err := json.Unmarshal(secondaryScoresJSON, &result.SecondaryScores); err != nil || result.SecondaryScores == nil {
+				return nil, ErrInvalidArtifact
+			}
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, diagnostics.At(err)
+	}
+	return results, nil
 }
 
 func (s *PostgresStore) CompleteClassification(ctx context.Context, documentID, jobID, attemptID uuid.UUID) error {
@@ -384,11 +598,45 @@ func (s *PostgresStore) CompleteClassification(ctx context.Context, documentID, 
 		return diagnostics.At(err)
 	}
 	var runID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT r.id FROM classification_runs r JOIN jobs j ON j.id=r.job_id JOIN segmentation_runs s ON s.id=r.segmentation_run_id WHERE r.document_id=$1 AND r.job_id=$2 AND r.attempt_id=$3 AND j.current_attempt_id=$3 AND j.state IN ('accepted','running') AND r.status='processing' AND s.status='succeeded' AND s.id=(SELECT id FROM segmentation_runs WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) AND (SELECT count(*) FROM segment_classifications WHERE classification_run_id=r.id)=r.expected_segment_count FOR UPDATE OF r,j`, documentID, jobID, attemptID).Scan(&runID)
+	var expectedSegmentCount int
+	var existingManifestJSON []byte
+	err = tx.QueryRow(ctx, `SELECT r.id,r.expected_segment_count,r.taxonomy_manifest FROM classification_runs r JOIN jobs j ON j.id=r.job_id JOIN segmentation_runs s ON s.id=r.segmentation_run_id WHERE r.document_id=$1 AND r.job_id=$2 AND r.attempt_id=$3 AND j.current_attempt_id=$3 AND j.state IN ('accepted','running') AND r.status='processing' AND s.status='succeeded' AND s.id=(SELECT id FROM segmentation_runs WHERE document_id=$1 AND status='succeeded' ORDER BY updated_at DESC LIMIT 1) FOR UPDATE OF r,j`, documentID, jobID, attemptID).Scan(&runID, &expectedSegmentCount, &existingManifestJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidArtifact
 	}
 	if err != nil {
+		return diagnostics.At(err)
+	}
+	var storedRows, missingSecondaryScores int
+	if err = tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE secondary_scores IS NULL) FROM segment_classifications WHERE classification_run_id=$1`, runID).Scan(&storedRows, &missingSecondaryScores); err != nil {
+		return diagnostics.At(err)
+	}
+	if storedRows != expectedSegmentCount || missingSecondaryScores != 0 {
+		return ErrInvalidArtifact
+	}
+	taxonomy := ActiveClassificationTaxonomy()
+	storedResults, err := loadClassificationResults(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	if len(storedResults) != expectedSegmentCount {
+		return ErrInvalidArtifact
+	}
+	for _, result := range storedResults {
+		if result.SegmentID == uuid.Nil || !validClassificationResult(taxonomy, result) {
+			return ErrInvalidArtifact
+		}
+	}
+	manifest := classificationRunManifest(taxonomy, storedResults, expectedSegmentCount)
+	var existingManifest TaxonomyManifest
+	if err = json.Unmarshal(existingManifestJSON, &existingManifest); err != nil || !sameClassificationTaxonomyIdentity(existingManifest, manifest) {
+		return ErrInvalidArtifact
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return diagnostics.At(err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE classification_runs SET taxonomy_manifest=$2 WHERE id=$1`, runID, manifestJSON); err != nil {
 		return diagnostics.At(err)
 	}
 	if _, err = tx.Exec(ctx, `UPDATE classification_runs SET status='succeeded',updated_at=now() WHERE id=$1`, runID); err != nil {

@@ -23,7 +23,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from .artifact_generation import generate_artifact_files
 from .artifacts import InvalidSource
 from .backend import BackendClient, BackendError
-from .classification import ClassificationConfig, JevClassifier
+from .classification import (
+    DIRECT_THEME_BATCH_SIZE,
+    MAX_JEV_EVALUATIONS,
+    MAX_NIMBLE_EVALUATIONS,
+    ClassificationConfig,
+    JevClassifier,
+)
 from .config import Settings
 from .discovery_query import interpret as interpret_discovery
 from .embeddings import SegmentEmbedder
@@ -763,14 +769,19 @@ async def _process_classification(details: DispatchDetails, temporary_directory:
         source = await backend.classification_input(details.job_id, details.attempt_id)
         if source.get("document_id") != details.document_id or not source.get("segments"):
             raise RuntimeError("classification input is incomplete")
-        yes_threshold = settings.ollama_classification_yes_threshold if provider == "ollama" else settings.jev_classification_yes_threshold
-        question_limit = 64 if provider == "ollama" else 255
+        emotion_threshold = settings.classification_emotion_threshold
+        theme_threshold = settings.classification_theme_threshold
+        if settings.classification_theme_mode == "direct":
+            question_limit = DIRECT_THEME_BATCH_SIZE
+        elif provider == "ollama" or model.casefold().startswith("nimble"):
+            question_limit = MAX_NIMBLE_EVALUATIONS
+        else:
+            question_limit = MAX_JEV_EVALUATIONS
         classifier = JevClassifier(api_key, ClassificationConfig(
-            base_threshold=yes_threshold, theme_threshold=yes_threshold,
             endpoint=endpoint, model=model, max_questions_per_request=question_limit,
             num_ctx=settings.ollama_classification_num_ctx if provider == "ollama" else None,
-            timeout_seconds=settings.ollama_timeout_seconds if provider == "ollama" else 30,
-        ))
+            timeout_seconds=settings.ollama_timeout_seconds if provider == "ollama" else settings.jev_timeout_seconds,
+        ), taxonomy=settings.classification_taxonomy)
         run_id = source["segmentation_run_id"]
         context_fallback_splits = 0
         for start in range(0, len(source["segments"]), 20):
@@ -784,6 +795,7 @@ async def _process_classification(details: DispatchDetails, temporary_directory:
                     "content_sha256": sha256(segment["content"].encode("utf-8")).hexdigest(),
                     "base_emotions": result["base_emotions"], "base_scores": result["base_scores"],
                     "secondary_emotion": result["secondary_emotion"], "secondary_bases": result["secondary_bases"],
+                    "secondary_scores": result["secondary_scores"],
                     "themes": result["themes"], "theme_scores": result["theme_scores"],
                 })
             await backend.record_classification(details.document_id, {
@@ -791,8 +803,10 @@ async def _process_classification(details: DispatchDetails, temporary_directory:
                 "segmentation_run_id": run_id, "provider_type": provider, "model": model,
                 "model_version": model, "emotion_taxonomy_version": classifier.emotions["version"],
                 "theme_taxonomy_version": classifier.themes["version"],
-                "configuration_version": f"{provider}-systemone-layered-v2", "base_threshold": yes_threshold,
-                "theme_threshold": yes_threshold,
+                "configuration_version": (
+                    f"{provider}-systemone-v4-taxonomy-{classifier.taxonomy['hash']}"
+                ), "taxonomy_hash": classifier.taxonomy["hash"],
+                "base_threshold": emotion_threshold, "theme_threshold": theme_threshold,
                 "total_segments": len(source["segments"]), "segments": results,
             })
         await backend.complete_processing(details.document_id, details.job_id, details.attempt_id)

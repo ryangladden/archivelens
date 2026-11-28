@@ -69,6 +69,10 @@ def test_yaml_routing_is_authoritative_and_secrets_are_hidden(monkeypatch, tmp_p
     assert "jev-secret" not in repr(routing.connections)
     assert routing.resolve("ocr_correction").model == "ocr-correction"
     assert routing.resolve("ocr_person_suggestions").model == "ocr-person"
+    classification = routing.resolve("classification")
+    assert classification.model == "nimble"
+    assert not hasattr(classification, "threshold")
+    assert not hasattr(classification, "theme_mode")
 
 
 def test_yaml_settings_ignore_legacy_provider_environment(monkeypatch, tmp_path):
@@ -78,6 +82,7 @@ def test_yaml_settings_ignore_legacy_provider_environment(monkeypatch, tmp_path)
     monkeypatch.setenv("JEV_KEY", "jev-secret")
     monkeypatch.setenv("DEFAULT_NORMALIZATION_PROVIDER", "unknown")
     monkeypatch.setenv("OPENAI_ENDPOINT", "http://not-https.example/v1")
+    monkeypatch.setenv("JEV_CLASSIFICATION_YES_THRESHOLD", "0.8")
 
     settings = Settings.from_environment()
     assert settings.model_routing.yaml_authoritative
@@ -87,6 +92,26 @@ def test_yaml_settings_ignore_legacy_provider_environment(monkeypatch, tmp_path)
     assert "hosted-secret" not in repr(settings)
     assert "models.example" not in repr(settings)
     assert settings.ollama_endpoint == "http://ollama.internal:11434"
+    assert settings.classification_emotion_threshold == 0.5
+    assert settings.classification_theme_threshold == 0.5
+    assert settings.classification_theme_mode == "direct"
+    assert settings.classification_emotion_mode == "gated"
+
+
+def test_yaml_provider_routing_rejects_taxonomy_policy_fields(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOSTED_KEY", "hosted-secret")
+    monkeypatch.setenv("JEV_KEY", "jev-secret")
+    for suffix in (
+        ", threshold: {emotion: 0.63, theme: 0.42}",
+        ", theme_mode: gated",
+        ", emotion_mode: direct",
+    ):
+        config = CONFIG.replace(
+            "classification: {provider: local, model: nimble}",
+            "classification: {provider: local, model: nimble" + suffix + "}",
+        )
+        with pytest.raises(ProviderConfigurationError, match="entry is invalid"):
+            load_model_routing(write_config(tmp_path, config))
 
 
 def test_task_defaults_resolve_and_explicit_assignments_override(monkeypatch, tmp_path):

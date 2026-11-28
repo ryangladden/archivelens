@@ -33,6 +33,11 @@ func main() {
 	if err != nil {
 		safeFailureEvent(log.Fatal(), err).Msg("invalid configuration")
 	}
+	taxonomy, err := jobs.LoadClassificationTaxonomy("")
+	if err != nil {
+		safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("invalid classification taxonomy configuration")
+	}
+	jobs.SetActiveClassificationTaxonomy(taxonomy)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()

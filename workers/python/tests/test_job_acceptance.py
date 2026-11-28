@@ -18,6 +18,7 @@ from archive_worker.models import (
     SignedRequest,
     TextSpan,
 )
+from archive_worker.provider_config import ProviderTask
 
 
 @pytest.mark.parametrize("job_type", ["artifacts", "transcription", "normalization", "segmentation", "embedding"])
@@ -294,10 +295,14 @@ def test_classification_without_key_fails_without_changing_segmentation(monkeypa
     load.assert_not_awaited()
 
 
-@pytest.mark.parametrize(("provider", "threshold", "question_limit", "num_ctx", "timeout"), [("jev", 0.5, 255, None, 30), ("ollama", 0.6, 64, 32768, 300)])
-def test_classification_runs_layered_after_segmentation(monkeypatch, tmp_path, provider, threshold, question_limit, num_ctx, timeout) -> None:
+def test_classification_uses_shared_taxonomy_after_segmentation(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-token")
+    monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
     worker = importlib.import_module("archive_worker.main")
-    monkeypatch.setattr(worker, "settings", replace(worker.settings, default_classification_provider=provider, jev_api_key="test-key", jev_endpoint="https://jev.example/v1/systemone", ollama_endpoint="http://ollama:11434", ollama_classification_model="nimble"))
+    task = ProviderTask(task="classification", provider_name="local", provider_type="ollama",
+                        endpoint="http://ollama:11434", model="nimble")
+    monkeypatch.setattr(type(worker.settings), "resolve_task", lambda _self, _name: task)
+    taxonomy = worker.settings.classification_taxonomy
     run_id = "00000000-0000-4000-8000-000000000001"
     segment_id = "00000000-0000-4000-8000-000000000002"
     monkeypatch.setattr(worker.backend, "classification_input", AsyncMock(return_value={
@@ -305,15 +310,16 @@ def test_classification_runs_layered_after_segmentation(monkeypatch, tmp_path, p
         "segments": [{"id": segment_id, "ordinal": 0, "content": "I am happy."}],
     }))
     result = {"base_emotions": ["joy"], "base_scores": {"joy": .9}, "secondary_emotion": "happy",
-              "secondary_bases": ["joy"], "themes": [], "theme_scores": {}, "base_threshold": threshold,
-              "theme_threshold": threshold, "emotion_taxonomy_version": "emotions-v2",
-              "theme_taxonomy_version": "themes-v2", "theme_group_scores": {}}
+              "secondary_bases": ["joy"], "secondary_scores": {"happy": .9}, "themes": [], "theme_scores": {},
+              "base_threshold": taxonomy["emotion_threshold"], "theme_threshold": taxonomy["theme_threshold"],
+              "emotion_taxonomy_version": "emotions-v2", "theme_taxonomy_version": "themes-v3",
+              "taxonomy_hash": taxonomy["hash"], "theme_group_scores": {}}
     classifier = type("ClassifierStub", (), {"emotions": {"version": "emotions-v2"},
-        "themes": {"version": "themes-v2"},  "classify": AsyncMock(return_value=result),
-        "close": AsyncMock()})()
+        "themes": {"version": "themes-v3"}, "taxonomy": taxonomy,
+        "classify": AsyncMock(return_value=result), "close": AsyncMock()})()
     classifier_configs = []
-    def make_classifier(api_key, config):
-        classifier_configs.append((api_key, config))
+    def make_classifier(api_key, config, taxonomy):
+        classifier_configs.append((api_key, config, taxonomy))
         return classifier
     monkeypatch.setattr(worker, "JevClassifier", make_classifier)
     record = AsyncMock()
@@ -326,15 +332,22 @@ def test_classification_runs_layered_after_segmentation(monkeypatch, tmp_path, p
     directory = tmp_path / "classification-test"
     directory.mkdir()
     asyncio.run(worker.process_classification(details, directory))
+    config = classifier_configs[0][1]
+    if not taxonomy["themes"]["gated"]:
+        expected_limit = 48
+    elif task.protocol == "ollama" or task.model.casefold().startswith("nimble"):
+        expected_limit = 64
+    else:
+        expected_limit = 255
     assert record.await_count == 1
-    assert classifier_configs[0][1].base_threshold == threshold
-    assert classifier_configs[0][1].theme_threshold == threshold
-    assert classifier_configs[0][1].max_questions_per_request == question_limit
-    assert classifier_configs[0][1].num_ctx == num_ctx
-    assert classifier_configs[0][1].timeout_seconds == timeout
-    assert record.await_args.args[1]["provider_type"] == provider
+    assert classifier_configs[0][2] is taxonomy
+    assert config.max_questions_per_request == expected_limit
+    assert config.num_ctx == (worker.settings.ollama_classification_num_ctx if task.protocol == "ollama" else None)
+    assert config.timeout_seconds == (worker.settings.ollama_timeout_seconds if task.protocol == "ollama" else worker.settings.jev_timeout_seconds)
+    assert record.await_args.args[1]["provider_type"] == task.protocol
     assert record.await_args.args[1]["segments"][0]["secondary_emotion"] == "happy"
     assert record.await_args.args[1]["segmentation_run_id"] == run_id
+    assert record.await_args.args[1]["taxonomy_hash"] == taxonomy["hash"]
     complete.assert_awaited_once()
 
 

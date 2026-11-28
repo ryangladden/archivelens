@@ -13,8 +13,8 @@ def environment(monkeypatch, **values):
         "OLLAMA_EMBEDDING_MODEL", "OPENAI_API_KEY", "OPENAI_ENDPOINT", "OPENAI_NORMALIZATION_MODEL",
         "OPENAI_EMBEDDING_MODEL", "DEFAULT_NORMALIZATION_PROVIDER", "DEFAULT_CLASSIFICATION_PROVIDER",
         "DEFAULT_EMBEDDING_PROVIDER", "JEV_API_KEY", "JEV_ENDPOINT", "JEV_API_URL",
-        "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "TEXT_SEGMENTATION_TARGET_TOKENS",
-        "TEXT_SEGMENTATION_OVERLAP", "OLLAMA_CLASSIFICATION_YES_THRESHOLD", "OLLAMA_CLASSIFICATION_NUM_CTX", "JEV_CLASSIFICATION_YES_THRESHOLD",
+        "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "JEV_TIMEOUT_SECONDS", "TEXT_SEGMENTATION_TARGET_TOKENS",
+        "TEXT_SEGMENTATION_OVERLAP", "OLLAMA_CLASSIFICATION_NUM_CTX", "JEV_CLASSIFICATION_YES_THRESHOLD",
         "LLM_TRANSCRIPTION_SUGGESTIONS", "MAXIMUM_SOURCE_BYTES", "MAXIMUM_TRANSCRIPTION_SOURCE_BYTES",
         "OCR_OLLAMA_NUM_CTX", "OCR_OLLAMA_NUM_PREDICT", "OCR_INPUT_TOKEN_BUDGET", "OCR_THINKING_ENABLED",
         "OCR_CORRECTION_MODEL", "OCR_PERSON_MODEL", "OCR_WINDOW_TARGETS", "OCR_WINDOW_CONTEXT", "OCR_OUTPUT_RETRIES",
@@ -36,9 +36,11 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert settings.ollama_classification_model == "nimble"
     assert settings.ollama_embedding_model == "bge-m3"
     assert settings.ollama_api_key == ""
-    assert settings.ollama_classification_yes_threshold == 0.6
     assert settings.ollama_classification_num_ctx == 32768
     assert settings.jev_classification_yes_threshold == 0.5
+    assert settings.classification_emotion_threshold == 0.5
+    assert settings.classification_theme_threshold == 0.5
+    assert settings.jev_timeout_seconds == 120
     assert settings.text_segmentation_target_tokens == 375
     assert settings.text_segmentation_overlap == 100
     assert settings.maximum_source_bytes == 250 << 20
@@ -56,7 +58,7 @@ def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
         OPENAI_NORMALIZATION_MODEL="custom-normalizer", JEV_API_KEY="jev-secret",
         JEV_ENDPOINT="https://jev.example/v1/systemone", JEV_API_URL="https://old.example/jev",
         TEXT_SEGMENTATION_TARGET_TOKENS="900", TEXT_SEGMENTATION_OVERLAP="180",
-        OLLAMA_CLASSIFICATION_YES_THRESHOLD="0.65", OLLAMA_CLASSIFICATION_NUM_CTX="16384",
+        OLLAMA_CLASSIFICATION_NUM_CTX="16384",
         JEV_CLASSIFICATION_YES_THRESHOLD="0.55")
     settings = Settings.from_environment()
     assert settings.default_normalization_provider == "openai"
@@ -66,9 +68,20 @@ def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
     assert settings.jev_endpoint == "https://jev.example/v1/systemone"
     assert settings.text_segmentation_target_tokens == 900
     assert settings.text_segmentation_overlap == 180
-    assert settings.ollama_classification_yes_threshold == 0.65
     assert settings.ollama_classification_num_ctx == 16384
     assert settings.jev_classification_yes_threshold == 0.55
+    # The Discovery decision-gate threshold does not configure the shared taxonomy.
+    assert settings.classification_emotion_threshold == 0.5
+    assert settings.classification_theme_threshold == 0.5
+
+
+def test_jev_timeout_is_configurable_and_must_be_positive_finite(monkeypatch):
+    environment(monkeypatch, JEV_TIMEOUT_SECONDS="90")
+    assert Settings.from_environment().jev_timeout_seconds == 90
+    for value in ("0", "-1", "nan", "inf"):
+        environment(monkeypatch, JEV_TIMEOUT_SECONDS=value)
+        with pytest.raises(ValueError, match="JEV_TIMEOUT_SECONDS"):
+            Settings.from_environment()
 
 
 def test_discovery_provider_pairs_fail_closed(monkeypatch):

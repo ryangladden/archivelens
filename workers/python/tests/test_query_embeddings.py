@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from archive_worker import main
+from archive_worker.provider_config import ProviderTask
 
 
 class FakeEmbedder:
@@ -22,14 +23,10 @@ class FakeEmbedder:
 
 
 def test_query_embedding_uses_the_configured_segment_profile(monkeypatch):
+    task = ProviderTask("query_embedding", "local", "ollama", "http://ollama:11434", "bge-m3",
+                        embedding_space_id="archive-embed-v1")
     monkeypatch.setattr(main, "settings", SimpleNamespace(
-        default_embedding_provider="ollama",
-        ollama_embedding_model="bge-m3",
-        ollama_endpoint="http://ollama:11434",
-        ollama_api_key="",
-        openai_embedding_model="text-embedding-3-small",
-        openai_endpoint="https://api.openai.com/v1",
-        openai_api_key="",
+        resolve_task=lambda name: task if name == "query_embedding" else None,
         ollama_timeout_seconds=300,
     ))
     monkeypatch.setattr(main, "SegmentEmbedder", FakeEmbedder)
@@ -39,6 +36,7 @@ def test_query_embedding_uses_the_configured_segment_profile(monkeypatch):
     assert result == {
         "provider_type": "ollama",
         "model": "bge-m3",
+        "embedding_space_id": "archive-embed-v1",
         "model_version": "sha256:model",
         "configuration_version": "segment-content-v1",
         "dimensions": 2,

@@ -32,6 +32,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN mkdir -p /var/lib/archivelens/paddle-cache/official_models /tmp/paddlex/temp /tmp/cache \
     && chown -R 65532:65532 /var/lib/archivelens/paddle-cache /tmp/paddlex /tmp/cache
 COPY workers/python/archive_worker ./archive_worker
+COPY config/classification-taxonomy.example.yaml /etc/archivelens/classification-taxonomy.yaml
 
 EXPOSE 8000
 USER 65532:65532

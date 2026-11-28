@@ -1,6 +1,8 @@
 import os
 from dataclasses import dataclass, field
+from math import isfinite
 
+from .classification_taxonomy import load_effective_taxonomy
 from .provider_config import (
     ModelRouting,
     ProviderConfigurationError,
@@ -60,9 +62,14 @@ class Settings:
     jev_api_key: str = field(default="", repr=False)
     jev_endpoint: str = field(default="https://api.typesafe.ai/v1/systemone", repr=False)
     jev_model: str = "jev-latest"
-    ollama_classification_yes_threshold: float = 0.6
+    jev_timeout_seconds: float = 120
     ollama_classification_num_ctx: int = 32768
     jev_classification_yes_threshold: float = 0.5
+    classification_emotion_threshold: float = 0.5
+    classification_theme_threshold: float = 0.5
+    classification_theme_mode: str = "direct"
+    classification_emotion_mode: str = "gated"
+    classification_taxonomy: dict = field(default_factory=dict, repr=False)
     ocr_correction_model: str = "qwen3.5:9b"
     ocr_person_model: str = "qwen3.5:9b"
     ocr_num_ctx: int = 8192
@@ -132,10 +139,22 @@ class Settings:
         segmentation_target = int(os.environ.get("TEXT_SEGMENTATION_TARGET_TOKENS", "375"))
         segmentation_overlap = int(os.environ.get("TEXT_SEGMENTATION_OVERLAP", "100"))
         ollama_classification_num_ctx = int(os.environ.get("OLLAMA_CLASSIFICATION_NUM_CTX", "32768"))
+        jev_timeout_seconds = float(os.environ.get("JEV_TIMEOUT_SECONDS", "120"))
         if segmentation_target < 1 or segmentation_overlap < 0 or segmentation_overlap >= segmentation_target:
             raise ValueError("text segmentation target must be positive and overlap must be smaller than target")
         if ollama_classification_num_ctx < 1:
             raise ValueError("OLLAMA_CLASSIFICATION_NUM_CTX must be positive")
+        if not isfinite(jev_timeout_seconds) or jev_timeout_seconds <= 0:
+            raise ValueError("JEV_TIMEOUT_SECONDS must be positive and finite")
+        jev_yes_threshold = environment_threshold("JEV_CLASSIFICATION_YES_THRESHOLD", 0.5)
+        try:
+            classification_taxonomy = load_effective_taxonomy()
+        except (ValueError, OSError) as error:
+            raise ValueError("classification taxonomy configuration is invalid") from error
+        emotion_threshold = classification_taxonomy["emotion_threshold"]
+        theme_threshold = classification_taxonomy["theme_threshold"]
+        classification_theme_mode = "gated" if classification_taxonomy["themes"]["gated"] else "direct"
+        classification_emotion_mode = "gated" if classification_taxonomy["emotions"]["gated"] else "direct"
         maximum_source_bytes = int(os.environ.get("MAXIMUM_SOURCE_BYTES", str(250 << 20)))
         maximum_transcription_source_bytes = int(os.environ.get("MAXIMUM_TRANSCRIPTION_SOURCE_BYTES", str(1 << 30)))
         if maximum_source_bytes < 1 or maximum_transcription_source_bytes < maximum_source_bytes:
@@ -192,9 +211,14 @@ class Settings:
             jev_api_key=jev_key,
             jev_endpoint=jev_endpoint,
             jev_model=classification_task.model if classification_task.protocol == "jev" else "",
-            ollama_classification_yes_threshold=environment_threshold("OLLAMA_CLASSIFICATION_YES_THRESHOLD", 0.6),
+            jev_timeout_seconds=jev_timeout_seconds,
             ollama_classification_num_ctx=ollama_classification_num_ctx,
-            jev_classification_yes_threshold=environment_threshold("JEV_CLASSIFICATION_YES_THRESHOLD", 0.5),
+            jev_classification_yes_threshold=jev_yes_threshold,
+            classification_emotion_threshold=emotion_threshold,
+            classification_theme_threshold=theme_threshold,
+            classification_theme_mode=classification_theme_mode,
+            classification_emotion_mode=classification_emotion_mode,
+            classification_taxonomy=classification_taxonomy,
             ocr_correction_model=routing.resolve("ocr_correction").model,
             ocr_person_model=routing.resolve("ocr_person_suggestions").model,
             ocr_num_ctx=ocr_num_ctx,
