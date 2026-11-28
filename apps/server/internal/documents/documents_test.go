@@ -183,7 +183,7 @@ func TestSemanticSearchUsesMatchingEmbeddingProfileAndAccessibleUserScope(t *tes
 	userID := uuid.New()
 	store := &paginationStore{semanticResults: []SearchResult{{Title: "A letter", MatchType: "semantic", Similarity: 0.8}}}
 	embedder := &testQueryEmbedder{result: QueryEmbedding{
-		ProviderType: "ollama", Model: "nomic-embed-text", ModelVersion: "sha256:model",
+		ProviderType: "ollama", EmbeddingSpaceID: "archive-embed-v1", Model: "nomic-embed-text", ModelVersion: "sha256:model",
 		ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Embedding: make([]float64, 768),
 	}}
 	embedder.result.Embedding[0] = 1
@@ -201,7 +201,7 @@ func TestSemanticSearchUsesMatchingEmbeddingProfileAndAccessibleUserScope(t *tes
 func TestSemanticSearchAcceptsBgeM3Profile(t *testing.T) {
 	store := &paginationStore{}
 	service := NewService(store, nil, nil, 0)
-	profile := QueryEmbedding{ProviderType: "ollama", Model: "bge-m3", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 1024, Metric: "cosine", Embedding: make([]float64, 1024)}
+	profile := QueryEmbedding{ProviderType: "ollama", EmbeddingSpaceID: "archive-embed-v1", Model: "bge-m3", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 1024, Metric: "cosine", Embedding: make([]float64, 1024)}
 	profile.Embedding[0] = 1
 	service.SetQueryEmbedder(&testQueryEmbedder{result: profile})
 	if _, err := service.SemanticSearch(context.Background(), uuid.New(), "una carta familiar", 20); err != nil {

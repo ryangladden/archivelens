@@ -18,12 +18,12 @@ func TestWorkerQueryEmbedderSendsAuthenticatedQueryAndDecodesProfile(t *testing.
 			t.Fatalf("unexpected query request body: %#v err=%v", body, err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"provider_type":"ollama","model":"nomic-embed-text","model_version":"sha256:model","configuration_version":"segment-content-v1","dimensions":2,"metric":"cosine","embedding":[0.1,0.2]}`))
+		_, _ = w.Write([]byte(`{"provider_type":"ollama","embedding_space_id":"archive-embed-v1","model":"nomic-embed-text","model_version":"sha256:model","configuration_version":"segment-content-v1","dimensions":2,"metric":"cosine","embedding":[0.1,0.2]}`))
 	}))
 	defer server.Close()
 
 	result, err := NewWorkerQueryEmbedder(server.URL+"/", "worker-secret").EmbedQuery(context.Background(), "a letter")
-	if err != nil || result.ModelVersion != "sha256:model" || len(result.Embedding) != 2 {
+	if err != nil || result.ModelVersion != "sha256:model" || result.EmbeddingSpaceID != "archive-embed-v1" || len(result.Embedding) != 2 {
 		t.Fatalf("unexpected worker embedding result %#v err=%v", result, err)
 	}
 }

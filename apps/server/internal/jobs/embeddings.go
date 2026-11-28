@@ -16,7 +16,7 @@ func (s *Service) EmbeddingInput(ctx context.Context, jobID, attemptID uuid.UUID
 func (s *Service) RecordEmbeddings(ctx context.Context, documentID, jobID, attemptID uuid.UUID, input EmbeddingBatch) error {
 	if input.JobID != jobID || input.AttemptID != attemptID || input.SegmentationRunID == uuid.Nil ||
 		(input.ProviderType != "ollama" && input.ProviderType != "openai") || input.Model == "" || input.ModelVersion == "" ||
-		input.ConfigurationVersion == "" || input.Dimensions < 1 || input.Dimensions > 8192 || input.Metric != "cosine" ||
+		input.ConfigurationVersion == "" || !validEmbeddingSpaceID(input.EmbeddingSpaceID) || input.Dimensions < 1 || input.Dimensions > 8192 || input.Metric != "cosine" ||
 		input.TotalSegments < 1 || len(input.Segments) == 0 || len(input.Segments) > input.TotalSegments {
 		return ErrInvalidArtifact
 	}
@@ -40,6 +40,19 @@ func (s *Service) RecordEmbeddings(ctx context.Context, documentID, jobID, attem
 		}
 	}
 	return s.store.RecordEmbeddings(ctx, documentID, jobID, attemptID, input)
+}
+
+func validEmbeddingSpaceID(value string) bool {
+	if len(value) < 1 || len(value) > 128 || !((value[0] >= 'a' && value[0] <= 'z') || (value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= '0' && value[0] <= '9')) {
+		return false
+	}
+	for i := 1; i < len(value); i++ {
+		b := value[i]
+		if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == ':' || b == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) CompleteEmbedding(ctx context.Context, documentID, jobID, attemptID uuid.UUID) error {

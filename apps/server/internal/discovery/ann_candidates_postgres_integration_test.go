@@ -14,7 +14,7 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 		`CREATE TEMP TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz)`,
-		`CREATE TEMP TABLE embedding_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,provider_type text,model text,model_version text,configuration_version text,dimensions int,metric text)`,
+		`CREATE TEMP TABLE embedding_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,provider_type text,model text,model_version text,configuration_version text,embedding_space_id text,dimensions int,metric text)`,
 		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,first_span_id uuid,last_span_id uuid,content text)`,
 		`CREATE TEMP TABLE segment_embeddings (id uuid PRIMARY KEY,segment_id uuid,embedding_run_id uuid,content_sha256 text,dimensions int,is_current bool,embedding vector(768))`,
 		`CREATE TEMP TABLE document_spans (id uuid PRIMARY KEY,transcription_version_id uuid,ordinal integer)`,
@@ -59,7 +59,7 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 			{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded',$3::timestamptz)`, []any{tr, doc, when}},
 			{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded',$4::timestamptz)`, []any{norm, doc, tr, when}},
 			{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded',$4::timestamptz)`, []any{seg, doc, norm, when}},
-			{`INSERT INTO embedding_runs VALUES ($1,$2,$3,'succeeded','ollama','nomic-embed-text',$4,'segment-content-v1',768,'cosine')`, []any{run, doc, seg, version}},
+			{`INSERT INTO embedding_runs VALUES ($1,$2,$3,'succeeded','ollama','nomic-embed-text',$4,'segment-content-v1','archive-embed-v1',768,'cosine')`, []any{run, doc, seg, version}},
 			{`INSERT INTO document_segments VALUES ($1,$2,$3,$4,$5)`, []any{segment, seg, first, last, text}},
 			{`INSERT INTO document_spans VALUES ($1,$3,0),($2,$3,2)`, []any{first, last, tr}},
 		} {
@@ -198,6 +198,12 @@ func TestANNSourceScopesProfileRevisionHashAndHardDatesBeforeLimit(t *testing.T)
 		t.Fatalf("wrong profile fell back to a stored vector: %+v %v", got, err)
 	}
 	q.Embedding.ModelVersion = "digest"
+	q.Embedding.EmbeddingSpaceID = "other-space"
+	got, err = store.FindANN(ctx, user, q)
+	if err != nil || len(got.Segments) != 0 {
+		t.Fatalf("ANN source selected vectors from another embedding space: %+v %v", got, err)
+	}
+	q.Embedding.EmbeddingSpaceID = "archive-embed-v1"
 	before := "2020"
 	q.Date = &DateIntent{Before: &before, Hard: true}
 	if _, err := passageStore.LoadANNPassageTexts(ctx, user, q, fused.Documents[0].ANNReferences); !errors.Is(err, ErrStructuredEvidenceChanged) {

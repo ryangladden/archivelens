@@ -517,13 +517,16 @@ func TestRecordEmbeddingsValidatesVectorsAndMetadata(t *testing.T) {
 	store := &jobTestStore{}
 	service := NewService(store, nil, nil)
 	documentID, jobID, attemptID, runID, segmentID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	valid := EmbeddingBatch{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "nomic-embed-text", ModelVersion: "v1", ConfigurationVersion: "segment-embedding-v1", Dimensions: 2, Metric: "cosine", TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{0.1, -0.2}}}}
+	valid := EmbeddingBatch{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "nomic-embed-text", ModelVersion: "v1", ConfigurationVersion: "segment-embedding-v1", EmbeddingSpaceID: "archive-embed-v1", Dimensions: 2, Metric: "cosine", TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{0.1, -0.2}}}}
 	if err := service.RecordEmbeddings(context.Background(), documentID, jobID, attemptID, valid); err != nil || !store.embeddingRecorded {
 		t.Fatalf("valid embeddings rejected: err=%v stored=%v", err, store.embeddingRecorded)
 	}
 	store.embeddingRecorded = false
+	missingSpace := valid
+	missingSpace.EmbeddingSpaceID = ""
 	invalid := []EmbeddingBatch{
 		{JobID: jobID},
+		missingSpace,
 		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{math.NaN(), 0}}}},
 		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("A", 64), Embedding: []float64{0, 0}}}},
 		{JobID: jobID, AttemptID: attemptID, SegmentationRunID: runID, ProviderType: "ollama", Model: "m", ModelVersion: "v", ConfigurationVersion: "c", Dimensions: 2, Metric: "l2", TotalSegments: 1, Segments: []SegmentEmbedding{{SegmentID: segmentID, ContentSHA256: strings.Repeat("a", 64), Embedding: []float64{0, 0}}}},

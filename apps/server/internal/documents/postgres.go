@@ -225,6 +225,7 @@ func (s *PostgresStore) SemanticSearch(ctx context.Context, userID uuid.UUID, em
 				WHERE run.id=e.embedding_run_id AND run.status='succeeded'
 					AND run.provider_type=$2 AND run.model=$3 AND run.model_version=$4
 					AND run.configuration_version=$5 AND run.dimensions=$6 AND run.metric='cosine'
+					AND run.embedding_space_id=$10
 					AND segmentation.id=(
 						SELECT latest.id FROM segmentation_runs latest
 						WHERE latest.document_id=document.id AND latest.status='succeeded'
@@ -255,7 +256,7 @@ func (s *PostgresStore) SemanticSearch(ctx context.Context, userID uuid.UUID, em
 		ORDER BY candidates.similarity DESC,document.id,seg.id
 		LIMIT $9`, vectorType)
 	rows, err := tx.Query(ctx, query, userID, embedding.ProviderType, embedding.Model, embedding.ModelVersion,
-		embedding.ConfigurationVersion, embedding.Dimensions, vector, candidateLimit, limit)
+		embedding.ConfigurationVersion, embedding.Dimensions, vector, candidateLimit, limit, embedding.EmbeddingSpaceID)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

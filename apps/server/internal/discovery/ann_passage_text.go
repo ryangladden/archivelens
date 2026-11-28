@@ -72,7 +72,7 @@ func (s PostgresANNPassageText) LoadANNPassageTexts(ctx context.Context, user uu
         JOIN embedding_runs run ON run.id=e.embedding_run_id AND run.segmentation_run_id=segmentation.id
           AND run.document_id=document.id AND run.status='succeeded' AND run.provider_type=$3
           AND run.model=$4 AND run.model_version=$5 AND run.configuration_version=$6
-          AND run.dimensions=$7 AND run.metric='cosine'
+          AND run.dimensions=$7 AND run.metric='cosine' AND run.embedding_space_id=$13
         WHERE transcription.id=(SELECT latest.id FROM transcription_versions latest
               WHERE latest.document_id=document.id AND latest.status='succeeded'
               ORDER BY latest.updated_at DESC,latest.id DESC LIMIT 1)
@@ -89,7 +89,7 @@ func (s PostgresANNPassageText) LoadANNPassageTexts(ctx context.Context, user uu
                AND ($12::date IS NULL OR document.document_date > $12::date)))
           AND octet_length(segment.content)<=$9
         ORDER BY wanted.position`, user, ids, q.Embedding.ProviderType, q.Embedding.Model, q.Embedding.ModelVersion,
-		q.Embedding.ConfigurationVersion, q.Embedding.Dimensions, MaxMatchingPages+1, maxStructuredPassageBytes, hard, before, after)
+		q.Embedding.ConfigurationVersion, q.Embedding.Dimensions, MaxMatchingPages+1, maxStructuredPassageBytes, hard, before, after, q.Embedding.EmbeddingSpaceID)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

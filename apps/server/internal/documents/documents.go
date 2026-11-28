@@ -137,6 +137,7 @@ type SearchPage struct {
 
 type QueryEmbedding struct {
 	ProviderType         string    `json:"provider_type"`
+	EmbeddingSpaceID     string    `json:"embedding_space_id"`
 	Model                string    `json:"model"`
 	ModelVersion         string    `json:"model_version"`
 	ConfigurationVersion string    `json:"configuration_version"`
@@ -360,6 +361,24 @@ func (s *Service) Search(ctx context.Context, userID uuid.UUID, query string, fu
 	return SearchPage{Items: items, Page: page, Limit: limit, Total: total, TotalPages: totalPages}, nil
 }
 
+// ValidEmbeddingSpaceID accepts only the bounded, non-secret profile identifier syntax.
+func ValidEmbeddingSpaceID(value string) bool {
+	if len(value) < 1 || len(value) > 128 || !isASCIIAlphaNumeric(value[0]) {
+		return false
+	}
+	for i := 1; i < len(value); i++ {
+		b := value[i]
+		if !isASCIIAlphaNumeric(b) && b != '.' && b != '_' && b != ':' && b != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIAlphaNumeric(value byte) bool {
+	return value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9'
+}
+
 func (s *Service) SemanticSearch(ctx context.Context, userID uuid.UUID, query string, limit int) (SearchPage, error) {
 	query = strings.TrimSpace(query)
 	if query == "" || len([]rune(query)) > 200 || strings.IndexFunc(query, unicode.IsControl) >= 0 {
@@ -376,7 +395,7 @@ func (s *Service) SemanticSearch(ctx context.Context, userID uuid.UUID, query st
 	if err != nil {
 		return SearchPage{}, ErrSemanticSearchUnavailable
 	}
-	if (embedding.ProviderType != "ollama" && embedding.ProviderType != "openai") || embedding.Model == "" ||
+	if (embedding.ProviderType != "ollama" && embedding.ProviderType != "openai") || !ValidEmbeddingSpaceID(embedding.EmbeddingSpaceID) || embedding.Model == "" ||
 		embedding.ModelVersion == "" || embedding.ConfigurationVersion != "segment-content-v1" || embedding.Metric != "cosine" ||
 		(embedding.Dimensions != 768 && embedding.Dimensions != 1024 && embedding.Dimensions != 1536) || len(embedding.Embedding) != embedding.Dimensions {
 		return SearchPage{}, ErrSemanticSearchUnavailable

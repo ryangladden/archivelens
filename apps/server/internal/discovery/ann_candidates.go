@@ -51,7 +51,7 @@ type PostgresANNCandidates struct{ DB *pgxpool.Pool }
 
 func (q ANNQuery) validate() error {
 	e := q.Embedding
-	if (e.ProviderType != "ollama" && e.ProviderType != "openai") || !validText(e.Model, 120) || e.Model == "" ||
+	if (e.ProviderType != "ollama" && e.ProviderType != "openai") || !documents.ValidEmbeddingSpaceID(e.EmbeddingSpaceID) || !validText(e.Model, 120) || e.Model == "" ||
 		!validText(e.ModelVersion, 120) || e.ModelVersion == "" ||
 		e.ConfigurationVersion != "segment-content-v1" || e.Metric != "cosine" ||
 		(e.Dimensions != 768 && e.Dimensions != 1024 && e.Dimensions != 1536) || len(e.Embedding) != e.Dimensions {
@@ -123,6 +123,7 @@ func (s PostgresANNCandidates) FindANN(ctx context.Context, user uuid.UUID, q AN
         JOIN embedding_runs run ON run.id=e.embedding_run_id AND run.status='succeeded'
           AND run.provider_type=$2 AND run.model=$3 AND run.model_version=$4
           AND run.configuration_version=$5 AND run.dimensions=$6 AND run.metric='cosine'
+          AND run.embedding_space_id=$12
         JOIN documents document ON document.id=run.document_id AND document.upload_state='uploaded' AND document.medium='visual'
         JOIN document_permissions access ON access.document_id=document.id AND access.user_id=$1
         JOIN segmentation_runs segmentation ON segmentation.id=run.segmentation_run_id AND segmentation.status='succeeded'
@@ -152,7 +153,7 @@ func (s PostgresANNCandidates) FindANN(ctx context.Context, user uuid.UUID, q AN
         ORDER BY (e.embedding::%[1]s) <=> $7::%[1]s
         LIMIT $8`, vectorType)
 	rows, err := tx.Query(ctx, query, user, q.Embedding.ProviderType, q.Embedding.Model, q.Embedding.ModelVersion,
-		q.Embedding.ConfigurationVersion, q.Embedding.Dimensions, vector.String(), MaxANNCandidateSegments+1, hard, before, after)
+		q.Embedding.ConfigurationVersion, q.Embedding.Dimensions, vector.String(), MaxANNCandidateSegments+1, hard, before, after, q.Embedding.EmbeddingSpaceID)
 	if err != nil {
 		return ANNWindow{}, diagnostics.At(err)
 	}

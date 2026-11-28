@@ -163,6 +163,7 @@ type EmbeddingBatch struct {
 	Model                string             `json:"model"`
 	ModelVersion         string             `json:"model_version"`
 	ConfigurationVersion string             `json:"configuration_version"`
+	EmbeddingSpaceID     string             `json:"embedding_space_id"`
 	Dimensions           int                `json:"dimensions"`
 	Metric               string             `json:"metric"`
 	TotalSegments        int                `json:"total_segments"`

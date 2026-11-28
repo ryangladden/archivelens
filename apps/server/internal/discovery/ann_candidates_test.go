@@ -10,7 +10,7 @@ import (
 func testANNEmbedding(dim int) documents.QueryEmbedding {
 	vector := make([]float64, dim)
 	vector[0] = 1
-	return documents.QueryEmbedding{ProviderType: "ollama", Model: "nomic-embed-text", ModelVersion: "digest", ConfigurationVersion: "segment-content-v1", Dimensions: dim, Metric: "cosine", Embedding: vector}
+	return documents.QueryEmbedding{ProviderType: "ollama", EmbeddingSpaceID: "archive-embed-v1", Model: "nomic-embed-text", ModelVersion: "digest", ConfigurationVersion: "segment-content-v1", Dimensions: dim, Metric: "cosine", Embedding: vector}
 }
 func TestANNQueryRequiresSupportedExactFiniteProfile(t *testing.T) {
 	for _, dim := range []int{768, 1024, 1536} {
@@ -22,6 +22,7 @@ func TestANNQueryRequiresSupportedExactFiniteProfile(t *testing.T) {
 		func(q *ANNQuery) { q.Embedding.Dimensions = 769 },
 		func(q *ANNQuery) { q.Embedding.Metric = "dot" },
 		func(q *ANNQuery) { q.Embedding.ModelVersion = "" },
+		func(q *ANNQuery) { q.Embedding.EmbeddingSpaceID = "" },
 		func(q *ANNQuery) { q.Embedding.ConfigurationVersion = "different" },
 		func(q *ANNQuery) { q.Embedding.ProviderType = "unknown" },
 		func(q *ANNQuery) { q.Embedding.Embedding = q.Embedding.Embedding[:767] },

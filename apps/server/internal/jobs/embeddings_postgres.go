@@ -76,8 +76,8 @@ func (s *PostgresStore) RecordEmbeddings(ctx context.Context, documentID, jobID,
 	var runID uuid.UUID
 	err = tx.QueryRow(ctx, `
 		INSERT INTO embedding_runs
-			(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,dimensions,metric,expected_segment_count,status)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'processing')
+			(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,embedding_space_id,dimensions,metric,expected_segment_count,status)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'processing')
 		ON CONFLICT (attempt_id) DO UPDATE SET updated_at=now()
 		WHERE embedding_runs.document_id=EXCLUDED.document_id
 			AND embedding_runs.segmentation_run_id=EXCLUDED.segmentation_run_id
@@ -85,11 +85,12 @@ func (s *PostgresStore) RecordEmbeddings(ctx context.Context, documentID, jobID,
 			AND embedding_runs.model=EXCLUDED.model
 			AND embedding_runs.model_version=EXCLUDED.model_version
 			AND embedding_runs.configuration_version=EXCLUDED.configuration_version
+			AND embedding_runs.embedding_space_id=EXCLUDED.embedding_space_id
 			AND embedding_runs.dimensions=EXCLUDED.dimensions
 			AND embedding_runs.metric=EXCLUDED.metric
 			AND embedding_runs.expected_segment_count=EXCLUDED.expected_segment_count
 			AND embedding_runs.status='processing'
-		RETURNING id`, uuid.New(), documentID, input.SegmentationRunID, jobID, attemptID, input.ProviderType, input.Model, input.ModelVersion, input.ConfigurationVersion, input.Dimensions, input.Metric, input.TotalSegments).Scan(&runID)
+		RETURNING id`, uuid.New(), documentID, input.SegmentationRunID, jobID, attemptID, input.ProviderType, input.Model, input.ModelVersion, input.ConfigurationVersion, input.EmbeddingSpaceID, input.Dimensions, input.Metric, input.TotalSegments).Scan(&runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidState
 	}
