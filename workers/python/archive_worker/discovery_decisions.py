@@ -12,7 +12,7 @@ import httpx
 from .classification import InvalidClassification, load_taxonomies, read_nouls
 
 MAX_QUESTIONS = 24  # Below the local SystemOne limit of 64; bounded context per batch.
-MAX_ASSISTED_QUESTIONS_TOTAL = 136  # 2 gate questions plus 96 themes and 38 emotion labels.
+MAX_ASSISTED_QUESTIONS_TOTAL = 154  # 2 gate questions plus 114 themes and 38 emotion labels.
 DECISION_PROMPT_VERSION = "discovery-query-decisions-v1"
 GATE_THRESHOLD = 0.5  # Jev's default Yes/No cutoff; not a probability.
 RELATED_THRESHOLD = 0.6

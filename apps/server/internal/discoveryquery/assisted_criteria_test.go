@@ -13,7 +13,7 @@ func assistedWorker(query string) AssistedWorkerResult {
 		WorkerResult: discovery.WorkerResult{
 			InterpretationVersion:  discovery.InterpretationVersion,
 			EmotionTaxonomyVersion: "emotions-v2",
-			ThemeTaxonomyVersion:   "themes-v2",
+			ThemeTaxonomyVersion:   "themes-v3",
 			ModelProvider:          "ollama",
 			Model:                  "interpret-model",
 			ModelVersion:           strings.Repeat("a", 64),

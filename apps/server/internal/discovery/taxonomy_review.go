@@ -111,7 +111,7 @@ func (s Service) ReviewTaxonomy(_ context.Context, userID uuid.UUID, input Taxon
 	}
 	allowed, version := emotions, "emotions-v2"
 	if input.Kind == "theme" {
-		allowed, version = themes, "themes-v2"
+		allowed, version = themes, jobs.CurrentThemeTaxonomyVersion
 	}
 	if !allowed[input.Label] {
 		return TaxonomyReviewResult{}, ErrInvalidTaxonomyReview

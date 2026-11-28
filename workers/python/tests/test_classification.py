@@ -144,7 +144,7 @@ def test_nimble_splits_specific_theme_evaluations_at_64_questions():
         try:
             await classifier.classify("A long broad story.")
             assert all(count <= MAX_NIMBLE_EVALUATIONS for count in request_counts)
-            assert request_counts == [16, 64, 32, 1]
+            assert request_counts == [16, 64, 50, 1]
         finally:
             await classifier.close()
     asyncio.run(run())
@@ -169,9 +169,10 @@ def test_context_size_errors_are_split_and_reported_without_response_body():
         classifier._query = AsyncMock(side_effect=query)
         try:
             result = await classifier.classify("A broad synthetic segment.")
-            assert counts == [16, 64, 32, 16, 16, 32, 16, 16, 32, 16, 16, 1]
-            assert result["context_fallback_splits"] == 4
-            assert len(result["theme_scores"]) == 96
+            assert counts[0] == 16 and counts[-1] == 1
+            assert sum(count for count in counts[2:-1] if count <= 16) == 114
+            assert result["context_fallback_splits"] > 4
+            assert len(result["theme_scores"]) == 114
         finally:
             await classifier.close()
     asyncio.run(run())
@@ -200,4 +201,4 @@ def test_systemone_error_summary_is_safe_and_informative():
 
 def test_jev_limit_is_255_and_single_specific_themes_fit():
     assert MAX_JEV_EVALUATIONS == 255
-    assert len(theme_detail_request("text", load_taxonomies()[1]["theme_groups"], list(load_taxonomies()[1]["theme_groups"]))["questions"]) == 96
+    assert len(theme_detail_request("text", load_taxonomies()[1]["theme_groups"], list(load_taxonomies()[1]["theme_groups"]))["questions"]) == 114

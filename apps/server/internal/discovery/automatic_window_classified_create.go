@@ -70,7 +70,7 @@ LEFT JOIN LATERAL (
   JOIN document_spans first_span ON first_span.id=seg.first_span_id AND first_span.transcription_version_id=t.id
   JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=t.id AND first_span.ordinal<=last_span.ordinal
   JOIN classification_runs c ON c.segmentation_run_id=s.id AND c.document_id=d.id AND c.status='succeeded'
-    AND c.emotion_taxonomy_version='emotions-v2' AND c.theme_taxonomy_version='themes-v2'
+    AND c.emotion_taxonomy_version='emotions-v2' AND c.theme_taxonomy_version IN ('themes-v2','themes-v3')
     AND c.expected_segment_count BETWEEN 1 AND $6 AND s.expected_segment_count=c.expected_segment_count
     AND (SELECT count(*) FROM document_segments all_seg WHERE all_seg.segmentation_run_id=s.id)=c.expected_segment_count
     AND (SELECT count(*) FROM segment_classifications all_sc WHERE all_sc.classification_run_id=c.id)=c.expected_segment_count

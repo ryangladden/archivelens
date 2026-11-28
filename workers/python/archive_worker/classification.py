@@ -57,14 +57,24 @@ class SystemOneHTTPError(httpx.HTTPStatusError):
 
 def load_taxonomies() -> tuple[dict, dict]:
     emotions = json.loads((TAXONOMY_DIR / "emotions-v2.json").read_text(encoding="utf-8"))
-    themes = json.loads((TAXONOMY_DIR / "themes-v2.json").read_text(encoding="utf-8"))
+    base_themes = json.loads((TAXONOMY_DIR / "themes-v2.json").read_text(encoding="utf-8"))
+    theme_delta = json.loads((TAXONOMY_DIR / "themes-v3.json").read_text(encoding="utf-8"))
     bases = emotions.get("base_emotions")
     nuances = emotions.get("nuanced_emotions")
-    groups = themes.get("theme_groups")
     if emotions.get("version") != "emotions-v2" or not isinstance(bases, dict) or not isinstance(nuances, dict):
         raise InvalidClassification("emotion taxonomy is malformed or has an unsupported version")
-    if themes.get("version") != "themes-v2" or not isinstance(groups, dict) or not groups:
+    if base_themes.get("version") != "themes-v2" or theme_delta.get("version") != "themes-v3" or theme_delta.get("extends") != "themes-v2":
         raise InvalidClassification("theme taxonomy is malformed or has an unsupported version")
+    groups = base_themes.get("theme_groups")
+    additions = theme_delta.get("theme_groups")
+    if not isinstance(groups, dict) or not isinstance(additions, dict) or not groups:
+        raise InvalidClassification("theme taxonomy is malformed or has an unsupported version")
+    groups = {name: dict(labels) for name, labels in groups.items()}
+    for name, labels in additions.items():
+        if name not in groups or not isinstance(labels, dict) or set(groups[name]) & set(labels):
+            raise InvalidClassification("theme taxonomy extension contains duplicate or unknown labels")
+        groups[name].update(labels)
+    themes = {**base_themes, "theme_groups": groups, "version": theme_delta["version"]}
     if set(bases) != {"joy", "sadness", "anger", "fear", "disgust", "surprise"}:
         raise InvalidClassification("unexpected base emotion taxonomy")
     if not {"neutral", "calm"}.issubset(nuances):
@@ -73,7 +83,10 @@ def load_taxonomies() -> tuple[dict, dict]:
         if not isinstance(entry.get("description"), str) or not set(entry.get("base", [])).issubset(bases):
             raise InvalidClassification(f"invalid nuanced emotion {label}")
     theme_labels = [label for values in groups.values() for label in values]
-    if len(theme_labels) != 96 or len(theme_labels) != len(set(theme_labels)):
+    base_labels = [label for values in base_themes["theme_groups"].values() for label in values]
+    added_labels = [label for values in additions.values() for label in values]
+    if (len(base_labels) != 96 or len(added_labels) != 18 or len(theme_labels) != 114
+            or len(theme_labels) != len(set(theme_labels))):
         raise InvalidClassification("unexpected theme taxonomy")
     if set(themes.get("theme_group_descriptions", {})) != set(groups):
         raise InvalidClassification("missing broad theme group descriptions")

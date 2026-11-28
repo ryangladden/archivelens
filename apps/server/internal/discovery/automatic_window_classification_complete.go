@@ -39,7 +39,7 @@ func checkCurrentCompleteClassificationTx(ctx context.Context, tx pgx.Tx, owner 
     status_relation.status,run.expected_segment_count
   FROM status_relation LEFT JOIN classification_runs run ON run.id=status_relation.classification_run_id
   WHERE status_relation.id=ANY($2::uuid[]) ORDER BY status_relation.id LIMIT $8`,
-		owner, ids, false, []string{}, false, []string{}, false, MaxStructuredDocuments, false, nil, nil)
+		owner, ids, false, []string{}, false, []string{}, false, MaxStructuredDocuments, false, nil, nil, false)
 	if err != nil {
 		return diagnostics.At(err)
 	}

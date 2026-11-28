@@ -1,0 +1,41 @@
+{
+  "extends": "themes-v2",
+  "version": "themes-v3",
+  "theme_groups": {
+    "family_and_kinship": {},
+    "growth_understanding_and_connection": {
+      "advice_and_guidance": "The passage centrally gives, seeks, or weighs advice or practical guidance about what someone should do; general teaching, support, or mentorship without actionable guidance is insufficient."
+    },
+    "relationships_and_community": {
+      "requests_and_favors": "The passage centrally concerns someone asking another person for help, permission, an item, or a favor, including the response; a routine instruction or incidental request is insufficient.",
+      "disagreement_and_repair": "The passage centrally depicts a disagreement between people and how it is handled, continued, or repaired; mere difference of opinion or unrelated family tension is insufficient.",
+      "shared_experiences": "The passage centrally concerns an experience that people undergo together and the significance of sharing it; merely mentioning several people at one event is insufficient."
+    },
+    "identity_and_beliefs": {
+      "beliefs_put_into_practice": "The passage centrally shows a person acting on or testing a stated belief or principle in a concrete situation; belief or religious identity without enacted practice is insufficient.",
+      "finding_ones_place": "The passage centrally concerns someone's effort to find a fitting role, acceptance, or sense of belonging in a family, community, workplace, or other social setting; identity alone is insufficient."
+    },
+    "life_events_and_work": {
+      "decisions_and_tradeoffs": "The passage centrally weighs a consequential choice among alternatives and the costs or benefits of those alternatives; a moral choice belongs here only when the decision process and trade-offs are central.",
+      "plans_and_possibilities": "The passage centrally develops concrete plans, options, or possible future courses of action; a passing hope, ambition, or promise alone is insufficient.",
+      "expectations_and_pressure": "The passage centrally examines expectations placed on someone, pressure to meet them, or the effects of that pressure; a role or norm mentioned without its demands is insufficient.",
+      "setbacks_and_disappointments": "The passage centrally describes a specific plan, effort, or expectation being thwarted and the resulting disappointment or adjustment; general hardship or resilience without a distinct setback is insufficient.",
+      "opportunity_and_limitation": "The passage centrally concerns an opportunity being available, denied, constrained, or enabled and how that shapes a person's choices; hardship or access needs alone are insufficient.",
+      "responsibility": "The passage centrally examines a person's accepted or disputed obligations, accountability, or duty toward others; a passing task or duty alone is insufficient."
+    },
+    "home_and_place": {
+      "visits_and_reunions": "The passage centrally concerns an in-person visit or reunion and its importance to the people involved; travel mentioned only as logistics is insufficient.",
+      "departures_and_returns": "The passage centrally treats leaving or returning as a significant personal or relational transition; ordinary travel or migration without that departure-return significance is insufficient.",
+      "living_at_a_distance": "The passage centrally examines how geographic separation shapes an ongoing relationship or daily life; correspondence or a distant place mentioned incidentally is insufficient."
+    },
+    "memory_and_time": {
+      "waiting_and_anticipation": "The passage centrally dwells on waiting for a specific event, decision, person, or outcome and the anticipation it creates; a future plan without waiting is insufficient.",
+      "continuity_and_change": "The passage centrally compares what persists with what changes across time in a person's life, relationship, practice, or community; change or continuity mentioned alone is insufficient."
+    },
+    "everyday_life_and_interests": {},
+    "communication_and_personal_stories": {
+      "news_and_updates": "The passage centrally reports or requests significant news or updates about people's lives or events; a routine greeting or incidental fact is insufficient."
+    }
+  },
+  "theme_group_descriptions": {}
+}

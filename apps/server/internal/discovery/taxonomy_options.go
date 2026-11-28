@@ -21,7 +21,7 @@ func (s Service) TaxonomyOptions(_ context.Context) (TaxonomyOptions, error) {
 	if err != nil {
 		return TaxonomyOptions{}, err
 	}
-	result := TaxonomyOptions{EmotionVersion: "emotions-v2", ThemeVersion: "themes-v2",
+	result := TaxonomyOptions{EmotionVersion: "emotions-v2", ThemeVersion: jobs.CurrentThemeTaxonomyVersion,
 		Emotions: make([]string, 0, len(emotions)), Themes: make([]string, 0, len(themes))}
 	for label := range emotions {
 		result.Emotions = append(result.Emotions, label)

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
@@ -219,6 +220,11 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 	if !typeGroup {
 		databaseType = "letter" // valid enum sentinel; unsupported audio is not queried
 	}
+	themeCriteria := append(exactTaxonomyLabels(c.Themes.Exact, c.Themes.ExactLabels), c.Themes.Adjacent...)
+	requireV3Themes, err := jobs.ThemeLabelsRequireV3(themeCriteria)
+	if err != nil {
+		return withQueryDeadline(queryCtx, result, ErrUnavailable)
+	}
 	contextProvider, contextModel, contextModelVersion, contextConfiguration, contextMetric, vectorLiteral := "", "", "", "", "", ""
 	contextDimensions := 768
 	if contextEmbedding != nil {
@@ -239,7 +245,7 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		s.Policy.Weights.Theme.Exact, s.Policy.Weights.Theme.Adjacent, taxonomyGroup,
 		contextGroup, s.Policy.Limits.MaxContextDocuments+1, s.Policy.Limits.MaxContextSegments+1,
 		s.Policy.Context.ProvisionalMinCosineSimilarity, s.Policy.Weights.Context, contextProvider, contextModel,
-		contextModelVersion, contextConfiguration, contextDimensions, contextMetric, vectorLiteral)
+		contextModelVersion, contextConfiguration, contextDimensions, contextMetric, vectorLiteral, requireV3Themes)
 	if err != nil {
 		return withQueryDeadline(queryCtx, result, err)
 	}
@@ -684,7 +690,8 @@ const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
 ), classification_documents_raw AS NOT MATERIALIZED (
     SELECT d.id AS document_id,transcription.id AS transcription_version_id,normalized.id AS normalization_version_id,
       segmentation.id AS segmentation_run_id,run.id AS classification_run_id,
-      CASE WHEN d.medium='visual' AND run.id IS NOT NULL AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version='themes-v2'
+      CASE WHEN d.medium='visual' AND run.id IS NOT NULL AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version IN ('themes-v2','themes-v3')
+        AND (NOT $45::boolean OR run.theme_taxonomy_version='themes-v3')
         AND run.expected_segment_count>0 AND segmentation.expected_segment_count=run.expected_segment_count
         AND stats.segment_count=run.expected_segment_count AND stats.valid_count=run.expected_segment_count
         AND stats.source_count=run.expected_segment_count

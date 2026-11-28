@@ -47,7 +47,7 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 	matched, negative, incomplete, noRun, hidden := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	type fixture struct{ doc, run, seg, trans uuid.UUID }
 	fixtures := map[uuid.UUID]fixture{}
-	add := func(document, owner uuid.UUID, labels string, missing, withoutRun bool) {
+	add := func(document, owner uuid.UUID, labels string, missing, withoutRun bool, versions ...string) {
 		t.Helper()
 		trans, norm, seg, run, segment := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 		fixtures[document] = fixture{document, run, segment, trans}
@@ -69,7 +69,11 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 		if withoutRun {
 			return
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1,'emotions-v2','themes-v2')`, run, document, seg); err != nil {
+		themeVersion := "themes-v2"
+		if len(versions) > 0 {
+			themeVersion = versions[0]
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1,'emotions-v2',$4)`, run, document, seg, themeVersion); err != nil {
 			t.Fatal(err)
 		}
 		if missing {
@@ -81,11 +85,16 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 		}
 	}
 	add(matched, user, `["joy"]`, false, false)
+	newThemeDocument := uuid.New()
+	add(newThemeDocument, user, `["joy"]`, false, false, "themes-v3")
 	add(negative, user, `["sadness"]`, false, false)
 	add(incomplete, user, `["joy"]`, true, false)
 	add(noRun, user, `["joy"]`, false, true)
 	add(hidden, other, `["joy"]`, false, false)
 	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET secondary_emotion='surprise',themes='["family_life"]' WHERE classification_run_id=$1`, fixtures[matched].run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='["decisions_and_tradeoffs"]' WHERE classification_run_id=$1`, fixtures[newThemeDocument].run); err != nil {
 		t.Fatal(err)
 	}
 	store := PostgresClassifiedEvidence{DB: db}
@@ -130,6 +139,27 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 		criteria[negative]["emotion:sadness"] != "matched" || criteria[negative]["theme:family_life"] != "not_matched" ||
 		criteria[incomplete]["emotion:joy"] != "unknown" || criteria[noRun]["emotion:joy"] != "unknown" {
 		t.Fatalf("per-label coverage inferred from incomplete or hidden evidence: %+v", criteria)
+	}
+	newThemeQuery := ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{matched, newThemeDocument}, Themes: []string{"decisions_and_tradeoffs"}}
+	newThemeStatus, err := store.LoadClassificationStatus(ctx, user, newThemeQuery)
+	statusByID := map[uuid.UUID]string{}
+	for _, item := range newThemeStatus {
+		statusByID[item.DocumentID] = item.Status
+	}
+	if err != nil || len(statusByID) != 2 || statusByID[matched] != "unknown" || statusByID[newThemeDocument] != "matched" {
+		t.Fatalf("new theme accepted v2 as negative evidence or rejected v3 evidence: %v %+v", err, newThemeStatus)
+	}
+	newThemeCriteria, err := store.LoadClassificationCriteria(ctx, user, newThemeQuery)
+	criteriaByID := map[uuid.UUID]string{}
+	for _, item := range newThemeCriteria {
+		criteriaByID[item.DocumentID] = item.Status
+	}
+	if err != nil || len(criteriaByID) != 2 || criteriaByID[matched] != "unknown" || criteriaByID[newThemeDocument] != "matched" {
+		t.Fatalf("new theme criterion used an incompatible taxonomy run: %v %+v", err, newThemeCriteria)
+	}
+	newThemeCandidates, err := store.FindClassificationCandidates(ctx, user, ClassificationCandidateQuery{Themes: []string{"decisions_and_tradeoffs"}})
+	if err != nil || len(newThemeCandidates.Items) != 1 || newThemeCandidates.Items[0] != newThemeDocument {
+		t.Fatalf("new-theme candidate selection accepted v2 evidence or missed v3 evidence: %v %+v", err, newThemeCandidates)
 	}
 	first := load(user)
 	if len(first) != 4 || first[matched] != "matched" || first[negative] != "not_matched" || first[incomplete] != "unknown" || first[noRun] != "unknown" || first[hidden] != "" {

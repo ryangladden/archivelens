@@ -36,7 +36,8 @@ func (s PostgresClassifiedEvidence) FilterCurrentClassifiedCandidates(ctx contex
 const classificationStatusRelation = `WITH status_relation AS (
     SELECT d.id,d.updated_at,run.id AS classification_run_id,segmentation.id AS segmentation_run_id,
       CASE WHEN run.id IS NOT NULL
-         AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version='themes-v2'
+         AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version IN ('themes-v2','themes-v3')
+         AND (NOT $12::boolean OR run.theme_taxonomy_version='themes-v3')
          AND run.expected_segment_count>0
          AND segmentation.expected_segment_count=run.expected_segment_count
          AND stats.segment_count=run.expected_segment_count
@@ -98,9 +99,13 @@ func (s PostgresClassifiedEvidence) LoadClassificationStatus(ctx context.Context
 	if s.DB == nil {
 		return nil, ErrStructuredEvidenceUnavailable
 	}
+	requireV3, err := q.requiresV3Theme()
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.DB.Query(ctx, classificationStatusRelation+`
         SELECT id,status FROM status_relation ORDER BY id LIMIT $8`,
-		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, false, MaxStructuredDocuments, false, nil, nil)
+		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, false, MaxStructuredDocuments, false, nil, nil, requireV3)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

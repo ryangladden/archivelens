@@ -199,7 +199,7 @@ class DiscoveryQueryTests(unittest.TestCase):
                 relationship_options=relationship_options, assisted=True))
         self.assertEqual(len(result["inspection"]), discovery_query.MAX_ASSISTED_MODEL_CALLS)
         self.assertEqual(sum(len(call["input"].get("questions", {})) for call in result["inspection"]),
-                         2 + 96 + 38)
+                         2 + 114 + 38)
         self.assertLessEqual(max(len(call["input"].get("questions", {})) for call in result["inspection"]), 24)
         inspection_size = len(__import__("json").dumps(result["inspection"], ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         self.assertLessEqual(inspection_size, discovery_query.MAX_ASSISTED_INSPECTION_BYTES)

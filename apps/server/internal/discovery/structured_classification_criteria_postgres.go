@@ -21,6 +21,10 @@ func (s PostgresClassifiedEvidence) LoadClassificationCriteria(ctx context.Conte
 	if s.DB == nil {
 		return nil, ErrStructuredEvidenceUnavailable
 	}
+	requireV3, err := q.requiresV3Theme()
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.DB.Query(ctx, classificationStatusRelation+`, requested_labels AS (
       SELECT 'emotion'::text AS criterion,label FROM unnest($4::text[]) AS label
       UNION ALL SELECT 'theme'::text,label FROM unnest($6::text[]) AS label
@@ -40,7 +44,7 @@ func (s PostgresClassifiedEvidence) LoadClassificationCriteria(ctx context.Conte
       FROM status_relation sr CROSS JOIN requested_labels requested
       ORDER BY sr.id,requested.criterion,requested.label LIMIT $8`,
 		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes,
-		false, MaxStructuredDocuments*(len(q.Emotions)+len(q.Themes)), false, nil, nil)
+		false, MaxStructuredDocuments*(len(q.Emotions)+len(q.Themes)), false, nil, nil, requireV3)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

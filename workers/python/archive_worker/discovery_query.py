@@ -13,7 +13,7 @@ from .discovery_decisions import DECISION_PROMPT_VERSION, interpret_content
 
 INTERPRETATION_VERSION = "discovery-interpretation-v8"
 ASSISTED_EXTRACTION_PROMPT_VERSION = "discovery-query-extraction-v1"
-MAX_ASSISTED_MODEL_CALLS = 8
+MAX_ASSISTED_MODEL_CALLS = 9
 MAX_ASSISTED_INSPECTION_BYTES = 256 * 1024
 _YEAR_OR_DAY = re.compile(r"^(?:\d{4}|\d{4}-\d{2}-\d{2})$")
 

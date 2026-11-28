@@ -32,7 +32,7 @@ func TestDiscoveryTaxonomyReviewIsGatedUserOwnedAndNotSearchEvidence(t *testing.
 		router.ServeHTTP(w, r)
 		return w
 	}
-	body := `{"query":"letters about politics","reference_date":"2026-11-06","kind":"theme","requested_term":"politics","label":"political_civic_life","match":"exact","confirm_user_edit":true}`
+	body := `{"query":"letters weighing a choice","reference_date":"2026-11-06","kind":"theme","requested_term":"choices","label":"decisions_and_tradeoffs","match":"exact","confirm_user_edit":true}`
 	if got := post(build(session, nil), body, true); got.Code != http.StatusNotFound {
 		t.Fatal("taxonomy review exposed while preview disabled")
 	}
@@ -47,15 +47,15 @@ func TestDiscoveryTaxonomyReviewIsGatedUserOwnedAndNotSearchEvidence(t *testing.
 	got := post(router, body, true)
 	var reviewed discovery.TaxonomyReviewResult
 	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &reviewed) != nil ||
-		reviewed.Origin != "user_edit" || reviewed.TaxonomyVersion != "themes-v2" ||
-		reviewed.Label != "political_civic_life" || reviewed.SearchReady ||
+		reviewed.Origin != "user_edit" || reviewed.TaxonomyVersion != "themes-v3" ||
+		reviewed.Label != "decisions_and_tradeoffs" || reviewed.SearchReady ||
 		reviewed.CriterionCoverage != "unverified" {
 		t.Fatal("reviewed label became verified document evidence or search-ready")
 	}
 	for _, invalid := range []string{
-		strings.Replace(body, `"label":"political_civic_life"`, `"label":"angry"`, 1),
+		strings.Replace(body, `"label":"decisions_and_tradeoffs"`, `"label":"angry"`, 1),
 		strings.Replace(body, `"match":"exact"`, `"match":"exact","model":"private"`, 1),
-		strings.Replace(body, `"requested_term":"politics"`, `"requested_term":"private\nterm"`, 1),
+		strings.Replace(body, `"requested_term":"choices"`, `"requested_term":"private\nterm"`, 1),
 	} {
 		bad := post(router, invalid, true)
 		if bad.Code != http.StatusBadRequest || strings.Contains(bad.Body.String(), "private") {

@@ -12,7 +12,7 @@ const maxClassifiedSegmentsPerDocument = 3
 type ClassificationEvidenceQuery struct {
 	DocumentIDs []uuid.UUID
 	Emotions    []string // only deployed emotions-v2 base labels
-	Themes      []string // only deployed themes-v2 labels
+	Themes      []string // only labels in the current additive theme taxonomy
 }
 
 type ClassifiedSegment struct {
@@ -30,6 +30,10 @@ type ClassifiedDocumentEvidence struct {
 	DocumentID uuid.UUID
 	Segments   []ClassifiedSegment
 	Limited    bool
+}
+
+func (q ClassificationEvidenceQuery) requiresV3Theme() (bool, error) {
+	return jobs.ThemeLabelsRequireV3(q.Themes)
 }
 
 func (q ClassificationEvidenceQuery) validate() error {

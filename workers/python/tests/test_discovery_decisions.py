@@ -47,7 +47,8 @@ class DiscoveryDecisionTests(unittest.TestCase):
         self.assertEqual(emotions, [])
         self.assertEqual([(x['label'], x['match'], x['requested_term']) for x in themes],
                          [('political_civic_life', 'exact', 'politics'), ('activism_social_change', 'adjacent', 'politics')])
-        self.assertEqual(sum(len(request['questions']) for request in calls[1:]), 96)
+        self.assertEqual(sum(len(request['questions']) for request in calls[1:]), 114)
+        self.assertEqual(len(calls[1:]), 5)
         self.assertTrue(all(1 <= len(request['questions']) <= 24 for request in calls))
         self.assertTrue(all(request['model'] == 'nimble-32k' for request in calls))
 
@@ -106,13 +107,13 @@ class DiscoveryDecisionTests(unittest.TestCase):
         self.assertFalse(complete)
         self.assertEqual((emotions, themes), ([], []))
         detail_calls = [call for call in inspection if call["stage"] == "decision_labels"]
-        self.assertEqual(len(detail_calls), 6)
-        self.assertEqual({call["batch_count"] for call in detail_calls}, {6})
+        self.assertEqual(len(detail_calls), 7)
+        self.assertEqual({call["batch_count"] for call in detail_calls}, {7})
         self.assertTrue(all(1 <= len(call["input"]["questions"]) <= decisions.MAX_QUESTIONS for call in detail_calls))
         missing = [vote for call in detail_calls for vote in call["output"]["votes"] if vote["status"] == "omitted"]
         self.assertEqual(len(missing), 1)
         self.assertNotIn("signal", missing[0])
-        self.assertEqual(len(requests), 7)
+        self.assertEqual(len(requests), 8)
 
     def test_gate_is_binary_at_default_half_and_can_honor_configured_threshold(self):
         calls = []
@@ -128,7 +129,7 @@ class DiscoveryDecisionTests(unittest.TestCase):
             _, no, _ = asyncio.run(decisions.interpret_content('Letters about politics', 'http://provider', 'nimble-32k', 10, gate_threshold=.55))
         self.assertEqual([(item['label'], item['match']) for item in yes], [('political_civic_life', 'exact')])
         self.assertEqual(no, [])
-        self.assertEqual(first_count, 5)  # Gate and four bounded theme batches.
+        self.assertEqual(first_count, 6)  # Gate and five bounded theme batches.
         self.assertEqual(len(calls), first_count + 1)  # A No never evaluates labels.
 
     def test_passing_requires_explicit_death_context(self):

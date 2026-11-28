@@ -139,7 +139,7 @@ The search response has a separate version from the worker's interpretation:
     "decision_model_version": "jev-1.14.0",
     "gate_yes_threshold": 0.5,
     "emotion_taxonomy_version": "emotions-v2",
-    "theme_taxonomy_version": "themes-v2",
+    "theme_taxonomy_version": "themes-v3",
     "relationship_class_version": "family-relationships-v1",
     "taxonomy_mapping_version": "discovery-taxonomy-mapping-v3",
     "score_version": "discovery-score-v2",

@@ -13,7 +13,7 @@ document types. Its sample “grandpa” guesses `great-grandfather` and a wife'
 relationship **to the user** without evidence, silently infers emotions and
 several themes, and conflates speaker and author. Its output shape and inclusive
 date examples are incompatible with current role/direction and exclusive-bound
-contracts. Current labels must come from deployed `emotions-v2` / `themes-v2`
+contracts. Current labels must come from deployed `emotions-v2` / `themes-v3`
 catalogs, relationships from the Go Person vocabulary, and document types
 from `letter` / `journal`. Read the linked acceptance examples before adding
 a public route. Everything below remains **historical and intentionally

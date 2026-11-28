@@ -239,7 +239,7 @@ func validDateIntent(d DateIntent) bool {
 // classification catalog. It never treats names or raw relationship phrases as IDs.
 func Validate(result WorkerResult) error {
 	if result.InterpretationVersion != InterpretationVersion ||
-		result.EmotionTaxonomyVersion != "emotions-v2" || result.ThemeTaxonomyVersion != "themes-v2" ||
+		result.EmotionTaxonomyVersion != "emotions-v2" || (result.ThemeTaxonomyVersion != "themes-v2" && result.ThemeTaxonomyVersion != jobs.CurrentThemeTaxonomyVersion) ||
 		!validText(result.Model, 120) || result.Model == "" ||
 		!validText(result.DecisionModel, 120) || result.DecisionModel == "" ||
 		!(result.GateYesThreshold > 0 && result.GateYesThreshold <= 1) ||

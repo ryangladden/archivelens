@@ -54,9 +54,16 @@ type ClassificationBatch struct {
 var emotionCatalogJSON []byte
 
 //go:embed taxonomies/themes-v2.json
-var themeCatalogJSON []byte
+var themeCatalogV2JSON []byte
+
+//go:embed taxonomies/themes-v3.json
+var themeCatalogV3JSON []byte
 
 func classificationLabels() (map[string][]string, map[string]bool, map[string]bool, map[string]bool, error) {
+	return classificationLabelsForThemeVersion("themes-v3")
+}
+
+func classificationLabelsForThemeVersion(themeVersion string) (map[string][]string, map[string]bool, map[string]bool, map[string]bool, error) {
 	var emotions struct {
 		Version         string            `json:"version"`
 		BaseEmotions    map[string]string `json:"base_emotions"`
@@ -67,15 +74,55 @@ func classificationLabels() (map[string][]string, map[string]bool, map[string]bo
 	}
 	var themes struct {
 		Version     string                       `json:"version"`
+		Extends     string                       `json:"extends"`
 		ThemeGroups map[string]map[string]string `json:"theme_groups"`
 	}
 	if err := json.Unmarshal(emotionCatalogJSON, &emotions); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if err := json.Unmarshal(themeCatalogJSON, &themes); err != nil {
+	if emotions.Version != "emotions-v2" || themeVersion != "themes-v2" && themeVersion != "themes-v3" {
+		return nil, nil, nil, nil, ErrInvalidArtifact
+	}
+	catalog := themeCatalogV2JSON
+	if themeVersion == "themes-v3" {
+		var base, delta struct {
+			Version                string                       `json:"version"`
+			Extends                string                       `json:"extends"`
+			ThemeGroups            map[string]map[string]string `json:"theme_groups"`
+			ThemeGroupDescriptions map[string]string            `json:"theme_group_descriptions"`
+		}
+		if json.Unmarshal(themeCatalogV2JSON, &base) != nil || json.Unmarshal(themeCatalogV3JSON, &delta) != nil ||
+			base.Version != "themes-v2" || delta.Version != "themes-v3" || delta.Extends != "themes-v2" || len(delta.ThemeGroups) == 0 {
+			return nil, nil, nil, nil, ErrInvalidArtifact
+		}
+		base.Version = "themes-v3"
+		addedCount := 0
+		for name, additions := range delta.ThemeGroups {
+			group, exists := base.ThemeGroups[name]
+			if !exists {
+				return nil, nil, nil, nil, ErrInvalidArtifact
+			}
+			for label, description := range additions {
+				if _, duplicate := group[label]; duplicate || label == "" || description == "" {
+					return nil, nil, nil, nil, ErrInvalidArtifact
+				}
+				group[label] = description
+				addedCount++
+			}
+		}
+		if addedCount != 18 {
+			return nil, nil, nil, nil, ErrInvalidArtifact
+		}
+		merged, err := json.Marshal(base)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		catalog = merged
+	}
+	if err := json.Unmarshal(catalog, &themes); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if emotions.Version != "emotions-v2" || themes.Version != "themes-v2" {
+	if themes.Version != themeVersion {
 		return nil, nil, nil, nil, ErrInvalidArtifact
 	}
 	baseLabels := map[string]bool{}
@@ -91,16 +138,32 @@ func classificationLabels() (map[string][]string, map[string]bool, map[string]bo
 	tags := map[string]bool{}
 	for _, group := range themes.ThemeGroups {
 		for label := range group {
+			if tags[label] {
+				return nil, nil, nil, nil, ErrInvalidArtifact
+			}
 			tags[label] = true
 		}
+	}
+	expectedThemes := 96
+	if themeVersion == "themes-v3" {
+		expectedThemes = 114
+	}
+	if len(tags) != expectedThemes {
+		return nil, nil, nil, nil, ErrInvalidArtifact
 	}
 	return variants, requiresAllBase, baseLabels, tags, nil
 }
 
-// DiscoveryTaxonomyLabels exposes the same deployed classification vocabulary
+const CurrentThemeTaxonomyVersion = "themes-v3"
+
+// DiscoveryTaxonomyLabels exposes the current deployed classification vocabulary
 // to query validation; a model may not invent search labels.
 func DiscoveryTaxonomyLabels() (map[string]bool, map[string]bool, error) {
-	variants, _, bases, themes, err := classificationLabels()
+	return DiscoveryTaxonomyLabelsForThemeVersion(CurrentThemeTaxonomyVersion)
+}
+
+func DiscoveryTaxonomyLabelsForThemeVersion(themeVersion string) (map[string]bool, map[string]bool, error) {
+	variants, _, bases, themes, err := classificationLabelsForThemeVersion(themeVersion)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,6 +171,28 @@ func DiscoveryTaxonomyLabels() (map[string]bool, map[string]bool, error) {
 		bases[label] = true
 	}
 	return bases, themes, nil
+}
+
+// ThemeLabelsRequireV3 distinguishes new labels from the preserved v2 catalog.
+// A v2 run is not complete negative evidence for a criterion that did not exist in v2.
+func ThemeLabelsRequireV3(labels []string) (bool, error) {
+	_, legacy, err := DiscoveryTaxonomyLabelsForThemeVersion("themes-v2")
+	if err != nil {
+		return false, err
+	}
+	_, current, err := DiscoveryTaxonomyLabels()
+	if err != nil {
+		return false, err
+	}
+	for _, label := range labels {
+		if !current[label] {
+			return false, ErrInvalidArtifact
+		}
+		if !legacy[label] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func validScores(scores map[string]float64) bool {
@@ -124,12 +209,12 @@ func (s *Service) ClassificationInput(ctx context.Context, jobID, attemptID uuid
 func (s *Service) RecordClassification(ctx context.Context, documentID uuid.UUID, input ClassificationBatch) error {
 	if input.JobID == uuid.Nil || input.AttemptID == uuid.Nil || input.SegmentationRunID == uuid.Nil || input.TotalSegments < 1 || len(input.Segments) == 0 ||
 		(input.ProviderType != "jev" && input.ProviderType != "ollama") || input.Model == "" || input.ModelVersion == "" || input.ConfigurationVersion == "" ||
-		input.EmotionTaxonomyVersion != "emotions-v2" || input.ThemeTaxonomyVersion != "themes-v2" ||
+		input.EmotionTaxonomyVersion != "emotions-v2" || (input.ThemeTaxonomyVersion != "themes-v2" && input.ThemeTaxonomyVersion != "themes-v3") ||
 		math.IsNaN(input.BaseThreshold) || input.BaseThreshold < 0 || input.BaseThreshold > 1 ||
 		math.IsNaN(input.ThemeThreshold) || input.ThemeThreshold < 0 || input.ThemeThreshold > 1 {
 		return ErrInvalidArtifact
 	}
-	variants, requiresAllBase, baseEmotionNames, themeLabels, err := classificationLabels()
+	variants, requiresAllBase, baseEmotionNames, themeLabels, err := classificationLabelsForThemeVersion(input.ThemeTaxonomyVersion)
 	if err != nil {
 		return diagnostics.At(err)
 	}

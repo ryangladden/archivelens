@@ -19,7 +19,8 @@ func TestTaxonomyReviewValidatesDeployedLabelsButNeverDocumentEvidence(t *testin
 		kind, label, version string
 	}{
 		{"emotion", "angry", "emotions-v2"},
-		{"theme", "political_civic_life", "themes-v2"},
+		{"theme", "political_civic_life", "themes-v3"},
+		{"theme", "decisions_and_tradeoffs", "themes-v3"},
 	} {
 		input := TaxonomyReviewRequest{Query: "letters", ReferenceDate: "2026-11-06", Kind: tc.kind,
 			RequestedTerm: "my choice", Label: tc.label, Match: "adjacent", ConfirmUserEdit: true}

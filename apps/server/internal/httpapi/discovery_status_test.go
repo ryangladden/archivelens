@@ -46,7 +46,7 @@ func TestDiscoveryMetadataIsGatedByPreviewSessionAndPasswordReset(t *testing.T) 
 	}
 	got = request(build(session, handler), "/api/v1/discovery/taxonomies", true)
 	var labels discovery.TaxonomyOptions
-	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &labels) != nil || labels.EmotionVersion != "emotions-v2" || labels.ThemeVersion != "themes-v2" || len(labels.Emotions) == 0 || len(labels.Themes) == 0 {
+	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &labels) != nil || labels.EmotionVersion != "emotions-v2" || labels.ThemeVersion != "themes-v3" || len(labels.Emotions) == 0 || len(labels.Themes) != 114 {
 		t.Fatal("deployed-only taxonomy options unavailable")
 	}
 }

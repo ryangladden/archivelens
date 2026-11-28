@@ -98,6 +98,24 @@ func TestClassificationEvidenceUsesOnlyCurrentCompatiblePermittedSegments(t *tes
 		len(got[0].Segments[0].Emotions) != 2 || len(got[0].Segments[0].Themes) != 1 {
 		t.Fatalf("stale/hidden/invalid classification leaked or current evidence missing: %v %+v", err, got)
 	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET theme_taxonomy_version='themes-v3' WHERE id=$1`, currentClass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='[\"decisions_and_tradeoffs\"]' WHERE classification_run_id=$1 AND segment_id=$2`, currentClass, currentSegment); err != nil {
+		t.Fatal(err)
+	}
+	newThemeEvidence, err := store.LoadClassifiedEvidence(ctx, user, ClassificationEvidenceQuery{
+		DocumentIDs: []uuid.UUID{document}, Themes: []string{"decisions_and_tradeoffs"}})
+	if err != nil || len(newThemeEvidence) != 1 || len(newThemeEvidence[0].Segments) != 1 ||
+		newThemeEvidence[0].Segments[0].Themes[0] != "decisions_and_tradeoffs" {
+		t.Fatalf("v3 theme evidence was not loaded from its matching run: %v %+v", err, newThemeEvidence)
+	}
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET theme_taxonomy_version='themes-v2' WHERE id=$1`, currentClass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='[\"family_life\"]' WHERE classification_run_id=$1 AND segment_id=$2`, currentClass, currentSegment); err != nil {
+		t.Fatal(err)
+	}
 	hiddenResult, err := store.LoadClassifiedEvidence(ctx, other, ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{document, hiddenDoc}, Emotions: []string{"joy"}})
 	if err != nil || len(hiddenResult) != 1 || hiddenResult[0].DocumentID != hiddenDoc {
 		t.Fatalf("hidden fixture did not prove document permission filtering: %v", err)

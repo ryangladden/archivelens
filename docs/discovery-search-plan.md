@@ -272,7 +272,7 @@ relationship edge, document evidence, search permission or model provenance
 is inferred. The user edit is not required to appear as a role/name cue in
 the original query, unlike an untrusted worker proposal. The gated
 `POST /api/v1/discovery/review-taxonomy` lets a user explicitly choose one
-currently deployed `emotions-v2` or `themes-v2` label and an interpretation
+currently deployed `emotions-v2` or `themes-v3` label and an interpretation
 `exact`/`adjacent` mapping for a bounded requested term. Go rechecks the
 label's **correct** deployed catalog; it accepts no provider score, reason,
 Person ID or document evidence. A user-selected `exact` *intent* is not an
@@ -446,7 +446,7 @@ component proposes exact and *adjacent* taxonomy labels, each distinguished with
 weight/reason, in the **same structured response**. This is one API contract, not
 a license for the model to produce SQL, database IDs, permissions, arbitrary
 enums, or an authoritative score. The Go API authenticates the request, validates
-all fields against the *deployed*, versioned `emotions-v2` and `themes-v2`
+all fields against the *deployed*, versioned `emotions-v2` and `themes-v3`
 vocabularies and supported document/relationship types, and resolves names only
 against Persons and aliases accessible to this user. It preserves ambiguous and
 unresolved names for display and correction; it never guesses a Person ID. Model

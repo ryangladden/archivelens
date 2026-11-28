@@ -46,7 +46,7 @@ func keyedCompleteRankFingerprint(key []byte, owner uuid.UUID, planFingerprint [
 		state.SegmentationRunID == uuid.Nil || state.ClassificationRunID == uuid.Nil ||
 		state.SegmentationCount < 1 || state.SegmentationCount > maxClassifiedWindowRunSegments ||
 		state.ClassificationCount != state.SegmentationCount || len(state.Rows) != state.ClassificationCount ||
-		state.EmotionTaxonomy != "emotions-v2" || state.ThemeTaxonomy != "themes-v2" || state.Configuration == "" {
+		state.EmotionTaxonomy != "emotions-v2" || (state.ThemeTaxonomy != "themes-v2" && state.ThemeTaxonomy != "themes-v3") || state.Configuration == "" {
 		return empty, ErrStructuredEvidenceChanged
 	}
 	// The JSON encoding uses only fixed structs, not maps or caller-defined

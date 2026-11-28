@@ -1,8 +1,7 @@
 # Discovery Phase 0 acceptance examples
 
 **Contract fixtures, not executable model prompts or measured model output.**
-The deployed labels are the `emotions-v2` / `themes-v2` JSON catalogs under
-`workers/python/archive_worker/taxonomies`, rechecked by Go. Current document
+The deployed labels are `emotions-v2` and the additive `themes-v3` catalog (which preserves `themes-v2`) under `workers/python/archive_worker/taxonomies`, rechecked by Go. Current document
 types are `letter` and `journal`; visual processing only is supported. Person
 relationship values come from the Go Person vocabulary and the versioned broad
 family class. The [historical query prompt](query-prompt.md) has deliberately
