@@ -21,9 +21,9 @@ const (
 	AssistedExtractionPromptVersion = "discovery-query-extraction-v1"
 	AssistedDecisionPromptVersion   = "discovery-query-decisions-v1"
 	MaxAssistedQueryCodePoints      = 200
-	MaxAssistedInspectionBytes      = 256 << 10
-	MaxAssistedModelCalls           = 9
-	MaxAssistedQuestions            = 154
+	MaxAssistedInspectionBytes      = 512 << 10
+	MaxAssistedModelCalls           = 12
+	MaxAssistedQuestions            = 226
 	MaxAssistedQuestionsPerCall     = 24
 )
 
@@ -157,7 +157,8 @@ func validAssistedWorkerHeader(result discovery.WorkerResult) bool {
 	}
 	validJevVersion := regexp.MustCompile(`^jev-[0-9]+\.[0-9]+\.[0-9]+$`)
 	if result.InterpretationVersion != discovery.InterpretationVersion ||
-		result.EmotionTaxonomyVersion != "emotions-v2" || (result.ThemeTaxonomyVersion != "themes-v2" && result.ThemeTaxonomyVersion != jobs.CurrentThemeTaxonomyVersion) ||
+		result.EmotionTaxonomyVersion != "emotions-v2" || result.ThemeTaxonomyVersion != jobs.CurrentThemeTaxonomyVersion ||
+		result.TaxonomyHash != jobs.ActiveClassificationTaxonomy().Hash ||
 		!validModel(result.Model) || !validModel(result.DecisionModel) ||
 		result.GateYesThreshold < 0 || result.GateYesThreshold > 1 {
 		return false
@@ -987,7 +988,7 @@ func validAssistedInspection(calls []ModelCallInspection, query, referenceDate s
 				return false
 			}
 		} else {
-			if call.Batch < 1 || call.BatchCount < call.Batch || call.BatchCount > 7 || len(batch) > MaxAssistedQuestionsPerCall || decisionBatches[call.Batch] {
+			if call.Batch < 1 || call.BatchCount < call.Batch || call.BatchCount > 10 || len(batch) > MaxAssistedQuestionsPerCall || decisionBatches[call.Batch] {
 				return false
 			}
 			if decisionBatchCount == 0 {
@@ -1005,7 +1006,7 @@ func validAssistedInspection(calls []ModelCallInspection, query, referenceDate s
 			decisionComplete = false
 		}
 	}
-	if stages["interpretation"] != 1 || stages["decision_gate"] != 1 || stages["decision_labels"] > 7 || questionsTotal > MaxAssistedQuestions ||
+	if stages["interpretation"] != 1 || stages["decision_gate"] != 1 || stages["decision_labels"] > 10 || questionsTotal > MaxAssistedQuestions ||
 		decisionBatchCount != len(decisionBatches) || len(decisionBatches) > 0 && !decisionBatches[decisionBatchCount] ||
 		worker.DecisionComplete != decisionComplete {
 		return false

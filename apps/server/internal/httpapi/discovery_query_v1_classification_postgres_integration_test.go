@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
 	"github.com/ryangladden/archivelens/apps/server/internal/discoveryquery"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
 type queryV1ClassificationSegmentFixture struct {
@@ -42,12 +45,64 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 	previousGinMode := gin.Mode()
 	gin.SetMode(gin.ReleaseMode)
 	defer gin.SetMode(previousGinMode)
+	originalTaxonomy := jobs.ActiveClassificationTaxonomy()
+	originalJoyDefinition := originalTaxonomy.Manifest.Emotions["joy"]
+	defer jobs.SetActiveClassificationTaxonomy(originalTaxonomy)
+	customConfig := `version: 1
+classification:
+  emotions:
+    include_defaults: true
+    gated: true
+    tags:
+      joy:
+        criteria:
+          classification: "A newly overridden definition of the author's expressed joy."
+          query: "Search for the author's expressed joy."
+        secondary_tags:
+          newly_introduced:
+            criteria:
+              classification: "A distinct newly introduced joyful tone."
+              query: "Search for the author's newly introduced joyful tone."
+`
+	customConfigPath := filepath.Join(t.TempDir(), "classification-taxonomy.yaml")
+	if err := os.WriteFile(customConfigPath, []byte(customConfig), 0o600); err != nil {
+		t.Fatal("custom taxonomy fixture could not be written")
+	}
+	customTaxonomy, err := jobs.LoadClassificationTaxonomy(customConfigPath)
+	if err != nil || customTaxonomy.Manifest.Emotions["joy"] == originalJoyDefinition || customTaxonomy.SecondaryEmotions["newly_introduced"].Key != "newly_introduced" {
+		t.Fatal("custom taxonomy fixture did not override joy and add a queryable label")
+	}
+	jobs.SetActiveClassificationTaxonomy(customTaxonomy)
 	ctx, db := personRealSchemaDB(t)
 	run := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := db.Exec(ctx, sql, args...); err != nil {
 			t.Fatal("isolated classification fixture setup failed")
 		}
+	}
+	emotionKeys, themeKeys, taxonomyErr := jobs.DiscoveryTaxonomyLabelsForThemeVersion("themes-v2")
+	if taxonomyErr != nil {
+		t.Fatal(taxonomyErr)
+	}
+	manifest := jobs.TaxonomyManifest{Version: originalTaxonomy.Manifest.Version, Hash: originalTaxonomy.Hash, Emotions: map[string]string{}, Themes: map[string]string{}}
+	for key := range emotionKeys {
+		manifest.Emotions[key] = "legacy"
+	}
+	for key := range themeKeys {
+		manifest.Themes[key] = "legacy"
+	}
+	manifest.Complete = map[string]map[string]string{"emotions": {}, "themes": {}}
+	for key, definition := range manifest.Emotions {
+		manifest.Complete["emotions"][key] = definition
+	}
+	for key, definition := range manifest.Themes {
+		manifest.Complete["themes"][key] = definition
+	}
+	manifest.Emotions["joy"] = originalJoyDefinition
+	manifest.Complete["emotions"]["joy"] = originalJoyDefinition
+	manifestJSON, marshalErr := json.Marshal(manifest)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
 	}
 	owner, other, emptyOwner := uuid.New(), uuid.New(), uuid.New()
 	nextDocumentNumber := 1
@@ -86,8 +141,8 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 		run(`INSERT INTO segmentation_runs(id,document_id,normalization_version_id,job_id,attempt_id,configuration_version,target_token_count,overlap_token_count,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'fixture',100,0,$6,'succeeded',$7)`,
 			fixture.SegmentationRunID, fixture.DocumentID, fixture.NormalizationID, segmentationJob, segmentationAttempt, len(segments), now)
 		if withClassification {
-			run(`INSERT INTO classification_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'fixture','fixture','fixture','emotions-v2','themes-v2','fixture',0.5,0.5,$6,'succeeded',$7)`,
-				fixture.ClassificationRunID, fixture.DocumentID, fixture.SegmentationRunID, classificationJob, classificationAttempt, len(segments), now)
+			run(`INSERT INTO classification_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,updated_at,taxonomy_manifest) VALUES ($1,$2,$3,$4,$5,'fixture','fixture','fixture','emotions-v2','themes-v2','fixture',0.5,0.5,$6,'succeeded',$7,$8::jsonb)`,
+				fixture.ClassificationRunID, fixture.DocumentID, fixture.SegmentationRunID, classificationJob, classificationAttempt, len(segments), now, manifestJSON)
 		}
 		ordinal := 0
 		for segmentIndex, segment := range segments {
@@ -236,7 +291,7 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 		} `json:"limits"`
 	}
 	if optionsResponse.Code != http.StatusOK || json.Unmarshal(optionsResponse.Body.Bytes(), &queryOptions) != nil ||
-		!slices.Contains(queryOptions.Feelings, "joy") || !slices.Contains(queryOptions.Themes, "family_life") ||
+		!slices.Contains(queryOptions.Feelings, "joy") || !slices.Contains(queryOptions.Feelings, "newly_introduced") || !slices.Contains(queryOptions.Themes, "family_life") ||
 		!slices.Contains(queryOptions.Relationships, "sister") || !slices.Contains(queryOptions.DocumentTypes, "letter") ||
 		queryOptions.Limits.MaxNamesPerRole != 12 || queryOptions.Limits.MaxTaxonomyLabelsPerKind != 13 {
 		t.Fatal("authenticated query-v1 dropdown options were incomplete")
@@ -278,6 +333,30 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 	if status != http.StatusOK || len(emptyTaxonomy.Cards) != 0 || emptyTaxonomy.TaxonomyCohort == nil ||
 		emptyTaxonomy.TaxonomyCohort.ExcludedUnclassifiedDocuments == nil || *emptyTaxonomy.TaxonomyCohort.ExcludedUnclassifiedDocuments != 2 {
 		t.Fatal("empty taxonomy result did not retain classified-cohort scope and exclusion count")
+	}
+	oldJoy := addDocument(owner, "historical joy definition", []queryV1ClassificationSegmentFixture{{Content: "historical joy citation", Emotions: []string{"joy"}, Pages: []int{14}}}, true)
+	var retainedJoyDefinition string
+	if err := db.QueryRow(ctx, `SELECT taxonomy_manifest->'emotions'->>'joy' FROM classification_runs WHERE id=$1`, oldJoy.ClassificationRunID).Scan(&retainedJoyDefinition); err != nil || retainedJoyDefinition != originalJoyDefinition {
+		t.Fatal("historical joy definition provenance was changed")
+	}
+	joyStatus, joyResult, _ := query(router, `{"feelings":{"exact":"joy"}}`)
+	oldJoyCard := findQueryV1Card(joyResult, oldJoy.DocumentID)
+	if joyStatus != http.StatusOK || oldJoyCard == nil || oldJoyCard.Components["feeling"].Status != "matched" || oldJoyCard.Components["feeling"].Points != 15 ||
+		len(oldJoyCard.ClassificationEvidence) != 1 || oldJoyCard.ClassificationEvidence[0].Label != "joy" || oldJoyCard.ClassificationEvidence[0].Snippet != "historical joy citation" {
+		t.Fatal("historical same-key joy evidence disappeared after its definition was overridden")
+	}
+	joyOrNewStatus, joyOrNewResult, _ := query(router, `{"feelings":{"exact_labels":["joy","newly_introduced"]}}`)
+	joyOrNewCard := findQueryV1Card(joyOrNewResult, oldJoy.DocumentID)
+	if joyOrNewStatus != http.StatusOK || joyOrNewCard == nil || joyOrNewCard.Components["feeling"].Status != "matched" || joyOrNewCard.Components["feeling"].Points != 15 ||
+		len(joyOrNewCard.ClassificationEvidence) != 1 || joyOrNewCard.ClassificationEvidence[0].Label != "joy" ||
+		classificationAssessmentStatus(joyOrNewCard, "feeling", "joy") != "matched" || classificationAssessmentStatus(joyOrNewCard, "feeling", "newly_introduced") != "unknown" {
+		t.Fatal("OR search failed to let checked joy win over the unassessed new label")
+	}
+	newOnlyStatus, newOnlyResult, _ := query(router, `{"feelings":{"exact":"newly_introduced"}}`)
+	newOnlyAssessment := taxonomyLabelAssessment(newOnlyResult.TaxonomyCohort, "feeling", "newly_introduced")
+	if newOnlyStatus != http.StatusOK || len(newOnlyResult.Cards) != 0 || newOnlyAssessment == nil || newOnlyAssessment.MatchedDocuments != 0 ||
+		newOnlyAssessment.VerifiedNonmatchDocuments != 0 || newOnlyAssessment.UnknownDocuments == 0 {
+		t.Fatal("new label against an old run was reported as a verified nonmatch")
 	}
 	if len(bestCard.ClassificationEvidence) != 2 {
 		t.Fatal("classification explanations should show one independent checked passage per awarded group")
@@ -345,7 +424,8 @@ func TestDiscoveryQueryV1ClassificationFullSchemaHTTP(t *testing.T) {
 	status, metadataResult, _ := query(router, `{"date":{"min":"2018","max":"2018"},"feelings":{"exact":"joy"},"themes":{"exact":"family_life"}}`)
 	metadataCard := findQueryV1Card(metadataResult, metadataOnly.DocumentID)
 	if status != http.StatusOK || metadataCard == nil || metadataCard.Components["feeling"].Status != "no_verified_match" ||
-		metadataCard.Components["theme"].Status != "no_verified_match" || len(metadataCard.ClassificationEvidence) != 0 {
+		metadataCard.Components["theme"].Status != "no_verified_match" || len(metadataCard.ClassificationEvidence) != 0 ||
+		classificationAssessmentStatus(metadataCard, "feeling", "joy") != "not_matched" || classificationAssessmentStatus(metadataCard, "theme", "family_life") != "not_matched" {
 		t.Fatalf("metadata-only classification status was not complete (http_status=%d, card_found=%t)", status, metadataCard != nil)
 	}
 
@@ -489,6 +569,30 @@ func containsUUID(values []uuid.UUID, target uuid.UUID) bool {
 		}
 	}
 	return false
+}
+
+func classificationAssessmentStatus(card *discoveryquery.Card, criterion, label string) string {
+	if card == nil {
+		return ""
+	}
+	for _, assessment := range card.ClassificationAssessments {
+		if assessment.Criterion == criterion && assessment.Label == label {
+			return assessment.Status
+		}
+	}
+	return ""
+}
+
+func taxonomyLabelAssessment(cohort *discoveryquery.TaxonomyCohort, criterion, label string) *discoveryquery.TaxonomyLabelAssessment {
+	if cohort == nil {
+		return nil
+	}
+	for i := range cohort.LabelAssessments {
+		if cohort.LabelAssessments[i].Criterion == criterion && cohort.LabelAssessments[i].Label == label {
+			return &cohort.LabelAssessments[i]
+		}
+	}
+	return nil
 }
 
 func findQueryV1Card(result discoveryquery.Result, document uuid.UUID) *discoveryquery.Card {

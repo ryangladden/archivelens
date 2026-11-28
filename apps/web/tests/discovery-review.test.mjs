@@ -222,15 +222,20 @@ test('confirmed Discovery query uses only reviewed dropdown criteria and validat
   const criteria = {
     authors: { names: ['Ada'], relationship_to_user: '' },
     mentions: { names: [], relationship_to_author: '', relationships_to_user: [] },
-    date: { min: '', max: '' }, feelings: { exact: 'joy', adjacent: [] },
+    date: { min: '', max: '' }, feelings: { exact: '', exact_labels: ['joy', 'excited'], adjacent: [] },
     themes: { exact: '', adjacent: [] }, medium: '', document_type: 'letter', context: ''
   };
   const response = { score_version: 'discovery-score-v1-increment-4', effective_criteria: criteria, unserved_criteria: [],
     possible_points: 45, candidate_limited: false,
-    taxonomy_cohort: { result_scope: 'top 20 among currently classified documents', excluded_unclassified_documents: 2, excluded_document_count_available: true },
+    taxonomy_cohort: { result_scope: 'top 20 among currently classified documents', excluded_unclassified_documents: 2, excluded_document_count_available: true,
+      label_assessments: [
+        { criterion: 'feeling', label: 'joy', matched_documents: 1, verified_nonmatch_documents: 0, unknown_documents: 0 },
+        { criterion: 'feeling', label: 'excited', matched_documents: 0, verified_nonmatch_documents: 0, unknown_documents: 2 },
+      ] },
     cards: [{ document_id: draftId, title: 'Checked source', score: 30,
       components: { feeling: { points: 15, possible: 15, status: 'matched' } },
       people_evidence: [{ option: 'authors.names', points: 20, people: [{ person_id: personId, person_name: 'Ada Example', role: 'author', matched_by: 'name' }] }],
+      classification_assessments: [{ criterion: 'feeling', label: 'joy', status: 'matched' }, { criterion: 'feeling', label: 'excited', status: 'unknown' }],
       classification_evidence: [{ criterion: 'feeling', label: 'joy', tier: 'exact', snippet: 'Checked passage', truncated: false,
         segment_id: personId, transcription_version_id: personId, normalization_version_id: personId,
         segmentation_run_id: personId, classification_run_id: personId, first_span_id: personId, last_span_id: personId,
@@ -252,6 +257,8 @@ test('confirmed Discovery query uses only reviewed dropdown criteria and validat
   const result = await searchDiscoveryQuery(criteria);
   assert.equal(result.taxonomy_cohort.result_scope, 'top 20 among currently classified documents');
   assert.equal(result.cards[0].classification_evidence[0].snippet, 'Checked passage');
+  assert.equal(result.cards[0].classification_assessments[1].status, 'unknown');
+  assert.equal(result.taxonomy_cohort.label_assessments[1].unknown_documents, 2);
   response.cards[0].source_url = 'javascript:alert(1)';
   await assert.rejects(searchDiscoveryQuery(criteria), (error) => error instanceof ApiError && error.code === 'invalid_response');
   assert.equal(paths.includes('/api/v1/discovery/interpret'), false);

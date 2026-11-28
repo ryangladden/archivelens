@@ -732,15 +732,24 @@ export type DiscoveryQueryClassEvidence = {
   segment_id: string; transcription_version_id: string; normalization_version_id: string; segmentation_run_id: string;
   classification_run_id: string; first_span_id: string; last_span_id: string; pages: number[]; pages_truncated: boolean; source_url: string;
 };
+export type DiscoveryQueryLabelAssessment = { criterion: 'feeling' | 'theme'; label: string; status: 'matched' | 'not_matched' | 'unknown' };
+export type DiscoveryQueryLabelAssessmentSummary = {
+  criterion: 'feeling' | 'theme'; label: string;
+  matched_documents: number; verified_nonmatch_documents: number; unknown_documents: number;
+};
 export type DiscoveryQueryCard = {
   document_id: string; title: string; score: number; components: Record<string, DiscoveryQueryComponent>;
   people_evidence: { option: string; points: number; people: DiscoveryQueryPerson[] }[];
-  classification_evidence: DiscoveryQueryClassEvidence[]; context_evidence?: DiscoveryQueryContextEvidence; source_url: string;
+  classification_evidence: DiscoveryQueryClassEvidence[]; classification_assessments?: DiscoveryQueryLabelAssessment[];
+  context_evidence?: DiscoveryQueryContextEvidence; source_url: string;
 };
 export type DiscoveryQueryResult = {
   score_version: string; effective_criteria: DiscoveryQueryCriteria; unserved_criteria: { criterion: string }[];
   possible_points: number; candidate_limited: boolean;
-  taxonomy_cohort?: { result_scope: string; excluded_unclassified_documents: number | null; excluded_document_count_available: boolean };
+  taxonomy_cohort?: {
+    result_scope: string; excluded_unclassified_documents: number | null; excluded_document_count_available: boolean;
+    label_assessments?: DiscoveryQueryLabelAssessmentSummary[];
+  };
   context_coverage?: DiscoveryQueryContextCoverage;
   cards: DiscoveryQueryCard[];
 };
@@ -791,6 +800,15 @@ function isDiscoveryQueryOptions(value: unknown): value is DiscoveryQueryOptions
   return isRecord(value.limits) && isPositiveInteger(value.limits.max_names_per_role) &&
     isPositiveInteger(value.limits.max_taxonomy_labels_per_kind);
 }
+function isDiscoveryQueryLabelAssessment(value: unknown): value is DiscoveryQueryLabelAssessment {
+  return isRecord(value) && (value.criterion === 'feeling' || value.criterion === 'theme') && typeof value.label === 'string' &&
+    ['matched', 'not_matched', 'unknown'].includes(String(value.status));
+}
+function isDiscoveryQueryLabelAssessmentSummary(value: unknown): value is DiscoveryQueryLabelAssessmentSummary {
+  return isRecord(value) && (value.criterion === 'feeling' || value.criterion === 'theme') && typeof value.label === 'string' &&
+    ['matched_documents', 'verified_nonmatch_documents', 'unknown_documents'].every((key) =>
+      Number.isInteger(value[key]) && (value[key] as number) >= 0);
+}
 function isDiscoveryQueryResult(value: unknown): value is DiscoveryQueryResult {
   if (!isRecord(value) || typeof value.score_version !== 'string' || !isDiscoveryQueryCriteria(value.effective_criteria) ||
     !Array.isArray(value.unserved_criteria) || !value.unserved_criteria.every((item) => isRecord(item) && typeof item.criterion === 'string') ||
@@ -809,7 +827,9 @@ function isDiscoveryQueryResult(value: unknown): value is DiscoveryQueryResult {
     if (!isRecord(cohort) || cohort.result_scope !== 'top 20 among currently classified documents' ||
       typeof cohort.excluded_document_count_available !== 'boolean' ||
       !(cohort.excluded_unclassified_documents === null || (Number.isInteger(cohort.excluded_unclassified_documents) && (cohort.excluded_unclassified_documents as number) >= 0)) ||
-      (cohort.excluded_document_count_available !== (typeof cohort.excluded_unclassified_documents === 'number'))) return false;
+      (cohort.excluded_document_count_available !== (typeof cohort.excluded_unclassified_documents === 'number')) ||
+      (cohort.label_assessments !== undefined && (!Array.isArray(cohort.label_assessments) || cohort.label_assessments.length > 26 ||
+        !cohort.label_assessments.every(isDiscoveryQueryLabelAssessmentSummary)))) return false;
   }
   return value.cards.every((card) => isDiscoveryQueryCard(card));
 }
@@ -832,6 +852,8 @@ function isDiscoveryQueryCard(value: unknown): value is DiscoveryQueryCard {
     typeof value.title !== 'string' || typeof value.score !== 'number' || !Number.isFinite(value.score) ||
     !isRecord(value.components) || !Array.isArray(value.people_evidence) || value.people_evidence.length > 10000 ||
     !Array.isArray(value.classification_evidence) || value.classification_evidence.length > 2 ||
+    (value.classification_assessments !== undefined && (!Array.isArray(value.classification_assessments) || value.classification_assessments.length > 26 ||
+      !value.classification_assessments.every(isDiscoveryQueryLabelAssessment))) ||
     value.source_url !== `/documents/${value.document_id}`) return false;
   if (!Object.values(value.components).every((component) => isRecord(component) && typeof component.points === 'number' &&
     Number.isFinite(component.points) && typeof component.possible === 'number' && Number.isFinite(component.possible) && typeof component.status === 'string')) return false;

@@ -8,7 +8,7 @@ import (
 func validEmbeddingFixture() ContextEmbedding {
 	vector := make([]float64, 768)
 	vector[0] = 1
-	return ContextEmbedding{ProviderType: "ollama", Model: "bge-m3", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Vector: vector}
+	return ContextEmbedding{ProviderType: "ollama", EmbeddingSpaceID: "archive-embed-v1", Model: "bge-m3", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Vector: vector}
 }
 
 func TestContextEmbeddingAcceptsQwen2560ProfileAndRejectsInvalidDimensions(t *testing.T) {
@@ -48,6 +48,8 @@ func TestContextEmbeddingProfileAndVectorValidation(t *testing.T) {
 	}{
 		{"unsupported provider", func(p *ContextEmbedding) { p.ProviderType = "custom" }},
 		{"missing model", func(p *ContextEmbedding) { p.Model = "" }},
+		{"missing embedding space", func(p *ContextEmbedding) { p.EmbeddingSpaceID = "" }},
+		{"invalid embedding space", func(p *ContextEmbedding) { p.EmbeddingSpaceID = "bad space" }},
 		{"missing model version", func(p *ContextEmbedding) { p.ModelVersion = "" }},
 		{"wrong configuration", func(p *ContextEmbedding) { p.ConfigurationVersion = "other" }},
 		{"wrong metric", func(p *ContextEmbedding) { p.Metric = "l2" }},

@@ -42,7 +42,7 @@ func (e *fixedDiscoveryQueryEmbedder) EmbedQuery(_ context.Context, _ string) (d
 	}
 	vector := make([]float64, dimensions)
 	vector[0] = 1
-	return documents.QueryEmbedding{ProviderType: providerType, Model: model, ModelVersion: "sha256:test", ConfigurationVersion: "segment-content-v1", Dimensions: dimensions, Metric: "cosine", Embedding: vector}, nil
+	return documents.QueryEmbedding{ProviderType: providerType, EmbeddingSpaceID: "archive-embed-v1", Model: model, ModelVersion: "sha256:test", ConfigurationVersion: "segment-content-v1", Dimensions: dimensions, Metric: "cosine", Embedding: vector}, nil
 }
 
 func loadQueryTestPolicy(t *testing.T) discoveryquery.Policy {

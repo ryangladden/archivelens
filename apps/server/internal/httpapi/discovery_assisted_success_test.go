@@ -13,13 +13,14 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
 	"github.com/ryangladden/archivelens/apps/server/internal/discoveryquery"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
 func validAssistedContextWorker(query, referenceDate string) discoveryquery.AssistedWorkerResult {
 	worker := discoveryquery.AssistedWorkerResult{
 		WorkerResult: discovery.WorkerResult{
 			InterpretationVersion:  discovery.InterpretationVersion,
-			EmotionTaxonomyVersion: "emotions-v2", ThemeTaxonomyVersion: "themes-v2",
+			EmotionTaxonomyVersion: "emotions-v2", ThemeTaxonomyVersion: jobs.CurrentThemeTaxonomyVersion, TaxonomyHash: jobs.ActiveClassificationTaxonomy().Hash,
 			ModelProvider: "ollama", Model: "query-model", ModelVersion: strings.Repeat("a", 64),
 			DecisionModelProvider: "ollama", DecisionModel: "decision-model", DecisionModelVersion: strings.Repeat("b", 64),
 			GateYesThreshold: 0.5,

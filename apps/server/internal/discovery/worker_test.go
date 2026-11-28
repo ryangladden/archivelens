@@ -46,7 +46,7 @@ func TestWorkerParserAuthenticatesAndBoundsResponses(t *testing.T) {
 			t.Error("Go did not send the same captured UTC query date to the worker")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v2","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision_model":"test-decision","decision_model_version":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","gate_yes_threshold":0.5,"interpretation":{"semantic_query":"west"}}`))
+		_, _ = w.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","emotion_taxonomy_version":"emotions-v2","theme_taxonomy_version":"themes-v3","taxonomy_hash":"9ac77c03466f67c59bfb040dc43de223ccc66b927c157920b7eceab975ede3f5","model_provider":"ollama","decision_model_provider":"ollama","model":"test","model_version":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decision_model":"test-decision","decision_model_version":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","gate_yes_threshold":0.5,"interpretation":{"semantic_query":"west"}}`))
 	}))
 	defer server.Close()
 	result, err := NewWorkerParser(server.URL+"/", "service-secret").Parse(context.Background(), "west", "2026-11-06")

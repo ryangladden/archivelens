@@ -71,8 +71,8 @@ func TestPersonEvidenceBoundStopsAtLimitPlusOneInPostgresPlan(t *testing.T) {
 		t.Fatal("vector extension unavailable in disposable database")
 	}
 	migrations, err := filepath.Glob("../../migrations/*.up.sql")
-	if err != nil || len(migrations) != 38 {
-		t.Fatal("ordered full migration set unavailable")
+	if err != nil || len(migrations) != 41 {
+		t.Fatal("ordered full migration set through 000041 unavailable")
 	}
 	sort.Strings(migrations)
 	for i, migration := range migrations {
@@ -116,7 +116,7 @@ func TestPersonEvidenceBoundStopsAtLimitPlusOneInPostgresPlan(t *testing.T) {
 		1001, user, false, "letter", false, nil, nil, 5, 5.0, 5.0, 20,
 		[]string{"PlanPerson"}, "", []string{}, []string{}, "", 1, 0, 20.0, 15.0, personCap + 1,
 		[]string{}, []string{}, []string{}, []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, false,
-		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", "",
+		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", "", "archive-embed-v1",
 	}
 	rows, err := db.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+querySQL, planArgs...)
 	if err != nil {
@@ -198,7 +198,8 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 		if _, err := db.Exec(ctx, `INSERT INTO segmentation_runs(id,document_id,normalization_version_id,job_id,attempt_id,configuration_version,target_token_count,overlap_token_count,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'fixture',100,0,1,'succeeded',$6)`, segmentation, document, normalization, segJob, segAttempt, stamp); err != nil {
 			t.Fatal("isolated low-match profile segmentation setup failed")
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO classification_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'fixture','fixture','fixture','emotions-v2','themes-v2','fixture',0.5,0.5,1,'succeeded',$6)`, classification, document, segmentation, classJob, classAttempt, stamp); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO classification_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,updated_at,taxonomy_manifest) VALUES ($1,$2,$3,$4,$5,'fixture','fixture','fixture','emotions-v2','themes-v2','fixture',0.5,0.5,1,'succeeded',$6,$7::jsonb)`, classification, document, segmentation, classJob, classAttempt, stamp,
+			`{"version":1,"hash":"fixture","emotions":{"joy":"fixture","sadness":"fixture"},"themes":{},"complete":{"emotions":{"joy":"fixture","sadness":"fixture"},"themes":{}}}`); err != nil {
 			t.Fatal("isolated low-match profile classification setup failed")
 		}
 		span, segment := uuid.New(), uuid.New()
@@ -226,7 +227,7 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 			t.Fatal("isolated low-match profile evidence setup failed")
 		}
 		embeddingRun := uuid.New()
-		if _, err := db.Exec(ctx, `INSERT INTO embedding_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,dimensions,metric,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'ollama','bge-m3','sha256:profile','segment-content-v1',768,'cosine',1,'succeeded',$6)`, embeddingRun, document, segmentation, embedJob, embedAttempt, stamp); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO embedding_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,embedding_space_id,dimensions,metric,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'ollama','bge-m3','sha256:profile','segment-content-v1','archive-embed-v1',768,'cosine',1,'succeeded',$6)`, embeddingRun, document, segmentation, embedJob, embedAttempt, stamp); err != nil {
 			t.Fatal("isolated low-match embedding run setup failed")
 		}
 		similarity := 0.1
@@ -246,7 +247,7 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 	}
 	args := []any{1001, user, false, "letter", false, nil, nil, 5, 5.0, 5.0, 20, []string{}, "", []string{}, []string{}, "", 0, 0, 20.0, 15.0, 10001,
 		[]string{"joy"}, []string{}, []string{}, []string{}, 10001, 10001, 15.0, 5.0, 15.0, 5.0, true,
-		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", ""}
+		false, 10001, 100001, 0.3, 20.0, "", "", "", "", 768, "cosine", "", "archive-embed-v1"}
 	var raw []byte
 	if err := db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+querySQL, args...).Scan(&raw); err != nil {
 		t.Fatal("low-match full-query plan failed")
@@ -275,6 +276,7 @@ func profileLowMatchTaxonomyPlan(t *testing.T, ctx context.Context, db *pgxpool.
 		queryVector[i] = "0"
 	}
 	contextArgs[43] = "[" + strings.Join(queryVector, ",") + "]"
+	contextArgs[44] = "archive-embed-v1"
 	if err := db.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+querySQL, contextArgs...).Scan(&raw); err != nil {
 		t.Fatal("low-match exact-context plan failed")
 	}

@@ -13,8 +13,8 @@ from .discovery_decisions import DECISION_PROMPT_VERSION, interpret_content
 
 INTERPRETATION_VERSION = "discovery-interpretation-v8"
 ASSISTED_EXTRACTION_PROMPT_VERSION = "discovery-query-extraction-v1"
-MAX_ASSISTED_MODEL_CALLS = 9
-MAX_ASSISTED_INSPECTION_BYTES = 256 * 1024
+MAX_ASSISTED_MODEL_CALLS = 12
+MAX_ASSISTED_INSPECTION_BYTES = 512 * 1024
 _YEAR_OR_DAY = re.compile(r"^(?:\d{4}|\d{4}-\d{2}-\d{2})$")
 
 
@@ -97,7 +97,7 @@ def validate_interpretation(result: Interpretation, emotions: dict, themes: dict
             result.unsupported_medium_phrases or result.unresolved_time_phrases or result.self_authorship_phrase):
         raise ValueError("empty Discovery interpretation")
     allowed_emotions = set(emotions["base_emotions"]) | set(emotions["nuanced_emotions"])
-    allowed_themes = {label for group in themes["theme_groups"].values() for label in group}
+    allowed_themes = set(themes["theme_tags"])
     if result.author and result.author.relationship_to_author:
         raise ValueError("author cannot be related to itself")
     if any(not (item.name or item.relationship_to_user or item.relationship_to_author)
@@ -368,6 +368,7 @@ async def interpret(query: str, endpoint: str, model: str, timeout: float, api_k
     output = {"interpretation_version": INTERPRETATION_VERSION,
               "emotion_taxonomy_version": emotions["version"],
               "theme_taxonomy_version": themes["version"],
+              "taxonomy_hash": emotions["taxonomy_hash"],
               "model_provider": provider, "model": model, "model_version": version,
               "decision_model_provider": decision_provider,
               "decision_model": decision_model, "decision_model_version": decision_version,

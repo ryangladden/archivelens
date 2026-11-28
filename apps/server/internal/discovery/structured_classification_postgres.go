@@ -11,10 +11,11 @@ import (
 
 type PostgresClassifiedEvidence struct{ DB *pgxpool.Pool }
 
-// LoadClassifiedEvidence never uses an old classification to fill a missing
+// LoadClassifiedEvidence never uses an old processing chain to fill a missing
 // current run. It rechecks access and matches only the latest successful
-// normalization -> segmentation -> classification chain with deployed labels
-// and the exact segment-content SHA-256. No public route consumes this yet.
+// normalization -> segmentation -> classification chain, requested stored
+// label keys, and exact segment-content SHA-256. Definition hashes remain
+// provenance; they do not suppress same-key positive evidence.
 func (s PostgresClassifiedEvidence) LoadClassifiedEvidence(ctx context.Context, user uuid.UUID, q ClassificationEvidenceQuery) ([]ClassifiedDocumentEvidence, error) {
 	if user == uuid.Nil {
 		return nil, ErrInvalidCandidate
@@ -24,10 +25,6 @@ func (s PostgresClassifiedEvidence) LoadClassifiedEvidence(ctx context.Context, 
 	}
 	if s.DB == nil {
 		return nil, ErrStructuredEvidenceUnavailable
-	}
-	requireV3, err := q.requiresV3Theme()
-	if err != nil {
-		return nil, err
 	}
 	rows, err := s.DB.Query(ctx, `WITH matching AS (
       SELECT d.id AS document_id,seg.id AS segment_id,seg.ordinal,
@@ -51,12 +48,11 @@ func (s PostgresClassifiedEvidence) LoadClassifiedEvidence(ctx context.Context, 
         ORDER BY s.updated_at DESC,s.id DESC LIMIT 1
       ) segmentation ON true
       JOIN LATERAL (
-        SELECT id,emotion_taxonomy_version,theme_taxonomy_version FROM classification_runs c
+        SELECT id,emotion_taxonomy_version,theme_taxonomy_version,taxonomy_manifest FROM classification_runs c
         WHERE c.document_id=d.id AND c.segmentation_run_id=segmentation.id AND c.status='succeeded'
         ORDER BY c.updated_at DESC,c.id DESC LIMIT 1
       ) run ON run.emotion_taxonomy_version='emotions-v2'
         AND run.theme_taxonomy_version IN ('themes-v2','themes-v3')
-        AND (NOT $8::boolean OR run.theme_taxonomy_version='themes-v3')
       JOIN document_segments seg ON seg.segmentation_run_id=segmentation.id
       JOIN segment_classifications sc ON sc.classification_run_id=run.id AND sc.segment_id=seg.id
         AND sc.content_sha256=encode(sha256(convert_to(seg.content,'UTF8')),'hex')
@@ -68,7 +64,7 @@ func (s PostgresClassifiedEvidence) LoadClassifiedEvidence(ctx context.Context, 
     ) SELECT document_id,segment_id,segmentation_run_id,classification_run_id,
       first_span_id,last_span_id,base_emotions,secondary_emotion,themes,position
       FROM ranked WHERE position <= $7 ORDER BY document_id,position`,
-		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, maxClassifiedSegmentsPerDocument+1, requireV3)
+		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, maxClassifiedSegmentsPerDocument+1)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

@@ -502,6 +502,12 @@
                 {#if result.taxonomy_cohort.excluded_document_count_available && result.taxonomy_cohort.excluded_unclassified_documents !== null}
                   <p>{result.taxonomy_cohort.excluded_unclassified_documents} permitted uploaded documents are outside this classified cohort.</p>
                 {:else}<p>Excluded-document count unavailable; the complete cohort census exceeded its work bound.</p>{/if}
+                {#if result.taxonomy_cohort.label_assessments?.some((assessment) => assessment.unknown_documents > 0)}
+                  <p>Some requested labels are unassessed for documents in this cohort. Unknown is not a verified nonmatch:</p>
+                  <ul>{#each (result.taxonomy_cohort.label_assessments ?? []).filter((assessment) => assessment.unknown_documents > 0) as assessment}
+                    <li>{assessment.criterion === 'feeling' ? 'Feeling' : 'Theme'} “{assessment.label.replaceAll('_', ' ')}”: {assessment.unknown_documents} unknown.</li>
+                  {/each}</ul>
+                {/if}
                 <p>An empty result applies only to this classified cohort; it does not establish that no match exists elsewhere in the archive.</p>
               </div>
             {/if}

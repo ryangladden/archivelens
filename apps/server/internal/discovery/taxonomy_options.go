@@ -8,6 +8,7 @@ import (
 )
 
 type TaxonomyOptions struct {
+	TaxonomyHash   string   `json:"taxonomy_hash"`
 	EmotionVersion string   `json:"emotion_version"`
 	ThemeVersion   string   `json:"theme_version"`
 	Emotions       []string `json:"emotions"`
@@ -21,7 +22,7 @@ func (s Service) TaxonomyOptions(_ context.Context) (TaxonomyOptions, error) {
 	if err != nil {
 		return TaxonomyOptions{}, err
 	}
-	result := TaxonomyOptions{EmotionVersion: "emotions-v2", ThemeVersion: jobs.CurrentThemeTaxonomyVersion,
+	result := TaxonomyOptions{TaxonomyHash: jobs.ActiveClassificationTaxonomy().Hash, EmotionVersion: "emotions-v2", ThemeVersion: jobs.CurrentThemeTaxonomyVersion,
 		Emotions: make([]string, 0, len(emotions)), Themes: make([]string, 0, len(themes))}
 	for label := range emotions {
 		result.Emotions = append(result.Emotions, label)

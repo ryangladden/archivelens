@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
 func assistedWorker(query string) AssistedWorkerResult {
@@ -13,7 +14,8 @@ func assistedWorker(query string) AssistedWorkerResult {
 		WorkerResult: discovery.WorkerResult{
 			InterpretationVersion:  discovery.InterpretationVersion,
 			EmotionTaxonomyVersion: "emotions-v2",
-			ThemeTaxonomyVersion:   "themes-v3",
+			ThemeTaxonomyVersion:   jobs.CurrentThemeTaxonomyVersion,
+			TaxonomyHash:           jobs.ActiveClassificationTaxonomy().Hash,
 			ModelProvider:          "ollama",
 			Model:                  "interpret-model",
 			ModelVersion:           strings.Repeat("a", 64),

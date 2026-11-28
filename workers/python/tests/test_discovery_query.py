@@ -197,7 +197,8 @@ class DiscoveryQueryTests(unittest.TestCase):
                 provider="openai", decision_provider="jev", decision_endpoint="https://jev.example/v1/systemone",
                 decision_api_key="jev-key", reference_date="2026-11-06",
                 relationship_options=relationship_options, assisted=True))
-        self.assertEqual(len(result["inspection"]), discovery_query.MAX_ASSISTED_MODEL_CALLS)
+        self.assertGreater(len(result["inspection"]), 0)
+        self.assertLessEqual(len(result["inspection"]), discovery_query.MAX_ASSISTED_MODEL_CALLS)
         self.assertEqual(sum(len(call["input"].get("questions", {})) for call in result["inspection"]),
                          2 + 114 + 38)
         self.assertLessEqual(max(len(call["input"].get("questions", {})) for call in result["inspection"]), 24)

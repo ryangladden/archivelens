@@ -56,7 +56,8 @@ func (h *DiscoveryQueryV1Handler) Options(c *gin.Context) {
 		return out
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"feelings": keys(h.emotions), "themes": keys(h.themes),
+		"taxonomy_hash": jobs.ActiveClassificationTaxonomy().Hash,
+		"feelings":      keys(h.emotions), "themes": keys(h.themes),
 		"relationships": keys(h.relationships), "document_types": []string{"journal", "letter"},
 		"assisted_entry_enabled": h.AssistedEntryEnabled(),
 		"limits": gin.H{
@@ -161,7 +162,7 @@ func (h *DiscoveryQueryV1Handler) Search(c *gin.Context) {
 			writeErrorWithCause(c, http.StatusServiceUnavailable, "discovery_query_context_unavailable", "Context evidence could not be checked.", embedErr)
 			return
 		}
-		contextEmbedding := discoveryquery.ContextEmbedding{ProviderType: profile.ProviderType, Model: profile.Model, ModelVersion: profile.ModelVersion,
+		contextEmbedding := discoveryquery.ContextEmbedding{ProviderType: profile.ProviderType, EmbeddingSpaceID: profile.EmbeddingSpaceID, Model: profile.Model, ModelVersion: profile.ModelVersion,
 			ConfigurationVersion: profile.ConfigurationVersion, Dimensions: profile.Dimensions, Metric: profile.Metric, Vector: profile.Embedding}
 		result, err = h.store.Search(queryCtx, authenticatedUser(c).ID, request, unserved, date, contextEmbedding)
 	} else {

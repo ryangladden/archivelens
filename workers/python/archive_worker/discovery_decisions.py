@@ -12,7 +12,7 @@ import httpx
 from .classification import InvalidClassification, load_taxonomies, read_nouls
 
 MAX_QUESTIONS = 24  # Below the local SystemOne limit of 64; bounded context per batch.
-MAX_ASSISTED_QUESTIONS_TOTAL = 154  # 2 gate questions plus 114 themes and 38 emotion labels.
+MAX_ASSISTED_QUESTIONS_TOTAL = 226  # 2 gate questions plus at most 160 themes and 64 emotion labels.
 DECISION_PROMPT_VERSION = "discovery-query-decisions-v1"
 GATE_THRESHOLD = 0.5  # Jev's default Yes/No cutoff; not a probability.
 RELATED_THRESHOLD = 0.6
@@ -185,11 +185,10 @@ async def interpret_content(query: str, endpoint: str, model: str, timeout: floa
             return ([], [], serving_version, True) if inspection is not None else ([], [], serving_version)
         labels_by_kind: dict[str, list[tuple[str, str]]] = {"theme": [], "emotion": []}
         if do_theme:
-            labels_by_kind["theme"] = [(label, description) for group in themes["theme_groups"].values()
-                                         for label, description in group.items()]
+            labels_by_kind["theme"] = [(label, tag["query"]) for label, tag in themes["theme_tags"].items()]
         if do_emotion:
-            labels_by_kind["emotion"] = list(emotions["base_emotions"].items()) + [
-                (label, item["description"]) for label, item in emotions["nuanced_emotions"].items()]
+            labels_by_kind["emotion"] = [(label, tag["query"]) for label, tag in emotions["base_tags"].items()] + [
+                (label, item["query_criteria"]) for label, item in emotions["nuanced_emotions"].items()]
         total_questions = 2 + sum(len(values) for values in labels_by_kind.values())
         if total_questions > MAX_ASSISTED_QUESTIONS_TOTAL:
             raise InvalidDecision("Discovery decision question budget exceeded")

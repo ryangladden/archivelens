@@ -35,8 +35,8 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 		`CREATE TEMP TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz,expected_segment_count integer)`,
-		`CREATE TEMP TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text)`,
-		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,content text)`,
+		`CREATE TEMP TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,updated_at timestamptz,expected_segment_count integer,emotion_taxonomy_version text,theme_taxonomy_version text,taxonomy_manifest jsonb)`,
+		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,ordinal integer,first_span_id uuid,last_span_id uuid,content text)`,
 		`CREATE TEMP TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
 	} {
 		if _, err := db.Exec(ctx, sql); err != nil {
@@ -60,7 +60,7 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 			{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-01-01')`, []any{trans, document}},
 			{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{norm, document, trans}},
 			{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1)`, []any{seg, document, norm}},
-			{`INSERT INTO document_segments VALUES ($1,$2,'unchanged text')`, []any{segment, seg}},
+			{`INSERT INTO document_segments VALUES ($1,$2,0,$3,$3,'unchanged text')`, []any{segment, seg, uuid.New()}},
 		} {
 			if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
 				t.Fatal(err)
@@ -73,7 +73,15 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 		if len(versions) > 0 {
 			themeVersion = versions[0]
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','2026-01-01',1,'emotions-v2',$4)`, run, document, seg, themeVersion); err != nil {
+		emotions := `{"joy":"legacy","sadness":"legacy","surprise":"legacy"}`
+		themes := `{"family_life":"legacy","education_learning":"legacy","war_military_service":"legacy"}`
+		complete := `{"emotions":{"joy":"legacy","sadness":"legacy"},"themes":{"family_life":"legacy","education_learning":"legacy"}}`
+		if themeVersion == "themes-v3" {
+			themes = `{"family_life":"legacy","education_learning":"legacy","war_military_service":"legacy","decisions_and_tradeoffs":"legacy"}`
+			complete = `{"emotions":{"joy":"legacy","sadness":"legacy"},"themes":{"family_life":"legacy","education_learning":"legacy","decisions_and_tradeoffs":"legacy"}}`
+		}
+		manifest := fmt.Sprintf(`{"version":0,"hash":"legacy","emotions":%s,"themes":%s,"complete":%s}`, emotions, themes, complete)
+		if _, err := db.Exec(ctx, `INSERT INTO classification_runs (id,document_id,segmentation_run_id,status,updated_at,expected_segment_count,emotion_taxonomy_version,theme_taxonomy_version,taxonomy_manifest) VALUES ($1,$2,$3,'succeeded','2026-01-01',1,'emotions-v2',$4,$5::jsonb)`, run, document, seg, themeVersion, manifest); err != nil {
 			t.Fatal(err)
 		}
 		if missing {
@@ -114,7 +122,7 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 	perCriterion := func() map[uuid.UUID]map[string]string {
 		t.Helper()
 		perLabel, err := store.LoadClassificationCriteria(ctx, user, ClassificationEvidenceQuery{
-			DocumentIDs: q.DocumentIDs, Emotions: []string{"joy", "sadness", "surprise"}, Themes: []string{"family_life", "education_learning"}})
+			DocumentIDs: q.DocumentIDs, Emotions: []string{"joy", "sadness", "surprise", "excited"}, Themes: []string{"family_life", "education_learning", "war_military_service"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,13 +140,47 @@ func TestCurrentClassificationStatusDistinguishesVerifiedNonmatchFromUnknown(t *
 		return result
 	}
 	criteria := perCriterion()
-	if len(criteria) != 4 || len(criteria[matched]) != 5 || criteria[hidden] != nil ||
+	if len(criteria) != 4 || len(criteria[matched]) != 7 || criteria[hidden] != nil ||
 		criteria[matched]["emotion:joy"] != "matched" || criteria[matched]["emotion:surprise"] != "matched" ||
-		criteria[matched]["emotion:sadness"] != "not_matched" || criteria[matched]["theme:family_life"] != "matched" ||
-		criteria[matched]["theme:education_learning"] != "not_matched" ||
-		criteria[negative]["emotion:sadness"] != "matched" || criteria[negative]["theme:family_life"] != "not_matched" ||
+		criteria[matched]["emotion:excited"] != "unknown" || criteria[matched]["emotion:sadness"] != "not_matched" || criteria[matched]["theme:family_life"] != "matched" ||
+		criteria[matched]["theme:education_learning"] != "not_matched" || criteria[matched]["theme:war_military_service"] != "unknown" ||
+		criteria[negative]["emotion:sadness"] != "matched" || criteria[negative]["emotion:surprise"] != "unknown" || criteria[negative]["theme:family_life"] != "not_matched" || criteria[negative]["theme:war_military_service"] != "unknown" ||
 		criteria[incomplete]["emotion:joy"] != "unknown" || criteria[noRun]["emotion:joy"] != "unknown" {
 		t.Fatalf("per-label coverage inferred from incomplete or hidden evidence: %+v", criteria)
+	}
+	joyOrNew := ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{matched}, Emotions: []string{"joy", "excited"}}
+	joyOrNewStatus, err := store.LoadClassificationStatus(ctx, user, joyOrNew)
+	joyOrNewCriteria, criteriaErr := store.LoadClassificationCriteria(ctx, user, joyOrNew)
+	joyOrNewByLabel := map[string]string{}
+	for _, item := range joyOrNewCriteria {
+		joyOrNewByLabel[item.Label] = item.Status
+	}
+	if err != nil || criteriaErr != nil || len(joyOrNewStatus) != 1 || joyOrNewStatus[0].Status != "matched" ||
+		len(joyOrNewCriteria) != 2 || joyOrNewByLabel["joy"] != "matched" || joyOrNewByLabel["excited"] != "unknown" {
+		t.Fatalf("OR status did not preserve positive joy and unknown new label: %v %v %+v", err, criteriaErr, joyOrNewCriteria)
+	}
+	joyOrNewEvidence, err := store.LoadClassifiedEvidence(ctx, user, joyOrNew)
+	if err != nil || len(joyOrNewEvidence) != 1 || len(joyOrNewEvidence[0].Segments) != 1 || len(joyOrNewEvidence[0].Segments[0].Emotions) != 1 || joyOrNewEvidence[0].Segments[0].Emotions[0] != "joy" {
+		t.Fatalf("same-key positive evidence disappeared behind an unassessed OR alternative: %v %+v", err, joyOrNewEvidence)
+	}
+	joyOrNewCandidates, err := store.FindClassificationCandidates(ctx, user, ClassificationCandidateQuery{Emotions: joyOrNew.Emotions})
+	if err != nil || !containsUUID(joyOrNewCandidates.Items, matched) {
+		t.Fatalf("candidate query did not keep the stored joy match for an OR search: %v %+v", err, joyOrNewCandidates)
+	}
+	newOnly := ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{matched}, Emotions: []string{"excited"}}
+	newOnlyStatus, err := store.LoadClassificationStatus(ctx, user, newOnly)
+	newOnlyCriteria, criteriaErr := store.LoadClassificationCriteria(ctx, user, newOnly)
+	newOnlyEvidence, evidenceErr := store.LoadClassifiedEvidence(ctx, user, newOnly)
+	newOnlyCandidates, candidateErr := store.FindClassificationCandidates(ctx, user, ClassificationCandidateQuery{Emotions: newOnly.Emotions})
+	if err != nil || criteriaErr != nil || evidenceErr != nil || candidateErr != nil || len(newOnlyStatus) != 1 || newOnlyStatus[0].Status != "unknown" ||
+		len(newOnlyCriteria) != 1 || newOnlyCriteria[0].Status != "unknown" || len(newOnlyEvidence) != 0 || len(newOnlyCandidates.Items) != 0 {
+		t.Fatalf("old run absence became a verified nonmatch for the new label: %v %v %v %v %+v", err, criteriaErr, evidenceErr, candidateErr, newOnlyCriteria)
+	}
+	fullyAssessedNonmatch := ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{negative}, Emotions: []string{"joy"}}
+	nonmatchStatus, err := store.LoadClassificationStatus(ctx, user, fullyAssessedNonmatch)
+	nonmatchCriteria, criteriaErr := store.LoadClassificationCriteria(ctx, user, fullyAssessedNonmatch)
+	if err != nil || criteriaErr != nil || len(nonmatchStatus) != 1 || nonmatchStatus[0].Status != "not_matched" || len(nonmatchCriteria) != 1 || nonmatchCriteria[0].Status != "not_matched" {
+		t.Fatalf("complete per-segment assessment did not prove a nonmatch: %v %v %+v", err, criteriaErr, nonmatchCriteria)
 	}
 	newThemeQuery := ClassificationEvidenceQuery{DocumentIDs: []uuid.UUID{matched, newThemeDocument}, Themes: []string{"decisions_and_tradeoffs"}}
 	newThemeStatus, err := store.LoadClassificationStatus(ctx, user, newThemeQuery)

@@ -61,7 +61,7 @@ func TestDiscoveryQueryV1ContextFullSchemaHTTP(t *testing.T) {
 		}
 		return "[" + strings.Join(values, ",") + "]"
 	}
-	insertDocument := func(user uuid.UUID, title string, vectors []float64, model string, validHash bool) queryContextFixture {
+	insertDocument := func(user uuid.UUID, title string, vectors []float64, model, spaceID string, validHash bool) queryContextFixture {
 		doc, artifact, transcript, normalization, segmentation, embeddingRun := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 		run(`INSERT INTO documents(id,title,document_type,medium,original_filename,declared_mime_type,upload_state) VALUES ($1,$2,'journal','visual','source.png','image/png','uploaded')`, doc, title)
 		run(`INSERT INTO document_permissions(document_id,user_id,permission) VALUES ($1,$2,'read')`, doc, user)
@@ -79,7 +79,7 @@ func TestDiscoveryQueryV1ContextFullSchemaHTTP(t *testing.T) {
 		run(`INSERT INTO segmentation_runs(id,document_id,normalization_version_id,job_id,attempt_id,configuration_version,target_token_count,overlap_token_count,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'fixture',100,0,$6,'succeeded',$7)`, segmentation, doc, normalization, segJob, segAttempt, count, timestamp)
 		if len(vectors) > 0 {
 			embedJob, embedAttempt := insertJob(doc, "embedding")
-			run(`INSERT INTO embedding_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,dimensions,metric,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'openai',$6,'sha256:test','segment-content-v1',$7,'cosine',$8,'succeeded',$9)`, embeddingRun, doc, segmentation, embedJob, embedAttempt, model, contextEmbeddingDimensions, len(vectors), timestamp)
+			run(`INSERT INTO embedding_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,embedding_space_id,dimensions,metric,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'openai',$6,'sha256:test','segment-content-v1',$7,$8,'cosine',$9,'succeeded',$10)`, embeddingRun, doc, segmentation, embedJob, embedAttempt, model, spaceID, contextEmbeddingDimensions, len(vectors), timestamp)
 		}
 		strongest := queryContextFixture{document: doc, transcription: transcript, segmentation: segmentation}
 		for i := 0; i < count; i++ {
@@ -108,23 +108,24 @@ func TestDiscoveryQueryV1ContextFullSchemaHTTP(t *testing.T) {
 	}
 
 	// Twenty-one accessible checked documents ensure exact ranking happens before top-20 truncation.
-	best := insertDocument(owner, "best after weaker context hits", []float64{0.5, 1}, "qwen3-embedding", true)
+	best := insertDocument(owner, "best after weaker context hits", []float64{0.5, 1}, "qwen3-embedding", "archive-embed-v1", true)
 	for i := 0; i < 20; i++ {
-		insertDocument(owner, fmt.Sprintf("weaker context %02d", i), []float64{0.4}, "qwen3-embedding", true)
+		insertDocument(owner, fmt.Sprintf("weaker context %02d", i), []float64{0.4}, "qwen3-embedding", "archive-embed-v1", true)
 	}
-	missing := insertDocument(owner, "unembedded letter", nil, "qwen3-embedding", true)
+	missing := insertDocument(owner, "unembedded letter", nil, "qwen3-embedding", "archive-embed-v1", true)
 	classJob, classAttempt := insertJob(missing.document, "classification")
 	classRun := uuid.New()
-	run(`INSERT INTO classification_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status) VALUES ($1,$2,$3,$4,$5,'fixture','fixture','fixture','emotions-v2','themes-v2','fixture',0.5,0.5,1,'succeeded')`, classRun, missing.document, missing.segmentation, classJob, classAttempt)
+	run(`INSERT INTO classification_runs(id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,taxonomy_manifest) VALUES ($1,$2,$3,$4,$5,'fixture','fixture','fixture','emotions-v2','themes-v2','fixture',0.5,0.5,1,'succeeded',$6::jsonb)`, classRun, missing.document, missing.segmentation, classJob, classAttempt,
+		`{"version":1,"hash":"fixture","emotions":{"joy":"fixture"},"themes":{},"complete":{"emotions":{"joy":"fixture"},"themes":{}}}`)
 	missingHash := fmt.Sprintf("%x", sha256.Sum256([]byte("unembedded letter passage 0")))
 	run(`INSERT INTO segment_classifications(id,classification_run_id,segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores) VALUES ($1,$2,$3,$4,'["joy"]'::jsonb,'{}'::jsonb,'','[]'::jsonb,'[]'::jsonb,'{}'::jsonb)`, uuid.New(), classRun, missing.segment, missingHash)
-	belowCutoff := insertDocument(owner, "checked below cutoff", []float64{0.29}, "qwen3-embedding", true)
+	belowCutoff := insertDocument(owner, "checked below cutoff", []float64{0.29}, "qwen3-embedding", "archive-embed-v1", true)
 	// Grant a second user access only to the missing and below-cutoff documents so their mixed-query states are observable.
 	run(`INSERT INTO document_permissions(document_id,user_id,permission) VALUES ($1,$2,'read'),($3,$2,'read')`, missing.document, mixedUser, belowCutoff.document)
-	stale := insertDocument(owner, "stale hash", []float64{1}, "qwen3-embedding", false)
-	partial := insertDocument(owner, "incomplete embedding run", []float64{1, 0}, "qwen3-embedding", true)
+	stale := insertDocument(owner, "stale hash", []float64{1}, "qwen3-embedding", "archive-embed-v1", false)
+	partial := insertDocument(owner, "incomplete embedding run", []float64{1, 0}, "qwen3-embedding", "archive-embed-v1", true)
 	run(`DELETE FROM segment_embeddings WHERE segment_id=$1`, partial.segment)
-	private := insertDocument(mismatchUser, "incompatible profile", []float64{1}, "other-model", true)
+	private := insertDocument(mismatchUser, "incompatible embedding space", []float64{1}, "qwen3-embedding", "another-space", true)
 	_ = private
 
 	embedder := &fixedDiscoveryQueryEmbedder{providerType: "openai", model: "qwen3-embedding", dimensions: contextEmbeddingDimensions}

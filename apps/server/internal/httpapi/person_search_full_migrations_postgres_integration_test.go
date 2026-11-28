@@ -76,8 +76,8 @@ func personRealSchemaDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 		t.Fatal("disposable vector extension unavailable", err)
 	}
 	migrations, err := filepath.Glob("../../migrations/*.up.sql")
-	if err != nil || len(migrations) != 38 {
-		t.Fatal("expected exactly 38 ordered migrations", err, len(migrations))
+	if err != nil || len(migrations) != 41 {
+		t.Fatal("expected exactly 41 ordered migrations", err, len(migrations))
 	}
 	sort.Strings(migrations)
 	for i, path := range migrations {

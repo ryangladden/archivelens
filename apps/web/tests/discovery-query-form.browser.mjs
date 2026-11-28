@@ -67,7 +67,10 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
         taxonomy_cohort: {
           result_scope: 'top 20 among currently classified documents',
           excluded_unclassified_documents: 0,
-          excluded_document_count_available: true
+          excluded_document_count_available: true,
+          label_assessments: [
+            { criterion: 'theme', label: 'political_civic_life', matched_documents: 0, verified_nonmatch_documents: 0, unknown_documents: 2 }
+          ]
         },
         context_coverage: {
           result_scope: 'top 20 by currently verified evidence',
@@ -115,6 +118,7 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
   assert.equal(await submit.isEnabled(), true, 'explicit confirmation should enable submission');
   await submit.click();
   await page.getByRole('heading', { name: 'Checked results' }).waitFor();
+  await page.getByText(/2 unknown/).waitFor();
   assert.equal(submittedCriteria.length, 1);
   assert.deepEqual(submittedCriteria[0].authors.names, ['Alex', 'Casey']);
   assert.deepEqual(submittedCriteria[0].mentions.names, ['Sam', 'Morgan']);

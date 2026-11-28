@@ -32,10 +32,6 @@ type ClassifiedDocumentEvidence struct {
 	Limited    bool
 }
 
-func (q ClassificationEvidenceQuery) requiresV3Theme() (bool, error) {
-	return jobs.ThemeLabelsRequireV3(q.Themes)
-}
-
 func (q ClassificationEvidenceQuery) validate() error {
 	if len(q.DocumentIDs) == 0 || len(q.DocumentIDs) > MaxStructuredDocuments {
 		return ErrInvalidCandidate

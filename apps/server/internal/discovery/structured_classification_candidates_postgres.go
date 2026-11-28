@@ -35,12 +35,8 @@ func (s PostgresClassifiedEvidence) FindClassificationCandidates(ctx context.Con
 	if s.DB == nil {
 		return CandidateSelection[uuid.UUID]{}, ErrStructuredEvidenceUnavailable
 	}
-	requireV3, err := (ClassificationEvidenceQuery{Themes: q.Themes}).requiresV3Theme()
-	if err != nil {
-		return CandidateSelection[uuid.UUID]{}, err
-	}
 	rows, err := s.DB.Query(ctx, classificationCandidateSQL,
-		user, []uuid.UUID{}, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, true, MaxStructuredDocuments+1, hard, before, after, requireV3)
+		user, []uuid.UUID{}, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, true, MaxStructuredDocuments+1, hard, before, after)
 	if err != nil {
 		return CandidateSelection[uuid.UUID]{}, diagnostics.At(err)
 	}

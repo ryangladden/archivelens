@@ -61,7 +61,7 @@ func TestExactSearchHandlerValidatesModeAndForwardsAuthenticatedQuery(t *testing
 	if response := request(`{"mode":"context","query":"Ada"}`); response.Code != http.StatusBadRequest {
 		t.Fatalf("unsupported search mode response=%d body=%s", response.Code, response.Body.String())
 	}
-	profile := documents.QueryEmbedding{ProviderType: "ollama", Model: "nomic-embed-text", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Embedding: make([]float64, 768)}
+	profile := documents.QueryEmbedding{ProviderType: "ollama", EmbeddingSpaceID: "archive-embed-v1", Model: "nomic-embed-text", ModelVersion: "sha256:model", ConfigurationVersion: "segment-content-v1", Dimensions: 768, Metric: "cosine", Embedding: make([]float64, 768)}
 	profile.Embedding[0] = 1
 	service := documents.NewService(store, nil, nil, 0)
 	service.SetQueryEmbedder(fixedQueryEmbedder{profile: profile})

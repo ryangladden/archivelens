@@ -21,7 +21,7 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
 )
 
-// Full ordered 000001–000038 migration smoke, in a disposable schema on an
+// Full ordered migration smoke through 000041, in a disposable schema on an
 // isolated database. The exhaustive route/revocation fixtures separately use
 // the real 000034–000038 SQL atop focused earlier-table fixtures.
 func TestTaxonomySearchRealHTTPPostgresFullMigrations(t *testing.T) {
@@ -56,8 +56,8 @@ func TestTaxonomySearchRealHTTPPostgresFullMigrations(t *testing.T) {
 	}
 	t.Cleanup(db.Close)
 	migrations, err := filepath.Glob("../../migrations/*.up.sql")
-	if err != nil || len(migrations) != 38 {
-		t.Fatal("expected ordered 000001–000038 SQL", err, len(migrations))
+	if err != nil || len(migrations) != 41 {
+		t.Fatal("expected ordered 000001–000041 SQL", err, len(migrations))
 	}
 	sort.Strings(migrations)
 	for index, path := range migrations {
@@ -129,7 +129,8 @@ func TestTaxonomySearchRealHTTPPostgresFullMigrations(t *testing.T) {
 		{`INSERT INTO normalization_versions (id,document_id,transcription_version_id,job_id,attempt_id,provider_type,model,model_version,configuration_version,prompt_version,expected_span_count,status) VALUES ($1,$2,$3,$4,$5,'test','test','test','test','test',2,'succeeded')`, []any{norm, doc, trans, jobs[1], attempts[1]}},
 		{`INSERT INTO segmentation_runs (id,document_id,normalization_version_id,job_id,attempt_id,configuration_version,target_token_count,overlap_token_count,expected_segment_count,status) VALUES ($1,$2,$3,$4,$5,'test',375,100,1,'succeeded')`, []any{segRun, doc, norm, jobs[2], attempts[2]}},
 		{`INSERT INTO document_segments (id,segmentation_run_id,ordinal,first_span_id,last_span_id,content,estimated_token_count) VALUES ($1,$2,0,$3,$4,$5,12)`, []any{segment, segRun, first, last, passage}},
-		{`INSERT INTO classification_runs (id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status) VALUES ($1,$2,$3,$4,$5,'test','test','test','emotions-v2','themes-v2','test',0.5,0.5,1,'succeeded')`, []any{classified, doc, segRun, jobs[3], attempts[3]}},
+		{`INSERT INTO classification_runs (id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,taxonomy_manifest) VALUES ($1,$2,$3,$4,$5,'test','test','test','emotions-v2','themes-v2','test',0.5,0.5,1,'succeeded',$6::jsonb)`, []any{classified, doc, segRun, jobs[3], attempts[3],
+			`{"version":1,"hash":"fixture","emotions":{"joy":"fixture"},"themes":{},"complete":{"emotions":{"joy":"fixture"},"themes":{}}}`}},
 		{`INSERT INTO segment_classifications (id,classification_run_id,segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores) VALUES ($1,$2,$3,encode(sha256(convert_to($4,'UTF8')),'hex'),'["joy"]','{}','','[]','[]','{}')`, []any{uuid.New(), classified, segment, passage}},
 	} {
 		if _, err = db.Exec(ctx, entry.sql, entry.args...); err != nil {
@@ -146,7 +147,8 @@ func TestTaxonomySearchRealHTTPPostgresFullMigrations(t *testing.T) {
 	}{
 		{`INSERT INTO jobs (id,document_id,job_type,state) VALUES ($1,$2,'classification','succeeded')`, []any{oldJob, doc}},
 		{`INSERT INTO job_attempts (id,job_id,attempt_number,state) VALUES ($1,$2,1,'succeeded')`, []any{oldAttempt, oldJob}},
-		{`INSERT INTO classification_runs (id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,updated_at) VALUES ($1,$2,$3,$4,$5,'test','test','test','emotions-v2','themes-v2','test',0.5,0.5,1,'succeeded',now()-interval '1 day')`, []any{oldRun, doc, segRun, oldJob, oldAttempt}},
+		{`INSERT INTO classification_runs (id,document_id,segmentation_run_id,job_id,attempt_id,provider_type,model,model_version,emotion_taxonomy_version,theme_taxonomy_version,configuration_version,base_threshold,theme_threshold,expected_segment_count,status,updated_at,taxonomy_manifest) VALUES ($1,$2,$3,$4,$5,'test','test','test','emotions-v2','themes-v2','test',0.5,0.5,1,'succeeded',now()-interval '1 day',$6::jsonb)`, []any{oldRun, doc, segRun, oldJob, oldAttempt,
+			`{"version":1,"hash":"fixture","emotions":{"sadness":"fixture"},"themes":{},"complete":{"emotions":{"sadness":"fixture"},"themes":{}}}`}},
 		{`INSERT INTO segment_classifications (id,classification_run_id,segment_id,content_sha256,base_emotions,base_scores,secondary_emotion,secondary_bases,themes,theme_scores) VALUES ($1,$2,$3,encode(sha256(convert_to($4,'UTF8')),'hex'),'["sadness"]','{}','','[]','[]','{}')`, []any{uuid.New(), oldRun, segment, passage}},
 	} {
 		if _, err = db.Exec(ctx, entry.sql, entry.args...); err != nil {

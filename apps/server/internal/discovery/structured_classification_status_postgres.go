@@ -30,21 +30,24 @@ func (s PostgresClassifiedEvidence) FilterCurrentClassifiedCandidates(ctx contex
 	return result, nil
 }
 
-// This one permission-scoped relation is shared by the bounded status reader
-// and the independent taxonomy candidate source. The all-documents source
-// must not apply a global top-k before this authorization/revision predicate.
+// This permission-scoped relation is shared by per-label status, bounded
+// evidence, and taxonomy candidate reads. A stored positive is usable by key
+// across definition revisions; absent evidence is a nonmatch only when that
+// key has complete per-segment coverage. The all-documents source must not
+// apply a global top-k before this authorization/revision predicate.
 const classificationStatusRelation = `WITH status_relation AS (
     SELECT d.id,d.updated_at,run.id AS classification_run_id,segmentation.id AS segmentation_run_id,
-      CASE WHEN run.id IS NOT NULL
-         AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version IN ('themes-v2','themes-v3')
-         AND (NOT $12::boolean OR run.theme_taxonomy_version='themes-v3')
-         AND run.expected_segment_count>0
-         AND segmentation.expected_segment_count=run.expected_segment_count
-         AND stats.segment_count=run.expected_segment_count
-         AND stats.valid_count=run.expected_segment_count
-         AND (SELECT count(*) FROM segment_classifications all_rows WHERE all_rows.classification_run_id=run.id)=run.expected_segment_count
-        THEN CASE WHEN coalesce(stats.matches,false) THEN 'matched' ELSE 'not_matched' END
-        ELSE 'unknown' END AS status
+      CASE WHEN quality.is_complete_current THEN CASE
+          WHEN coalesce(stats.matches,false) THEN 'matched'
+          WHEN NOT EXISTS (SELECT 1 FROM unnest($4::text[]) selected(label)
+            WHERE NOT coalesce(run.taxonomy_manifest->'complete'->'emotions' ? selected.label,false))
+            AND NOT EXISTS (SELECT 1 FROM unnest($6::text[]) selected(label)
+            WHERE NOT coalesce(run.taxonomy_manifest->'complete'->'themes' ? selected.label,false))
+          THEN 'not_matched'
+          ELSE 'unknown' END
+        ELSE 'unknown' END AS status,
+      quality.is_complete_current,
+      run.taxonomy_manifest AS taxonomy_manifest
       FROM documents d
       JOIN document_permissions access ON access.document_id=d.id AND access.user_id=$1
       LEFT JOIN LATERAL (
@@ -63,7 +66,8 @@ const classificationStatusRelation = `WITH status_relation AS (
         ORDER BY segmentation.updated_at DESC,segmentation.id DESC LIMIT 1
       ) segmentation ON true
       LEFT JOIN LATERAL (
-        SELECT id,expected_segment_count,emotion_taxonomy_version,theme_taxonomy_version
+        SELECT id,expected_segment_count,emotion_taxonomy_version,theme_taxonomy_version,
+          to_jsonb(run)->'taxonomy_manifest' AS taxonomy_manifest
         FROM classification_runs run
         WHERE run.document_id=d.id AND run.segmentation_run_id=segmentation.id AND run.status='succeeded'
         ORDER BY run.updated_at DESC,run.id DESC LIMIT 1
@@ -79,6 +83,16 @@ const classificationStatusRelation = `WITH status_relation AS (
         LEFT JOIN segment_classifications sc ON sc.classification_run_id=run.id AND sc.segment_id=seg.id
         WHERE seg.segmentation_run_id=segmentation.id
       ) stats ON true
+      CROSS JOIN LATERAL (
+        SELECT run.id IS NOT NULL
+          AND run.emotion_taxonomy_version='emotions-v2' AND run.theme_taxonomy_version IN ('themes-v2','themes-v3')
+          AND run.expected_segment_count>0
+          AND segmentation.expected_segment_count=run.expected_segment_count
+          AND stats.segment_count=run.expected_segment_count
+          AND stats.valid_count=run.expected_segment_count
+          AND (SELECT count(*) FROM segment_classifications all_rows WHERE all_rows.classification_run_id=run.id)=run.expected_segment_count
+          AS is_complete_current
+      ) quality
       WHERE ($7::boolean OR d.id=ANY($2::uuid[])) AND d.upload_state='uploaded' AND d.medium='visual'
         AND (NOT $9::boolean OR (d.document_date IS NOT NULL
           AND ($10::date IS NULL OR (CASE WHEN d.document_date_precision='year'
@@ -86,9 +100,10 @@ const classificationStatusRelation = `WITH status_relation AS (
           AND ($11::date IS NULL OR d.document_date > $11::date)))
     )`
 
-// LoadClassificationStatus distinguishes a complete, currently classified
-// nonmatch from missing/stale data in ONE SQL snapshot. An absent status is
-// never inferred for an inaccessible document; no route consumes this yet.
+// LoadClassificationStatus combines requested labels as OR alternatives: any
+// current positive wins, while a nonmatch requires complete score coverage for
+// every requested key. Missing/stale runs and unassessed alternatives remain
+// unknown. An inaccessible document never receives a status.
 func (s PostgresClassifiedEvidence) LoadClassificationStatus(ctx context.Context, user uuid.UUID, q ClassificationEvidenceQuery) ([]ClassificationStatus, error) {
 	if user == uuid.Nil {
 		return nil, ErrInvalidCandidate
@@ -99,13 +114,9 @@ func (s PostgresClassifiedEvidence) LoadClassificationStatus(ctx context.Context
 	if s.DB == nil {
 		return nil, ErrStructuredEvidenceUnavailable
 	}
-	requireV3, err := q.requiresV3Theme()
-	if err != nil {
-		return nil, err
-	}
 	rows, err := s.DB.Query(ctx, classificationStatusRelation+`
         SELECT id,status FROM status_relation ORDER BY id LIMIT $8`,
-		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, false, MaxStructuredDocuments, false, nil, nil, requireV3)
+		user, q.DocumentIDs, len(q.Emotions) > 0, q.Emotions, len(q.Themes) > 0, q.Themes, false, MaxStructuredDocuments, false, nil, nil)
 	if err != nil {
 		return nil, diagnostics.At(err)
 	}

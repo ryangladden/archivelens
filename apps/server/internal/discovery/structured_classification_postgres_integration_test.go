@@ -35,7 +35,7 @@ func TestClassificationEvidenceUsesOnlyCurrentCompatiblePermittedSegments(t *tes
 		`CREATE TEMP TABLE transcription_versions (id uuid PRIMARY KEY,document_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE normalization_versions (id uuid PRIMARY KEY,document_id uuid,transcription_version_id uuid,status text,updated_at timestamptz)`,
 		`CREATE TEMP TABLE segmentation_runs (id uuid PRIMARY KEY,document_id uuid,normalization_version_id uuid,status text,updated_at timestamptz)`,
-		`CREATE TEMP TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,emotion_taxonomy_version text,theme_taxonomy_version text,updated_at timestamptz)`,
+		`CREATE TEMP TABLE classification_runs (id uuid PRIMARY KEY,document_id uuid,segmentation_run_id uuid,status text,emotion_taxonomy_version text,theme_taxonomy_version text,updated_at timestamptz,taxonomy_manifest jsonb)`,
 		`CREATE TEMP TABLE document_segments (id uuid PRIMARY KEY,segmentation_run_id uuid,ordinal integer,content text,first_span_id uuid,last_span_id uuid)`,
 		`CREATE TEMP TABLE segment_classifications (classification_run_id uuid,segment_id uuid,content_sha256 text,base_emotions jsonb,secondary_emotion text,themes jsonb)`,
 	} {
@@ -56,7 +56,11 @@ func TestClassificationEvidenceUsesOnlyCurrentCompatiblePermittedSegments(t *tes
 		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-01-01')`, []any{transcription, document}},
 		{`INSERT INTO normalization_versions VALUES ($1,$3,$4,'succeeded','2026-01-01'),($2,$3,$4,'succeeded','2026-02-01')`, []any{oldNorm, currentNorm, document, transcription}},
 		{`INSERT INTO segmentation_runs VALUES ($1,$3,$4,'succeeded','2026-01-01'),($2,$3,$5,'succeeded','2026-02-01')`, []any{oldSeg, currentSeg, document, oldNorm, currentNorm}},
-		{`INSERT INTO classification_runs VALUES ($1,$4,$5,'succeeded','emotions-v2','themes-v2','2026-01-01'),($2,$4,$6,'succeeded','emotions-v2','themes-v2','2026-02-01'),($3,$4,$6,'failed','emotions-v2','themes-v2','2026-04-01')`, []any{oldClass, currentClass, invalidClass, document, oldSeg, currentSeg}},
+		{`INSERT INTO classification_runs (id,document_id,segmentation_run_id,status,emotion_taxonomy_version,theme_taxonomy_version,updated_at,taxonomy_manifest) VALUES
+          ($1,$4,$5,'succeeded','emotions-v2','themes-v2','2026-01-01',$7::jsonb),
+          ($2,$4,$6,'succeeded','emotions-v2','themes-v2','2026-02-01',$7::jsonb),
+          ($3,$4,$6,'failed','emotions-v2','themes-v2','2026-04-01',$7::jsonb)`, []any{oldClass, currentClass, invalidClass, document, oldSeg, currentSeg,
+			`{"emotions":{"joy":"legacy","excited":"legacy"},"themes":{"family_life":"legacy"},"complete":{"emotions":{"joy":"legacy"},"themes":{"family_life":"legacy"}}}`}},
 		{`INSERT INTO document_segments VALUES ($1,$4,0,'old text',$6,$6),($2,$5,0,'current text',$7,$7),($3,$5,1,'other text',$8,$8)`, []any{oldSegment, currentSegment, badHashSegment, oldSeg, currentSeg, uuid.New(), uuid.New(), uuid.New()}},
 	} {
 		if _, err := db.Exec(ctx, entry.sql, entry.args...); err != nil {
@@ -82,7 +86,8 @@ func TestClassificationEvidenceUsesOnlyCurrentCompatiblePermittedSegments(t *tes
 		{`INSERT INTO transcription_versions VALUES ($1,$2,'succeeded','2026-01-01')`, []any{hiddenTrans, hiddenDoc}},
 		{`INSERT INTO normalization_versions VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{hiddenNorm, hiddenDoc, hiddenTrans}},
 		{`INSERT INTO segmentation_runs VALUES ($1,$2,$3,'succeeded','2026-01-01')`, []any{hiddenSeg, hiddenDoc, hiddenNorm}},
-		{`INSERT INTO classification_runs VALUES ($1,$2,$3,'succeeded','emotions-v2','themes-v2','2026-01-01')`, []any{hiddenClass, hiddenDoc, hiddenSeg}},
+		{`INSERT INTO classification_runs (id,document_id,segmentation_run_id,status,emotion_taxonomy_version,theme_taxonomy_version,updated_at,taxonomy_manifest) VALUES ($1,$2,$3,'succeeded','emotions-v2','themes-v2','2026-01-01',$4::jsonb)`, []any{hiddenClass, hiddenDoc, hiddenSeg,
+			`{"emotions":{"joy":"legacy","excited":"legacy"},"themes":{"family_life":"legacy"},"complete":{"emotions":{"joy":"legacy"},"themes":{"family_life":"legacy"}}}`}},
 		{`INSERT INTO document_segments VALUES ($1,$2,0,'hidden text',$3,$3)`, []any{hiddenSegment, hiddenSeg, hiddenSpan}},
 		{`INSERT INTO segment_classifications VALUES ($1,$2,$3,'["joy"]','excited','["family_life"]')`, []any{hiddenClass, hiddenSegment, hash("hidden text")}},
 	} {
@@ -98,7 +103,7 @@ func TestClassificationEvidenceUsesOnlyCurrentCompatiblePermittedSegments(t *tes
 		len(got[0].Segments[0].Emotions) != 2 || len(got[0].Segments[0].Themes) != 1 {
 		t.Fatalf("stale/hidden/invalid classification leaked or current evidence missing: %v %+v", err, got)
 	}
-	if _, err := db.Exec(ctx, `UPDATE classification_runs SET theme_taxonomy_version='themes-v3' WHERE id=$1`, currentClass); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE classification_runs SET theme_taxonomy_version='themes-v3',taxonomy_manifest=jsonb_set(taxonomy_manifest,'{themes,decisions_and_tradeoffs}','"legacy"'::jsonb,true) WHERE id=$1`, currentClass); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `UPDATE segment_classifications SET themes='[\"decisions_and_tradeoffs\"]' WHERE classification_run_id=$1 AND segment_id=$2`, currentClass, currentSegment); err != nil {

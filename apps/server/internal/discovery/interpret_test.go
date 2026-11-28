@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 )
 
 type parserStub struct {
@@ -48,7 +49,7 @@ func (p *personStub) CanSelect(_ context.Context, user uuid.UUID, name string, i
 func sample() WorkerResult {
 	name := "Ada"
 	return WorkerResult{InterpretationVersion: InterpretationVersion,
-		EmotionTaxonomyVersion: "emotions-v2", ThemeTaxonomyVersion: "themes-v2", ModelProvider: "ollama", Model: "test-model", ModelVersion: strings.Repeat("a", 64), DecisionModelProvider: "ollama", DecisionModel: "test-decision", DecisionModelVersion: strings.Repeat("b", 64), GateYesThreshold: 0.5,
+		EmotionTaxonomyVersion: "emotions-v2", ThemeTaxonomyVersion: jobs.CurrentThemeTaxonomyVersion, TaxonomyHash: jobs.ActiveClassificationTaxonomy().Hash, ModelProvider: "ollama", Model: "test-model", ModelVersion: strings.Repeat("a", 64), DecisionModelProvider: "ollama", DecisionModel: "test-decision", DecisionModelVersion: strings.Repeat("b", 64), GateYesThreshold: 0.5,
 		Interpretation: Interpretation{Author: &PersonIntent{Name: &name, RelationshipToUser: []string{"sister"}},
 			Mentioned:     []PersonIntent{{RelationshipToAuthor: []string{"wife"}}},
 			Emotions:      []TaxonomyIntent{{RequestedTerm: "angry", Label: "angry", Match: "exact", Reason: "requested"}},

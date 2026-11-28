@@ -105,7 +105,7 @@ func loadCompleteRankStateCoreTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID
  FROM status_relation JOIN classification_runs run ON run.id=status_relation.classification_run_id
  JOIN segmentation_runs segmentation ON segmentation.id=status_relation.segmentation_run_id
  WHERE status_relation.id=ANY($2::uuid[]) ORDER BY status_relation.id LIMIT $8`, owner, []uuid.UUID{source.DocumentID}, false, []string{}, false, []string{}, false,
-		MaxStructuredDocuments, false, nil, nil, false).Scan(&runID, &segmentationID, &stateStatus, &count, &segmentationCount,
+		MaxStructuredDocuments, false, nil, nil).Scan(&runID, &segmentationID, &stateStatus, &count, &segmentationCount,
 		&emotionTaxonomy, &themeTaxonomy, &configuration)
 	if err == pgx.ErrNoRows {
 		return classifiedRankState{}, rankStateChanged(personDiagnostics, ErrPersonRankUnavailable)
