@@ -126,6 +126,15 @@ def test_paddleocr_uses_ollama_tasks_when_text_normalization_is_openai(monkeypat
         openai_endpoint="https://openai.example/v1", openai_api_key="openai-secret",
         openai_normalization_model="remote-normalizer", ollama_endpoint="http://ollama:11434",
         ocr_correction_model="ocr-corrector", ocr_person_model="ocr-people")
+    tasks = {
+        "normalization": ProviderTask("normalization", "hosted", "openai_compatible",
+            "https://openai.example/v1", "remote-normalizer", timeout_seconds=199, api_key="openai-secret"),
+        "ocr_correction": ProviderTask("ocr_correction", "local", "ollama",
+            "http://ollama:11434", "ocr-corrector", timeout_seconds=41, reasoning_level="low"),
+        "ocr_person_suggestions": ProviderTask("ocr_person_suggestions", "local", "ollama",
+            "http://ollama:11434", "ocr-people", timeout_seconds=17, reasoning_level="high"),
+    }
+    monkeypatch.setattr(type(settings), "resolve_task", lambda _self, name: tasks[name])
     monkeypatch.setattr(worker, "settings", settings)
     span = TextSpan(id="span-ocr", ordinal=0, content="private OCR text")
     source = ProcessingInput(document_id="document", version_id="version", source_method="paddleocr", spans=[span])
@@ -138,11 +147,11 @@ def test_paddleocr_uses_ollama_tasks_when_text_normalization_is_openai(monkeypat
     monkeypatch.setattr(worker, "review_ocr", review)
     class FakeNormalizer:
         def __init__(self, endpoint, model, timeout, *, provider, api_key="", ocr_backend="generic",
-                     ocr_thinking_enabled=False):
-            assert (endpoint, model, provider) == ("http://ollama:11434", "ocr-corrector", "ollama")
+                     reasoning_level="none"):
+            assert (endpoint, model, timeout, provider) == ("http://ollama:11434", "ocr-corrector", 41, "ollama")
             assert api_key == ""
             assert ocr_backend == "generic"
-            assert not ocr_thinking_enabled
+            assert reasoning_level == "low"
 
         async def model_version(self):
             return "ocr-model-digest"
@@ -158,6 +167,10 @@ def test_paddleocr_uses_ollama_tasks_when_text_normalization_is_openai(monkeypat
     review.assert_awaited_once()
     assert review.await_args.kwargs["correction_model"] == "ocr-corrector"
     assert review.await_args.kwargs["person_model"] == "ocr-people"
+    assert review.await_args.kwargs["correction_timeout_seconds"] == 41
+    assert review.await_args.kwargs["person_timeout_seconds"] == 17
+    assert review.await_args.kwargs["correction_reasoning_level"] == "low"
+    assert review.await_args.kwargs["person_reasoning_level"] == "high"
     assert record.await_args.kwargs["provider_type"] == "ollama"
     assert record.await_args.kwargs["model"] == "ocr-corrector"
     complete.assert_awaited_once_with("document", "job", "attempt")
@@ -300,7 +313,7 @@ def test_classification_uses_shared_taxonomy_after_segmentation(monkeypatch, tmp
     monkeypatch.setenv("WORKER_SERVICE_TOKEN", "test-worker-token")
     worker = importlib.import_module("archive_worker.main")
     task = ProviderTask(task="classification", provider_name="local", provider_type="ollama",
-                        endpoint="http://ollama:11434", model="nimble")
+                        endpoint="http://ollama:11434", model="nimble", timeout_seconds=211)
     monkeypatch.setattr(type(worker.settings), "resolve_task", lambda _self, _name: task)
     taxonomy = worker.settings.classification_taxonomy
     run_id = "00000000-0000-4000-8000-000000000001"
@@ -343,7 +356,7 @@ def test_classification_uses_shared_taxonomy_after_segmentation(monkeypatch, tmp
     assert classifier_configs[0][2] is taxonomy
     assert config.max_questions_per_request == expected_limit
     assert config.num_ctx == (worker.settings.ollama_classification_num_ctx if task.protocol == "ollama" else None)
-    assert config.timeout_seconds == (worker.settings.ollama_timeout_seconds if task.protocol == "ollama" else worker.settings.jev_timeout_seconds)
+    assert config.timeout_seconds == task.timeout_seconds
     assert record.await_args.args[1]["provider_type"] == task.protocol
     assert record.await_args.args[1]["segments"][0]["secondary_emotion"] == "happy"
     assert record.await_args.args[1]["segmentation_run_id"] == run_id

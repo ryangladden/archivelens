@@ -6,19 +6,24 @@ providers:
   local_ollama:
     type: ollama
     endpoint: http://ollama:11434
+    timeout_seconds: 300
   hosted_openai:
     type: openai_compatible
     endpoint: https://api.openai.com/v1
     api_key_env: HOSTED_OPENAI_API_KEY
+    timeout_seconds: 120
     # Set ocr_backend: llama_cpp only when this endpoint is llama.cpp-compatible.
     # That enables its chat_template_kwargs and json_schema OCR request format.
   systemone:
     type: systemone_jev
     endpoint: https://api.typesafe.ai/v1/systemone
     api_key_env: JEV_API_KEY
+    timeout_seconds: 30
 
 tasks:
+  # reasoning_level is task-scoped (none, low, medium, high) and defaults to none.
   normalization:
+    reasoning_level: none
     provider: local_ollama
     model: qwen3:4b
   classification:
@@ -33,14 +38,19 @@ tasks:
     model: bge-m3
     space_id: archive-bge-m3-v1
   discovery_interpretation:
+    reasoning_level: none
     provider: hosted_openai
     model: gpt-6-luna
   discovery_decisions:
     provider: systemone
     model: jev-latest
+    # Optional task-level override: takes precedence over this provider's timeout.
+    # timeout_seconds: 120
   ocr_correction:
+    reasoning_level: low
     provider: local_ollama
     model: qwen3.5:9b
   ocr_person_suggestions:
+    reasoning_level: none
     provider: local_ollama
     model: qwen3.5:9b

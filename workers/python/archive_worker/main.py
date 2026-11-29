@@ -356,10 +356,12 @@ async def interpret_discovery_query(request: DiscoveryInterpretRequest) -> dict:
         async with asyncio.timeout(75):
             async with _model_slot("ollama" if "ollama" in {provider, decision_provider} else provider):
                 return await interpret_discovery(query, endpoint, interpretation.model,
-                                                 min(settings.ollama_timeout_seconds, 60.0), key,
+                                                 interpretation.timeout_seconds, key,
                                                  decisions.model,
                                                  provider=provider,
                                                  decision_provider=decision_provider,
+                                                 decision_timeout=decisions.timeout_seconds,
+                                                 reasoning_level=interpretation.reasoning_level,
                                                  decision_endpoint=decision_endpoint,
                                                  decision_api_key=decision_key,
                                                  gate_threshold=(settings.jev_classification_yes_threshold
@@ -387,9 +389,11 @@ async def suggest_discovery_criteria(request: DiscoveryCriteriaSuggestionRequest
         async with asyncio.timeout(75):
             async with _model_slot("ollama" if "ollama" in {provider, decision_provider} else provider):
                 return await interpret_discovery(
-                    query, endpoint, interpretation.model, min(settings.ollama_timeout_seconds, 60.0), key,
+                    query, endpoint, interpretation.model, interpretation.timeout_seconds, key,
                     decisions.model, provider=provider,
-                    decision_provider=decision_provider, decision_endpoint=decision_endpoint,
+                    decision_provider=decision_provider, decision_timeout=decisions.timeout_seconds,
+                    reasoning_level=interpretation.reasoning_level,
+                    decision_endpoint=decision_endpoint,
                     decision_api_key=decision_key,
                     gate_threshold=(settings.jev_classification_yes_threshold
                                     if decision_provider == "jev" else 0.5),
@@ -408,7 +412,7 @@ async def embed_query(request: QueryEmbeddingRequest) -> dict[str, object]:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid search query")
     task = settings.resolve_task("query_embedding")
     provider, model = task.protocol, task.model
-    embedder = SegmentEmbedder(provider, task.endpoint, model, settings.ollama_timeout_seconds, api_key=task.api_key)
+    embedder = SegmentEmbedder(provider, task.endpoint, model, task.timeout_seconds, api_key=task.api_key)
     try:
         async with _model_slot(provider):
             vectors, model_version = await embedder.embed([query])
@@ -680,6 +684,10 @@ async def _review_ocr_normalization(normalizer, spans, details, correction_task,
         targets=settings.ocr_window_targets, context=settings.ocr_window_context,
         budget=settings.ocr_input_token_budget, retries=settings.ocr_output_retries,
         correction_model=correction_task.model, person_model=people_task.model,
+        correction_timeout_seconds=correction_task.timeout_seconds,
+        person_timeout_seconds=people_task.timeout_seconds,
+        correction_reasoning_level=correction_task.reasoning_level,
+        person_reasoning_level=people_task.reasoning_level,
         job_id=details.job_id, attempt_id=details.attempt_id)
 
 
@@ -694,9 +702,7 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
         ocr_people = settings.resolve_task("ocr_person_suggestions")
         ocr_split = use_llm and source.source_method == "paddleocr"
         active_task = ocr_correction if ocr_split else normalization_task
-        ocr_thinking_applied = settings.ocr_thinking_enabled and (
-            active_task.protocol == "ollama" or active_task.ocr_backend == "llama_cpp"
-        )
+        reasoning_level = active_task.reasoning_level
         model, endpoint, api_key = active_task.model, active_task.endpoint, active_task.api_key
         if use_llm and (not endpoint or (active_task.protocol in {"openai", "jev"} and not api_key)):
             missing = "provider endpoint or credential"
@@ -705,9 +711,9 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
             logger.warning("normalization job %s attempt %s stopped: %s is not configured", details.job_id, details.attempt_id, missing)
             return
         if use_llm:
-            normalizer = OllamaNormalizer(endpoint, model, settings.ollama_timeout_seconds,
+            normalizer = OllamaNormalizer(endpoint, model, active_task.timeout_seconds,
                 provider=active_task.protocol, api_key=api_key, ocr_backend=active_task.ocr_backend,
-                ocr_thinking_enabled=ocr_thinking_applied)
+                reasoning_level=reasoning_level)
             model_version = await normalizer.model_version()
             if ocr_split:
                 all_normalized = await _review_ocr_normalization(normalizer, source.spans, details, ocr_correction, ocr_people)
@@ -721,8 +727,8 @@ async def _process_normalization(details: DispatchDetails, temporary_directory: 
             model_version = "identity-v1"
             all_normalized = [NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in source.spans]
         prompt_version = TYPED_PROMPT_VERSION if source.source_method in ("tika", "pdfium") else ("archive-ocr-two-pass-v6-structured-conservative" if ocr_split else PROMPT_VERSION if use_llm else "archive-identity-v1")
-        config_version = (f"ocr-two-pass-v6-{active_task.protocol}-{active_task.ocr_backend}-{ocr_correction.model}-{ocr_people.model}-think{int(ocr_thinking_applied)}-ctx{settings.ocr_num_ctx}-out{settings.ocr_num_predict}-targets{settings.ocr_window_targets}-context{settings.ocr_window_context}-budget{settings.ocr_input_token_budget}"
-            if ocr_split else f"structured-span-batches-v4-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}")
+        config_version = (f"ocr-two-pass-v7-{active_task.protocol}-{active_task.ocr_backend}-{ocr_correction.model}-{ocr_correction.reasoning_level}-{ocr_people.model}-{ocr_people.reasoning_level}-ctx{settings.ocr_num_ctx}-out{settings.ocr_num_predict}-targets{settings.ocr_window_targets}-context{settings.ocr_window_context}-budget{settings.ocr_input_token_budget}"
+            if ocr_split else f"structured-span-batches-v5-{provider if use_llm else 'local'}-llm-{int(settings.llm_transcription_suggestions)}-reasoning-{reasoning_level if use_llm else 'none'}")
         for start in range(0, len(all_normalized), 100):
             await backend.record_normalization(details.document_id, details.job_id, details.attempt_id, all_normalized[start:start + 100], len(source.spans), model_version, prompt_version,
                 provider_type=active_task.protocol if use_llm else "identity",
@@ -780,7 +786,7 @@ async def _process_classification(details: DispatchDetails, temporary_directory:
         classifier = JevClassifier(api_key, ClassificationConfig(
             endpoint=endpoint, model=model, max_questions_per_request=question_limit,
             num_ctx=settings.ollama_classification_num_ctx if provider == "ollama" else None,
-            timeout_seconds=settings.ollama_timeout_seconds if provider == "ollama" else settings.jev_timeout_seconds,
+            timeout_seconds=task.timeout_seconds,
         ), taxonomy=settings.classification_taxonomy)
         run_id = source["segmentation_run_id"]
         context_fallback_splits = 0
@@ -870,7 +876,7 @@ async def _process_embeddings(details: DispatchDetails, temporary_directory: Pat
             raise RuntimeError("embedding input was empty")
         task = settings.resolve_task("document_embedding")
         provider, model = task.protocol, task.model
-        embedder = SegmentEmbedder(provider, task.endpoint, model, settings.ollama_timeout_seconds, api_key=task.api_key)
+        embedder = SegmentEmbedder(provider, task.endpoint, model, task.timeout_seconds, api_key=task.api_key)
         model_version = await embedder.model_version()
         total_segments = len(source.segments)
         for start in range(0, total_segments, 32):

@@ -22,7 +22,7 @@ class SegmentEmbedder:
         self.endpoint = endpoint.rstrip("/")
         self.model = model
         self.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout, connect=10.0),
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
             headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
             transport=transport,
         )

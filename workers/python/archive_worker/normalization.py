@@ -7,6 +7,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
+from .reasoning import REASONING_LEVELS, ollama_think_value, openai_chat_reasoning_fields
 
 ALLOWED_SUGGESTIONS = {"transcription_correction", "person", "relationship", "location"}
 PROMPT_VERSION = "archive-normalization-v7-contextual-ocr"
@@ -137,7 +138,7 @@ SCHEMA = ModelResult.model_json_schema()
 
 class OllamaNormalizer:
     def __init__(self, endpoint: str, model: str, timeout: float, *, provider: str = "ollama", api_key: str = "",
-                 ocr_backend: str = "generic", ocr_thinking_enabled: bool = False):
+                 ocr_backend: str = "generic", reasoning_level: str = "none"):
         if not endpoint:
             raise RuntimeError(f"{provider.upper()} endpoint is not configured")
         if provider not in {"ollama", "openai"}:
@@ -147,13 +148,15 @@ class OllamaNormalizer:
         if (not isinstance(ocr_backend, str) or ocr_backend not in {"generic", "llama_cpp"}
                 or (ocr_backend != "generic" and provider != "openai")):
             raise ValueError("unsupported OCR provider backend")
+        if not isinstance(reasoning_level, str) or reasoning_level not in REASONING_LEVELS:
+            raise ValueError("unsupported reasoning level")
         self.endpoint = endpoint.rstrip("/")
         self.model = model
         self.provider = provider
         self.ocr_backend = ocr_backend
-        self.ocr_thinking_enabled = ocr_thinking_enabled
+        self.reasoning_level = reasoning_level
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), headers=headers)
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)), headers=headers)
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -222,14 +225,17 @@ class OllamaNormalizer:
             {"role": "user", "content": json.dumps([span.model_dump() for span in spans], ensure_ascii=False)},
         ]
         if self.provider == "openai":
-            response = await self.client.post(f"{self.endpoint}/chat/completions", json={
+            request_body = {
                 "model": self.model, "messages": messages, "temperature": 0,
                 "max_completion_tokens": 4096, "response_format": {"type": "json_object"},
-            })
+            }
+            request_body.update(openai_chat_reasoning_fields(
+                self.reasoning_level, llama_cpp=self.ocr_backend == "llama_cpp"))
+            response = await self.client.post(f"{self.endpoint}/chat/completions", json=request_body)
         else:
             response = await self.client.post(f"{self.endpoint}/api/chat", json={
-                "model": self.model, "stream": False, "think": False, "format": SCHEMA,
-                "options": {"temperature": 0, "num_predict": 4096}, "messages": messages,
+                "model": self.model, "stream": False, "think": ollama_think_value(self.reasoning_level),
+                "format": SCHEMA, "options": {"temperature": 0, "num_predict": 4096}, "messages": messages,
             })
         response.raise_for_status()
         try:

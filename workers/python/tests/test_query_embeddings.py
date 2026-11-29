@@ -11,7 +11,7 @@ from archive_worker.provider_config import ProviderTask
 
 class FakeEmbedder:
     def __init__(self, provider, endpoint, model, timeout, *, api_key=""):
-        assert (provider, endpoint, model, api_key) == ("ollama", "http://ollama:11434", "bge-m3", "")
+        assert (provider, endpoint, model, timeout, api_key) == ("ollama", "http://ollama:11434", "bge-m3", 123, "")
         self.closed = False
 
     async def embed(self, texts):
@@ -24,7 +24,7 @@ class FakeEmbedder:
 
 def test_query_embedding_uses_the_configured_segment_profile(monkeypatch):
     task = ProviderTask("query_embedding", "local", "ollama", "http://ollama:11434", "bge-m3",
-                        embedding_space_id="archive-embed-v1")
+                        timeout_seconds=123, embedding_space_id="archive-embed-v1")
     monkeypatch.setattr(main, "settings", SimpleNamespace(
         resolve_task=lambda name: task if name == "query_embedding" else None,
         ollama_timeout_seconds=300,

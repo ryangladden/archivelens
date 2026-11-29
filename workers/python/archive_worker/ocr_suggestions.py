@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .models import NormalizedSpan, Suggestion, SuggestionOption, TextSpan
 from .normalization import IncompleteSpanSetError, minimal_word_change
+from .reasoning import REASONING_LEVELS, ollama_think_value, openai_chat_reasoning_fields
 
 logger = logging.getLogger("archive-worker")
 
@@ -259,7 +260,16 @@ def _split_long_spans(spans: list[TextSpan], budget: int) -> tuple[list[TextSpan
 
 async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, context: int = 5,
                      budget: int = 3200, retries: int = 1, correction_model: str = "",
-                     person_model: str = "", job_id: str = "", attempt_id: str = "") -> list[NormalizedSpan]:
+                     person_model: str = "", correction_timeout_seconds: float | None = None,
+                     person_timeout_seconds: float | None = None,
+                     correction_reasoning_level: str | None = None,
+                     person_reasoning_level: str | None = None,
+                     job_id: str = "", attempt_id: str = "") -> list[NormalizedSpan]:
+    correction_reasoning_level = correction_reasoning_level or getattr(normalizer, "reasoning_level", "none")
+    person_reasoning_level = person_reasoning_level or getattr(normalizer, "reasoning_level", "none")
+    if (not isinstance(correction_reasoning_level, str) or correction_reasoning_level not in REASONING_LEVELS or
+            not isinstance(person_reasoning_level, str) or person_reasoning_level not in REASONING_LEVELS):
+        raise ValueError("unsupported OCR reasoning level")
     output = {span.id: NormalizedSpan(span_id=span.id, normalized_content=span.content) for span in spans}
     if len(output) != len(spans):
         raise ValueError("duplicate OCR span IDs")
@@ -284,10 +294,15 @@ async def review_ocr(normalizer, spans: list[TextSpan], *, targets: int = 20, co
     correction_ranges: dict[str, list[tuple[int, int]]] = {}
     if distinct_models:
         for _, _, payload in prepared:
-            corrections.append(await _request(normalizer, CORRECTION_PROMPT, payload, Corrections, retries, correction_model))
+            corrections.append(await _request(
+                normalizer, CORRECTION_PROMPT, payload, Corrections, retries, correction_model,
+                correction_timeout_seconds, correction_reasoning_level))
     for index, (target, lookup, payload) in enumerate(prepared):
-        correction = corrections[index] if distinct_models else await _request(normalizer, CORRECTION_PROMPT, payload, Corrections, retries, correction_model)
-        mentions = await _request(normalizer, MENTION_PROMPT, payload, Mentions, retries, person_model)
+        correction = corrections[index] if distinct_models else await _request(
+            normalizer, CORRECTION_PROMPT, payload, Corrections, retries, correction_model,
+            correction_timeout_seconds, correction_reasoning_level)
+        mentions = await _request(normalizer, MENTION_PROMPT, payload, Mentions, retries, person_model,
+                                  person_timeout_seconds, person_reasoning_level)
         rejected_corrections = 0
         rejected_mentions = 0
         for item in correction.corrections:
@@ -382,10 +397,12 @@ def _token_count(value) -> int | str:
     return value if type(value) is int and value >= 0 else "unknown"
 
 
-async def _request(normalizer, prompt: str, payload: str, schema: type[BaseModel], retries: int, model: str):
+async def _request(normalizer, prompt: str, payload: str, schema: type[BaseModel], retries: int, model: str,
+                   timeout_seconds: float | None = None, reasoning_level: str = "none"):
     provider = getattr(normalizer, "provider", "ollama")
     backend = getattr(normalizer, "ocr_backend", "generic") if provider == "openai" else "ollama"
-    thinking_enabled = bool(getattr(normalizer, "ocr_thinking_enabled", False))
+    if not isinstance(reasoning_level, str) or reasoning_level not in REASONING_LEVELS:
+        raise ValueError("unsupported OCR reasoning level")
     if provider not in {"ollama", "openai"}:
         raise ValueError("unsupported OCR suggestion provider")
     model_name = model or normalizer.model
@@ -401,21 +418,25 @@ async def _request(normalizer, prompt: str, payload: str, schema: type[BaseModel
                 "max_completion_tokens": normalizer.ocr_num_predict,
                 "response_format": {"type": "json_object"},
             }
+            request_body.update(openai_chat_reasoning_fields(reasoning_level, llama_cpp=backend == "llama_cpp"))
             if backend == "llama_cpp":
-                request_body["chat_template_kwargs"] = {"enable_thinking": thinking_enabled}
                 request_body["response_format"] = {"type": "json_schema", "json_schema": {
                     "name": schema.__name__, "strict": True, "schema": schema.model_json_schema(),
                 }}
         else:
             request_url = f"{normalizer.endpoint}/api/chat"
             request_body = {
-                "model": model_name, "stream": False, "think": thinking_enabled,
+                "model": model_name, "stream": False, "think": ollama_think_value(reasoning_level),
                 "format": schema.model_json_schema(), "options": {
                     "temperature": 0, "num_ctx": normalizer.ocr_num_ctx, "num_predict": normalizer.ocr_num_predict,
                 }, "messages": messages,
             }
         try:
-            response = await normalizer.client.post(request_url, json=request_body)
+            if timeout_seconds is None:
+                response = await normalizer.client.post(request_url, json=request_body)
+            else:
+                timeout = httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, 10.0))
+                response = await normalizer.client.post(request_url, json=request_body, timeout=timeout)
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
             logger.warning(

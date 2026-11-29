@@ -22,8 +22,43 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(post.call_args.args[0], "https://api.example/v1/chat/completions")
             self.assertEqual(post.call_args.kwargs["json"]["model"], "gpt-6-luna")
             self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+            self.assertEqual(post.call_args.kwargs["json"]["reasoning_effort"], "none")
+            self.assertNotIn("chat_template_kwargs", post.call_args.kwargs["json"])
             self.assertEqual(normalizer.client.headers["Authorization"], "Bearer secret")
             self.assertEqual(await normalizer.model_version(), "gpt-6-luna")
+        finally:
+            await normalizer.close()
+
+    async def test_llama_cpp_normalizer_disables_template_thinking_by_default(self) -> None:
+        normalizer = OllamaNormalizer("https://api.example/v1", "qwen3.5:9b", 30,
+                                      provider="openai", api_key="secret", ocr_backend="llama_cpp")
+        source = TextSpan(id="span-1", ordinal=0, content="Dear Ada")
+        response = httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"spans": [
+            {"span_id": "span-1", "normalized_content": "Dear Ada", "suggestions": []}
+        ]})}}]}, request=httpx.Request("POST", "https://api.example/v1/chat/completions"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
+                await normalizer.normalize([source], source_method="pdfium")
+            body = post.call_args.kwargs["json"]
+            self.assertEqual(body["reasoning_effort"], "none")
+            self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+        finally:
+            await normalizer.close()
+
+    async def test_openai_normalizer_accepts_configured_reasoning_level(self) -> None:
+        normalizer = OllamaNormalizer("https://api.example/v1", "qwen3.5:9b", 30,
+                                      provider="openai", api_key="secret", ocr_backend="llama_cpp",
+                                      reasoning_level="high")
+        source = TextSpan(id="span-1", ordinal=0, content="Dear Ada")
+        response = httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"spans": [
+            {"span_id": "span-1", "normalized_content": "Dear Ada", "suggestions": []}
+        ]})}}]}, request=httpx.Request("POST", "https://api.example/v1/chat/completions"))
+        try:
+            with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
+                await normalizer.normalize([source], source_method="pdfium")
+            body = post.call_args.kwargs["json"]
+            self.assertEqual(body["reasoning_effort"], "high")
+            self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": True})
         finally:
             await normalizer.close()
 
@@ -39,6 +74,7 @@ class NormalizationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(normalizer.client, "post", new_callable=AsyncMock, return_value=response) as post:
                 result = await normalizer.normalize([source], source_method="tika")
                 prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+                self.assertFalse(post.call_args.kwargs["json"]["think"])
             self.assertEqual(result[0].normalized_content, "Dear Ada")
             self.assertEqual([item.type for item in result[0].suggestions], ["person"])
             self.assertEqual((result[0].suggestions[0].content_offset, result[0].suggestions[0].content_length), (5, 3))

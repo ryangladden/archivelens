@@ -74,7 +74,6 @@ class Settings:
     ocr_person_model: str = "qwen3.5:9b"
     ocr_num_ctx: int = 8192
     ocr_num_predict: int = 2048
-    ocr_thinking_enabled: bool = False
     ocr_window_targets: int = 20
     ocr_window_context: int = 5
     ocr_input_token_budget: int = 3200
@@ -114,6 +113,8 @@ class Settings:
             "DISCOVERY_DECISION_MODEL": self.discovery_decision_model,
             "OCR_CORRECTION_MODEL": self.ocr_correction_model,
             "OCR_PERSON_MODEL": self.ocr_person_model,
+            "OLLAMA_TIMEOUT_SECONDS": str(self.ollama_timeout_seconds),
+            "JEV_TIMEOUT_SECONDS": str(self.jev_timeout_seconds),
         })
         return routing.resolve(task)
 
@@ -139,13 +140,19 @@ class Settings:
         segmentation_target = int(os.environ.get("TEXT_SEGMENTATION_TARGET_TOKENS", "375"))
         segmentation_overlap = int(os.environ.get("TEXT_SEGMENTATION_OVERLAP", "100"))
         ollama_classification_num_ctx = int(os.environ.get("OLLAMA_CLASSIFICATION_NUM_CTX", "32768"))
-        jev_timeout_seconds = float(os.environ.get("JEV_TIMEOUT_SECONDS", "120"))
+        if routing.yaml_authoritative:
+            ollama_timeout_seconds, jev_timeout_seconds = 300.0, 120.0
+        else:
+            ollama_timeout_seconds = float(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "300"))
+            jev_timeout_seconds = float(os.environ.get("JEV_TIMEOUT_SECONDS", "120"))
         if segmentation_target < 1 or segmentation_overlap < 0 or segmentation_overlap >= segmentation_target:
             raise ValueError("text segmentation target must be positive and overlap must be smaller than target")
         if ollama_classification_num_ctx < 1:
             raise ValueError("OLLAMA_CLASSIFICATION_NUM_CTX must be positive")
-        if not isfinite(jev_timeout_seconds) or jev_timeout_seconds <= 0:
-            raise ValueError("JEV_TIMEOUT_SECONDS must be positive and finite")
+        if not isfinite(jev_timeout_seconds) or not 0 < jev_timeout_seconds <= 3600:
+            raise ValueError("JEV_TIMEOUT_SECONDS must be finite, greater than zero, and at most 3600")
+        if not isfinite(ollama_timeout_seconds) or not 0 < ollama_timeout_seconds <= 3600:
+            raise ValueError("OLLAMA_TIMEOUT_SECONDS must be finite, greater than zero, and at most 3600")
         jev_yes_threshold = environment_threshold("JEV_CLASSIFICATION_YES_THRESHOLD", 0.5)
         try:
             classification_taxonomy = load_effective_taxonomy()
@@ -167,7 +174,6 @@ class Settings:
         ollama_key = next((item.api_key for item in routing.connections.values() if item.protocol == "ollama"), "")
         ocr_num_ctx = int(os.environ.get("OCR_OLLAMA_NUM_CTX", "8192"))
         ocr_num_predict = int(os.environ.get("OCR_OLLAMA_NUM_PREDICT", "2048"))
-        ocr_thinking_enabled = environment_bool("OCR_THINKING_ENABLED", default=False)
         ocr_window_targets = int(os.environ.get("OCR_WINDOW_TARGETS", "20"))
         ocr_window_context = int(os.environ.get("OCR_WINDOW_CONTEXT", "5"))
         ocr_input_token_budget = int(os.environ.get("OCR_INPUT_TOKEN_BUDGET", "3200"))
@@ -206,7 +212,7 @@ class Settings:
             ollama_embedding_model=embedding_task.model if embedding_task.protocol == "ollama" else "",
             text_segmentation_target_tokens=segmentation_target,
             text_segmentation_overlap=segmentation_overlap,
-            ollama_timeout_seconds=float(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "300")),
+            ollama_timeout_seconds=ollama_timeout_seconds,
             llm_transcription_suggestions=environment_bool("LLM_TRANSCRIPTION_SUGGESTIONS"),
             jev_api_key=jev_key,
             jev_endpoint=jev_endpoint,
@@ -223,7 +229,6 @@ class Settings:
             ocr_person_model=routing.resolve("ocr_person_suggestions").model,
             ocr_num_ctx=ocr_num_ctx,
             ocr_num_predict=ocr_num_predict,
-            ocr_thinking_enabled=ocr_thinking_enabled,
             ocr_window_targets=ocr_window_targets,
             ocr_window_context=ocr_window_context,
             ocr_input_token_budget=ocr_input_token_budget,

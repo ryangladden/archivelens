@@ -13,7 +13,7 @@ def environment(monkeypatch, **values):
         "OLLAMA_EMBEDDING_MODEL", "OPENAI_API_KEY", "OPENAI_ENDPOINT", "OPENAI_NORMALIZATION_MODEL",
         "OPENAI_EMBEDDING_MODEL", "DEFAULT_NORMALIZATION_PROVIDER", "DEFAULT_CLASSIFICATION_PROVIDER",
         "DEFAULT_EMBEDDING_PROVIDER", "JEV_API_KEY", "JEV_ENDPOINT", "JEV_API_URL",
-        "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "JEV_TIMEOUT_SECONDS", "TEXT_SEGMENTATION_TARGET_TOKENS",
+        "JEV_CLASSIFICATION_MODEL", "JEV_MODEL", "JEV_TIMEOUT_SECONDS", "OLLAMA_TIMEOUT_SECONDS", "TEXT_SEGMENTATION_TARGET_TOKENS",
         "TEXT_SEGMENTATION_OVERLAP", "OLLAMA_CLASSIFICATION_NUM_CTX", "JEV_CLASSIFICATION_YES_THRESHOLD",
         "LLM_TRANSCRIPTION_SUGGESTIONS", "MAXIMUM_SOURCE_BYTES", "MAXIMUM_TRANSCRIPTION_SOURCE_BYTES",
         "OCR_OLLAMA_NUM_CTX", "OCR_OLLAMA_NUM_PREDICT", "OCR_INPUT_TOKEN_BUDGET", "OCR_THINKING_ENABLED",
@@ -49,7 +49,8 @@ def test_deployment_provider_defaults_are_ollama(monkeypatch):
     assert (settings.discovery_query_provider, settings.discovery_query_model) == ("openai", "gpt-6-luna")
     assert (settings.discovery_decision_provider, settings.discovery_decision_model) == ("jev", "jev-latest")
     assert (settings.ocr_num_ctx, settings.ocr_num_predict, settings.ocr_window_targets, settings.ocr_window_context, settings.ocr_input_token_budget) == (8192, 2048, 20, 5, 3200)
-    assert settings.ocr_thinking_enabled is False
+    assert all(settings.resolve_task(task).reasoning_level == "none" for task in (
+        "normalization", "discovery_interpretation", "ocr_correction", "ocr_person_suggestions"))
 
 
 def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
@@ -75,13 +76,25 @@ def test_deployment_provider_overrides_and_jev_endpoint_precedence(monkeypatch):
     assert settings.classification_theme_threshold == 0.5
 
 
-def test_jev_timeout_is_configurable_and_must_be_positive_finite(monkeypatch):
-    environment(monkeypatch, JEV_TIMEOUT_SECONDS="90")
-    assert Settings.from_environment().jev_timeout_seconds == 90
-    for value in ("0", "-1", "nan", "inf"):
-        environment(monkeypatch, JEV_TIMEOUT_SECONDS=value)
-        with pytest.raises(ValueError, match="JEV_TIMEOUT_SECONDS"):
-            Settings.from_environment()
+def test_legacy_provider_timeouts_are_configurable_and_must_be_positive_finite(monkeypatch):
+    environment(monkeypatch)
+    settings = Settings.from_environment()
+    assert settings.jev_timeout_seconds == 120
+    assert settings.resolve_task("normalization").timeout_seconds == 300
+    assert settings.resolve_task("discovery_decisions").timeout_seconds == 120
+
+    environment(monkeypatch, DEFAULT_CLASSIFICATION_PROVIDER="jev", OLLAMA_TIMEOUT_SECONDS="45",
+                 JEV_TIMEOUT_SECONDS="90")
+    settings = Settings.from_environment()
+    assert settings.resolve_task("normalization").timeout_seconds == 45
+    assert settings.resolve_task("classification").timeout_seconds == 90
+    assert settings.resolve_task("discovery_decisions").timeout_seconds == 90
+
+    for key in ("JEV_TIMEOUT_SECONDS", "OLLAMA_TIMEOUT_SECONDS"):
+        for value in ("0", "-1", "nan", "inf", "3601"):
+            environment(monkeypatch, **{key: value})
+            with pytest.raises(ValueError, match=key):
+                Settings.from_environment()
 
 
 def test_discovery_provider_pairs_fail_closed(monkeypatch):
@@ -132,12 +145,11 @@ def test_discovery_parser_model_can_be_configured_independently(monkeypatch):
     assert settings.ocr_person_model == "qwen3.5:9b"
 
 
-def test_ocr_thinking_is_explicitly_configurable_and_validated(monkeypatch):
+def test_legacy_ocr_thinking_flag_does_not_override_task_defaults(monkeypatch):
     environment(monkeypatch, OCR_THINKING_ENABLED="true")
-    assert Settings.from_environment().ocr_thinking_enabled is True
-    environment(monkeypatch, OCR_THINKING_ENABLED="sometimes")
-    with pytest.raises(ValueError, match="OCR_THINKING_ENABLED"):
-        Settings.from_environment()
+    settings = Settings.from_environment()
+    assert settings.resolve_task("ocr_correction").reasoning_level == "none"
+    assert settings.resolve_task("ocr_person_suggestions").reasoning_level == "none"
 
 
 def test_ocr_context_budget_accepts_exact_reservation_and_rejects_one_over(monkeypatch):

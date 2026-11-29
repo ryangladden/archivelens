@@ -75,9 +75,94 @@ def test_yaml_routing_is_authoritative_and_secrets_are_hidden(monkeypatch, tmp_p
     assert not hasattr(classification, "theme_mode")
 
 
+def test_timeout_resolution_is_task_then_provider_then_provider_type(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOSTED_KEY", "hosted-secret")
+    monkeypatch.setenv("JEV_KEY", "jev-secret")
+    configured = CONFIG.replace(
+        "    type: ollama\n", "    type: ollama\n    timeout_seconds: 210\n", 1)
+    configured = configured.replace(
+        "  classification: {provider: local, model: nimble}",
+        "  classification: {provider: local, model: nimble, timeout_seconds: 90}")
+    configured = configured.replace(
+        "  query_embedding: {provider: local, model: embed-v2, space_id: archive-embed-v2}",
+        "  query_embedding: {provider: local, model: embed-v2, space_id: archive-embed-v2, timeout_seconds: 75}")
+    routing = load_model_routing(write_config(tmp_path, configured))
+    assert routing.resolve("normalization").timeout_seconds == 210  # provider override
+    assert routing.resolve("classification").timeout_seconds == 90  # task overrides provider
+    assert routing.resolve("document_embedding").timeout_seconds == 210
+    assert routing.resolve("query_embedding").timeout_seconds == 75
+    assert routing.resolve("discovery_interpretation").timeout_seconds == 120  # OpenAI-compatible default
+    assert routing.resolve("discovery_decisions").timeout_seconds == 30  # SystemOne default
+    fractional = CONFIG.replace(
+        "  classification: {provider: local, model: nimble}",
+        "  classification: {provider: local, model: nimble, timeout_seconds: 0.25}")
+    assert load_model_routing(write_config(tmp_path, fractional)).resolve("classification").timeout_seconds == 0.25
+
+
+def test_reasoning_levels_are_task_scoped_and_default_to_none(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOSTED_KEY", "hosted-secret")
+    monkeypatch.setenv("JEV_KEY", "jev-secret")
+    configured = CONFIG.replace(
+        "normalization: {provider: local, model: qwen-normalizer}",
+        "normalization: {provider: local, model: qwen-normalizer, reasoning_level: high}")
+    configured = configured.replace(
+        "discovery_interpretation: {provider: hosted, model: interpreter}",
+        "discovery_interpretation: {provider: hosted, model: interpreter, reasoning_level: low}")
+    configured = configured.replace(
+        "ocr_correction: {provider: local, model: ocr-correction}",
+        "ocr_correction: {provider: local, model: ocr-correction, reasoning_level: medium}")
+    routing = load_model_routing(write_config(tmp_path, configured))
+    assert routing.resolve("normalization").reasoning_level == "high"
+    assert routing.resolve("discovery_interpretation").reasoning_level == "low"
+    assert routing.resolve("ocr_correction").reasoning_level == "medium"
+    assert routing.resolve("ocr_person_suggestions").reasoning_level == "none"
+    for task in ("classification", "document_embedding", "query_embedding", "discovery_decisions"):
+        assert routing.resolve(task).reasoning_level == "none"
+
+
+def test_reasoning_level_is_rejected_for_disallowed_tasks_and_values(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOSTED_KEY", "hosted-secret")
+    monkeypatch.setenv("JEV_KEY", "jev-secret")
+    provider_config = CONFIG.replace(
+        "    type: ollama\n", "    type: ollama\n    reasoning_level: none\n", 1)
+    with pytest.raises(ProviderConfigurationError, match="provider entry has unsupported fields"):
+        load_model_routing(write_config(tmp_path, provider_config))
+    for task_line in (
+        "classification: {provider: local, model: nimble}",
+        "document_embedding: {provider: local, model: embed-v2, space_id: archive-embed-v2}",
+        "discovery_decisions: {provider: jev, model: jev-latest}",
+    ):
+        config = CONFIG.replace(task_line, task_line[:-1] + ", reasoning_level: none}")
+        with pytest.raises(ProviderConfigurationError, match="reasoning_level is not supported"):
+            load_model_routing(write_config(tmp_path, config))
+    for invalid in ("'minimal'", "'NONE'", "true", "null", "1"):
+        config = CONFIG.replace(
+            "normalization: {provider: local, model: qwen-normalizer}",
+            f"normalization: {{provider: local, model: qwen-normalizer, reasoning_level: {invalid}}}")
+        with pytest.raises(ProviderConfigurationError, match="reasoning_level"):
+            load_model_routing(write_config(tmp_path, config))
+
+
+def test_timeout_seconds_must_be_finite_positive_and_bounded(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOSTED_KEY", "hosted-secret")
+    monkeypatch.setenv("JEV_KEY", "jev-secret")
+    for invalid in ("0", "-1", "3601", "true", "nan", "inf", "'120'", "null"):
+        provider_config = CONFIG.replace(
+            "    type: ollama\n", f"    type: ollama\n    timeout_seconds: {invalid}\n", 1)
+        with pytest.raises(ProviderConfigurationError, match="timeout_seconds"):
+            load_model_routing(write_config(tmp_path, provider_config))
+        task_config = CONFIG.replace(
+            "  classification: {provider: local, model: nimble}",
+            f"  classification: {{provider: local, model: nimble, timeout_seconds: {invalid}}}")
+        with pytest.raises(ProviderConfigurationError, match="timeout_seconds"):
+            load_model_routing(write_config(tmp_path, task_config))
+
+
 def test_yaml_settings_ignore_legacy_provider_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "internal")
     monkeypatch.setenv("WORKER_MODEL_CONFIG_PATH", str(write_config(tmp_path)))
+    monkeypatch.setenv("OLLAMA_TIMEOUT_SECONDS", "0")
+    monkeypatch.setenv("JEV_TIMEOUT_SECONDS", "nan")
     monkeypatch.setenv("HOSTED_KEY", "hosted-secret")
     monkeypatch.setenv("JEV_KEY", "jev-secret")
     monkeypatch.setenv("DEFAULT_NORMALIZATION_PROVIDER", "unknown")
@@ -87,6 +172,10 @@ def test_yaml_settings_ignore_legacy_provider_environment(monkeypatch, tmp_path)
     settings = Settings.from_environment()
     assert settings.model_routing.yaml_authoritative
     assert settings.resolve_task("normalization").model == "qwen-normalizer"
+    assert settings.resolve_task("normalization").timeout_seconds == 300
+    assert settings.resolve_task("classification").timeout_seconds == 300
+    assert settings.resolve_task("discovery_interpretation").timeout_seconds == 120
+    assert settings.resolve_task("discovery_decisions").timeout_seconds == 30
     assert settings.resolve_task("discovery_interpretation").model == "interpreter"
     assert settings.openai_api_key == "hosted-secret"
     assert "hosted-secret" not in repr(settings)

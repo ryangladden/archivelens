@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from .classification import load_taxonomies
 from .discovery_decisions import DECISION_PROMPT_VERSION, interpret_content
+from .reasoning import REASONING_LEVELS, ollama_think_value
 
 INTERPRETATION_VERSION = "discovery-interpretation-v8"
 ASSISTED_EXTRACTION_PROMPT_VERSION = "discovery-query-extraction-v1"
@@ -174,8 +175,10 @@ def _openai_text(payload: dict) -> str:
 
 async def interpret(query: str, endpoint: str, model: str, timeout: float, api_key: str = "",
                     decision_model: str = "nimble-32k", *, provider: str = "ollama",
-                    decision_provider: str = "ollama", decision_endpoint: str | None = None,
+                    decision_provider: str = "ollama", decision_timeout: float | None = None,
+                    decision_endpoint: str | None = None,
                     decision_api_key: str | None = None, gate_threshold: float = 0.5,
+                    reasoning_level: str = "none",
                     reference_date: str | None = None,
                     relationship_options: list[str] | None = None,
                     assisted: bool = False) -> dict:
@@ -261,6 +264,8 @@ async def interpret(query: str, endpoint: str, model: str, timeout: float, api_k
                          "Still quote the user's exact relative expression in unresolved_time_phrases "
                          "and set date=null for that expression; Go owns deterministic calendar bounds "
                          "and human review. Do not copy this reference date into an absolute date filter.")
+    if not isinstance(reasoning_level, str) or reasoning_level not in REASONING_LEVELS:
+        raise InvalidInterpretation("unsupported Discovery reasoning level")
     if (provider, decision_provider) not in {("openai", "jev"), ("ollama", "ollama")}:
         raise InvalidInterpretation("unsupported Discovery provider pair")
     if provider == "openai" and (not api_key or not endpoint.startswith("https://")):
@@ -274,10 +279,10 @@ async def interpret(query: str, endpoint: str, model: str, timeout: float, api_k
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     inspection_calls: list[dict] = []
     core_model = AssistedCoreInterpretation if assisted else CoreInterpretation
-    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), headers=headers) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)), headers=headers) as client:
         if provider == "openai":
             provider_payload = {
-                "model": model, "reasoning": {"effort": "none"},
+                "model": model, "reasoning": {"effort": reasoning_level},
                 "input": [{"role": "system", "content": instructions},
                           {"role": "user", "content": json.dumps({"query": query, "reference_date": reference_date}, ensure_ascii=False)}],
                 "text": {"format": {"type": "json_schema", "name": "discovery_assisted_core_v1" if assisted else "discovery_core_v8",
@@ -287,7 +292,8 @@ async def interpret(query: str, endpoint: str, model: str, timeout: float, api_k
             response = await client.post(endpoint.rstrip("/") + "/responses", json=provider_payload)
         else:
             provider_payload = {
-                "model": model, "stream": False, "think": False, "format": core_model.model_json_schema(),
+                "model": model, "stream": False, "think": ollama_think_value(reasoning_level),
+                "format": core_model.model_json_schema(),
                 "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 2048},
                 "messages": [{"role": "system", "content": instructions},
                              {"role": "user", "content": json.dumps({"query": query, "reference_date": reference_date}, ensure_ascii=False)}],
@@ -345,7 +351,8 @@ async def interpret(query: str, endpoint: str, model: str, timeout: float, api_k
     # The same worker owns both provider calls. A gate failure never silently
     # becomes an empty theme/emotion interpretation.
     decision_result = await interpret_content(
-        query, decision_endpoint, decision_model, timeout, decision_api_key,
+        query, decision_endpoint, decision_model,
+        timeout if decision_timeout is None else decision_timeout, decision_api_key,
         provider=decision_provider, gate_threshold=gate_threshold,
         inspection=inspection_calls if assisted else None, model_version=decision_version)
     if assisted:

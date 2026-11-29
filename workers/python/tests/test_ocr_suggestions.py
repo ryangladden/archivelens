@@ -54,25 +54,49 @@ class OCRReviewTests(unittest.IsolatedAsyncioTestCase):
             request = call.kwargs["json"]
             self.assertEqual(request["model"], model)
             self.assertEqual(request["response_format"], {"type": "json_object"})
+            self.assertEqual(request["reasoning_effort"], "none")
             self.assertEqual(request["max_completion_tokens"], 1024)
             self.assertEqual(request["temperature"], 0)
             self.assertNotIn("options", request)
             self.assertNotIn("chat_template_kwargs", request)
 
-    async def test_generic_openai_ignores_thinking_toggle_and_uses_json_object_fallback(self):
+    async def test_correction_and_person_requests_use_their_own_timeouts(self):
+        async def post(url, json, **kwargs):
+            content = ('{"corrections":[]}' if json["model"] == "correction-model" else
+                       '{"person_mentions":[],"relationship_mentions":[],"location_mentions":[]}')
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]},
+                                  request=httpx.Request("POST", url))
+
+        client = SimpleNamespace(post=AsyncMock(side_effect=post))
+        normalizer = SimpleNamespace(provider="openai", endpoint="https://models.example/v1",
+            model="correction-model", ocr_num_ctx=4096, ocr_num_predict=1024, client=client)
+        await review_ocr(normalizer, [self.span("Dear Ada")], correction_model="correction-model",
+                         person_model="person-model", correction_timeout_seconds=45,
+                         person_timeout_seconds=15, correction_reasoning_level="low",
+                         person_reasoning_level="high")
+        correction_timeout, person_timeout = [call.kwargs["timeout"] for call in client.post.call_args_list]
+        self.assertEqual([call.kwargs["json"]["reasoning_effort"] for call in client.post.call_args_list],
+                         ["low", "high"])
+        self.assertEqual(correction_timeout.read, 45)
+        self.assertEqual(correction_timeout.connect, 10)
+        self.assertEqual(person_timeout.read, 15)
+        self.assertEqual(person_timeout.connect, 10)
+
+    async def test_generic_openai_uses_effort_without_llama_cpp_parameters(self):
         async def post(url, json):
             content = ('{"corrections":[]}' if json["messages"][0]["content"] == CORRECTION_PROMPT else
                        '{"person_mentions":[],"relationship_mentions":[],"location_mentions":[]}')
             return httpx.Response(200, json={"choices": [{"message": {"content": content}}]},
                                   request=httpx.Request("POST", url))
         client = SimpleNamespace(post=AsyncMock(side_effect=post))
-        normalizer = SimpleNamespace(provider="openai", ocr_backend="generic", ocr_thinking_enabled=True,
+        normalizer = SimpleNamespace(provider="openai", ocr_backend="generic", reasoning_level="high",
             endpoint="https://models.example/v1", model="test", ocr_num_ctx=4096,
             ocr_num_predict=1024, client=client)
         await review_ocr(normalizer, [self.span("Dear Ada")])
         for call in client.post.call_args_list:
             request = call.kwargs["json"]
             self.assertEqual(request["response_format"], {"type": "json_object"})
+            self.assertEqual(request["reasoning_effort"], "high")
             self.assertNotIn("chat_template_kwargs", request)
 
     async def test_llama_cpp_uses_explicit_schemas_and_disables_thinking_for_both_passes(self):
@@ -84,7 +108,7 @@ class OCRReviewTests(unittest.IsolatedAsyncioTestCase):
                 request=httpx.Request("POST", url))
 
         client = SimpleNamespace(post=AsyncMock(side_effect=post))
-        normalizer = SimpleNamespace(provider="openai", ocr_backend="llama_cpp", ocr_thinking_enabled=False,
+        normalizer = SimpleNamespace(provider="openai", ocr_backend="llama_cpp", reasoning_level="none",
             endpoint="https://models.example/v1", model="correction", ocr_num_ctx=4096,
             ocr_num_predict=1024, client=client)
         await review_ocr(normalizer, [self.span("Dear Ada")], correction_model="correction", person_model="person")
@@ -92,6 +116,7 @@ class OCRReviewTests(unittest.IsolatedAsyncioTestCase):
         for call, schema in zip(client.post.call_args_list, (Corrections, Mentions)):
             request = call.kwargs["json"]
             self.assertEqual(request["chat_template_kwargs"], {"enable_thinking": False})
+            self.assertEqual(request["reasoning_effort"], "none")
             self.assertEqual(request["response_format"], {"type": "json_schema", "json_schema": {
                 "name": schema.__name__, "strict": True, "schema": schema.model_json_schema()}})
 
@@ -103,16 +128,18 @@ class OCRReviewTests(unittest.IsolatedAsyncioTestCase):
                                   request=httpx.Request("POST", url))
 
         client = SimpleNamespace(post=AsyncMock(side_effect=post))
-        normalizer = SimpleNamespace(provider="openai", ocr_backend="llama_cpp", ocr_thinking_enabled=True,
+        normalizer = SimpleNamespace(provider="openai", ocr_backend="llama_cpp", reasoning_level="high",
             endpoint="https://models.example/v1", model="correction", ocr_num_ctx=4096,
             ocr_num_predict=1024, client=client)
         await review_ocr(normalizer, [self.span("Dear Ada")], correction_model="correction", person_model="person")
         self.assertEqual([call.kwargs["json"]["chat_template_kwargs"] for call in client.post.call_args_list],
                          [{"enable_thinking": True}, {"enable_thinking": True}])
+        self.assertEqual([call.kwargs["json"]["reasoning_effort"] for call in client.post.call_args_list],
+                         ["high", "high"])
 
-    async def test_ollama_thinking_can_be_enabled_without_changing_native_schema_format(self):
+    async def test_ollama_reasoning_level_uses_native_think_parameter(self):
         normalizer = self.normalizer()
-        normalizer.ocr_thinking_enabled = True
+        normalizer.reasoning_level = "high"
         await review_ocr(normalizer, [self.span("Dear Ada")])
         for call in normalizer.client.post.call_args_list:
             request = call.kwargs["json"]

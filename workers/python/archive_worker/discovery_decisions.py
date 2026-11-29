@@ -161,7 +161,7 @@ async def interpret_content(query: str, endpoint: str, model: str, timeout: floa
     subjects, tones = requested_phrases(query)
     emotions, themes = load_taxonomies()
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), headers=headers) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)), headers=headers) as client:
         gate_request = _gate_request(query, model)
         if inspection is None:
             gate_result = await _decide(client, endpoint, gate_request, provider)

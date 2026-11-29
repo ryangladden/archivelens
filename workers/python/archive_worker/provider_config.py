@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -12,11 +13,15 @@ from urllib.parse import urlparse
 
 import yaml
 
+from .reasoning import REASONING_LEVELS, REASONING_LEVEL_TASKS
+
 TASKS = (
     "normalization", "classification", "document_embedding", "query_embedding",
     "discovery_interpretation", "discovery_decisions", "ocr_correction", "ocr_person_suggestions",
 )
 PROVIDER_TYPES = {"ollama", "openai_compatible", "systemone_jev"}
+DEFAULT_TIMEOUT_SECONDS = {"openai_compatible": 120.0, "systemone_jev": 30.0, "ollama": 300.0}
+MAX_TIMEOUT_SECONDS = 3600.0
 SPACE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
 
 
@@ -52,6 +57,7 @@ class ProviderConnection:
     name: str
     provider_type: str
     endpoint: str = field(repr=False)
+    timeout_seconds: float
     api_key: str = field(default="", repr=False, compare=False)
     ocr_backend: str = "generic"
 
@@ -66,6 +72,8 @@ class ProviderTask:
     provider_type: str
     endpoint: str = field(repr=False)
     model: str
+    timeout_seconds: float
+    reasoning_level: str = "none"
     api_key: str = field(default="", repr=False, compare=False)
     space_id: str = ""
     embedding_space_id: str = ""
@@ -79,8 +87,8 @@ class ProviderTask:
 @dataclass(frozen=True)
 class ModelRouting:
     connections: dict[str, ProviderConnection]
-    assignments: dict[str, tuple[str, str, str]]
-    defaults: dict[str, tuple[str, str, str]]
+    assignments: dict[str, tuple[str, str, str, float | None, str | None]]
+    defaults: dict[str, tuple[str, str, str, float | None, str | None]]
     embedding_space_ids: dict[str, str]
     yaml_authoritative: bool
 
@@ -90,11 +98,49 @@ class ModelRouting:
         assignment = self.assignments.get(task) or self.defaults.get(task)
         if assignment is None:
             raise ProviderConfigurationError(f"no provider is configured for task {task}")
-        provider_name, model, space_id = assignment
+        provider_name, model, space_id, task_timeout, task_reasoning_level = assignment
         provider = self.connections[provider_name]
-        return ProviderTask(task, provider.name, provider.provider_type, provider.endpoint, model,
-                            provider.api_key, space_id, self.embedding_space_ids.get(task, ""),
-                            provider.ocr_backend)
+        return ProviderTask(
+            task=task, provider_name=provider.name, provider_type=provider.provider_type,
+            endpoint=provider.endpoint, model=model,
+            timeout_seconds=task_timeout if task_timeout is not None else provider.timeout_seconds,
+            reasoning_level=task_reasoning_level or "none",
+            api_key=provider.api_key, space_id=space_id,
+            embedding_space_id=self.embedding_space_ids.get(task, ""), ocr_backend=provider.ocr_backend,
+        )
+
+
+def _timeout_seconds(value: Any, default: float | None, context: str) -> float | None:
+    if value is None:
+        if default is not None:
+            return default
+        raise ProviderConfigurationError(f"{context} timeout_seconds must be a number")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ProviderConfigurationError(
+            f"{context} timeout_seconds must be finite, greater than zero, and at most {MAX_TIMEOUT_SECONDS:g}"
+        )
+    try:
+        seconds = float(value)
+    except (OverflowError, ValueError):
+        seconds = math.inf
+    if not math.isfinite(seconds) or seconds <= 0 or seconds > MAX_TIMEOUT_SECONDS:
+        raise ProviderConfigurationError(
+            f"{context} timeout_seconds must be finite, greater than zero, and at most {MAX_TIMEOUT_SECONDS:g}"
+        )
+    return seconds
+
+
+def _legacy_timeout(value: Any, default: float, context: str) -> float:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError as error:
+            raise ProviderConfigurationError(f"{context} timeout must be numeric") from error
+    result = _timeout_seconds(value, default, context)
+    assert result is not None
+    return result
 
 
 def _endpoint(value: Any, provider_type: str) -> str:
@@ -136,7 +182,7 @@ def load_model_routing(path: str | os.PathLike[str]) -> ModelRouting:
     for name, spec in provider_values.items():
         if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", name) or not isinstance(spec, dict):
             raise ProviderConfigurationError("provider entry is invalid")
-        if set(spec) - {"type", "endpoint", "api_key_env", "ocr_backend"}:
+        if set(spec) - {"type", "endpoint", "api_key_env", "ocr_backend", "timeout_seconds"}:
             raise ProviderConfigurationError("provider entry has unsupported fields")
         kind = spec.get("type")
         if not isinstance(kind, str) or kind not in PROVIDER_TYPES:
@@ -152,17 +198,36 @@ def load_model_routing(path: str | os.PathLike[str]) -> ModelRouting:
         key = os.environ.get(env_name, "").strip() if env_name else ""
         if kind != "ollama" and (not env_name or not key):
             raise ProviderConfigurationError(f"provider {name} is missing its referenced credential")
-        connections[name] = ProviderConnection(name, kind, endpoint, key, ocr_backend)
+        timeout_seconds = (
+            _timeout_seconds(spec["timeout_seconds"], None, "provider")
+            if "timeout_seconds" in spec else DEFAULT_TIMEOUT_SECONDS[kind]
+        )
+        connections[name] = ProviderConnection(
+            name=name, provider_type=kind, endpoint=endpoint, timeout_seconds=timeout_seconds,
+            api_key=key, ocr_backend=ocr_backend,
+        )
 
-    def parse_assignments(section: str) -> dict[str, tuple[str, str, str]]:
+    def parse_assignments(section: str) -> dict[str, tuple[str, str, str, float | None, str | None]]:
         values = raw.get(section, {})
         if not isinstance(values, dict) or set(values) - set(TASKS):
             raise ProviderConfigurationError(f"{section} contains an unknown task")
-        parsed: dict[str, tuple[str, str, str]] = {}
+        parsed: dict[str, tuple[str, str, str, float | None, str | None]] = {}
         for task, spec in values.items():
-            if not isinstance(spec, dict) or set(spec) - {"provider", "model", "space_id"}:
+            allowed_fields = {"provider", "model", "space_id", "timeout_seconds", "reasoning_level"}
+            if not isinstance(spec, dict) or set(spec) - allowed_fields:
                 raise ProviderConfigurationError(f"{section} entry is invalid")
             name, model, space_id = spec.get("provider"), spec.get("model"), spec.get("space_id", "")
+            timeout_seconds = (
+                _timeout_seconds(spec["timeout_seconds"], None, f"{section}.{task}")
+                if "timeout_seconds" in spec else None
+            )
+            reasoning_level = None
+            if "reasoning_level" in spec:
+                if task not in REASONING_LEVEL_TASKS:
+                    raise ProviderConfigurationError(f"reasoning_level is not supported for task {task}")
+                reasoning_level = spec["reasoning_level"]
+                if not isinstance(reasoning_level, str) or reasoning_level not in REASONING_LEVELS:
+                    raise ProviderConfigurationError(f"{section}.{task} reasoning_level is unsupported")
             if not isinstance(name, str) or name not in connections or not isinstance(model, str) or not model.strip() or model != model.strip() or len(model) > 200:
                 raise ProviderConfigurationError(f"{section} provider and model are required")
             if task in {"document_embedding", "query_embedding"}:
@@ -170,12 +235,12 @@ def load_model_routing(path: str | os.PathLike[str]) -> ModelRouting:
                     raise ProviderConfigurationError("embedding tasks require a valid stable space_id")
             elif space_id:
                 raise ProviderConfigurationError("space_id is only valid for embedding tasks")
-            parsed[task] = (name, model, space_id)
+            parsed[task] = (name, model, space_id, timeout_seconds, reasoning_level)
         return parsed
 
     defaults = parse_assignments("defaults")
     assignments = parse_assignments("tasks")
-    resolved: dict[str, tuple[str, str, str]] = {}
+    resolved: dict[str, tuple[str, str, str, float | None, str | None]] = {}
     for task in TASKS:
         entry = assignments.get(task, defaults.get(task))
         if entry is None:
@@ -183,7 +248,7 @@ def load_model_routing(path: str | os.PathLike[str]) -> ModelRouting:
         resolved[task] = entry
     document = resolved["document_embedding"]
     query = resolved["query_embedding"]
-    if document != query:
+    if document[:3] != query[:3]:
         raise ProviderConfigurationError("document and query embeddings must use the same provider, model, and space_id")
     allowed_task_providers = {
         "normalization": {"ollama", "openai_compatible"},
@@ -223,14 +288,26 @@ def legacy_environment_routing(values: dict[str, str]) -> ModelRouting:
     ollama = values.get("OLLAMA_ENDPOINT", "").rstrip("/")
     openai_endpoint = _endpoint(values.get("OPENAI_ENDPOINT", "https://api.openai.com/v1"), "openai_compatible")
     jev_endpoint = _endpoint(values.get("JEV_ENDPOINT", values.get("JEV_API_URL", "https://api.typesafe.ai/v1/systemone")), "systemone_jev")
+    ollama_timeout = _legacy_timeout(values.get("OLLAMA_TIMEOUT_SECONDS", 300), 300.0, "OLLAMA_TIMEOUT_SECONDS")
+    jev_timeout = _legacy_timeout(values.get("JEV_TIMEOUT_SECONDS", 120), 120.0, "JEV_TIMEOUT_SECONDS")
     connections = {
-        "legacy_ollama": ProviderConnection("legacy_ollama", "ollama", ollama, values.get("OLLAMA_API_KEY", "").strip()),
-        "legacy_openai": ProviderConnection("legacy_openai", "openai_compatible", openai_endpoint, values.get("OPENAI_API_KEY", "").strip()),
-        "legacy_jev": ProviderConnection("legacy_jev", "systemone_jev", jev_endpoint, values.get("JEV_API_KEY", "").strip()),
+        "legacy_ollama": ProviderConnection(
+            "legacy_ollama", "ollama", ollama, ollama_timeout,
+            api_key=values.get("OLLAMA_API_KEY", "").strip(),
+        ),
+        "legacy_openai": ProviderConnection(
+            "legacy_openai", "openai_compatible", openai_endpoint,
+            DEFAULT_TIMEOUT_SECONDS["openai_compatible"],
+            api_key=values.get("OPENAI_API_KEY", "").strip(),
+        ),
+        "legacy_jev": ProviderConnection(
+            "legacy_jev", "systemone_jev", jev_endpoint, jev_timeout,
+            api_key=values.get("JEV_API_KEY", "").strip(),
+        ),
     }
-    def choose(name: str, model: str) -> tuple[str, str, str]:
+    def choose(name: str, model: str) -> tuple[str, str, str, float | None, str | None]:
         provider_name = {"ollama": "legacy_ollama", "openai": "legacy_openai", "jev": "legacy_jev"}[name]
-        return provider_name, model.strip(), ""
+        return provider_name, model.strip(), "", None, None
     discovery_provider = values.get("DISCOVERY_QUERY_PROVIDER", "openai").strip().lower()
     decision_provider = values.get("DISCOVERY_DECISION_PROVIDER", "jev").strip().lower()
     if (discovery_provider, decision_provider) not in {("openai", "jev"), ("ollama", "ollama")}:
@@ -247,8 +324,8 @@ def legacy_environment_routing(values: dict[str, str]) -> ModelRouting:
         "query_embedding": embedding_assignment,
         "discovery_interpretation": choose(discovery_provider, discovery_model),
         "discovery_decisions": choose(decision_provider, decision_model),
-        "ocr_correction": ("legacy_ollama", values.get("OCR_CORRECTION_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b", ""),
-        "ocr_person_suggestions": ("legacy_ollama", values.get("OCR_PERSON_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b", ""),
+        "ocr_correction": choose("ollama", values.get("OCR_CORRECTION_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b"),
+        "ocr_person_suggestions": choose("ollama", values.get("OCR_PERSON_MODEL", "qwen3.5:9b").strip() or "qwen3.5:9b"),
     }
     # Legacy mode lacks operator-declared identity; retain a deterministic, non-secret profile.
     item = assignments["document_embedding"]

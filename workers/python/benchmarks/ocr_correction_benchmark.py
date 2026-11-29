@@ -28,16 +28,16 @@ from archive_worker.ocr_suggestions import (
     windows,
 )
 from archive_worker.provider_config import load_model_routing
+from archive_worker.reasoning import REASONING_LEVELS
 
 FIXTURE_PATH = Path(__file__).with_name("ocr_correction_fixtures.json")
 
 
-def _parse_bool(value: str) -> bool:
-    if value.lower() in {"true", "1"}:
-        return True
-    if value.lower() in {"false", "0"}:
-        return False
-    raise argparse.ArgumentTypeError("expected true or false")
+def _parse_reasoning_level(value: str) -> str:
+    level = value.strip().lower()
+    if level not in REASONING_LEVELS:
+        raise argparse.ArgumentTypeError("reasoning level must be none, low, medium, or high")
+    return level
 
 
 def _verified_metrics(cases: list[dict], predictions: dict[str, list[dict]]) -> dict[str, float | None]:
@@ -162,7 +162,7 @@ async def _run(args: argparse.Namespace) -> dict:
     budget = args.budget if args.budget is not None else int(os.environ.get("OCR_INPUT_TOKEN_BUDGET", "3200"))
     reports = []
 
-    for thinking in args.thinking:
+    for reasoning_level in args.reasoning_levels:
         for target_count in args.targets:
             predictions: dict[str, list[dict]] = {}
             response_records: list[dict] = []
@@ -186,7 +186,7 @@ async def _run(args: argparse.Namespace) -> dict:
                     normalizer = OllamaNormalizer(
                         correction_task.endpoint, correction_task.model, args.timeout,
                         provider=correction_task.protocol, api_key=correction_task.api_key,
-                        ocr_backend=correction_task.ocr_backend, ocr_thinking_enabled=thinking,
+                        ocr_backend=correction_task.ocr_backend, reasoning_level=reasoning_level,
                     )
                     response_capture = _ResponseCapture(normalizer.client)
                     normalizer.client = response_capture
@@ -197,7 +197,10 @@ async def _run(args: argparse.Namespace) -> dict:
                         result = await review_ocr(
                             normalizer, spans, targets=target_count, context=args.context, budget=budget,
                             retries=retries, correction_model=correction_task.model,
-                            person_model=people_task.model, job_id="ocr-benchmark", attempt_id=case["id"],
+                            person_model=people_task.model,
+                            correction_reasoning_level=reasoning_level,
+                            person_reasoning_level=reasoning_level,
+                            job_id="ocr-benchmark", attempt_id=case["id"],
                         )
                         completed_cases += 1
                         predictions[case["id"]] = [
@@ -234,8 +237,7 @@ async def _run(args: argparse.Namespace) -> dict:
             completion_values = [item["completion_tokens"] for item in records if type(item["completion_tokens"]) is int]
             scores = _verified_metrics(cases, predictions)
             reports.append({
-                "thinking_requested": thinking,
-                "thinking_applied": thinking and (correction_task.protocol == "ollama" or correction_task.ocr_backend == "llama_cpp"),
+                "reasoning_level": reasoning_level,
                 "provider": correction_task.protocol,
                 "backend": correction_task.ocr_backend if correction_task.protocol == "openai" else "ollama",
                 "model": correction_task.model,
@@ -261,7 +263,7 @@ async def _run(args: argparse.Namespace) -> dict:
             })
 
     return {
-        "benchmark": "ocr-suggestion-configurations-v1",
+        "benchmark": "ocr-suggestion-configurations-v2",
         "fixture_source_note": fixtures.get("source_note", "not provided"),
         "ground_truth_policy": "Only cases marked verified=true are scored; unverified proposals are not accuracy labels.",
         "reports": reports,
@@ -273,13 +275,14 @@ def main() -> None:
     parser.add_argument("--provider-config", help="worker-owned YAML routing file (credentials stay in environment)")
     parser.add_argument("--fixture", default=str(FIXTURE_PATH))
     parser.add_argument("--targets", default="20,10,5", help="comma-separated target TextSpan counts")
-    parser.add_argument("--thinking", default="false,true", help="comma-separated true/false modes")
+    parser.add_argument("--reasoning-levels", default="none,high",
+                        help="comma-separated none, low, medium, or high levels")
     parser.add_argument("--context", type=int, default=5, help="context spans on each side")
     parser.add_argument("--budget", type=int, help="span-text token budget; defaults to OCR_INPUT_TOKEN_BUDGET")
     parser.add_argument("--timeout", type=float, default=120)
     args = parser.parse_args()
     args.targets = [int(item) for item in args.targets.split(",")]
-    args.thinking = [_parse_bool(item) for item in args.thinking.split(",")]
+    args.reasoning_levels = [_parse_reasoning_level(item) for item in args.reasoning_levels.split(",")]
     if not args.targets or min(args.targets) < 1 or args.context < 0 or args.timeout <= 0:
         parser.error("targets and timeout must be positive; context cannot be negative")
     print(json.dumps(asyncio.run(_run(args)), indent=2, ensure_ascii=False))
