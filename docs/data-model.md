@@ -17,7 +17,7 @@ classified temporary windows lacking provenance. Migration 000036 stores a keyed
 non-text selected-excerpt fingerprint of full content and a complete linked-page
 citation list (only when at most 500 pages) on checked-classification references; it retires older classified
 windows without the witness. No raw content/page/hash or Person data is stored.
-Migrations 000035–000038 were explicitly applied to the existing development database; migrations 000039–000041 are implemented and tested on disposable PostgreSQL but not yet applied there;
+Migrations 000035–000041 were explicitly applied to the existing development database; migrations 000039–000041 were first tested on disposable PostgreSQL;
 other environments must check their own migration state. Migration 000037 retires classified temporary
 windows lacking original-ranking proof and adds an optional 32-byte
 `classified_rank_fingerprint` only for classified references. A NULL value is
