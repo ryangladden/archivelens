@@ -108,6 +108,31 @@ type ContextEvidence struct {
 	PagesTruncated         bool      `json:"pages_truncated"`
 	SourceURL              string    `json:"source_url"`
 }
+type MatchingSectionLabel struct {
+	Criterion string `json:"criterion"`
+	Label     string `json:"label"`
+	Tier      string `json:"tier"`
+}
+type MatchingSectionContext struct {
+	Similarity float64 `json:"similarity"`
+	Points     float64 `json:"points"`
+}
+type MatchingSection struct {
+	Score                  float64                 `json:"score"`
+	Snippet                string                  `json:"snippet"`
+	Truncated              bool                    `json:"truncated"`
+	SegmentID              uuid.UUID               `json:"segment_id"`
+	TranscriptionVersionID uuid.UUID               `json:"transcription_version_id"`
+	NormalizationVersionID uuid.UUID               `json:"normalization_version_id"`
+	SegmentationRunID      uuid.UUID               `json:"segmentation_run_id"`
+	FirstSpanID            uuid.UUID               `json:"first_span_id"`
+	LastSpanID             uuid.UUID               `json:"last_span_id"`
+	Pages                  []int                   `json:"pages"`
+	PagesTruncated         bool                    `json:"pages_truncated"`
+	ClassificationSupport  []MatchingSectionLabel  `json:"classification_support"`
+	ContextSupport         *MatchingSectionContext `json:"context_support,omitempty"`
+	SourceURL              string                  `json:"source_url"`
+}
 type ContextCoverage struct {
 	ResultScope                    string `json:"result_scope"`
 	MissingEmbeddingDocuments      *int   `json:"missing_embedding_documents"`
@@ -122,10 +147,13 @@ type Card struct {
 	ClassificationEvidence    []ClassificationEvidence        `json:"classification_evidence"`
 	ClassificationAssessments []ClassificationLabelAssessment `json:"classification_assessments"`
 	ContextEvidence           *ContextEvidence                `json:"context_evidence,omitempty"`
+	MatchingSections          []MatchingSection               `json:"matching_sections"`
+	MatchingSectionsTruncated bool                            `json:"matching_sections_truncated"`
 	SourceURL                 string                          `json:"source_url"`
 }
 
 const (
+	maxMatchingSections       = 3
 	TaxonomyCohortResultScope = "top 20 among currently classified documents"
 	ContextResultScope        = "top 20 by currently verified evidence"
 )
@@ -258,7 +286,7 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		contextGroup, s.Policy.Limits.MaxContextDocuments+1, s.Policy.Limits.MaxContextSegments+1,
 		s.Policy.Context.ProvisionalMinCosineSimilarity, s.Policy.Weights.Context, contextProvider, contextModel,
 		contextModelVersion, contextConfiguration, contextDimensions, contextMetric, vectorLiteral, contextSpaceID,
-		emotionCriteria, themeCriteria)
+		emotionCriteria, themeCriteria, maxMatchingSections)
 	if err != nil {
 		return withQueryDeadline(queryCtx, result, err)
 	}
@@ -272,12 +300,14 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		var title, statusType, statusDate pgtype.Text
 		var datePoints, typePoints, authorPoints, mentionPoints, feelingPoints, themePoints, contextPoints, contextSimilarity, score pgtype.Float8
 		var feelingStatus, themeStatus pgtype.Text
-		var evidenceJSON, classificationEvidenceJSON, contextEvidenceJSON, cardAssessmentsJSON, labelAssessmentsJSON []byte
+		var evidenceJSON, classificationEvidenceJSON, contextEvidenceJSON, cardAssessmentsJSON, labelAssessmentsJSON, matchingSectionsJSON []byte
+		var matchingSectionsTruncated bool
 		if err = queryRows.Scan(&personEvidenceLimited, &classificationDocumentsLimited, &classificationEvidenceLimited,
 			&contextDocumentsLimited, &contextSegmentsLimited, &contextProfileIncompatible, &contextMissingCount,
 			&eligibleCount, &id, &title, &statusType, &statusDate,
 			&datePoints, &typePoints, &authorPoints, &mentionPoints, &feelingPoints, &feelingStatus, &themePoints, &themeStatus, &contextPoints, &contextSimilarity, &score,
-			&evidenceJSON, &classificationEvidenceJSON, &contextEvidenceJSON, &excludedUnclassifiedCount, &cardAssessmentsJSON, &labelAssessmentsJSON); err != nil {
+			&evidenceJSON, &classificationEvidenceJSON, &contextEvidenceJSON, &excludedUnclassifiedCount, &cardAssessmentsJSON, &labelAssessmentsJSON,
+			&matchingSectionsJSON, &matchingSectionsTruncated); err != nil {
 			break
 		}
 		if classificationDocumentsLimited {
@@ -403,6 +433,27 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 				break
 			}
 		}
+		matchingSections := []MatchingSection{}
+		if len(matchingSectionsJSON) > 0 {
+			if err = json.Unmarshal(matchingSectionsJSON, &matchingSections); err != nil || !validMatchingSections(matchingSections, s.Policy) {
+				err = errors.New("invalid internal Discovery matching sections")
+				break
+			}
+		}
+		if len(matchingSections) > maxMatchingSections || matchingSectionsTruncated && len(matchingSections) != maxMatchingSections {
+			err = errors.New("invalid internal Discovery matching section limit")
+			break
+		}
+		for i := range matchingSections {
+			section := &matchingSections[i]
+			section.Snippet, section.Truncated = boundedCitationSnippet(section.Snippet, section.Truncated)
+			section.Pages = append([]int{}, section.Pages...)
+			if len(section.Pages) > 500 {
+				section.Pages = section.Pages[:500]
+				section.PagesTruncated = true
+			}
+			section.SourceURL = "/documents/" + documentID.String() + "?search_span=" + section.FirstSpanID.String()
+		}
 		classificationEvidence := []ClassificationEvidence{}
 		if len(classificationEvidenceJSON) > 0 {
 			if err = json.Unmarshal(classificationEvidenceJSON, &classificationEvidence); err != nil {
@@ -452,7 +503,8 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		result.Cards = append(result.Cards, Card{DocumentID: documentID, Title: title.String, Score: score.Float64,
 			Components: components, PeopleEvidence: peopleEvidence, ClassificationEvidence: classificationEvidence,
 			ClassificationAssessments: classificationAssessments,
-			ContextEvidence:           contextEvidence, SourceURL: "/documents/" + documentID.String()})
+			ContextEvidence:           contextEvidence, MatchingSections: matchingSections, MatchingSectionsTruncated: matchingSectionsTruncated,
+			SourceURL: "/documents/" + documentID.String()})
 	}
 	if err == nil {
 		err = queryRows.Err()
@@ -609,6 +661,69 @@ func personEvidenceStatus(matched, complete bool) string {
 	return personStatusNoVerifiedMatch
 }
 
+func validMatchingSections(sections []MatchingSection, policy Policy) bool {
+	if len(sections) > maxMatchingSections {
+		return false
+	}
+	for _, section := range sections {
+		if section.Score < 0 || math.IsNaN(section.Score) || math.IsInf(section.Score, 0) || section.Score > policy.Weights.Feeling.Exact+policy.Weights.Theme.Exact+policy.Weights.Context ||
+			len(section.ClassificationSupport) > 26 || len(section.Pages) > 501 || section.SegmentID == uuid.Nil ||
+			section.TranscriptionVersionID == uuid.Nil || section.NormalizationVersionID == uuid.Nil ||
+			section.SegmentationRunID == uuid.Nil || section.FirstSpanID == uuid.Nil || section.LastSpanID == uuid.Nil {
+			return false
+		}
+		feelingExact, feelingAdjacent, themeExact, themeAdjacent := false, false, false, false
+		seen := map[string]bool{}
+		for _, support := range section.ClassificationSupport {
+			if (support.Criterion != "feeling" && support.Criterion != "theme") || support.Label == "" || (support.Tier != "exact" && support.Tier != "adjacent") {
+				return false
+			}
+			key := support.Criterion + ":" + support.Label
+			if seen[key] {
+				return false
+			}
+			seen[key] = true
+			if support.Criterion == "feeling" && support.Tier == "exact" {
+				feelingExact = true
+			} else if support.Criterion == "feeling" {
+				feelingAdjacent = true
+			} else if support.Tier == "exact" {
+				themeExact = true
+			} else {
+				themeAdjacent = true
+			}
+		}
+		expected := 0.0
+		if feelingExact {
+			expected += policy.Weights.Feeling.Exact
+		} else if feelingAdjacent {
+			expected += policy.Weights.Feeling.Adjacent
+		}
+		if themeExact {
+			expected += policy.Weights.Theme.Exact
+		} else if themeAdjacent {
+			expected += policy.Weights.Theme.Adjacent
+		}
+		if section.ContextSupport != nil {
+			context := section.ContextSupport
+			if math.IsNaN(context.Similarity) || math.IsInf(context.Similarity, 0) || context.Similarity <= policy.Context.ProvisionalMinCosineSimilarity || context.Similarity > 1 ||
+				math.IsNaN(context.Points) || math.IsInf(context.Points, 0) || context.Points <= 0 || context.Points > policy.Weights.Context {
+				return false
+			}
+			expected += context.Points
+		}
+		if len(section.ClassificationSupport) == 0 && section.ContextSupport == nil || math.Abs(section.Score-expected) > 1e-8 {
+			return false
+		}
+		for i, page := range section.Pages {
+			if page <= 0 || i > 0 && section.Pages[i-1] >= page {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func boundedCitationSnippet(value string, alreadyTruncated bool) (string, bool) {
 	runes := []rune(value)
 	if len(runes) > 400 {
@@ -680,7 +795,7 @@ func validCardClassificationAssessments(items []ClassificationLabelAssessment, e
 // assess each selected label independently; same-key positives survive definition
 // revisions and unassessed OR alternatives remain unknown. Context hits join
 // other supported candidates before top-20 ordering.
-const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
+const querySQL = `WITH RECURSIVE person_matches_raw AS NOT MATERIALIZED (
     SELECT a.document_id, 'authors.names'::text AS option_key, 'authors.names'::text AS criterion,
            p.id AS person_id, concat_ws(' ',p.first_name,p.last_name) AS person_name, 'author'::text AS role,
            CASE WHEN lower(p.first_name)=ANY(ARRAY(SELECT lower(n.name) FROM unnest($12::text[]) AS n(name))) THEN 'first_name'
@@ -1067,6 +1182,84 @@ const querySQL = `WITH person_matches_raw AS NOT MATERIALIZED (
 ), ranked AS MATERIALIZED (
     SELECT *,date_points+type_points+author_points+mention_points+feeling_points+theme_points+context_points AS total_score,count(*) OVER() AS eligible_count
     FROM scored ORDER BY total_score DESC,id ASC LIMIT $11::int
+), classification_section_support AS MATERIALIZED (
+    SELECT matched.document_id,matched.segment_id,cohort.transcription_version_id,cohort.normalization_version_id,matched.segmentation_run_id,
+      bool_or(matched.criterion='feeling') AS feeling_matched,
+      bool_or(matched.criterion='feeling' AND matched.tier='exact') AS feeling_exact,
+      bool_or(matched.criterion='theme') AS theme_matched,
+      bool_or(matched.criterion='theme' AND matched.tier='exact') AS theme_exact,
+      jsonb_agg(jsonb_build_object('criterion',matched.criterion,'label',matched.label,'tier',matched.tier)
+        ORDER BY matched.criterion,matched.label,CASE WHEN matched.tier='exact' THEN 0 ELSE 1 END) AS labels
+    FROM classification_matches_bounded matched
+    JOIN ranked result ON result.id=matched.document_id
+    JOIN classification_cohort cohort ON cohort.document_id=matched.document_id
+    GROUP BY matched.document_id,matched.segment_id,cohort.transcription_version_id,cohort.normalization_version_id,matched.segmentation_run_id
+), context_section_support AS MATERIALIZED (
+    SELECT DISTINCT ON (matched.document_id,matched.segment_id) matched.document_id,matched.segment_id,
+      matched.transcription_version_id,matched.normalization_version_id,matched.segmentation_run_id,matched.embedding_run_id,
+      matched.similarity,
+      CASE WHEN matched.similarity>$36::float8 THEN $37::float8*(matched.similarity-$36::float8)/(1.0-$36::float8) ELSE 0::float8 END AS points
+    FROM context_matches_raw matched JOIN ranked result ON result.id=matched.document_id
+    WHERE matched.similarity>$36::float8
+    ORDER BY matched.document_id,matched.segment_id,matched.similarity DESC,matched.embedding_run_id ASC
+), section_keys AS MATERIALIZED (
+    SELECT document_id,segment_id,transcription_version_id,normalization_version_id,segmentation_run_id
+    FROM classification_section_support
+    UNION
+    SELECT document_id,segment_id,transcription_version_id,normalization_version_id,segmentation_run_id
+    FROM context_section_support
+), section_candidates AS MATERIALIZED (
+    SELECT keys.document_id,seg.id AS segment_id,keys.transcription_version_id,keys.normalization_version_id,
+      keys.segmentation_run_id,seg.ordinal,seg.content,seg.first_span_id,seg.last_span_id,
+      first_span.reading_order AS first_reading_order,first_span.ordinal AS first_ordinal,
+      last_span.reading_order AS last_reading_order,last_span.ordinal AS last_ordinal,
+      COALESCE(class_support.feeling_matched,false) AS feeling_matched,
+      COALESCE(class_support.feeling_exact,false) AS feeling_exact,
+      COALESCE(class_support.theme_matched,false) AS theme_matched,
+      COALESCE(class_support.theme_exact,false) AS theme_exact,
+      COALESCE(class_support.labels,'[]'::jsonb) AS labels,
+      context_support.similarity AS context_similarity,context_support.points AS context_points
+    FROM section_keys keys
+    JOIN document_segments seg ON seg.id=keys.segment_id AND seg.segmentation_run_id=keys.segmentation_run_id
+    JOIN document_spans first_span ON first_span.id=seg.first_span_id AND first_span.transcription_version_id=keys.transcription_version_id
+    JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=keys.transcription_version_id
+      AND (first_span.reading_order,first_span.ordinal)<=(last_span.reading_order,last_span.ordinal)
+    LEFT JOIN classification_section_support class_support ON class_support.document_id=keys.document_id AND class_support.segment_id=keys.segment_id
+      AND class_support.transcription_version_id=keys.transcription_version_id AND class_support.normalization_version_id=keys.normalization_version_id
+      AND class_support.segmentation_run_id=keys.segmentation_run_id
+    LEFT JOIN context_section_support context_support ON context_support.document_id=keys.document_id AND context_support.segment_id=keys.segment_id
+      AND context_support.transcription_version_id=keys.transcription_version_id AND context_support.normalization_version_id=keys.normalization_version_id
+      AND context_support.segmentation_run_id=keys.segmentation_run_id
+), section_candidates_ranked AS MATERIALIZED (
+    SELECT candidates.*,
+      CASE WHEN candidates.feeling_exact THEN $28::float8 WHEN candidates.feeling_matched THEN $29::float8 ELSE 0::float8 END
+      +CASE WHEN candidates.theme_exact THEN $30::float8 WHEN candidates.theme_matched THEN $31::float8 ELSE 0::float8 END
+      +COALESCE(candidates.context_points,0)::float8 AS section_score,
+      row_number() OVER (PARTITION BY document_id ORDER BY
+        (CASE WHEN candidates.feeling_exact THEN $28::float8 WHEN candidates.feeling_matched THEN $29::float8 ELSE 0::float8 END
+        +CASE WHEN candidates.theme_exact THEN $30::float8 WHEN candidates.theme_matched THEN $31::float8 ELSE 0::float8 END
+        +COALESCE(candidates.context_points,0)::float8) DESC,
+        (candidates.feeling_exact::int+candidates.theme_exact::int) DESC,
+        candidates.context_similarity DESC NULLS LAST,candidates.ordinal,candidates.segment_id) AS section_rank
+    FROM section_candidates candidates
+), section_walk(document_id,section_rank,depth,selected_segment_ids) AS (
+    SELECT candidates.document_id,candidates.section_rank,1,ARRAY[candidates.segment_id]::uuid[]
+    FROM section_candidates_ranked candidates WHERE candidates.section_rank=1
+    UNION ALL
+    SELECT walk.document_id,next.section_rank,walk.depth+1,walk.selected_segment_ids||next.segment_id
+    FROM section_walk walk
+    JOIN LATERAL (
+      SELECT candidate.section_rank,candidate.segment_id
+      FROM section_candidates_ranked candidate
+      WHERE candidate.document_id=walk.document_id AND candidate.section_rank>walk.section_rank
+        AND NOT EXISTS (
+          SELECT 1 FROM unnest(walk.selected_segment_ids) chosen(segment_id)
+          JOIN section_candidates_ranked previous ON previous.document_id=walk.document_id AND previous.segment_id=chosen.segment_id
+          WHERE (candidate.first_reading_order,candidate.first_ordinal)<=(previous.last_reading_order,previous.last_ordinal)
+            AND (previous.first_reading_order,previous.first_ordinal)<=(candidate.last_reading_order,candidate.last_ordinal)
+        )
+      ORDER BY candidate.section_rank LIMIT 1
+    ) next ON walk.depth<=$48::int
 )
 SELECT checked.row_count >= $21::int AS person_evidence_limited,
        census.row_count >= $26::int AS classification_documents_limited,
@@ -1078,7 +1271,8 @@ SELECT checked.row_count >= $21::int AS person_evidence_limited,
        r.eligible_count,r.id,r.title,r.type_status,r.date_status,r.date_points,r.type_points,
        r.author_points,r.mention_points,r.feeling_points,r.feeling_status,r.theme_points,r.theme_status,r.context_points,r.context_similarity,r.total_score,
        COALESCE(evidence.data,'[]'::jsonb),COALESCE(classification_evidence.data,'[]'::jsonb),context_evidence.data,census.excluded_count,
-       COALESCE(card_assessments.data,'[]'::jsonb),label_summary.data
+       COALESCE(card_assessments.data,'[]'::jsonb),label_summary.data,
+       COALESCE(matching_sections.data,'[]'::jsonb),COALESCE(matching_sections.truncated,false)
 FROM person_evidence_summary checked
 CROSS JOIN classification_census_summary census
 CROSS JOIN classification_label_summary_json label_summary
@@ -1135,6 +1329,33 @@ LEFT JOIN LATERAL (
       AND seg.segmentation_run_id=support.segmentation_run_id
     WHERE support.document_id=r.id
 ) classification_evidence ON true
+LEFT JOIN LATERAL (
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+      'score',candidate.section_score,'snippet',left(seg.content,401),'truncated',char_length(seg.content)>400,
+      'segment_id',seg.id,'transcription_version_id',candidate.transcription_version_id,
+      'normalization_version_id',candidate.normalization_version_id,'segmentation_run_id',candidate.segmentation_run_id,
+      'first_span_id',seg.first_span_id,'last_span_id',seg.last_span_id,
+      'pages',ARRAY(SELECT linked.page_number FROM (
+        SELECT DISTINCT page.page_number FROM document_spans span
+        JOIN page_spans page_link ON page_link.span_id=span.id
+        JOIN pages page ON page.id=page_link.page_id AND page.document_id=r.id
+        WHERE span.transcription_version_id=candidate.transcription_version_id
+          AND (span.reading_order,span.ordinal) BETWEEN (first_span.reading_order,first_span.ordinal)
+            AND (last_span.reading_order,last_span.ordinal)
+        ORDER BY page.page_number LIMIT 501
+      ) linked ORDER BY linked.page_number),'pages_truncated',false,
+      'classification_support',candidate.labels,
+      'context_support',CASE WHEN candidate.context_similarity IS NULL THEN NULL
+        ELSE jsonb_build_object('similarity',candidate.context_similarity,'points',candidate.context_points) END
+    ) ORDER BY walk.depth) FILTER (WHERE walk.depth<=$48::int),'[]'::jsonb) AS data,
+      COALESCE(bool_or(walk.depth>$48::int),false) AS truncated
+    FROM section_walk walk
+    JOIN section_candidates_ranked candidate ON candidate.document_id=walk.document_id AND candidate.section_rank=walk.section_rank
+    JOIN document_segments seg ON seg.id=candidate.segment_id AND seg.segmentation_run_id=candidate.segmentation_run_id
+    JOIN document_spans first_span ON first_span.id=seg.first_span_id AND first_span.transcription_version_id=candidate.transcription_version_id
+    JOIN document_spans last_span ON last_span.id=seg.last_span_id AND last_span.transcription_version_id=candidate.transcription_version_id
+    WHERE walk.document_id=r.id
+) matching_sections ON true
 LEFT JOIN LATERAL (
     SELECT jsonb_build_object(
       'similarity',best.similarity,'points',best.context_points,'snippet',left(seg.content,401),'truncated',char_length(seg.content)>400,

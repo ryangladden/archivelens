@@ -240,7 +240,7 @@ test('confirmed Discovery query uses only reviewed dropdown criteria and validat
         segment_id: personId, transcription_version_id: personId, normalization_version_id: personId,
         segmentation_run_id: personId, classification_run_id: personId, first_span_id: personId, last_span_id: personId,
         pages: [2], pages_truncated: false, source_url: `/documents/${draftId}?search_span=${personId}` }],
-      source_url: `/documents/${draftId}` }]
+      matching_sections: [], matching_sections_truncated: false, source_url: `/documents/${draftId}` }]
   };
   t.mock.method(globalThis, 'fetch', async (path, init) => {
     paths.push(path);

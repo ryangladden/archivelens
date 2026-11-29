@@ -188,6 +188,9 @@ type ErrorEnvelope = {
 };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const maxAssistedModelCalls = 12;
+// Go rejects worker responses above 384 KiB, so the inspection alone cannot validly exceed it.
+const maxAssistedInspectionBytes = 384 * 1024;
 
 export class ApiError extends Error {
   constructor(
@@ -737,11 +740,21 @@ export type DiscoveryQueryLabelAssessmentSummary = {
   criterion: 'feeling' | 'theme'; label: string;
   matched_documents: number; verified_nonmatch_documents: number; unknown_documents: number;
 };
+export type DiscoveryQueryMatchingSectionLabel = { criterion: 'feeling' | 'theme'; label: string; tier: 'exact' | 'adjacent' };
+export type DiscoveryQueryMatchingSection = {
+  score: number; snippet: string; truncated: boolean;
+  segment_id: string; transcription_version_id: string; normalization_version_id: string; segmentation_run_id: string;
+  first_span_id: string; last_span_id: string; pages: number[]; pages_truncated: boolean;
+  classification_support: DiscoveryQueryMatchingSectionLabel[];
+  context_support?: { similarity: number; points: number };
+  source_url: string;
+};
 export type DiscoveryQueryCard = {
   document_id: string; title: string; score: number; components: Record<string, DiscoveryQueryComponent>;
   people_evidence: { option: string; points: number; people: DiscoveryQueryPerson[] }[];
   classification_evidence: DiscoveryQueryClassEvidence[]; classification_assessments?: DiscoveryQueryLabelAssessment[];
-  context_evidence?: DiscoveryQueryContextEvidence; source_url: string;
+  context_evidence?: DiscoveryQueryContextEvidence;
+  matching_sections: DiscoveryQueryMatchingSection[]; matching_sections_truncated: boolean; source_url: string;
 };
 export type DiscoveryQueryResult = {
   score_version: string; effective_criteria: DiscoveryQueryCriteria; unserved_criteria: { criterion: string }[];
@@ -775,7 +788,7 @@ function isAssistedCriteriaProposal(value: unknown): value is AssistedCriteriaPr
     typeof value.query !== 'string' || !value.query.trim() || Array.from(value.query).length > 200 ||
     value.criterion_coverage !== 'unverified' || typeof value.coverage_notice !== 'string' ||
     !isDiscoveryQueryCriteria(value.proposed_criteria) || !Array.isArray(value.fields) || value.fields.length > 256 ||
-    !Array.isArray(value.inspection) || value.inspection.length < 2 || value.inspection.length > 8 || !isRecord(value.provenance) ||
+    !Array.isArray(value.inspection) || value.inspection.length < 2 || value.inspection.length > maxAssistedModelCalls || !isRecord(value.provenance) ||
     !validProvenance(value.provenance.interpretation) || !validProvenance(value.provenance.decision)) return false;
   const calls = value.inspection as unknown[];
   if (!calls.every((call) => isRecord(call) && ['interpretation', 'decision_gate', 'decision_labels'].includes(String(call.stage)) &&
@@ -790,7 +803,7 @@ function isAssistedCriteriaProposal(value: unknown): value is AssistedCriteriaPr
     ['proposed', 'rejected', 'unresolved', 'unserved'].includes(field.status) && typeof field.reason_code === 'string' &&
     (field.value === undefined || typeof field.value === 'string') &&
     (field.source_phrase === undefined || typeof field.source_phrase === 'string')) &&
-    new TextEncoder().encode(JSON.stringify(parsed.inspection)).byteLength <= 256 * 1024;
+    new TextEncoder().encode(JSON.stringify(parsed.inspection)).byteLength <= maxAssistedInspectionBytes;
 }
 function isDiscoveryQueryOptions(value: unknown): value is DiscoveryQueryOptions {
   if (!isRecord(value) || !['feelings', 'themes', 'relationships', 'document_types'].every((key) =>
@@ -852,6 +865,7 @@ function isDiscoveryQueryCard(value: unknown): value is DiscoveryQueryCard {
     typeof value.title !== 'string' || typeof value.score !== 'number' || !Number.isFinite(value.score) ||
     !isRecord(value.components) || !Array.isArray(value.people_evidence) || value.people_evidence.length > 10000 ||
     !Array.isArray(value.classification_evidence) || value.classification_evidence.length > 2 ||
+    !Array.isArray(value.matching_sections) || value.matching_sections.length > 3 || typeof value.matching_sections_truncated !== 'boolean' ||
     (value.classification_assessments !== undefined && (!Array.isArray(value.classification_assessments) || value.classification_assessments.length > 26 ||
       !value.classification_assessments.every(isDiscoveryQueryLabelAssessment))) ||
     value.source_url !== `/documents/${value.document_id}`) return false;
@@ -874,13 +888,36 @@ function isDiscoveryQueryCard(value: unknown): value is DiscoveryQueryCard {
       contextEvidence.source_url !== `/documents/${value.document_id}?search_span=${contextEvidence.first_span_id}`) return false;
     if (!isRecord(contextComponent) || contextComponent.status !== 'matched' || contextComponent.points !== contextEvidence.points) return false;
   } else if (isRecord(contextComponent) && contextComponent.status === 'matched') return false;
+  const validPages = (pages: unknown) => Array.isArray(pages) && pages.length <= 500 &&
+    pages.every((page, index) => isPositiveInteger(page) && (index === 0 || page > pages[index - 1]));
   return value.classification_evidence.every((entry) => isRecord(entry) &&
     (entry.criterion === 'feeling' || entry.criterion === 'theme') && typeof entry.label === 'string' &&
     (entry.tier === 'exact' || entry.tier === 'adjacent') && typeof entry.snippet === 'string' && typeof entry.truncated === 'boolean' &&
     [entry.segment_id, entry.transcription_version_id, entry.normalization_version_id, entry.segmentation_run_id,
       entry.classification_run_id, entry.first_span_id, entry.last_span_id].every((id) => typeof id === 'string' && uuidPattern.test(id)) &&
-    Array.isArray(entry.pages) && entry.pages.every(isPositiveInteger) && typeof entry.pages_truncated === 'boolean' &&
-    entry.source_url === `/documents/${value.document_id}?search_span=${entry.first_span_id}`);
+    validPages(entry.pages) && typeof entry.pages_truncated === 'boolean' &&
+    entry.source_url === `/documents/${value.document_id}?search_span=${entry.first_span_id}`) &&
+    value.matching_sections.every((section) => isRecord(section) && typeof section.score === 'number' && Number.isFinite(section.score) && section.score >= 0 && section.score <= 50 &&
+      typeof section.snippet === 'string' && typeof section.truncated === 'boolean' &&
+      [section.segment_id, section.transcription_version_id, section.normalization_version_id, section.segmentation_run_id,
+        section.first_span_id, section.last_span_id].every((id) => typeof id === 'string' && uuidPattern.test(id)) &&
+      validPages(section.pages) && typeof section.pages_truncated === 'boolean' && Array.isArray(section.classification_support) &&
+      section.classification_support.length <= 26 && section.classification_support.every((item) => isRecord(item) &&
+        (item.criterion === 'feeling' || item.criterion === 'theme') && typeof item.label === 'string' &&
+        (item.tier === 'exact' || item.tier === 'adjacent')) &&
+      new Set(section.classification_support.map((item) => `${item.criterion}:${item.label}`)).size === section.classification_support.length &&
+      (section.context_support === undefined || (isRecord(section.context_support) && typeof section.context_support.similarity === 'number' &&
+        Number.isFinite(section.context_support.similarity) && section.context_support.similarity > 0.3 && section.context_support.similarity <= 1 &&
+        typeof section.context_support.points === 'number' && Number.isFinite(section.context_support.points) &&
+        section.context_support.points > 0 && section.context_support.points <= 20)) &&
+      (section.classification_support.length > 0 || section.context_support !== undefined) &&
+      section.source_url === `/documents/${value.document_id}?search_span=${section.first_span_id}`) &&
+    (!value.matching_sections_truncated || value.matching_sections.length === 3);
+}
+
+export function discoverySpanSourceHref(documentId: string, firstSpanId: string, sourceUrl: string): string | null {
+  const expected = `/documents/${documentId}?search_span=${firstSpanId}`;
+  return sourceUrl === expected ? sourceUrl : null;
 }
 
 export type PersonSearchPage = { scope: 'reviewed_person_first_page' | 'reviewed_person_exact_label_first_page'; notice: string; order: string; more_in_bounded_window: boolean; leads: { document_id: string; title: string; source_url: string; role: 'author' | 'mention'; reason: string; exact_label?: { kind: 'emotion' | 'theme'; label: string; tier: 'exact' }; snippet?: string; pages?: number[] }[] };

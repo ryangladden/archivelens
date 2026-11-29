@@ -216,6 +216,7 @@ classification:
 		{Content: "emotion citation passage", Emotions: []string{"excited"}, Pages: []int{5, 2, 5}, RecoveredAt: 1},
 		{Content: "theme citation passage", Themes: []string{"family_life"}, Pages: []int{7}},
 		{Content: "repeated exact and adjacent evidence", Emotions: []string{"excited", "hopeful", "anxious"}, Themes: []string{"family_life", "war_military_service"}, Pages: []int{9}},
+		{Content: "adjacent-only fourth section", Emotions: []string{"anxious"}, Themes: []string{"war_military_service"}, Pages: []int{10}},
 	}, true)
 	alternateExact := addDocument(owner, "alternate exact labels", []queryV1ClassificationSegmentFixture{{
 		Content: "alternate exact citation", Emotions: []string{"hopeful"}, Themes: []string{"political_civic_life"}, Pages: []int{11},
@@ -314,6 +315,40 @@ classification:
 		bestCard.Components["theme"].Points != 15 || bestCard.Components["theme"].Status != "matched" || bestCard.Components["author"].Points != 20 {
 		t.Fatal("exact-over-adjacent precedence or mixed component scoring failed")
 	}
+	if len(bestCard.MatchingSections) != 3 || !bestCard.MatchingSectionsTruncated || bestCard.MatchingSections[0].SegmentID != best.SegmentIDs[2] ||
+		bestCard.MatchingSections[0].Score != 30 || len(bestCard.MatchingSections[0].ClassificationSupport) != 4 ||
+		bestCard.MatchingSections[0].Pages[0] != 9 || bestCard.MatchingSections[1].SegmentID != best.SegmentIDs[0] ||
+		bestCard.MatchingSections[2].SegmentID != best.SegmentIDs[1] || bestCard.Score != 60 {
+		t.Fatal("separate matching-section score, same-segment label attribution, or bounded truncation failed")
+	}
+	for _, label := range bestCard.MatchingSections[0].ClassificationSupport {
+		if label.Label == "excited" && label.Tier == "exact" ||
+			label.Label == "anxious" && label.Tier == "adjacent" || label.Label == "family_life" && label.Tier == "exact" ||
+			label.Label == "war_military_service" && label.Tier == "adjacent" {
+			continue
+		}
+		t.Fatalf("same-segment label support was not accurately attributed: %#v", label)
+	}
+	if bestCard.MatchingSections[0].SourceURL != "/documents/"+best.DocumentID.String()+"?search_span="+bestCard.MatchingSections[0].FirstSpanID.String() {
+		t.Fatal("matching section did not use the current first-span viewer anchor")
+	}
+	var priorStart, overlapStart uuid.UUID
+	if err := db.QueryRow(ctx, `SELECT first_span_id FROM document_segments WHERE id=$1`, best.SegmentIDs[1]).Scan(&priorStart); err != nil {
+		t.Fatal("overlap fixture span lookup failed")
+	}
+	if err := db.QueryRow(ctx, `SELECT first_span_id FROM document_segments WHERE id=$1`, best.SegmentIDs[0]).Scan(&overlapStart); err != nil {
+		t.Fatal("overlap fixture span lookup failed")
+	}
+	run(`UPDATE document_segments SET first_span_id=$1 WHERE id=$2`, overlapStart, best.SegmentIDs[1])
+	run(`DELETE FROM page_spans WHERE span_id=(SELECT first_span_id FROM document_segments WHERE id=$1)`, best.SegmentIDs[3])
+	overlapStatus, overlapResult, _ := query(router, criteria)
+	overlapCard := findQueryV1Card(overlapResult, best.DocumentID)
+	if overlapStatus != http.StatusOK || overlapCard == nil || len(overlapCard.MatchingSections) != 3 || overlapCard.MatchingSectionsTruncated ||
+		overlapCard.MatchingSections[0].SegmentID != best.SegmentIDs[2] || overlapCard.MatchingSections[1].SegmentID != best.SegmentIDs[0] ||
+		overlapCard.MatchingSections[2].SegmentID != best.SegmentIDs[3] || len(overlapCard.MatchingSections[2].Pages) != 0 {
+		t.Fatal("overlapping windows crowded out a separate section or a page was invented for an unlinked span")
+	}
+	run(`UPDATE document_segments SET first_span_id=$1 WHERE id=$2`, priorStart, best.SegmentIDs[1])
 	status, mixedPersonTag, _ := query(router, `{"authors":{"names":["Ada"]},"feelings":{"exact":"excited"}}`)
 	if status != http.StatusOK || findQueryV1Card(mixedPersonTag, best.DocumentID) == nil || findQueryV1Card(mixedPersonTag, unclassifiedPersonDocument) != nil ||
 		mixedPersonTag.TaxonomyCohort == nil || !mixedPersonTag.TaxonomyCohort.ExcludedDocumentCountAvailable {

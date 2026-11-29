@@ -161,6 +161,17 @@ func TestDiscoveryQueryV1ContextFullSchemaHTTP(t *testing.T) {
 	if evidence["segment_id"] != best.segment.String() || evidence["similarity"].(float64) != 1 || evidence["points"].(float64) != 20 || evidence["source_url"] != "/documents/"+best.document.String()+"?search_span="+best.span.String() {
 		t.Fatalf("strongest checked passage/citation was not preserved: %v", evidence)
 	}
+	sections := first["matching_sections"].([]any)
+	if len(sections) != 2 || first["matching_sections_truncated"] != false {
+		t.Fatalf("context query did not return bounded checked sections: %v", first["matching_sections"])
+	}
+	bestSection := sections[0].(map[string]any)
+	sectionContext := bestSection["context_support"].(map[string]any)
+	if bestSection["segment_id"] != best.segment.String() || bestSection["score"].(float64) != 20 ||
+		sectionContext["similarity"].(float64) != 1 || sectionContext["points"].(float64) != 20 ||
+		len(bestSection["classification_support"].([]any)) != 0 || bestSection["source_url"] != evidence["source_url"] {
+		t.Fatalf("matching section did not preserve same-segment profile-matched semantic provenance: %v", bestSection)
+	}
 	coverage := out["context_coverage"].(map[string]any)
 	if coverage["result_scope"] != discoveryquery.ContextResultScope || coverage["missing_embedding_documents"].(float64) != 3 || coverage["missing_embedding_count_available"] != true {
 		t.Fatalf("permission-scoped missing coverage count is wrong: %v", coverage)

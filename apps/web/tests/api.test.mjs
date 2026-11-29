@@ -1,13 +1,124 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentYear, setDocumentLocation, setDocumentType, searchDocuments, tagDocumentPerson, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
+import { ApiError, associatePersonDocument, cancelPersonPortrait, changePassword, currentUser, formatApiError, getArtifact, getDocument, getDocumentPages, getDocumentProcessing, getDocumentSuggestions, getPersonPortrait, getRecoveredLineDrafts, getTranscription, listUsers, previewRecoveredLine, proposeDocumentSuggestion, removePersonDocument, reviewDocumentSuggestion, retryAdminJob, retranscribeDocument, setDocumentDate, setDocumentYear, setDocumentLocation, setDocumentType, searchDocuments, searchDiscoveryQuery, discoverySpanSourceHref, suggestDiscoveryCriteria, tagDocumentPerson, updateDocumentText, uploadDocument, uploadPersonPortrait } from '../src/lib/api.ts';
 import { portraitRetryError } from '../src/lib/person-modal.ts';
 import { relationshipRefreshError } from '../src/lib/person-relationship-errors.ts';
 
 const documentId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const attemptId = '00000000-0000-4000-8000-000000000003';
+
+function assistedInspection(detailCallCount = 7) {
+  const call = (stage, batch, batch_count) => ({
+    stage, provider: stage === 'interpretation' ? 'openai' : 'jev', model: 'test-model',
+    model_version: 'test-version', prompt_version: 'test-prompt', input: {}, output: {},
+    ...(batch === undefined ? {} : { batch, batch_count })
+  });
+  return [call('interpretation'), call('decision_gate'), ...Array.from(
+    { length: detailCallCount }, (_, index) => call('decision_labels', index + 1, detailCallCount))];
+}
+
+function assistedProposal(inspection) {
+  return {
+    proposal_version: 'discovery-query-criteria-proposal-v2', reference_date: '2026-02-03',
+    query: 'Find documents by Ryan where he is excited and talking about travel',
+    criterion_coverage: 'unverified', coverage_notice: 'Review before confirming.',
+    provenance: {
+      interpretation: { provider: 'openai', model: 'test-model', model_version: 'test-version', prompt_version: 'test-prompt' },
+      decision: { provider: 'jev', model: 'test-model', model_version: 'test-version', prompt_version: 'test-prompt' }
+    },
+    proposed_criteria: {
+      authors: { names: ['Ryan'], relationship_to_user: '' },
+      mentions: { names: [], relationship_to_author: '', relationships_to_user: [] },
+      date: { min: '', max: '' }, feelings: { exact: '', adjacent: [] },
+      themes: { exact: '', adjacent: [] }, medium: '', document_type: '', context: ''
+    },
+    fields: [], inspection
+  };
+}
+
+function queryResult(sectionOverrides = {}) {
+  const firstSpan = '00000000-0000-4000-8000-000000000004';
+  const section = {
+    score: 15, snippet: 'A checked passage', truncated: false,
+    segment_id: '00000000-0000-4000-8000-000000000005',
+    transcription_version_id: '00000000-0000-4000-8000-000000000006',
+    normalization_version_id: '00000000-0000-4000-8000-000000000007',
+    segmentation_run_id: '00000000-0000-4000-8000-000000000008',
+    first_span_id: firstSpan, last_span_id: firstSpan, pages: [], pages_truncated: false,
+    classification_support: [{ criterion: 'feeling', label: 'joy', tier: 'exact' }],
+    source_url: `/documents/${documentId}?search_span=${firstSpan}`,
+    ...sectionOverrides
+  };
+  return {
+    score_version: 'discovery-score-v1-increment-4',
+    effective_criteria: {
+      authors: { names: [], relationship_to_user: '' },
+      mentions: { names: [], relationship_to_author: '', relationships_to_user: [] },
+      date: { min: '', max: '' }, feelings: { exact: '', adjacent: [] },
+      themes: { exact: '', adjacent: [] }, medium: '', document_type: '', context: ''
+    },
+    unserved_criteria: [], possible_points: 15, candidate_limited: false,
+    cards: [{ document_id: documentId, title: 'Checked document', score: 15, components: {},
+      people_evidence: [], classification_evidence: [], matching_sections: [section], matching_sections_truncated: false,
+      source_url: `/documents/${documentId}` }]
+  };
+}
+
+test('confirmed query validates bounded matching-section provenance and span navigation', async (t) => {
+  const result = queryResult();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(result));
+  const validated = await searchDiscoveryQuery(result.effective_criteria);
+  assert.equal(validated.cards[0].matching_sections[0].pages.length, 0, 'missing page links must remain empty');
+  const section = validated.cards[0].matching_sections[0];
+  assert.equal(discoverySpanSourceHref(documentId, section.first_span_id, section.source_url), section.source_url);
+  assert.equal(discoverySpanSourceHref(documentId, attemptId, section.source_url), null, 'navigation must be bound to its cited span');
+  assert.equal(discoverySpanSourceHref(jobId, section.first_span_id, section.source_url), null, 'navigation must stay within its result document');
+});
+
+test('confirmed query rejects unbounded or unsupported matching-section evidence', async (t) => {
+  let result = queryResult();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(result));
+  result.cards[0].matching_sections[0].source_url = `/documents/${documentId}`;
+  await assert.rejects(searchDiscoveryQuery(result.effective_criteria), (error) => error instanceof ApiError && error.code === 'invalid_response');
+  result = queryResult();
+  result.cards[0].matching_sections = Array(4).fill(result.cards[0].matching_sections[0]);
+  result.cards[0].matching_sections_truncated = true;
+  await assert.rejects(searchDiscoveryQuery(result.effective_criteria), (error) => error instanceof ApiError && error.code === 'invalid_response');
+  result = queryResult({ score: 1, classification_support: [], context_support: { similarity: 0.3, points: 1 } });
+  await assert.rejects(searchDiscoveryQuery(result.effective_criteria), (error) => error instanceof ApiError && error.code === 'invalid_response');
+});
+
+test('assisted suggestions accept nine-call and maximum twelve-call inspections', async (t) => {
+  const query = 'Find documents by Ryan where he is excited and talking about travel';
+  let proposal = assistedProposal(assistedInspection());
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/v1/discovery/query/suggestions');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(init.body), { query });
+    return Response.json(proposal);
+  });
+  assert.deepEqual(await suggestDiscoveryCriteria(query), proposal);
+  proposal = assistedProposal(assistedInspection(10));
+  assert.equal(proposal.inspection.length, 12);
+  assert.deepEqual(await suggestDiscoveryCriteria(query), proposal);
+});
+
+test('assisted suggestions still reject inspection call counts above the server limit', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json(assistedProposal(assistedInspection(11))));
+  await assert.rejects(suggestDiscoveryCriteria('A query'), (error) =>
+    error instanceof ApiError && error.status === 200 && error.code === 'invalid_response');
+});
+
+test('assisted suggestions reject inspections above the Go response-size limit', async (t) => {
+  const inspection = assistedInspection();
+  inspection[0].output.padding = 'x'.repeat(384 * 1024);
+  t.mock.method(globalThis, 'fetch', async () => Response.json(assistedProposal(inspection)));
+  await assert.rejects(suggestDiscoveryCriteria('A query'), (error) =>
+    error instanceof ApiError && error.status === 200 && error.code === 'invalid_response');
+});
 
 test('re-transcription sends the recovered-line choice and accepts only its durable job', async (t) => {
   const job = { job_id: jobId, attempt_id: attemptId, document_id: documentId, job_type: 'transcription' };

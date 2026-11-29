@@ -4,7 +4,7 @@
   import AppShell from '#lib/AppShell.svelte';
   import { currentUser, formatApiError, getDiscoveryQueryOptions, searchDiscoveryQuery, suggestDiscoveryCriteria,
     type AssistedCriteriaProposal, type AssistedCriteriaField, type DiscoveryQueryCard, type DiscoveryQueryCriteria,
-    type DiscoveryQueryOptions, type DiscoveryQueryResult, type User, ApiError } from '#lib/api.ts';
+    type DiscoveryQueryOptions, type DiscoveryQueryResult, type User, ApiError, discoverySpanSourceHref } from '#lib/api.ts';
 
   let user: User | null = null;
   let options: DiscoveryQueryOptions | null = null;
@@ -316,8 +316,10 @@
     return ({ author: 'Authors', mention: 'Mentions', date: 'Date', feeling: 'Feeling', theme: 'Theme', document_type: 'Document type', medium: 'Medium', context: 'Context' } as Record<string, string>)[key] ?? key.replaceAll('_', ' ');
   }
   function citationHref(card: DiscoveryQueryCard, evidence: DiscoveryQueryCard['classification_evidence'][number]): string | null {
-    const expected = `/documents/${card.document_id}?search_span=${evidence.first_span_id}`;
-    return evidence.source_url === expected ? evidence.source_url : null;
+    return discoverySpanSourceHref(card.document_id, evidence.first_span_id, evidence.source_url);
+  }
+  function matchingSectionHref(card: DiscoveryQueryCard, section: DiscoveryQueryCard['matching_sections'][number]): string | null {
+    return discoverySpanSourceHref(card.document_id, section.first_span_id, section.source_url);
   }
   function sourceHref(card: DiscoveryQueryCard): string | null {
     const expected = `/documents/${card.document_id}`;
@@ -517,6 +519,20 @@
                 <li><article class="card">
                   <h3>{card.title}</h3><p><strong>{card.score} / {result.possible_points} points</strong></p>
                   <h4>Score reasons</h4><ul class="reasons">{#each Object.entries(card.components) as [key, component]}<li><strong>{componentName(key)}:</strong> {component.points} / {component.possible} · {component.status.replaceAll('_', ' ')}</li>{/each}</ul>
+                  {#if card.matching_sections.length}
+                    <h4>Matching sections · up to 3</h4>
+                    <p class="hint">Section scores rank passages separately and do not change this document’s score or rank. Feeling and theme labels shown together here matched this same segment; labels elsewhere are separate sections. People and metadata remain document-level evidence.</p>
+                    {#each card.matching_sections as section, index (section.segment_id)}
+                      <div class="citation matching-section"><p><strong>Section {index + 1} · {section.score} section points</strong></p>
+                        {#if section.classification_support.length}<p><strong>Same-segment selected labels:</strong> {section.classification_support.map((item) => `${componentName(item.criterion)} “${item.label.replaceAll('_', ' ')}” (${item.tier})`).join('; ')}</p>{/if}
+                        {#if section.context_support}<p><strong>Semantic context support:</strong> {section.context_support.points} points; cosine {section.context_support.similarity.toFixed(3)} (uncalibrated, not a probability).</p>{/if}
+                        <blockquote>{section.snippet}{#if section.truncated}…{/if}</blockquote>
+                        {#if section.pages.length}<p>Linked pages: {section.pages.join(', ')}{#if section.pages_truncated} (page list truncated){/if}</p>{:else}<p>No linked page numbers are available for this segment.</p>{/if}
+                        {#if matchingSectionHref(card, section)}<a href={matchingSectionHref(card, section)!}>Open matching section</a>{/if}
+                      </div>
+                    {/each}
+                    {#if card.matching_sections_truncated}<p class="hint">Further non-overlapping matching sections were omitted by the display limit.</p>{/if}
+                  {/if}
                   {#if card.people_evidence.length}<h4>Checked Person evidence</h4><ul>{#each card.people_evidence as evidence}<li>{componentName(evidence.option)}: {evidence.people.map((person) => person.person_name).join(', ')}{#if evidence.people.some((person) => person.relationship)} ({evidence.people.filter((person) => person.relationship).map((person) => person.relationship).join(', ')}){/if}</li>{/each}</ul>{/if}
                   {#if card.context_evidence}
                     <h4>Checked context evidence</h4>

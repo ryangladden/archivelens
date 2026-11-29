@@ -77,7 +77,22 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
           missing_embedding_documents: 2,
           missing_embedding_count_available: true
         },
-        cards: []
+        cards: [{
+          document_id: '00000000-0000-4000-8000-000000000002', title: 'Checked test document', score: 15,
+          components: { feeling: { points: 15, possible: 15, status: 'matched' } },
+          people_evidence: [], classification_evidence: [], matching_sections: [{
+            score: 15, snippet: 'A checked passage containing the selected joy label.', truncated: false,
+            segment_id: '00000000-0000-4000-8000-000000000003',
+            transcription_version_id: '00000000-0000-4000-8000-000000000004',
+            normalization_version_id: '00000000-0000-4000-8000-000000000005',
+            segmentation_run_id: '00000000-0000-4000-8000-000000000006',
+            first_span_id: '00000000-0000-4000-8000-000000000007',
+            last_span_id: '00000000-0000-4000-8000-000000000007',
+            pages: [], pages_truncated: false,
+            classification_support: [{ criterion: 'feeling', label: 'joy', tier: 'exact' }],
+            source_url: '/documents/00000000-0000-4000-8000-000000000002?search_span=00000000-0000-4000-8000-000000000007'
+          }], matching_sections_truncated: false, source_url: '/documents/00000000-0000-4000-8000-000000000002'
+        }]
       } });
     } else {
       await route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Not found.' } } });
@@ -119,6 +134,12 @@ test('confirmed Discovery query updates its summary and resets confirmation/resu
   await submit.click();
   await page.getByRole('heading', { name: 'Checked results' }).waitFor();
   await page.getByText(/2 unknown/).waitFor();
+  await page.getByRole('heading', { name: 'Matching sections · up to 3' }).waitFor();
+  await page.getByText('Same-segment selected labels: Feeling “joy” (exact)').waitFor();
+  await page.getByText('No linked page numbers are available for this segment.').waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Open matching section' }).getAttribute('href'),
+    '/documents/00000000-0000-4000-8000-000000000002?search_span=00000000-0000-4000-8000-000000000007');
+  await page.getByText(/People and metadata remain document-level evidence/).waitFor();
   assert.equal(submittedCriteria.length, 1);
   assert.deepEqual(submittedCriteria[0].authors.names, ['Alex', 'Casey']);
   assert.deepEqual(submittedCriteria[0].mentions.names, ['Sam', 'Morgan']);
