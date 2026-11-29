@@ -704,7 +704,7 @@ export type DiscoveryQueryOptions = {
   limits?: { max_names_per_role: number; max_taxonomy_labels_per_kind: number };
 };
 export type AssistedCriteriaField = {
-  field: string; value?: string; source_phrase?: string;
+  field: string; value?: string; source_phrase?: string; note?: string;
   status: 'proposed' | 'rejected' | 'unresolved' | 'unserved'; reason_code: string;
 };
 export type AssistedModelCall = {
@@ -783,7 +783,7 @@ export function suggestDiscoveryCriteria(query: string): Promise<AssistedCriteri
 function isAssistedCriteriaProposal(value: unknown): value is AssistedCriteriaProposal {
   const validProvenance = (stage: unknown) => isRecord(stage) && ['provider', 'model', 'model_version', 'prompt_version'].every((key) =>
     typeof stage[key] === 'string' && (stage[key] as string).length <= 120);
-  if (!isRecord(value) || value.proposal_version !== 'discovery-query-criteria-proposal-v2' ||
+  if (!isRecord(value) || value.proposal_version !== 'discovery-query-criteria-proposal-v3' ||
     typeof value.reference_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.reference_date) ||
     typeof value.query !== 'string' || !value.query.trim() || Array.from(value.query).length > 200 ||
     value.criterion_coverage !== 'unverified' || typeof value.coverage_notice !== 'string' ||
@@ -802,7 +802,8 @@ function isAssistedCriteriaProposal(value: unknown): value is AssistedCriteriaPr
   return parsed.fields.every((field) => isRecord(field) && typeof field.field === 'string' &&
     ['proposed', 'rejected', 'unresolved', 'unserved'].includes(field.status) && typeof field.reason_code === 'string' &&
     (field.value === undefined || typeof field.value === 'string') &&
-    (field.source_phrase === undefined || typeof field.source_phrase === 'string')) &&
+    (field.source_phrase === undefined || typeof field.source_phrase === 'string') &&
+    (field.note === undefined || typeof field.note === 'string')) &&
     new TextEncoder().encode(JSON.stringify(parsed.inspection)).byteLength <= maxAssistedInspectionBytes;
 }
 function isDiscoveryQueryOptions(value: unknown): value is DiscoveryQueryOptions {

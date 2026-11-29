@@ -29,7 +29,7 @@ func TestAssistedWorkerParserSendsOnlyBoundedQueryDateAndPublicVocabulary(t *tes
 			}
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","author_alternatives":[],"decision_complete":true,"inspection":[]}`))
+		_, _ = writer.Write([]byte(`{"interpretation_version":"discovery-interpretation-v8","assisted_criteria":{},"decision_complete":true,"inspection":[]}`))
 	}))
 	defer server.Close()
 	parser := NewAssistedWorkerParser(server.URL, "worker-token")

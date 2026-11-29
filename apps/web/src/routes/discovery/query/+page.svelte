@@ -106,35 +106,22 @@
       'feelings.selection': 'Feeling-label decisions', 'themes.selection': 'Theme-label decisions', 'medium': 'Medium', 'proposal': 'Overall proposal' } as Record<string, string>)[field] ?? field.replaceAll('_', ' ');
   }
   function suggestionReason(reason: string): string {
-    return ({ quoted_role_name: 'Quoted in the matching role; still search text, not a Person identity.',
-      quoted_relationship_direction: 'Quoted relationship and direction passed Go validation; it does not prove an actual relationship.',
-      quoted_document_type: 'Explicit supported document type.', document_type_not_quoted: 'The supported type was not quoted in the original query.',
+    return ({ model_interpretation: 'The model proposed this editable form value. It is not verified evidence or a Person identity.',
+      inclusive_date_range: 'The model proposed an inclusive date range using the captured UTC reference date; verify the bounds.',
+      model_taxonomy_proposal: 'The decision model proposed this deployed label and exact/adjacent tier from the whole query; review it before applying. This is intent, not document evidence.',
+      model_uncertainty: 'The model marked this part of the request unresolved or unserved. Review the note and adjust manually.',
+      duplicate_relationship: 'The same relationship value was proposed more than once.',
+      unsupported_relationship_value: 'The proposed relationship value is outside the current form vocabulary.',
+      invalid_context: 'The proposed context exceeded the form limit or contained invalid characters.',
       invalid_document_type: 'The proposed document type is not supported by this form.', unsupported_document_type: 'This document type is not served by the current query form.',
       invalid_or_duplicate_document_type: 'This document type was invalid or duplicated.',
-      jev_taxonomy_proposal: 'Jev proposed this deployed label and exact/adjacent tier from the whole query; review it before applying. This is intent, not document evidence.',
-      explicit_inclusive_date_range: 'The literal date phrase explicitly defines inclusive bounds.', quoted_residual_context: 'Quoted residual meaning; context coverage remains bounded and separately checked.',
-      invalid_name: 'The model name was empty or exceeded the safe length limit.', name_role_not_anchored: 'The name was not clearly tied to this role in the original query.',
-      relationship_phrase_is_not_person_identity: 'A kinship phrase is not treated as a Person identity.', name_selection_limit_exceeded: 'The form limit for name alternatives was reached.',
-      duplicate_name: 'This name was already proposed for the same role.', self_identity_requires_user_selection: 'Self-authorship is not mapped to a Person identity by this assistant.',
-      unquoted_self_authorship: 'The self-authorship phrase was not quoted in the original query.',
-      relationship_role_or_direction_unverified: 'The relationship role or direction is not unambiguous.',
-      relationship_requires_manual_review: 'This relationship is not directly supported by the current form vocabulary.',
-      invalid_relationship_direction: 'The relationship direction is not valid for this role.',
-      model_relationship_mapping_not_applied: 'The worker’s suggested relationship normalization was not trusted; review it manually.',
-      unquoted_relationship_mapping: 'The worker’s relationship mapping had no quoted source phrase.',
+      name_selection_limit_exceeded: 'The form limit for name alternatives was reached.', duplicate_name: 'This name was already proposed for the same role.',
       multiple_values_need_manual_review: 'The form cannot represent these alternatives in this field.',
       exact_adjacent_conflict: 'The same label was proposed at both tiers; neither was applied.', duplicate_label: 'Duplicate taxonomy label.',
-      unsupported_taxonomy_label: 'The label is outside the deployed vocabulary.',
-      invalid_taxonomy_match: 'The requested taxonomy tier is not supported.', taxonomy_selection_limit_exceeded: 'The maximum number of taxonomy selections was reached; none from the over-limit set were applied.',
-      unsupported_medium: 'This medium is not served by the current query form.', unsupported_medium_needs_review: 'A possible unsupported medium clause needs manual review.',
-      unquoted_unsupported_medium: 'The unsupported-medium phrase was not quoted in the original query.',
-      exclusive_date_semantics_require_review: 'The worker’s exclusive before/after bound cannot be converted safely to inclusive dates.',
-      legacy_exclusive_date_not_used: 'The worker’s exclusive date interpretation was ignored in favor of the literal inclusive range.',
-      unquoted_date_phrase: 'The worker’s date phrase was not quoted in the original query.', date_not_safely_mapped: 'The date phrase was not mapped to an unambiguous inclusive range.',
-      relative_or_ambiguous_date: 'Relative or ambiguous dates remain unresolved.',
-      residual_context_requires_manual_review: 'The residual context may absorb structured or unserved intent, so it was not proposed.',
+      unsupported_taxonomy_label: 'The label is outside the deployed vocabulary.', invalid_taxonomy_match: 'The requested taxonomy tier is not supported.',
+      taxonomy_selection_limit_exceeded: 'The maximum number of taxonomy selections was reached; none from the over-limit set were applied.',
       decision_stage_incomplete: 'The decision stage omitted or invalidated votes; no taxonomy proposals were applied.',
-      no_serviceable_suggestion: 'No supported field was proposed. Compare the original query and use Manual Search.' } as Record<string, string>)[reason] ?? 'Go did not apply this model mapping.';
+      no_serviceable_suggestion: 'No supported field was proposed. Compare the original query and use Manual Search.' } as Record<string, string>)[reason] ?? 'Go did not apply this model proposal.';
   }
   function displaySuggestionValue(field: AssistedCriteriaField): string {
     if (field.field === 'date' && suggestions) {
@@ -378,7 +365,8 @@
                           <strong>{suggestionFieldLabel(field.field)} · {field.status}</strong>
                         </div>
                         {#if field.value || field.field === 'date'}<p><strong>Proposed value:</strong> <code>{displaySuggestionValue(field)}</code></p>{/if}
-                        {#if field.source_phrase}<p><strong>Quoted source:</strong> <q>{field.source_phrase}</q></p>{/if}
+                        {#if field.source_phrase}<p><strong>Model-attributed source phrase (unverified):</strong> <q>{field.source_phrase}</q></p>{/if}
+                        {#if field.note}<p class="notice"><strong>Model uncertainty:</strong> {field.note}</p>{/if}
                         <p class="hint">{suggestionReason(field.reason_code)}</p>
                       </article>
                     {/each}

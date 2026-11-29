@@ -26,27 +26,17 @@ POST /v1/jobs/segmentation
 POST /v1/jobs/classification
 POST /v1/jobs/embedding
 POST /v1/embeddings/query  # authenticated query embedding for semantic context
-POST /v1/discovery/interpret  # preliminary service-only interpretation; no public Discovery search yet
+POST /v1/discovery/interpret  # legacy preview interpretation
+POST /v1/discovery/criteria-suggestions  # gated assisted-entry form proposals; no retrieval
 POST /v1/validate/person-portrait
 POST /v1/transcribe/line
 ```
 
 The authenticated `POST /v1/embeddings/query` request accepts only `{ "query": "..." }` (up to 512 characters); it rejects extra fields, including client-supplied vectors. Go sends the selected context once per confirmed context search using the worker-service bearer token and a finite request deadline. The worker returns the query vector with provider, model, operator-managed embedding-space ID, model-version, configuration-version, dimensions, and metric metadata. Go validates this profile and vector before use; it does not log query text or vector data. This query-embedding call is not Discovery intent interpretation.
 
-The authenticated Discovery interpretation request is `{ "query": "...",
-"reference_date": "YYYY-MM-DD", "relationship_options": ["..."] }`;
-Go supplies the complete sorted public relationship vocabulary from the
-current Persons implementation (never stored edges, private aliases or Person
-candidates) and captures that UTC date once. Both reach the focused model
-prompt. The v8 model preserves quoted relationship phrases and may separately
-propose canonical mappings; Go independently validates source, direction, canonical vocabulary and
-conflicts with explicitly versioned normalization/synonyms. An unfamiliar
-phrase may carry a visible `proposed` mapping, but it is unresolved review
-intent, never a confirmed edge, Person identity or search grant. The model quotes relative date phrases instead
-of inventing absolute bounds. Go alone may derive review-only intervals for
-`last year` or `last month` against the captured date; other phrases remain
-unresolved. This endpoint never receives archive documents or private Person
-candidates and returns no document results.
+Both authenticated Discovery worker requests contain `{ "query": "...", "reference_date": "YYYY-MM-DD", "relationship_options": ["..."] }`; Go captures the UTC date once and supplies only the sorted public relationship vocabulary (never stored edges, private aliases, or Person candidates). The legacy `/v1/discovery/interpret` preview retains its existing v8 schema and behavior.
+
+The gated `/v1/discovery/criteria-suggestions` route uses a separate, strict `discovery-query-extraction-v2` schema: the interpretation model directly proposes editable names by role, directed relationship form fields and supported values, document types, inclusive date bounds, residual context, and explicit unresolved/unserved notes. It may use the captured UTC date to interpret deterministic relative periods. A second bounded whole-query decision stage proposes deployed feeling/theme labels. Go checks strict shape, text/form limits, enums, deployed vocabularies, valid inclusive date ranges, duplicates/conflicts, stage completeness and inspection provenance; Go does not use query-phrase vetoes or semantic mappings to decide which concepts were requested. Names and relationship values never resolve a Person, establish an edge, or grant search permission. The suggestion route receives no archive documents or private Person candidates and returns no document results; users must edit/review and explicitly confirm before the existing query route performs current permission/evidence checks.
 
 Job endpoints resolve current dispatch details from Go and safely resume duplicate delivery for the same current attempt. Normalization and segmentation input comes from `/internal/v1/jobs/{job_id}/input`; classification and embedding use their segment-scoped input endpoints. Artifact jobs validate sources before accepting. Workers heartbeat, submit results, and report completion against the active attempt.
 

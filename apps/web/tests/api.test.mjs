@@ -21,7 +21,7 @@ function assistedInspection(detailCallCount = 7) {
 
 function assistedProposal(inspection) {
   return {
-    proposal_version: 'discovery-query-criteria-proposal-v2', reference_date: '2026-02-03',
+    proposal_version: 'discovery-query-criteria-proposal-v3', reference_date: '2026-02-03',
     query: 'Find documents by Ryan where he is excited and talking about travel',
     criterion_coverage: 'unverified', coverage_notice: 'Review before confirming.',
     provenance: {

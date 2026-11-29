@@ -16,11 +16,11 @@ const options = {
 
 function proposal(query) {
   return {
-    proposal_version: 'discovery-query-criteria-proposal-v2', reference_date: '2026-02-03', query,
+    proposal_version: 'discovery-query-criteria-proposal-v3', reference_date: '2026-02-03', query,
     criterion_coverage: 'unverified',
     coverage_notice: 'Model suggestions may omit clauses. Compare the original query before confirming.',
     provenance: {
-      interpretation: { provider: 'openai', model: 'test-extractor', model_version: 'unavailable', prompt_version: 'discovery-query-extraction-v1' },
+      interpretation: { provider: 'openai', model: 'test-extractor', model_version: 'unavailable', prompt_version: 'discovery-query-extraction-v2' },
       decision: { provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v2' }
     },
     proposed_criteria: {
@@ -32,15 +32,15 @@ function proposal(query) {
       medium: '', document_type: 'letter', context: ''
     },
     fields: [
-      { field: 'authors.names', value: 'Ada', source_phrase: 'Ada', status: 'proposed', reason_code: 'quoted_role_name' },
-      { field: 'themes.exact_labels', value: 'political_civic_life', status: 'proposed', reason_code: 'jev_taxonomy_proposal' },
-      { field: 'date', source_phrase: 'last year', status: 'unresolved', reason_code: 'relative_or_ambiguous_date' },
-      { field: 'medium', source_phrase: 'audio', status: 'unserved', reason_code: 'unsupported_medium' }
+      { field: 'authors.names', value: 'Ada', source_phrase: 'by Ada', status: 'proposed', reason_code: 'model_interpretation' },
+      { field: 'themes.exact_labels', value: 'political_civic_life', status: 'proposed', reason_code: 'model_taxonomy_proposal' },
+      { field: 'date', source_phrase: 'last year', status: 'unresolved', reason_code: 'model_uncertainty', note: 'The calendar period needs review.' },
+      { field: 'medium', source_phrase: 'audio', status: 'unserved', reason_code: 'model_uncertainty', note: 'Audio is not served.' }
     ],
     inspection: [
-      { stage: 'interpretation', provider: 'openai', model: 'test-extractor', model_version: 'unavailable', prompt_version: 'discovery-query-extraction-v1',
+      { stage: 'interpretation', provider: 'openai', model: 'test-extractor', model_version: 'unavailable', prompt_version: 'discovery-query-extraction-v2',
         input: { model: 'test-extractor', input: [{ role: 'user', content: JSON.stringify({ query, reference_date: '2026-02-03' }) }] },
-        output: { author: { name: 'Ada' }, author_alternatives: [] } },
+        output: { author_names: [{ value: 'Ada', source_phrase: 'by Ada' }], mentioned_names: [], relationships: [], document_types: [], date: null, semantic_query: '', unresolved: [] } },
       { stage: 'decision_gate', provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v2',
         input: { model: 'test-decider', state: `QUERY:\n${query}`, questions: { theme_intent: {}, emotion_intent: {} } },
         output: { signal_calibration: 'uncalibrated', threshold: 0.5, votes: [{ key: 'theme_intent', status: 'answered', signal: 0.9 }] } },
@@ -115,7 +115,7 @@ test('assisted entry is deliberate, selective, inspectable, and never searches b
   assert.deepEqual(embeddings, [], 'suggestion generation must not embed');
   await page.getByText('Model suggestions may omit clauses.', { exact: false }).waitFor();
   await page.getByText('Inclusive date range · unresolved', { exact: true }).waitFor();
-  await page.getByText('This medium is not served by the current query form.').waitFor();
+  await page.getByText('Audio is not served.', { exact: false }).waitFor();
   await page.getByText(/Model input and output · 3 bounded calls/).click();
   await page.getByText('Exact model input payload').first().waitFor();
   await page.getByText('Bounded parsed output').first().waitFor();

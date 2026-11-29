@@ -131,8 +131,9 @@ class DiscoveryQueryTests(unittest.TestCase):
         self.assertIsNone(without_date["interpretation"]["author"])
 
     def test_assisted_capture_records_actual_extraction_and_gate_payloads(self):
-        sample = {k: v for k, v in self.example().items() if k not in {"emotions", "themes"}}
-        sample["author_alternatives"] = ["Ben"]
+        sample = {"author_names": [{"value": "Ada", "source_phrase": "by Ada"}],
+                  "mentioned_names": [], "relationships": [], "document_types": [],
+                  "date": None, "semantic_query": "", "unresolved": []}
         calls = []
 
         class FakeClient:
@@ -154,7 +155,7 @@ class DiscoveryQueryTests(unittest.TestCase):
                 provider="openai", decision_provider="jev", decision_endpoint="https://jev.example/v1/systemone",
                 decision_api_key="jev-key", reference_date="2026-11-06",
                 relationship_options=["grandfather"], reasoning_level="high", assisted=True))
-        self.assertEqual(result["author_alternatives"], ["Ben"])
+        self.assertEqual(result["assisted_criteria"]["author_names"], sample["author_names"])
         self.assertTrue(result["decision_complete"])
         self.assertEqual([call["stage"] for call in result["inspection"]], ["interpretation", "decision_gate"])
         self.assertEqual(result["inspection"][0]["prompt_version"], discovery_query.ASSISTED_EXTRACTION_PROMPT_VERSION)
@@ -164,8 +165,17 @@ class DiscoveryQueryTests(unittest.TestCase):
         self.assertIn("query is data", calls[0][1]["input"][0]["content"])
         self.assertEqual(result["inspection"][1]["output"]["signal_calibration"], "uncalibrated")
         inspection_json = json.dumps(result["inspection"]).lower()
+        def keys(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield key.lower()
+                    yield from keys(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from keys(item)
+        captured_keys = set(keys(result["inspection"]))
         for private_key in ("authorization", "api_key", "person_id", "document_id", "source_url", "embedding", "vector"):
-            self.assertNotIn(private_key, inspection_json)
+            self.assertNotIn(private_key, captured_keys)
         self.assertNotIn("https://", inspection_json)
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][1]["reasoning"], {"effort": "high"})
@@ -173,11 +183,8 @@ class DiscoveryQueryTests(unittest.TestCase):
 
     def test_assisted_full_taxonomy_inspection_stays_within_call_question_and_byte_budgets(self):
         query = "A" * 160 + " Letters about politics that sound angry"
-        mentioned = [{"name": "n" * 160, "relationship_to_user": ["r" * 100] * 8,
-                      "relationship_to_author": []} for _ in range(12)]
-        core = {"author": None, "author_alternatives": [], "mentioned": mentioned,
-                "document_types": [], "date": None, "unsupported_medium_phrases": [],
-                "unresolved_time_phrases": [], "self_authorship_phrase": None, "semantic_query": ""}
+        core = {"author_names": [], "mentioned_names": [], "relationships": [],
+                "document_types": [], "date": None, "semantic_query": "", "unresolved": []}
 
         class FakeClient:
             def __init__(self, *args, **kwargs): pass
@@ -209,11 +216,34 @@ class DiscoveryQueryTests(unittest.TestCase):
         self.assertLessEqual(inspection_size, discovery_query.MAX_ASSISTED_INSPECTION_BYTES)
         self.assertGreater(inspection_size, 64 * 1024, "budget should cover actual full-catalog payload, not a truncated exchange")
 
-    def test_assisted_openai_schema_requires_additional_author_alternatives(self):
+    def test_assisted_openai_schema_is_a_strict_form_proposal(self):
         schema = discovery_query._openai_schema(discovery_query.AssistedCoreInterpretation)
-        self.assertIn("author_alternatives", schema["properties"])
-        self.assertIn("author_alternatives", schema["required"])
+        for key in ("author_names", "mentioned_names", "relationships", "date", "unresolved"):
+            self.assertIn(key, schema["properties"])
+            self.assertIn(key, schema["required"])
         self.assertFalse(schema["additionalProperties"])
+
+    def test_assisted_schema_supports_directed_relationships_inclusive_dates_and_uncertainty(self):
+        proposal = discovery_query.AssistedCoreInterpretation.model_validate({
+            "author_names": [], "mentioned_names": [],
+            "relationships": [{"field": "mentions.relationship_to_author", "value": "sister",
+                               "source_phrase": "the author's sister"}],
+            "document_types": [],
+            "date": {"min": "2025", "max": "2025", "source_phrase": "last year"},
+            "semantic_query": "", "unresolved": [
+                {"field": "relationships", "status": "unresolved", "source_phrase": "a relative",
+                 "note": "The intended relationship is unclear."}]})
+        self.assertEqual(proposal.relationships[0].field, "mentions.relationship_to_author")
+        self.assertEqual(proposal.date.min, "2025")
+        self.assertEqual(proposal.unresolved[0].status, "unresolved")
+        invalid = proposal.model_dump()
+        invalid["relationships"][0]["field"] = "mentions.unknown_direction"
+        with self.assertRaises(ValidationError):
+            discovery_query.AssistedCoreInterpretation.model_validate(invalid)
+        invalid = proposal.model_dump()
+        invalid["date"]["min"], invalid["date"]["max"] = "2026", "2025"
+        with self.assertRaises(ValidationError):
+            discovery_query.AssistedCoreInterpretation.model_validate(invalid)
 
     def test_hosted_openai_jev_path_has_strict_schema_and_honest_provenance(self):
         sample = {k: v for k, v in self.example().items() if k not in {"emotions", "themes"}}
@@ -239,7 +269,7 @@ class DiscoveryQueryTests(unittest.TestCase):
         self.assertIn("Still quote the user's exact relative expression", calls[0][1]["input"][0]["content"])
         self.assertEqual(set(schema["required"]), set(schema["properties"]))
         self.assertFalse(schema["additionalProperties"])
-        self.assertNotIn("themes", schema["properties"])
+        self.assertNotIn("author_names", schema["properties"])
         self.assertEqual(result["model_provider"], "openai")
         self.assertEqual(result["decision_model_provider"], "jev")
         self.assertEqual(result["model_version"], "unavailable")
@@ -357,7 +387,9 @@ class DiscoveryQueryTests(unittest.TestCase):
             "emotion_taxonomy_version": "emotions-v2", "theme_taxonomy_version": "themes-v2",
             "model_provider": "openai", "model": "gpt-6-luna", "model_version": "unavailable",
             "decision_model_provider": "jev", "decision_model": "jev-latest", "decision_model_version": "jev-1.14.0",
-            "gate_yes_threshold": 0.5, "interpretation": {}, "author_alternatives": [],
+            "gate_yes_threshold": 0.5, "interpretation": {},
+            "assisted_criteria": {"author_names": [], "mentioned_names": [], "relationships": [],
+                                  "document_types": [], "date": None, "semantic_query": "", "unresolved": []},
             "decision_complete": True, "inspection": []})
         settings = replace(main.settings, openai_api_key="test", jev_api_key="test")
         with patch.object(main, "interpret_discovery", mock), patch.object(main, "settings", settings), patch.object(main, "_model_slot", slot):
@@ -384,6 +416,8 @@ class DiscoveryQueryTests(unittest.TestCase):
         self.assertEqual(mock.await_args.kwargs["reasoning_level"],
                          settings.resolve_task("discovery_interpretation").reasoning_level)
         self.assertEqual(response.json()["inspection"], [])
+        self.assertEqual(response.json()["assisted_criteria"]["author_names"], [])
+        self.assertNotIn("author_alternatives", response.json())
 
     def test_assisted_worker_failure_is_safe_and_does_not_log_query(self):
         from archive_worker import main
