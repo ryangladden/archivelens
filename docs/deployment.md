@@ -122,6 +122,8 @@ Deployment configuration should provide:
 
 The active canonical SHA-256 hash and per-label definition hashes are recorded with classification runs. Run manifests separately record which labels were scored for every segment. Discovery may treat a miss as a nonmatch only when all requested keys have complete score coverage; otherwise it remains unknown. A taxonomy change does not automatically reclassify any document. A changed definition for an existing key does not erase same-key positive historical evidence. Review the inventory and separately approve any reclassification plan.
 
+Development Compose uses the non-secret `config/classification-taxonomy.dev.yaml`: default catalogs included, emotion threshold `0.5`, theme threshold `0.5`, and direct scoring for both categories (`gated: false`). These values preserve the prior worker-local classification settings while keeping them separate from provider routing. The Compose-rendered API and worker mounts point to the same absolute source file, read-only, at `/etc/archivelens/classification-taxonomy.yaml`; Go and Python loaders have been verified against that file and report the same effective taxonomy hash.
+
 The development Compose stack currently sets `DISCOVERY_QUERY_V1_ENABLED=true`; this is a development-only rollout. The Go default and other deployment defaults remain false unless explicitly enabled. The separate assisted-criteria alpha gate remains independently controlled.
 
 `DISCOVERY_INTERPRET_PREVIEW` is **false by default** in Compose and Go. Turning

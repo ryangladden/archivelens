@@ -170,7 +170,7 @@ services:
         condition: service_healthy
     volumes:
       - type: bind
-        source: ${CLASSIFICATION_TAXONOMY_CONFIG_FILE:-../config/classification-taxonomy.example.yaml}
+        source: ${CLASSIFICATION_TAXONOMY_CONFIG_FILE:-../config/classification-taxonomy.dev.yaml}
         target: /etc/archivelens/classification-taxonomy.yaml
         read_only: true
         bind:
@@ -219,7 +219,7 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${CLASSIFICATION_TAXONOMY_CONFIG_FILE:-../config/classification-taxonomy.example.yaml}
+        source: ${CLASSIFICATION_TAXONOMY_CONFIG_FILE:-../config/classification-taxonomy.dev.yaml}
         target: /etc/archivelens/classification-taxonomy.yaml
         read_only: true
         bind:
