@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	AssistedCriteriaProposalVersion = "discovery-query-criteria-proposal-v1"
+	AssistedCriteriaProposalVersion = "discovery-query-criteria-proposal-v2"
 	AssistedExtractionPromptVersion = "discovery-query-extraction-v1"
-	AssistedDecisionPromptVersion   = "discovery-query-decisions-v1"
+	AssistedDecisionPromptVersion   = "discovery-query-decisions-v2"
 	MaxAssistedQueryCodePoints      = 200
 	MaxAssistedInspectionBytes      = 512 << 10
 	MaxAssistedModelCalls           = 12
@@ -299,7 +299,6 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 		!validAssistedWorkerHeader(worker.WorkerResult) || !validAssistedInterpretation(worker.Interpretation) ||
 		len(worker.AuthorAlternatives) > options.Policy.Limits.MaxNamesPerRole ||
 		!validAssistedInspection(worker.Inspection, query, referenceDate, worker, options) ||
-		!validAssistedDecisionEvidence(worker, options) ||
 		!worker.DecisionComplete && (len(worker.Interpretation.Emotions) > 0 || len(worker.Interpretation.Themes) > 0) {
 		return AssistedCriteriaProposal{}, ErrInvalidAssistedProposal
 	}
@@ -498,21 +497,12 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 			if match == "exact" || match == "adjacent" {
 				field = kind + "." + match + "_labels"
 			}
-			phrase, quoted := literalPhrase(query, item.RequestedTerm)
 			if match != "exact" && match != "adjacent" {
-				add(field, phrase, "rejected", "invalid_taxonomy_match")
+				add(field, "", "rejected", "invalid_taxonomy_match")
 				continue
 			}
 			if !vocabulary[item.Label] {
-				add(field, phrase, "rejected", "unsupported_taxonomy_label")
-				continue
-			}
-			if !quoted || !taxonomyPhraseAnchored(query, item.RequestedTerm, kind) {
-				add(field, phrase, "rejected", "taxonomy_source_not_anchored")
-				continue
-			}
-			if match == "exact" && !approvedExactSuggestion(item.RequestedTerm, item.Label) {
-				add(field, phrase, "unresolved", "exact_mapping_requires_manual_review")
+				add(field, "", "rejected", "unsupported_taxonomy_label")
 				continue
 			}
 			if previous, exists := selected[item.Label]; exists {
@@ -521,9 +511,9 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 					previousIndex := fieldIndex[item.Label]
 					fields[previousIndex].Status = "rejected"
 					fields[previousIndex].ReasonCode = "exact_adjacent_conflict"
-					add(field, phrase, "rejected", "exact_adjacent_conflict")
+					add(field, "", "rejected", "exact_adjacent_conflict")
 				} else {
-					add(field, phrase, "rejected", "duplicate_label")
+					add(field, "", "rejected", "duplicate_label")
 				}
 				continue
 			}
@@ -534,7 +524,7 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 			} else {
 				*adjacent = append(*adjacent, item.Label)
 			}
-			addValue(field, item.Label, phrase, "proposed", "quoted_taxonomy_intent")
+			addValue(field, item.Label, "", "proposed", "jev_taxonomy_proposal")
 		}
 		if len(*exact)+len(*adjacent) > options.Policy.Limits.MaxAdjacentLabelsPerKind+1 {
 			*exact, *adjacent = []string{}, []string{}
@@ -881,32 +871,6 @@ func literalTypePhrase(query, kind string) (string, bool) {
 	return strings.TrimSpace(match), true
 }
 
-func taxonomyPhraseAnchored(query, term, kind string) bool {
-	phrase, ok := literalPhrase(query, term)
-	if !ok || regexp.MustCompile(`(?i)\b(?:by|from|mentioning|mentions|my|author's|the author's)\b`).MatchString(phrase) {
-		return false
-	}
-	if kind == "themes" {
-		return regexp.MustCompile(`(?i)\b(?:about|regarding|concerning|on|in which)\b[^.;?!]{0,100}$`).MatchString(query[:strings.Index(query, phrase)])
-	}
-	index := strings.Index(query, phrase)
-	if index < 0 {
-		return false
-	}
-	prefix, suffix := query[:index], query[index+len(phrase):]
-	toneCue := regexp.MustCompile(`(?i)\b(?:with an? |with a |(?:that|which)\s+(?:sound|sounds|read|reads)\s+|(?:letters|journals|documents|diaries)\s+(?:that\s+)?(?:sound|sounds|read|reads|sounding|reading)\s+)[^.;?!]{0,80}$`)
-	documentTone := regexp.MustCompile(`(?i)^\s+(?:letters|journals|documents|diaries)\b`)
-	explicitTone := regexp.MustCompile(`(?i)^\s+tone\b`)
-	return toneCue.MatchString(prefix) || documentTone.MatchString(suffix) || explicitTone.MatchString(suffix)
-}
-
-func approvedExactSuggestion(term, label string) bool {
-	return strings.EqualFold(term, label) ||
-		strings.EqualFold(term, "politics") && label == "political_civic_life" ||
-		strings.EqualFold(term, "moving") && label == "moving_relocation" ||
-		label == "bereavement" && regexp.MustCompile(`(?i)\bloved one[’']s passing\b`).MatchString(term)
-}
-
 func validAssistedInspection(calls []ModelCallInspection, query, referenceDate string, worker AssistedWorkerResult, options AssistedTranslationOptions) bool {
 	result := worker.WorkerResult
 	if len(calls) < 2 || len(calls) > MaxAssistedModelCalls {
@@ -1014,50 +978,6 @@ func validAssistedInspection(calls []ModelCallInspection, query, referenceDate s
 	for batch := range decisionBatches {
 		if batch < 1 || batch > len(decisionBatches) {
 			return false
-		}
-	}
-	return true
-}
-
-func validAssistedDecisionEvidence(worker AssistedWorkerResult, options AssistedTranslationOptions) bool {
-	gate := map[string]float64{}
-	labels := map[string]float64{}
-	for _, call := range worker.Inspection {
-		if call.Stage != "decision_gate" && call.Stage != "decision_labels" {
-			continue
-		}
-		var output inspectedDecisionOutput
-		if json.Unmarshal(call.Output, &output) != nil {
-			return false
-		}
-		for _, vote := range output.Votes {
-			if vote.Status != "answered" || vote.Signal == nil {
-				continue
-			}
-			if call.Stage == "decision_gate" {
-				gate[vote.Key] = *vote.Signal
-			} else {
-				labels[vote.Key] = *vote.Signal
-			}
-		}
-	}
-	if !worker.DecisionComplete {
-		return len(worker.Interpretation.Emotions) == 0 && len(worker.Interpretation.Themes) == 0
-	}
-	for _, group := range []struct {
-		items []discovery.TaxonomyIntent
-		vocab map[string]bool
-		gate  string
-	}{{worker.Interpretation.Emotions, options.Emotions, "emotion_intent"}, {worker.Interpretation.Themes, options.Themes, "theme_intent"}} {
-		for _, item := range group.items {
-			if item.Match != "exact" && item.Match != "adjacent" || !group.vocab[item.Label] {
-				continue // Go translator will safely reject the untrusted mapping.
-			}
-			gateSignal, gateSeen := gate[group.gate]
-			labelSignal, labelSeen := labels[item.Label]
-			if !gateSeen || gateSignal < worker.GateYesThreshold || !labelSeen || labelSignal < 0.6 || item.Match == "exact" && labelSignal < 0.85 {
-				return false
-			}
 		}
 	}
 	return true

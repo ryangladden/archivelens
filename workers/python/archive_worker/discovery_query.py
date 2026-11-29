@@ -40,7 +40,7 @@ class PersonIntent(StrictModel):
 
 
 class TaxonomyIntent(StrictModel):
-    requested_term: str = Field(min_length=1, max_length=80)
+    requested_term: str = Field(default="", max_length=80)
     label: str = Field(min_length=1, max_length=100)
     match: Literal["exact", "adjacent"]
     reason: str = Field(min_length=1, max_length=200)
@@ -354,7 +354,7 @@ async def interpret(query: str, endpoint: str, model: str, timeout: float, api_k
         query, decision_endpoint, decision_model,
         timeout if decision_timeout is None else decision_timeout, decision_api_key,
         provider=decision_provider, gate_threshold=gate_threshold,
-        inspection=inspection_calls if assisted else None, model_version=decision_version)
+        inspection=inspection_calls if assisted else None, model_version=decision_version, assisted=assisted)
     if assisted:
         proposed_emotions, proposed_themes, serving_version, decision_complete = decision_result
     else:

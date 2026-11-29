@@ -8,6 +8,35 @@ from archive_worker import discovery_decisions as decisions
 
 
 class DiscoveryDecisionTests(unittest.TestCase):
+    def _run_positive_intent_stub(self, query, *, assisted=False):
+        calls = []
+
+        async def decide(_client, _endpoint, request, _provider):
+            calls.append(request)
+            if "theme_intent" in request["questions"]:
+                return {"theme_intent": 0.99, "emotion_intent": 0.99}, "jev-1.14.0"
+            return {label: 0.94 for label in request["questions"]}, "jev-1.14.0"
+
+        with patch.object(decisions, "_decide", side_effect=decide):
+            result = asyncio.run(decisions.interpret_content(
+                query, "https://provider", "jev-latest", 10, "test-key", "jev", assisted=assisted))
+        return calls, result
+
+    def _detail_call_kinds(self, calls):
+        emotions, themes = decisions.load_taxonomies()
+        emotion_labels = set(emotions["base_tags"]) | set(emotions["nuanced_emotions"])
+        theme_labels = set(themes["theme_tags"])
+        kinds = set()
+        for call in calls[1:]:
+            labels = set(call["questions"])
+            if labels and labels <= emotion_labels:
+                kinds.add("emotion")
+            elif labels and labels <= theme_labels:
+                kinds.add("theme")
+            else:
+                self.fail(f"detail call mixed or unknown taxonomy labels: {labels}")
+        return kinds
+
     def test_hosted_jev_uses_direct_endpoint_without_ollama_options(self):
         sent = []
         class Client:
@@ -34,6 +63,36 @@ class DiscoveryDecisionTests(unittest.TestCase):
         self.assertIn('theme_intent', calls[0]['questions'])
         self.assertNotIn('family_life', calls[0]['questions'])
 
+    def test_legacy_positive_intent_without_any_recognized_phrase_skips_detail_calls(self):
+        query = "Ryan excited travel narrative"
+        self.assertEqual(decisions.requested_phrases(query), ([], []))
+
+        calls, (emotions, themes, _version) = self._run_positive_intent_stub(query)
+
+        self.assertEqual(len(calls), 1)  # The positive gate is not enough to justify detail requests.
+        self.assertEqual((emotions, themes), ([], []))
+
+    def test_assisted_positive_intent_without_any_recognized_phrase_evaluates_both_catalogs(self):
+        query = "Ryan excited travel narrative"
+        self.assertEqual(decisions.requested_phrases(query), ([], []))
+
+        calls, (emotions, themes, _version) = self._run_positive_intent_stub(query, assisted=True)
+
+        self.assertEqual(self._detail_call_kinds(calls), {"theme", "emotion"})
+        self.assertTrue(emotions)
+        self.assertTrue(themes)
+
+    def test_legacy_detail_calls_require_a_recognized_phrase_for_that_kind(self):
+        cases = [
+            ("Letters about politics", (['politics'], []), {"theme"}),
+            ("Angry letters", ([], ['Angry']), {"emotion"}),
+        ]
+        for query, expected_phrases, expected_kinds in cases:
+            with self.subTest(query=query):
+                self.assertEqual(decisions.requested_phrases(query), expected_phrases)
+                calls, _result = self._run_positive_intent_stub(query)
+                self.assertEqual(self._detail_call_kinds(calls), expected_kinds)
+
     def test_subject_gate_checks_all_deployed_themes_in_bounded_batches(self):
         calls = []
         async def decide(_client, _endpoint, request, _provider):
@@ -52,17 +111,19 @@ class DiscoveryDecisionTests(unittest.TestCase):
         self.assertTrue(all(1 <= len(request['questions']) <= 24 for request in calls))
         self.assertTrue(all(request['model'] == 'nimble-32k' for request in calls))
 
-    def test_subject_about_grief_never_becomes_grieving_author_tone(self):
+    def test_legacy_preview_subject_about_grief_is_not_author_tone(self):
         calls = []
         async def decide(_client, _endpoint, request, _provider):
             calls.append(request)
             if 'theme_intent' in request['questions']:
                 return {'theme_intent': .99, 'emotion_intent': .99}, ''  # Even if the gate errs.
             return {label: .94 if label == 'bereavement' else .01 for label in request['questions']}, ''
+        query = 'Letters about grieving'
+        self.assertEqual(decisions.requested_phrases(query), (['grieving'], []))
         with patch.object(decisions, '_decide', side_effect=decide):
-            emotions, themes, _version = asyncio.run(decisions.interpret_content('Letters about grieving', 'http://provider', 'nimble-32k', 10))
-        self.assertEqual(emotions, [])  # No literal author-tone request.
-        self.assertTrue(all('grieving' not in request['questions'] for request in calls[1:]))
+            emotions, themes, _version = asyncio.run(decisions.interpret_content(query, 'http://provider', 'nimble-32k', 10))
+        self.assertEqual(emotions, [])  # No recognized tone phrase; no emotion-detail request.
+        self.assertEqual(self._detail_call_kinds(calls), {'theme'})
         self.assertEqual(themes, [])  # Grieving does not establish a death.
 
     def test_jev_version_drift_between_batches_fails_closed(self):
@@ -80,6 +141,46 @@ class DiscoveryDecisionTests(unittest.TestCase):
         with patch.object(decisions, '_decide', side_effect=fail):
             with self.assertRaises(RuntimeError):
                 asyncio.run(decisions.interpret_content('Letters about politics', 'http://provider', 'nimble-32k', 10))
+
+    def test_jev_intent_evaluates_full_query_and_suggests_exact_and_adjacent_labels(self):
+        query = "Find documents by Ryan where he is excited and talking about travel"
+        self.assertEqual(decisions.requested_phrases(query)[1], [])  # His feeling is not a legacy tone phrase.
+        requests = []
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            async def post(self, url, json):
+                requests.append(json)
+                if "theme_intent" in json["questions"]:
+                    answers = {"theme_intent": {"type": "noul", "noul": 0.99},
+                               "emotion_intent": {"type": "noul", "noul": 0.98}}
+                else:
+                    scores = {"excited": 0.96, "hopeful": 0.74,
+                              "travel_journey": 0.97, "moving_relocation": 0.73}
+                    answers = {key: {"type": "noul", "noul": scores.get(key, 0.01)}
+                               for key in json["questions"]}
+                return httpx.Response(200, json={"model": "jev-1.14.0", "answers": answers},
+                                      request=httpx.Request("POST", url))
+
+        inspection = []
+        with patch.object(decisions.httpx, "AsyncClient", FakeClient), \
+             patch.object(decisions, "requested_phrases", side_effect=AssertionError("assisted proposals must not parse phrases")):
+            emotions, themes, version, complete = asyncio.run(decisions.interpret_content(
+                query, "https://jev.example/v1/systemone", "jev-latest", 10, "test-key", "jev",
+                inspection=inspection, assisted=True))
+
+        self.assertTrue(complete)
+        self.assertEqual(version, "jev-1.14.0")
+        self.assertIn("excited", {label for call in requests[1:] for label in call["questions"]})
+        self.assertIn("travel_journey", {label for call in requests[1:] for label in call["questions"]})
+        self.assertEqual([(item["label"], item["match"], item["requested_term"]) for item in emotions],
+                         [("excited", "exact", ""), ("hopeful", "adjacent", "")])
+        self.assertEqual([(item["label"], item["match"]) for item in themes],
+                         [("travel_journey", "exact"), ("moving_relocation", "adjacent")])
+        self.assertTrue(all(call["state"].endswith(query) for call in requests))
+        self.assertEqual(len(inspection), len(requests))
 
     def test_assisted_multibatch_missing_vote_is_explicit_and_never_negative(self):
         requests = []
@@ -103,7 +204,7 @@ class DiscoveryDecisionTests(unittest.TestCase):
         with patch.object(decisions.httpx, "AsyncClient", FakeClient):
             emotions, themes, _version, complete = asyncio.run(decisions.interpret_content(
                 "Letters about politics that sound angry", "http://ollama", "nimble-32k", 10,
-                inspection=inspection, model_version="a" * 64))
+                inspection=inspection, model_version="a" * 64, assisted=True))
         self.assertFalse(complete)
         self.assertEqual((emotions, themes), ([], []))
         detail_calls = [call for call in inspection if call["stage"] == "decision_labels"]

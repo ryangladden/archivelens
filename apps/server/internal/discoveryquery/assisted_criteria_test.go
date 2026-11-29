@@ -92,8 +92,8 @@ func refreshAssistedInspection(worker *AssistedWorkerResult, query, referenceDat
 func assistedOptions() AssistedTranslationOptions {
 	return AssistedTranslationOptions{
 		Policy:        queryTestPolicy(),
-		Emotions:      map[string]bool{"sadness": true, "hopeful": true},
-		Themes:        map[string]bool{"political_civic_life": true, "family_life": true},
+		Emotions:      map[string]bool{"sadness": true, "hopeful": true, "excited": true},
+		Themes:        map[string]bool{"political_civic_life": true, "family_life": true, "travel_journey": true, "moving_relocation": true},
 		Relationships: map[string]bool{"sister": true, "mother": true},
 	}
 }
@@ -126,6 +126,40 @@ func TestTranslateAssistedProposalConservativelyMapsMultiNameAndTaxonomy(t *test
 	}
 }
 
+func TestTranslateAssistedProposalAcceptsUnquotedJevTaxonomyProposals(t *testing.T) {
+	query := "Find documents by Ryan where he is excited and talking about travel"
+	worker := assistedWorker(query)
+	author := "Ryan"
+	worker.Interpretation.Author = &discovery.PersonIntent{Name: &author}
+	worker.Interpretation.Emotions = []discovery.TaxonomyIntent{
+		{RequestedTerm: "feeling he describes", Label: "excited", Match: "exact", Reason: "Jev exact proposal"},
+		{RequestedTerm: "", Label: "hopeful", Match: "adjacent", Reason: "Jev adjacent proposal"},
+	}
+	worker.Interpretation.Themes = []discovery.TaxonomyIntent{
+		{RequestedTerm: "journeys are on his mind", Label: "travel_journey", Match: "exact", Reason: "Jev exact proposal"},
+		{RequestedTerm: "", Label: "moving_relocation", Match: "adjacent", Reason: "Jev adjacent proposal"},
+	}
+	refreshAssistedInspection(&worker, query, "2026-02-03")
+
+	proposal, err := TranslateAssistedProposal(query, "2026-02-03", worker, assistedOptions())
+	if err != nil {
+		t.Fatalf("unquoted Jev taxonomy proposals rejected: %v", err)
+	}
+	if strings.Join(proposal.ProposedCriteria.Feelings.ExactLabels, ",") != "excited" ||
+		strings.Join(proposal.ProposedCriteria.Feelings.Adjacent, ",") != "hopeful" ||
+		strings.Join(proposal.ProposedCriteria.Themes.ExactLabels, ",") != "travel_journey" ||
+		strings.Join(proposal.ProposedCriteria.Themes.Adjacent, ",") != "moving_relocation" {
+		t.Fatalf("Jev exact/adjacent selections were not preserved: %#v", proposal.ProposedCriteria)
+	}
+	for _, field := range proposal.Fields {
+		if strings.HasPrefix(field.Field, "feelings.") || strings.HasPrefix(field.Field, "themes.") {
+			if field.SourcePhrase != "" || field.ReasonCode != "jev_taxonomy_proposal" {
+				t.Fatalf("taxonomy proposal incorrectly required or reported a quote: %#v", field)
+			}
+		}
+	}
+}
+
 func TestAssistedNameAlternativesAreSplitOnlyFromLiteralSimpleLists(t *testing.T) {
 	for _, query := range []string{"letters by Ada and Ben", "letters by Ada, Ben"} {
 		worker := assistedWorker(query)
@@ -142,6 +176,20 @@ func TestAssistedNameAlternativesAreSplitOnlyFromLiteralSimpleLists(t *testing.T
 	}
 	if parts := splitAssistedNameAlternatives("Ada, Jr."); len(parts) != 0 {
 		t.Fatalf("suffix was split into separate people: %#v", parts)
+	}
+}
+
+func TestTranslateAssistedProposalRejectsOversizedTaxonomyOutput(t *testing.T) {
+	query := "letters about politics"
+	worker := assistedWorker(query)
+	for i := 0; i < 17; i++ {
+		worker.Interpretation.Themes = append(worker.Interpretation.Themes, discovery.TaxonomyIntent{
+			RequestedTerm: "", Label: "family_life", Match: "adjacent", Reason: "proposal",
+		})
+	}
+	refreshAssistedInspection(&worker, query, "2026-02-03")
+	if _, err := TranslateAssistedProposal(query, "2026-02-03", worker, assistedOptions()); err == nil {
+		t.Fatal("oversized taxonomy proposal was accepted")
 	}
 }
 
@@ -192,6 +240,13 @@ func TestTranslateAssistedProposalUntrustedFields(t *testing.T) {
 				worker.Interpretation.Themes = []discovery.TaxonomyIntent{{RequestedTerm: "politics", Label: "private_label", Match: "adjacent"}}
 			},
 			wantStatus: "rejected", wantReason: "unsupported_taxonomy_label", wantField: "themes.adjacent_labels",
+		},
+		{
+			name: "invalid taxonomy tier rejected", query: "letters about politics",
+			mutate: func(worker *AssistedWorkerResult) {
+				worker.Interpretation.Themes = []discovery.TaxonomyIntent{{Label: "political_civic_life", Match: "near"}}
+			},
+			wantStatus: "rejected", wantReason: "invalid_taxonomy_match", wantField: "themes.selection",
 		},
 		{
 			name: "unsupported medium remains unserved", query: "audio interviews about family",

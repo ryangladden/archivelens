@@ -93,21 +93,33 @@ the authenticated Python worker calls these HTTPS services; query text is
 sent to both, but document content and private Person candidates are not.
 Credentials are required for an interpretation attempt; a missing credential
 fails closed. Explicit `ollama`/`ollama` remains available for local pilots.
-The decision stage checks deployed v2 taxonomy labels in batches of at most
-24. The gate converts Jev Noul signals to binary Yes/No using the existing
-`JEV_CLASSIFICATION_YES_THRESHOLD` (default **0.5**); literal query subject/tone
-phrases must also be present. This is not a probability. Subsequent label
-proposal settings remain separate (strong 0.85, related 0.6), **uncalibrated
-and not release-approved**; source phrases and Go validation constrain every
-proposal. OpenAI does not provide an immutable digest here (recorded as
-`unavailable`); Jev's actual serving version is checked across batches and
-recorded. Never present either provider's aliases as digests. It returns *unresolved* person names and raw relationship
-phrases, never database identities or permissions. This does not implement a public
-Discovery search. A feature-gated Go service validates taxonomy and resolves
-exact names/private aliases within the user's Person permissions without
-choosing among ambiguous names. A versioned Go-side family class treats
-“relative” and “family member” identically; the model cannot expand it on its
-own. The Go interpretation-only preview is wired but feature-gated off by default.
+The decision stage checks the deployed emotion/theme labels in batches of at
+most 24. The gate converts Jev Noul signals to binary Yes/No using the existing
+`JEV_CLASSIFICATION_YES_THRESHOLD` (default **0.5**); this is not a probability.
+For the legacy interpretation-only preview, source-phrase and Go interpretation
+checks remain a separate behavior. The newer assisted-entry route
+`POST /api/v1/discovery/query/suggestions` uses decision prompt v2: a positive
+Jev emotion/theme intent evaluates the corresponding deployed labels against
+the whole query, including feelings attributed to another person. It does not
+require regex-recognized or quoted phrases, and it does not expand or prune
+proposals through a fixed related-label map. Jev's label signals select the
+proposed exact (at least 0.85) or adjacent (at least 0.6 and below 0.85) tier;
+these thresholds are synthetic and uncalibrated, not probabilities. Go checks
+mechanical constraints such as deployed labels, valid tiers, duplicates,
+conflicts, limits and decision completeness, but does not re-interpret label
+fit through phrase anchoring or approved mappings. Suggestions remain editable
+and require explicit user confirmation before the unchanged confirmed-query
+path runs; labels are not document evidence. OpenAI does not provide an
+immutable digest here (recorded as `unavailable`); Jev's actual serving version
+is checked across batches and recorded. Never present either provider's aliases
+as digests. The worker returns *unresolved* person names and raw relationship
+phrases, never database identities or permissions. This does not implement a
+public Discovery search. A feature-gated Go service validates taxonomy and
+resolves exact names/private aliases within the user's Person permissions
+without choosing among ambiguous names. A versioned Go-side family class
+treats “relative” and “family member” identically; the model cannot expand it
+on its own. The Go interpretation-only preview is wired but feature-gated off
+by default.
 The focused interpreter also returns bounded, exact quoted hints for requested
 unsupported media, unresolved relative/decade time phrases, and self-authorship.
 Go checks the quotes against the user's query and turns valid hints into

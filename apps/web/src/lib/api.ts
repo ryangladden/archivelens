@@ -770,7 +770,7 @@ export function suggestDiscoveryCriteria(query: string): Promise<AssistedCriteri
 function isAssistedCriteriaProposal(value: unknown): value is AssistedCriteriaProposal {
   const validProvenance = (stage: unknown) => isRecord(stage) && ['provider', 'model', 'model_version', 'prompt_version'].every((key) =>
     typeof stage[key] === 'string' && (stage[key] as string).length <= 120);
-  if (!isRecord(value) || value.proposal_version !== 'discovery-query-criteria-proposal-v1' ||
+  if (!isRecord(value) || value.proposal_version !== 'discovery-query-criteria-proposal-v2' ||
     typeof value.reference_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.reference_date) ||
     typeof value.query !== 'string' || !value.query.trim() || Array.from(value.query).length > 200 ||
     value.criterion_coverage !== 'unverified' || typeof value.coverage_notice !== 'string' ||

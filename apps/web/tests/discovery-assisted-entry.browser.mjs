@@ -16,12 +16,12 @@ const options = {
 
 function proposal(query) {
   return {
-    proposal_version: 'discovery-query-criteria-proposal-v1', reference_date: '2026-02-03', query,
+    proposal_version: 'discovery-query-criteria-proposal-v2', reference_date: '2026-02-03', query,
     criterion_coverage: 'unverified',
     coverage_notice: 'Model suggestions may omit clauses. Compare the original query before confirming.',
     provenance: {
       interpretation: { provider: 'openai', model: 'test-extractor', model_version: 'unavailable', prompt_version: 'discovery-query-extraction-v1' },
-      decision: { provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v1' }
+      decision: { provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v2' }
     },
     proposed_criteria: {
       authors: { names: ['Ada'], relationship_to_user: '' },
@@ -33,7 +33,7 @@ function proposal(query) {
     },
     fields: [
       { field: 'authors.names', value: 'Ada', source_phrase: 'Ada', status: 'proposed', reason_code: 'quoted_role_name' },
-      { field: 'themes.exact_labels', value: 'political_civic_life', source_phrase: 'politics', status: 'proposed', reason_code: 'quoted_taxonomy_intent' },
+      { field: 'themes.exact_labels', value: 'political_civic_life', status: 'proposed', reason_code: 'jev_taxonomy_proposal' },
       { field: 'date', source_phrase: 'last year', status: 'unresolved', reason_code: 'relative_or_ambiguous_date' },
       { field: 'medium', source_phrase: 'audio', status: 'unserved', reason_code: 'unsupported_medium' }
     ],
@@ -41,10 +41,10 @@ function proposal(query) {
       { stage: 'interpretation', provider: 'openai', model: 'test-extractor', model_version: 'unavailable', prompt_version: 'discovery-query-extraction-v1',
         input: { model: 'test-extractor', input: [{ role: 'user', content: JSON.stringify({ query, reference_date: '2026-02-03' }) }] },
         output: { author: { name: 'Ada' }, author_alternatives: [] } },
-      { stage: 'decision_gate', provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v1',
+      { stage: 'decision_gate', provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v2',
         input: { model: 'test-decider', state: `QUERY:\n${query}`, questions: { theme_intent: {}, emotion_intent: {} } },
         output: { signal_calibration: 'uncalibrated', threshold: 0.5, votes: [{ key: 'theme_intent', status: 'answered', signal: 0.9 }] } },
-      { stage: 'decision_labels', batch: 1, batch_count: 1, provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v1',
+      { stage: 'decision_labels', batch: 1, batch_count: 1, provider: 'jev', model: 'test-decider', model_version: 'jev-1.2.3', prompt_version: 'discovery-query-decisions-v2',
         input: { model: 'test-decider', state: `QUERY:\n${query}`, questions: { political_civic_life: {} } },
         output: { signal_calibration: 'uncalibrated', threshold: 0.6, votes: [{ key: 'political_civic_life', status: 'answered', signal: 0.92 }] } }
     ]

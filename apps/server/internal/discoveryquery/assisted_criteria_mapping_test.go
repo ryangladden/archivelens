@@ -7,7 +7,7 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
 )
 
-func TestTranslateAssistedDatesAndEmotionRoleCues(t *testing.T) {
+func TestTranslateAssistedDatesAndDescribedEmotionProposals(t *testing.T) {
 	tests := []struct {
 		name      string
 		query     string
@@ -60,23 +60,14 @@ func TestTranslateAssistedDatesAndEmotionRoleCues(t *testing.T) {
 
 	query := "letters about someone feeling sad"
 	worker := assistedWorker(query)
-	worker.Interpretation.Emotions = []discovery.TaxonomyIntent{{RequestedTerm: "sad", Label: "sadness", Match: "adjacent"}}
+	worker.Interpretation.Emotions = []discovery.TaxonomyIntent{{RequestedTerm: "", Label: "sadness", Match: "adjacent"}}
 	refreshAssistedInspection(&worker, query, "2026-02-03")
 	proposal, err := TranslateAssistedProposal(query, "2026-02-03", worker, assistedOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(proposal.ProposedCriteria.Feelings.Adjacent) > 0 {
-		t.Fatalf("emotion about another person's feeling was applied: %#v", proposal.ProposedCriteria.Feelings)
-	}
-	foundRejected := false
-	for _, field := range proposal.Fields {
-		if field.Field == "feelings.adjacent_labels" && field.Status == "rejected" {
-			foundRejected = true
-		}
-	}
-	if !foundRejected {
-		t.Fatalf("topic/tone distinction missing from trace: %#v", proposal.Fields)
+	if len(proposal.ProposedCriteria.Feelings.Adjacent) != 1 || proposal.ProposedCriteria.Feelings.Adjacent[0] != "sadness" {
+		t.Fatalf("described feeling was incorrectly vetoed: %#v", proposal.ProposedCriteria.Feelings)
 	}
 }
 
