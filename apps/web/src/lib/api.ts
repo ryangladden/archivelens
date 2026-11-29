@@ -917,6 +917,7 @@ function isDiscoveryQueryCard(value: unknown): value is DiscoveryQueryCard {
 }
 
 export function discoverySpanSourceHref(documentId: string, firstSpanId: string, sourceUrl: string): string | null {
+  if (!uuidPattern.test(documentId) || !uuidPattern.test(firstSpanId)) return null;
   const expected = `/documents/${documentId}?search_span=${firstSpanId}`;
   return sourceUrl === expected ? sourceUrl : null;
 }

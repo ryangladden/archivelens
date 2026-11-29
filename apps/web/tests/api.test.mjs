@@ -75,6 +75,8 @@ test('confirmed query validates bounded matching-section provenance and span nav
   assert.equal(discoverySpanSourceHref(documentId, section.first_span_id, section.source_url), section.source_url);
   assert.equal(discoverySpanSourceHref(documentId, attemptId, section.source_url), null, 'navigation must be bound to its cited span');
   assert.equal(discoverySpanSourceHref(jobId, section.first_span_id, section.source_url), null, 'navigation must stay within its result document');
+  assert.equal(discoverySpanSourceHref('javascript:alert(1)', section.first_span_id, section.source_url), null, 'document IDs must be UUIDs');
+  assert.equal(discoverySpanSourceHref(documentId, '../../admin', section.source_url), null, 'span anchors must be UUIDs');
 });
 
 test('confirmed query rejects unbounded or unsupported matching-section evidence', async (t) => {

@@ -3,17 +3,18 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const queryPage = await readFile(fileURLToPath(new URL('../src/routes/discovery/query/+page.svelte', import.meta.url)), 'utf8');
+const queryPage = await readFile(fileURLToPath(new URL('../src/routes/discovery/+page.svelte', import.meta.url)), 'utf8');
 
-test('matching-section card copy preserves evidence scope and score separation', () => {
-  assert.match(queryPage, /Section scores rank passages separately and do not change this document’s score or rank/);
-  assert.match(queryPage, /Feeling and theme labels shown together here matched this same segment/);
-  assert.match(queryPage, /People and metadata remain document-level evidence/);
-  assert.match(queryPage, /uncalibrated, not a probability/);
+test('matching-section cards preserve source support and keep their copy separate from scores', () => {
+  assert.match(queryPage, /Scores are points, not percentages or probabilities/);
+  assert.match(queryPage, /Checked labels:/);
+  assert.match(queryPage, /Other checked citations/);
+  assert.match(queryPage, /complete verified nonmatch/);
+  assert.match(queryPage, /missing, unknown, unavailable, or unrecognized/);
 });
 
-test('matching-section navigation and page display do not invent source anchors', () => {
-  assert.match(queryPage, /discoverySpanSourceHref\(card\.document_id, section\.first_span_id, section\.source_url\)/);
-  assert.match(queryPage, /\{#if section\.pages\.length\}.*?section\.pages\.join\(', '\).*?No linked page numbers are available for this segment/s);
-  assert.match(queryPage, /Further non-overlapping matching sections were omitted by the display limit/);
+test('matching-section navigation and page display use only checked source URLs', () => {
+  assert.match(queryPage, /discoverySpanSourceHref\(card\.document_id, firstSpan, source\)/);
+  assert.match(queryPage, /\{#if section\.pages\.length\}.*?section\.pages\.join\(', '\)/s);
+  assert.match(queryPage, /card\.matching_sections_truncated.*?omitted by the display limit/s);
 });

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { discoveryPreviewAvailable, formatApiError, logout, type User } from '#lib/api.ts';
+  import { getDiscoveryQueryOptions, formatApiError, logout, type User } from '#lib/api.ts';
 
   let { user, active = 'documents', allowPasswordReset = false, children }: { user: User; active?: 'documents' | 'persons' | 'collections' | 'discovery' | 'account' | 'admin'; allowPasswordReset?: boolean; children: import('svelte').Snippet } = $props();
   let discoveryEnabled = $state(false);
@@ -16,7 +16,7 @@
     dark = localStorage.getItem('archivelens.theme') === 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     if (user.password_reset_required && !allowPasswordReset) goto('/account');
-    else void discoveryPreviewAvailable().then((enabled) => discoveryEnabled = enabled).catch(() => { discoveryEnabled = false; });
+    else void getDiscoveryQueryOptions().then(() => discoveryEnabled = true).catch(() => { discoveryEnabled = false; });
   });
 
   function toggleTheme() {
@@ -51,7 +51,7 @@
     <nav class="side-nav">
       <a class:active={active === 'documents'} href="/documents"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11a3 3 0 0 1 3 3v15H8a3 3 0 0 1-3-3V3Zm3 0v15a3 3 0 0 0-3 3m6-13h5m-5 4h5" /></svg></span>{#if !collapsed}<span>Documents</span>{/if}</a>
       <a class:active={active === 'persons'} href="/persons"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0" /></svg></span>{#if !collapsed}<span>Persons</span>{/if}</a>
-      {#if discoveryEnabled}<a class:active={active === 'discovery'} href="/discovery"><span class="nav-icon" aria-hidden="true">◇</span>{#if !collapsed}<span>Discovery <small>Review preview</small></span>{/if}</a>{/if}
+      {#if discoveryEnabled}<a class:active={active === 'discovery'} aria-current={active === 'discovery' ? 'page' : undefined} href="/discovery"><span class="nav-icon" aria-hidden="true">◇</span>{#if !collapsed}<span>Discovery <small>Search</small></span>{/if}</a>{/if}
       <a class:active={active === 'collections'} href="/collections" aria-disabled="true" onclick={(event) => event.preventDefault()}><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h5v16H3zM10 3h5v18h-5zM17 6h4v15h-4zM2 21h20" /></svg></span>{#if !collapsed}<span>Collections</span><small>Soon</small>{/if}</a>
     </nav>
     <div class="sidebar-bottom">

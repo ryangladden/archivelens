@@ -2,60 +2,28 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import AppShell from '#lib/AppShell.svelte';
-  import PersonSearchCards from '#lib/PersonSearchCards.svelte';
-  import { currentUser, discoveryPreviewStatus, discoveryPlanDiagnostics, discoveryTaxonomies, interpretDiscovery, listPersons,
-    assembleDiscoveryReview, searchReviewedPerson, saveDiscoveryReview, listDiscoveryReviews, openDiscoveryReview, deleteDiscoveryReview,
-    formatApiError, type Person, type User } from '#lib/api.ts';
-  import { buildAssembly, discoveryCategories, fromPreview, fromSaved, newReviewedPerson,
-    type DiscoveryCategory, type DiscoveryPreview, type ReviewEditor, type AssemblyStatus, type TaxonomyOptions,
-    type ReviewedPerson, type DraftPage, type DiscoveryPlanDiagnostic } from '#lib/discovery-review.ts';
-  import type { PersonSearchPage } from '#lib/api.ts';
+  import { discoveryFacetState } from '#lib/discovery-search-view.ts';
+  import { currentUser, getDiscoveryQueryOptions, suggestDiscoveryCriteria, searchDiscoveryQuery, formatApiError,
+    discoverySpanSourceHref, type User, type DiscoveryQueryCriteria, type DiscoveryQueryOptions,
+    type AssistedCriteriaProposal, type DiscoveryQueryResult, type DiscoveryQueryCard } from '#lib/api.ts';
 
-  const names: Record<DiscoveryCategory, string> = {
-    author: 'Who wrote it?', mentioned_people: 'Who is mentioned?', document_type: 'Letters or journals',
-    date_or_time: 'When?', medium: 'Format or medium', emotion: 'Feelings', theme: 'Themes',
-    semantic_context: 'What is it about?'
-  };
-  const clarificationText: Record<string, string> = {
-    self_identity_unavailable: 'We could not connect “I” to your Person. You can choose yourself below.',
-    unsupported_medium: 'This format is not supported yet.',
-    unresolved_time_requires_review: 'Please check the time period.',
-    date_requires_clarification: 'Please check the date.',
-    hard_date_requires_confirmation: 'Please check whether the date must be strict.',
-    ambiguous_person: 'More than one Person could fit this name.',
-    unresolved_person: 'A Person needs your help.',
-    unresolved_relationship: 'Please check the relationship.',
-    direction_conflict: 'Please check who the relationship describes.',
-    unanchored_document_type: 'Please check the type of document.',
-    unanchored_taxonomy_term: 'Please check a feeling or theme.',
-    taxonomy_mapping_requires_review: 'Please check a suggested feeling or theme.'
-  };
+  function emptyCriteria(): DiscoveryQueryCriteria {
+    return { authors: { names: [], relationship_to_user: '' }, mentions: { names: [], relationship_to_author: '', relationships_to_user: [] },
+      date: { min: '', max: '' }, feelings: { exact: '', exact_labels: [], adjacent: [] }, themes: { exact: '', exact_labels: [], adjacent: [] },
+      medium: '', document_type: '', context: '' };
+  }
   let user: User | null = null;
-  let available = false;
-  let diagnosticsAvailable = false;
-  let personSearchAvailable = false;
-  let personResults: PersonSearchPage | null = null;
-  let personResultInput = '';
-  let diagnostic: DiscoveryPlanDiagnostic | null = null;
-  let diagnosticError = '';
-  let diagnosticBusy = false;
-  let checking = true;
-  let error = '';
-  let message = '';
-  let busy = false;
+  let options: DiscoveryQueryOptions | null = null;
+  let loading = true;
   let query = '';
-  let preview: DiscoveryPreview | null = null;
-  let editor: ReviewEditor | null = null;
-  let reviewed: AssemblyStatus | null = null;
-  let taxonomies: TaxonomyOptions | null = null;
-  let drafts: DraftPage['drafts'] = [];
-  let nextCursor = '';
-  let selectedDraft = '';
-  let personRole: 'author' | `author:${number}` | number | null = null;
-  let personSearch = '';
-  let people: Person[] = [];
-  let peopleBusy = false;
-  let peopleError = '';
+  let criteria = emptyCriteria();
+  let proposal: AssistedCriteriaProposal | null = null;
+  let results: DiscoveryQueryResult | null = null;
+  let stage: 'idle' | 'suggesting' | 'review' | 'searching' | 'done' = 'idle';
+  let manual = false;
+  let confirmed = false;
+  let error = '';
+  let requestSerial = 0;
 
   onMount(() => { void initialize(); });
   async function initialize() {
@@ -63,404 +31,250 @@
       user = await currentUser();
       if (!user) { await goto('/'); return; }
       if (user.password_reset_required) { await goto('/account'); return; }
-      ({ available, diagnostics: diagnosticsAvailable, personSearch: personSearchAvailable } = await discoveryPreviewStatus());
-      if (available) {
-        [taxonomies] = await Promise.all([discoveryTaxonomies(), loadDrafts(false)]);
-      }
-    } catch (cause) { error = formatApiError(cause, 'The Discovery review preview is unavailable.'); }
-    finally { checking = false; }
+      options = await getDiscoveryQueryOptions();
+      manual = !options.assisted_entry_enabled;
+    } catch (cause) { error = formatApiError(cause, 'Search is unavailable.'); }
+    finally { loading = false; }
   }
-  async function loadDrafts(append: boolean) {
-    const result = await listDiscoveryReviews(append ? nextCursor : '');
-    drafts = append ? [...drafts, ...result.drafts] : result.drafts;
-    nextCursor = result.next_cursor ?? '';
+  function invalidate() {
+    requestSerial++;
+    results = null;
+    confirmed = false;
+    error = '';
+    if (stage === 'done' || stage === 'searching') stage = 'review';
   }
-  async function inspectPlan() {
-    if (!diagnosticsAvailable || diagnosticBusy || busy || !query.trim()) return;
-    diagnosticBusy = true; diagnosticError = ''; diagnostic = null;
-    const text = query.trim();
-    try { const result = await discoveryPlanDiagnostics(text); if (query.trim() === text) diagnostic = result; }
-    catch (cause) { if (query.trim() === text) diagnosticError = formatApiError(cause, 'The diagnostic could not be loaded.'); }
-    finally { diagnosticBusy = false; }
+  function queryChanged() {
+    invalidate();
+    proposal = null;
+    if (!manual) { criteria = emptyCriteria(); stage = 'idle'; }
   }
-  async function interpret(event: SubmitEvent) {
+  function setMode(value: boolean) {
+    invalidate();
+    manual = value;
+    proposal = null;
+    criteria = emptyCriteria();
+    stage = value ? 'review' : 'idle';
+  }
+  async function suggest(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || diagnosticBusy || !query.trim()) return;
-    busy = true; error = ''; message = ''; reviewed = null;
-    diagnostic = null; diagnosticError = '';
-    preview = null; editor = null; selectedDraft = '';
+    if (!options?.assisted_entry_enabled || !query.trim() || Array.from(query).length > 200 || stage === 'suggesting') return;
+    const ticket = ++requestSerial;
+    error = ''; results = null; proposal = null; confirmed = false; criteria = emptyCriteria(); stage = 'suggesting';
     try {
-      const text = query.trim();
-      preview = await interpretDiscovery(text);
-      editor = fromPreview(text, preview);
-      message = 'Here’s a starting point. Open each section to keep, change, or skip its suggestion.';
-    } catch (cause) { error = formatApiError(cause, 'The query could not be interpreted.'); }
-    finally { busy = false; }
-  }
-  async function searchPerson() {
-    if (!editor || !personSearchAvailable || busy) return;
-    busy = true; error = ''; message = ''; personResults = null;
-    try { const input = buildAssembly(editor); personResultInput = JSON.stringify(input); personResults = await searchReviewedPerson(input); }
-    catch (cause) { error = formatApiError(cause, 'Current Person results could not be checked.'); }
-    finally { busy = false; }
-  }
-  async function validateOrSave(save: boolean) {
-    if (!editor || busy) return;
-    busy = true; error = ''; message = ''; reviewed = null;
-    try {
-      const input = buildAssembly(editor);
-      if (save) {
-        const result = await saveDiscoveryReview(input);
-        reviewed = result.review;
-        selectedDraft = result.id;
-        await loadDrafts(false);
-        message = 'Your private draft is saved. No documents were searched.';
-      } else {
-        reviewed = await assembleDiscoveryReview(input);
-        message = 'Your review is valid. No documents were searched.';
-      }
-    } catch (cause) { error = formatApiError(cause, 'Review could not be validated. Check each selected category.'); }
-    finally { busy = false; }
-  }
-  async function openDraft(id: string) {
-    if (busy) return;
-    busy = true; error = ''; message = ''; preview = null; diagnostic = null; diagnosticError = '';
-    try {
-      const result = await openDiscoveryReview(id);
-      editor = fromSaved(result.input);
-      query = result.input.query;
-      reviewed = result.review;
-      selectedDraft = id;
-      message = 'Opened private draft. Person access was checked again; the original UTC reference date was retained.';
+      const next = await suggestDiscoveryCriteria(query);
+      if (ticket !== requestSerial) return;
+      proposal = next;
+      criteria = structuredClone(next.proposed_criteria);
+      stage = 'review';
     } catch (cause) {
-      error = formatApiError(cause, 'This draft could not be opened. A revoked or outdated draft can still be deleted.');
-      editor = null; reviewed = null;
-    } finally { busy = false; }
+      if (ticket !== requestSerial) return;
+      error = formatApiError(cause, 'Could not prepare your search. Try again or use manual search.'); stage = 'idle';
+    }
   }
-  async function removeDraft(id: string) {
-    if (busy || !confirm('Delete this private review draft?')) return;
-    busy = true; error = ''; message = '';
+  function selectedLabels(kind: 'feelings' | 'themes', tier: 'exact' | 'adjacent') {
+    return tier === 'exact' ? (criteria[kind].exact_labels ?? []) : criteria[kind].adjacent;
+  }
+  function toggleLabel(kind: 'feelings' | 'themes', tier: 'exact' | 'adjacent', label: string) {
+    const selected = selectedLabels(kind, tier);
+    const other = selectedLabels(kind, tier === 'exact' ? 'adjacent' : 'exact');
+    const limit = options?.limits?.max_taxonomy_labels_per_kind ?? 13;
+    if (!selected.includes(label) && (other.includes(label) || selected.length + other.length >= limit)) return;
+    const next = selected.includes(label) ? selected.filter((item) => item !== label) : [...selected, label];
+    if (tier === 'exact') criteria[kind].exact_labels = next;
+    else criteria[kind].adjacent = next;
+    criteria = criteria;
+    invalidate();
+  }
+  function addName(role: 'authors' | 'mentions') {
+    if (criteria[role].names.length >= (options?.limits?.max_names_per_role ?? 12)) return;
+    criteria[role].names = [...criteria[role].names, '']; criteria = criteria; invalidate();
+  }
+  function updateName(role: 'authors' | 'mentions', index: number, value: string) {
+    criteria[role].names = criteria[role].names.map((item, position) => position === index ? value : item);
+    criteria = criteria; invalidate();
+  }
+  function removeName(role: 'authors' | 'mentions', index: number) {
+    criteria[role].names = criteria[role].names.filter((_, position) => position !== index);
+    criteria = criteria; invalidate();
+  }
+  $: summary = [
+    criteria.authors.names.filter(Boolean).length && `Authors: ${criteria.authors.names.filter(Boolean).join(' or ')}`,
+    criteria.authors.relationship_to_user && `Author relationship: ${criteria.authors.relationship_to_user.replaceAll('_', ' ')}`,
+    criteria.mentions.names.filter(Boolean).length && `Mentions: ${criteria.mentions.names.filter(Boolean).join(' or ')}`,
+    criteria.mentions.relationships_to_user.length && `Mention relationship to you: ${criteria.mentions.relationships_to_user.join(', ')}`,
+    criteria.mentions.relationship_to_author && `Mention relationship to author: ${criteria.mentions.relationship_to_author}`,
+    criteria.document_type && `Type: ${criteria.document_type}`,
+    (criteria.date.min || criteria.date.max) && `Date: ${criteria.date.min || 'any'} – ${criteria.date.max || 'any'}`,
+    selectedLabels('feelings', 'exact').length && `Feelings: ${selectedLabels('feelings', 'exact').join(', ')}`,
+    criteria.feelings.adjacent.length && `Adjacent feelings: ${criteria.feelings.adjacent.join(', ')}`,
+    selectedLabels('themes', 'exact').length && `Themes: ${selectedLabels('themes', 'exact').join(', ')}`,
+    criteria.themes.adjacent.length && `Adjacent themes: ${criteria.themes.adjacent.join(', ')}`,
+    criteria.context && `Context: ${criteria.context}`
+  ].filter((item): item is string => typeof item === 'string' && !!item);
+  $: duplicateNames = (['authors', 'mentions'] as const).some((role) => {
+    const names = criteria[role].names.map((name) => name.trim().toLowerCase()).filter(Boolean);
+    return new Set(names).size !== names.length;
+  });
+  async function search(event: SubmitEvent) {
+    event.preventDefault();
+    if (!confirmed || !summary.length || duplicateNames || stage === 'searching' || stage === 'suggesting') return;
+    const ticket = ++requestSerial;
+    const input = structuredClone(criteria);
+    input.authors.names = input.authors.names.map((name) => name.trim()).filter(Boolean);
+    input.mentions.names = input.mentions.names.map((name) => name.trim()).filter(Boolean);
+    input.context = input.context.trim();
+    input.date.min = input.date.min.trim(); input.date.max = input.date.max.trim();
+    stage = 'searching'; results = null; error = '';
     try {
-      await deleteDiscoveryReview(id);
-      if (selectedDraft === id) { editor = null; reviewed = null; selectedDraft = ''; preview = null; }
-      await loadDrafts(false);
-      message = 'Private review draft deleted.';
-    } catch (cause) { error = formatApiError(cause, 'The draft could not be deleted.'); }
-    finally { busy = false; }
+      const next = await searchDiscoveryQuery(input);
+      if (ticket !== requestSerial) return;
+      results = next; stage = 'done';
+    } catch (cause) {
+      if (ticket !== requestSerial) return;
+      error = formatApiError(cause, 'Search could not be completed. No partial results were shown.'); stage = 'review';
+    }
   }
-  function setDecision(category: DiscoveryCategory, event: Event) {
-    if (!editor) return;
-    editor.decisions[category] = (event.currentTarget as HTMLSelectElement).value as ReviewEditor['decisions'][DiscoveryCategory];
-    if (category === 'author' && editor.decisions.author === 'selected' && !editor.author) editor.author = newReviewedPerson();
-    if (category === 'date_or_time' && editor.decisions.date_or_time === 'selected' && !editor.date) editor.date = { before: '', after: '', hard: false, phrase: '' };
-    reviewed = null;
+  const facets = ['author', 'mention', 'feeling', 'theme', 'context'] as const;
+  const facetNames: Record<(typeof facets)[number], string> = { author: 'Author', mention: 'Mention', feeling: 'Feeling', theme: 'Theme', context: 'Context' };
+  function facetState(card: DiscoveryQueryCard, facet: (typeof facets)[number]) {
+    return discoveryFacetState(card.components[facet]);
   }
-  function relationText(person: ReviewedPerson, direction: 'relationship_to_user' | 'relationship_to_author') {
-    return person[direction].join(', ');
+  function hasFacet(facet: (typeof facets)[number]) {
+    if (facet === 'author') return !!(criteria.authors.names.some(Boolean) || criteria.authors.relationship_to_user);
+    if (facet === 'mention') return !!(criteria.mentions.names.some(Boolean) || criteria.mentions.relationship_to_author || criteria.mentions.relationships_to_user.length);
+    if (facet === 'feeling') return !!(selectedLabels('feelings', 'exact').length || criteria.feelings.adjacent.length);
+    if (facet === 'theme') return !!(selectedLabels('themes', 'exact').length || criteria.themes.adjacent.length);
+    return !!criteria.context;
   }
-  function setRelations(person: ReviewedPerson, direction: 'relationship_to_user' | 'relationship_to_author', event: Event) {
-    person[direction] = (event.currentTarget as HTMLInputElement).value.split(',').map((part) => part.trim()).filter(Boolean);
-    reviewed = null;
+  function documentHref(card: DiscoveryQueryCard) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(card.document_id) &&
+      card.source_url === `/documents/${card.document_id}` ? card.source_url : null;
   }
-  async function findPeople(role: 'author' | `author:${number}` | number) {
-    personRole = role; people = []; peopleError = ''; peopleBusy = true;
-    try { people = (await listPersons(1, 20, personSearch.trim())).items; }
-    catch (cause) { peopleError = formatApiError(cause, 'People could not be loaded.'); }
-    finally { peopleBusy = false; }
-  }
-  function isSelfSuggestion(result: DiscoveryPreview) {
-    const author = result.interpretation.author;
-    return !!result.interpretation.self_authorship_phrase || /^(i|me|myself|self)$/i.test(author?.name ?? '') ||
-      !!author?.relationship_to_user?.some((value) => /^(self|myself|my self)$/i.test(value));
-  }
-  function proposalHint(category: DiscoveryCategory, result: DiscoveryPreview): string {
-    const value = result.interpretation;
-    const items: Record<DiscoveryCategory, string> = {
-      author: value.self_authorship_phrase ? 'yourself (check below)' : value.author?.name ?? value.author?.relationship_to_user?.join(', ') ?? '',
-      mentioned_people: value.mentioned.map((person) => person.name ?? person.relationship_to_user?.join(', ') ?? '').join(', '),
-      document_type: value.document_types.join(', '), date_or_time: value.unresolved_time_phrases.join(', ') || [value.date?.after, value.date?.before].filter(Boolean).join(' – '),
-      medium: value.unsupported_medium_phrases.join(', '), emotion: value.emotions.map((item) => item.requested_term).join(', '),
-      theme: value.themes.map((item) => item.requested_term).join(', '), semantic_context: value.semantic_query
-    };
-    const hint = items[category];
-    return hint.length > 60 ? `${hint.slice(0, 60)}…` : hint;
-  }
-  function chooseMyPerson() {
-    if (!editor || !preview?.author_match?.person_id || !isSelfSuggestion(preview)) return;
-    editor.author = { ...newReviewedPerson(), name: preview.author_match.name, person_id: preview.author_match.person_id };
-    editor.decisions.author = 'selected';
-    reviewed = null;
-    message = 'You chose your Person as the author. We’ll check your access again when you save.';
-  }
-  function useRelatedCandidate(role: 'author' | number) {
-    if (!editor || !preview) return;
-    const match = role === 'author' ? preview.author_match : preview.mention_matches[role];
-    if (!match?.person_id) return;
-    const selected = role === 'author' ? (editor.author ??= newReviewedPerson()) : editor.mentioned[role];
-    if (!selected) return;
-    selected.name = match.name;
-    selected.person_id = match.person_id;
-    editor.decisions[role === 'author' ? 'author' : 'mentioned_people'] = 'selected';
-    reviewed = null;
-    message = 'You chose a suggested Person. Access will be checked again when you save; this is not evidence from a document.';
-  }
-  function choosePerson(person: Person) {
-    if (!editor || personRole === null) return;
-    const selection = personRole === 'author' ? editor.author : typeof personRole === 'string' ?
-      editor.author_alternatives[Number(personRole.slice('author:'.length))] : editor.mentioned[personRole];
-    if (!selection) return;
-    selection.name = [person.first_name, person.last_name].filter(Boolean).join(' ');
-    selection.person_id = person.id;
-    personRole = null; people = []; reviewed = null;
-  }
-  function addLabel(category: 'emotion' | 'theme') {
-    if (!editor) return;
-    editor[category === 'emotion' ? 'emotions' : 'themes'].push({ requested_term: '', label: '', match: 'adjacent' });
-    reviewed = null;
+  function passageHref(card: DiscoveryQueryCard, firstSpan: string, source: string) {
+    return discoverySpanSourceHref(card.document_id, firstSpan, source);
   }
 </script>
 
-<svelte:head><title>Discovery review preview · Archive Lens</title></svelte:head>
+<svelte:head><title>Search your archive · Archive Lens</title></svelte:head>
 {#if user}
   <AppShell {user} active="discovery">
-    <main class="discovery-page">
-      <header><p class="eyebrow">Experimental · no document search</p><h1>Review your request</h1>
-        <p class="muted">Tell us what you meant. Suggestions are only a starting point; nothing here searches your documents or changes who can see them. Your request may be sent to the configured model providers.</p>
-        <p><a class="button" href="/discovery/query">Try confirmed dropdown query (no model calls)</a></p>
+    <main class="discovery">
+      <header class="hero">
+        <p class="eyebrow">DISCOVERY</p>
+        <h1>Find the story in your archive.</h1>
+        <p>Describe what you’re looking for. Review the suggested search before exploring your documents.</p>
       </header>
-      {#if !available}
-        <p role="status">This review preview is not available right now. Regular document search still works.</p>
-        {#if error}<p role="alert" class="form-message error">{error}</p>{/if}
-      {:else}
-        <form class="review-panel" onsubmit={interpret}>
-          <label for="discovery-query">What are you looking for?</label>
-          <textarea id="discovery-query" rows="3" maxlength="200" required bind:value={query} oninput={() => { diagnostic = null; diagnosticError = ''; }} placeholder="For example: letters by Ada about politics last year" disabled={busy || diagnosticBusy}></textarea>
-          <button class="button primary" type="submit" disabled={busy || diagnosticBusy}>{busy ? 'Reading your request…' : 'Review my request (no search)'}</button>
-        </form>
-        {#if diagnosticsAvailable}
-          <section class="review-panel" aria-label="Development plan diagnostic">
-            <h2>Test the automatic plan</h2>
-            <p>This makes a fresh model interpretation and checks your current Person scope. Your query may be sent to configured providers; private People and archive documents are not sent to them. It does not retrieve documents, show matches, or authorize search.</p>
-            <button type="button" class="button" onclick={inspectPlan} disabled={busy || diagnosticBusy || !query.trim()}>{diagnosticBusy ? 'Checking criteria…' : 'Inspect effective criteria (no search)'}</button>
-            {#if diagnosticError}<p role="alert" class="form-message error">{diagnosticError}</p>{/if}
-            {#if diagnostic}
-              <div role="status" class="review-note"><p><strong>Plan only · not search-ready.</strong> Criterion coverage is unverified. No documents, excerpts, rankings, or ANN candidates were read. Scope checks are a snapshot, not a response-time search grant.</p>
-                <p>UTC reference: {diagnostic.reference_date}. Scope {diagnostic.scope_limited ? 'exceeded a bound; do not search a subset' : 'not capped by the Person expansion'}. No result accuracy is claimed.</p>
-                <ul>
-                  <li>Document types: {diagnostic.document_types.join(' OR ') || 'not requested'}</li>
-                  <li>Feelings: {diagnostic.emotions.map((item) => `${item.requested_term} → ${item.label} (${item.match})`).join('; ') || 'not requested'}</li>
-                  <li>Themes: {diagnostic.themes.map((item) => `${item.requested_term} → ${item.label} (${item.match})`).join('; ') || 'not requested'}</li>
-                  <li>Residual topic: {diagnostic.semantic_query || 'not requested'} (not retrieved)</li>
-                  <li>Date: {diagnostic.date ? `${diagnostic.date.after ?? 'any'} to ${diagnostic.date.before ?? 'any'} (${diagnostic.date.hard ? 'strict' : 'soft'}) — not applied` : 'not confirmed'}</li>
-                </ul>
-                {#if diagnostic.self_author_proposal}
-                  <p><strong>Your self designation is recognized:</strong> {diagnostic.self_author_proposal.name}. This is a review-only author proposal, not an automatically selected author or a document match. To confirm authorship, use “Review my request” and choose “Use my Person as author” if offered, or manually select that Person. The review uses a separate interpretation.</p>
-                {/if}
-                {#if diagnostic.people.length}<h3>Current permitted Person possibilities (not document matches)</h3>
-                  {#each diagnostic.people as person}
-                    <p><strong>{person.role === 'author' ? 'Author' : `Mention ${person.position + 1}`}</strong>: {person.name || 'relationship only'} · {person.people.length} currently permitted {person.limited ? '(scope capped; incomplete)' : ''}{person.document_dependent ? ' · needs document-specific evidence' : ''}</p>
-                    {#if person.people.length}<ul>{#each person.people as candidate (candidate.id)}<li>{candidate.name} ({candidate.matched_by.replaceAll('_', ' ')})</li>{/each}</ul>{/if}
-                    {#if person.relationships.length}<ul>{#each person.relationships as relation}<li>“{relation.raw}” → {relation.status === 'proposed' ? 'proposal only' : relation.value || 'unresolved'} ({relation.direction.replaceAll('_', ' ')}, {relation.status})</li>{/each}</ul>{/if}
-                  {/each}
-                {/if}
-                {#if diagnostic.unserved.length}<h3>Unserved or unresolved criteria</h3><ul>{#each diagnostic.unserved as issue}<li>{issue === 'self_authorship_requires_confirmation' ? 'Self designation found; confirm the author in the review before any search.' : issue === 'self_authorship_requires_identity' ? 'Self-authorship is not confirmed from this query and current access.' : issue.replaceAll('_', ' ')}</li>{/each}</ul>{/if}
-                <p>Even if no issue is listed, this is not evidence that all intent was found or that a document search is safe to release.</p>
-              </div>
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if options}
+        <div class="layout">
+          <div class="workspace">
+            {#if options.assisted_entry_enabled}
+              <nav class="modes" aria-label="Search mode">
+                <button type="button" aria-pressed={!manual} onclick={() => setMode(false)}>Describe a search</button>
+                <button type="button" aria-pressed={manual} onclick={() => setMode(true)}>Manual search</button>
+              </nav>
             {/if}
-          </section>
-        {/if}
-        {#if !editor && message}<p role="status" class="form-message">{message}</p>{/if}
-        {#if !editor && error}<p role="alert" class="form-message error">{error}</p>{/if}
-        {#if preview}
-          {#if preview.clarifications.length}<section class="review-panel" aria-label="Things to check"><h2>Things to check</h2><ul>{#each preview.clarifications as item}<li>{clarificationText[item.code] ?? 'One suggestion needs another look.'}</li>{/each}</ul></section>{/if}
-          <details class="review-panel" aria-label="Model suggestions"><summary>What the model suggested (optional details)</summary>
-            <p>These are guesses, not confirmed facts. If a section has no suggestion, you can still add your own choice.</p>
-            <ul>{#each preview.review_checklist as item}<li>{names[item.criterion]}: {item.status === 'proposal_present' ? 'a suggestion to check' : 'no suggestion'}</li>{/each}</ul>
-            {#if preview.author_relationships?.to_user?.length || preview.mention_relationships?.length}
-              <p>Relationship interpretations (not proof of a Person or document match):</p>
-              <ul>
-                {#each preview.author_relationships?.to_user ?? [] as relation}
-                  <li>Author: “{relation.raw}” → {relation.value || 'unresolved'} ({relation.status === 'proposed' ? 'model proposal; not confirmed' : relation.status})</li>
-                {/each}
-                {#each preview.mention_relationships ?? [] as mention, index}
-                  {#each mention.to_user as relation}
-                    <li>Mention {index + 1} to you: “{relation.raw}” → {relation.value || 'unresolved'} ({relation.status === 'proposed' ? 'model proposal; not confirmed' : relation.status})</li>
-                  {/each}
-                  {#each mention.to_author as relation}
-                    <li>Mention {index + 1} to author: “{relation.raw}” → {relation.value || 'unresolved'} ({relation.status === 'proposed' ? 'model proposal; not confirmed' : relation.status})</li>
-                  {/each}
-                {/each}
-              </ul>
+            {#if !manual}
+              <form class="searchbox" onsubmit={suggest}>
+                <label for="search-query">What would you like to find?</label>
+                <textarea id="search-query" bind:value={query} oninput={queryChanged} maxlength="200" rows="3" placeholder="Letters by Ada about moving west, with a hopeful feeling…"></textarea>
+                <div class="search-actions"><span>{Array.from(query).length}/200</span><button class="primary" disabled={!query.trim() || stage === 'suggesting'}>{stage === 'suggesting' ? 'Preparing…' : 'Explore this search →'}</button></div>
+                <p class="privacy">Your description is sent to the configured interpretation providers, which may be hosted. No archive documents are sent for suggestions.</p>
+              </form>
             {/if}
-            {#if preview.resolved_time_suggestions.length}<p>Calendar ideas to check: {preview.resolved_time_suggestions.map((item) => `${item.phrase} → ${item.calendar_period}`).join('; ')}.</p>{/if}
-          </details>
-        {/if}
-        {#if editor}
-          <section class="review-panel" aria-label="Your reviewed interpretation">
-            <h2>Check what you meant</h2><p>Open a section and choose “Yes,” “No,” or “Not sure.” Only choices you confirm will be saved. You can leave something as “Not sure”; this does not run a search.</p>
-            <details class="review-note"><summary>About dates in this review</summary><p>Today’s UTC date for this request is {editor.reference_date}. Re-read your request on a new day to create a new draft. Older drafts keep their original date.</p></details>
-            {#each discoveryCategories as category}
-              <details class="review-category" open={category === 'author' && !!preview?.author_match?.person_id && isSelfSuggestion(preview)}>
-                <summary><strong>{names[category]}{#if preview && proposalHint(category, preview)}<small>Model suggested: {proposalHint(category, preview)}</small>{/if}</strong><span>{editor.decisions[category] === 'selected' ? 'Yes — my choices' : editor.decisions[category] === 'not_requested' ? 'No' : 'Not sure yet'}</span></summary>
-                <div class="review-category-body">
-                <label>Is this part of your request?
-                  <select value={editor.decisions[category]} onchange={(event) => setDecision(category, event)} disabled={busy}>
-                    <option value="needs_review">Not sure yet</option>
-                    <option value="not_requested">No, leave it out</option>
-                    {#if category !== 'medium'}<option value="selected">Yes, use my choices below</option>{/if}
-                  </select>
-                </label>
-                {#if category === 'author' && preview && isSelfSuggestion(preview)}
-                  {#if preview.author_match?.person_id}
-                    <div class="review-item"><p>You marked <strong>{preview.author_match.name}</strong> as yourself in Persons. If you meant “I wrote this,” you can choose that Person as the author.</p>
-                    <button type="button" class="button" onclick={chooseMyPerson} disabled={busy}>Use my Person as author</button></div>
-                  {:else}<p>We couldn’t confirm which Person you meant. Choose an accessible Person below if you know who wrote it.</p>{/if}
+            {#if stage === 'suggesting' || stage === 'searching'}
+              <section class="loading" aria-live="polite" aria-busy="true">
+                <h2>{stage === 'suggesting' ? 'Finding the shape of your search…' : 'Checking your archive…'}</h2>
+                <p>{stage === 'suggesting' ? 'You’ll review the suggested criteria before any document search.' : 'Checking current evidence and permissions.'}</p>
+                {#each [1, 2, 3] as item}<div class="skeleton" aria-hidden="true"><div class="shimmer title-line"></div><div class="shimmer text-line"></div><div class="shimmer short-line"></div></div>{/each}
+              </section>
+            {/if}
+            {#if (manual || proposal) && stage !== 'suggesting'}
+              <form class="editor" onsubmit={search}>
+                <div class="editor-heading"><h2>Refine your search</h2><p>{proposal ? 'Suggestions are a starting point, not evidence. Edit anything before confirming.' : 'Choose what to search. Manual search makes no interpretation-model calls.'}</p></div>
+                {#if proposal}<p class="proposal-status" role="status">Proposal only · coverage unverified. No documents have been searched.</p>{/if}
+                {#if proposal}
+                  <details class="proposal-details" open><summary>Review suggestions and anything not covered</summary>
+                    <p>Original request: “{proposal.query}”</p><p>{proposal.coverage_notice}</p>
+                    {#each proposal.fields as field}<div class="proposal-field"><strong>{field.field.replaceAll('_', ' ')} · {field.status}</strong> {field.value || ''}{#if field.source_phrase}<small>Model-attributed phrase (unverified): “{field.source_phrase}”</small>{/if}{#if field.note}<small>{field.note}</small>{/if}</div>{/each}
+                  </details>
+                  {#if proposal.fields.some((field) => field.status !== 'proposed')}<p class="caution">Some parts of your request were not applied. Open “Review suggestions” and edit the search below.</p>{/if}
                 {/if}
-                {#if category === 'author' && preview?.author_match?.person_id && !isSelfSuggestion(preview) &&
-                  preview.interpretation.author?.relationship_to_user?.length === 1 && !preview.interpretation.author?.name}
-                  <div class="review-item"><p>Your confirmed Person link suggests <strong>{preview.author_match.name}</strong> for this relationship. It does not confirm who wrote any document.</p>
-                    <button type="button" class="button" onclick={() => useRelatedCandidate('author')} disabled={busy}>Choose this Person as author</button></div>
-                {/if}
-                {#if category === 'author'}
-                  <p>The interpreter can propose only one author. If you requested several, choose “Yes, use my choices below” and add each other author yourself; a chosen Person is not evidence that they wrote a document.</p>
-                {/if}
-                {#if category === 'author' && editor.decisions.author === 'selected' && editor.author}
-                  <label>Author name (choose a Person below, or leave blank if you only know a relationship)
-                    <input bind:value={editor.author.name} maxlength="160" disabled={busy} />
-                  </label>
-                  <p>{editor.author.person_id ? `${editor.author.name} selected; we’ll recheck access when you save or reopen.` : 'No Person selected yet.'}</p>
-                  <button type="button" class="button" onclick={() => findPeople('author')} disabled={busy}>Choose a Person</button>
-                  <button type="button" class="text-button" onclick={() => { if (editor?.author) { editor.author.name = ''; editor.author.person_id = ''; } }} disabled={busy}>Clear Person selection</button>
-                  <label>How is the author related to you? (optional; use words like “wife” or “brother,” not “self”)<input value={relationText(editor.author, 'relationship_to_user')} oninput={(event) => setRelations(editor!.author!, 'relationship_to_user', event)} disabled={busy} /></label>
-                  {#each editor.author_alternatives as author, index (index)}
-                    <div class="review-item">
-                      <label>Additional author {index + 2} (either author can match)<input bind:value={author.name} maxlength="160" disabled={busy} /></label>
-                      <p>{author.person_id ? 'Selected ID is rechecked on every open.' : 'No Person selected; use a supported relationship only.'}</p>
-                      <button class="button" type="button" onclick={() => findPeople(`author:${index}`)} disabled={busy}>Choose accessible Person</button>
-                      <button class="text-button" type="button" onclick={() => { author.name = ''; author.person_id = ''; reviewed = null; }} disabled={busy}>Clear Person selection</button>
-                      <label>Relationship to you<input value={relationText(author, 'relationship_to_user')} oninput={(event) => setRelations(author, 'relationship_to_user', event)} disabled={busy} /></label>
-                      <button class="text-button" type="button" onclick={() => { editor!.author_alternatives.splice(index, 1); personRole = null; reviewed = null; }} disabled={busy}>Remove author</button>
+                <details open><summary>People</summary>
+                  {#each ['authors', 'mentions'] as role}
+                    <div class="name-group"><h3>{role === 'authors' ? 'Written by' : 'Mentions'}</h3>
+                      {#each criteria[role as 'authors' | 'mentions'].names as name, index (index)}<div class="name-row"><input aria-label="{role === 'authors' ? 'Author' : 'Mentioned person'} name {index + 1}" maxlength="160" value={name} oninput={(event) => updateName(role as 'authors' | 'mentions', index, event.currentTarget.value)} /><button type="button" aria-label="Remove {role} name {index + 1}" onclick={() => removeName(role as 'authors' | 'mentions', index)}>Remove</button></div>{/each}
+                      <button type="button" onclick={() => addName(role as 'authors' | 'mentions')} disabled={criteria[role as 'authors' | 'mentions'].names.length >= (options?.limits?.max_names_per_role ?? 12)}>+ Add name</button>
                     </div>
                   {/each}
-                  <button class="button" type="button" onclick={() => { editor!.author_alternatives.push(newReviewedPerson()); reviewed = null; }} disabled={busy || editor.author_alternatives.length >= 11}>Add another author or relationship</button>
-                  <p>Requested authors are alternatives. A document can match any one; extra confirmed authors only break ties after topical relevance.</p>
-                {/if}
-                {#if category === 'mentioned_people' && editor.decisions.mentioned_people === 'selected'}
-                  {#each editor.mentioned as person, index (index)}
-                    <div class="review-item">
-                      {#if preview?.mention_matches[index]?.person_id && !preview.interpretation.mentioned[index]?.name &&
-                        preview.interpretation.mentioned[index]?.relationship_to_user?.length === 1}
-                        <p>Your confirmed Person link suggests {preview.mention_matches[index].name}. This is not a document match.</p>
-                        <button type="button" class="button" onclick={() => useRelatedCandidate(index)} disabled={busy}>Choose this Person</button>
-                      {/if}
-                      <label>Mentioned Person {index + 1}<input bind:value={person.name} maxlength="160" disabled={busy} /></label>
-                      <p>{person.person_id ? 'Selected ID is rechecked on every open.' : 'No Person selected; use a supported relationship only.'}</p>
-                      <button class="button" type="button" onclick={() => findPeople(index)} disabled={busy}>Choose accessible Person</button>
-                      <label>Relationship to you<input value={relationText(person, 'relationship_to_user')} oninput={(event) => setRelations(person, 'relationship_to_user', event)} disabled={busy} /></label>
-                      <label>Relationship to author<input value={relationText(person, 'relationship_to_author')} oninput={(event) => setRelations(person, 'relationship_to_author', event)} disabled={busy} /></label>
-                      <button class="text-button" type="button" onclick={() => { editor!.mentioned.splice(index, 1); }} disabled={busy}>Remove mention</button>
-                    </div>
-                  {/each}
-                  <button class="button" type="button" onclick={() => editor!.mentioned.push(newReviewedPerson())} disabled={busy || editor.mentioned.length >= 12}>Add mentioned person or relationship</button>
-                {/if}
-                {#if category === 'document_type' && editor.decisions.document_type === 'selected'}
-                  {#each ['letter', 'journal'] as kind}
-                    <label class="check-row"><input type="checkbox" checked={editor.document_types.includes(kind)} onchange={(event) => { if (!editor) return; editor.document_types = event.currentTarget.checked ? [...editor.document_types, kind] : editor.document_types.filter((value) => value !== kind); }} disabled={busy} /> {kind}</label>
-                  {/each}
-                {/if}
-                {#if category === 'date_or_time' && editor.decisions.date_or_time === 'selected' && editor.date}
-                  <label>How did you describe the date?<select bind:value={editor.dateMode} disabled={busy}><option value="absolute">Before or after a date</option><option value="relative">“Last year” or “last month”</option></select></label>
-                  {#if editor.dateMode === 'relative'}
-                    <label>Copy the exact words you used<input bind:value={editor.date.phrase} maxlength="80" placeholder="last month" disabled={busy} /></label>
-                    <p>We can show the calendar period for “last year” or “last month,” but we won’t filter documents here.</p>
-                  {:else}
-                    <label>Strictly before (YYYY or YYYY-MM-DD)<input bind:value={editor.date.before} maxlength="10" disabled={busy} /></label>
-                    <label>Strictly after (YYYY or YYYY-MM-DD)<input bind:value={editor.date.after} maxlength="10" disabled={busy} /></label>
-                    <label class="check-row"><input type="checkbox" bind:checked={editor.date.hard} disabled={busy} /> I meant this as a strict date limit (for a future search)</label>
-                  {/if}
-                {/if}
-                {#if category === 'medium' && (editor.decisions.medium === 'needs_review' || editor.decisions.medium === 'not_requested')}
-                  {#if editor.medium}
-                    <label>Copy the exact words from your request<input bind:value={editor.medium.phrase} maxlength="80" disabled={busy} /></label>
-                    <label>What did you mean?<select bind:value={editor.medium.decision} disabled={busy}><option value="unsupported_medium">I asked for an unsupported format; keep this unresolved</option><option value="topic_only">I was describing a topic, not a format</option></select></label>
-                    <button type="button" class="text-button" onclick={() => { if (editor) editor.medium = null; }} disabled={busy}>Remove this note</button>
-                    <p>If this was a topic, add it under “What is it about?” if you want to keep it. This does not enable audio or other formats.</p>
-                  {:else}<button type="button" class="text-button" onclick={() => { if (editor) editor.medium = { phrase: '', decision: 'unsupported_medium' }; }} disabled={busy}>Add a note about an unsupported format</button>{/if}
-                {/if}
-                {#if (category === 'emotion' && editor.decisions.emotion === 'selected') || (category === 'theme' && editor.decisions.theme === 'selected')}
-                  {@const tags = category === 'emotion' ? editor.emotions : editor.themes}
-                  {#each tags as tag, index (index)}
-                    <div class="review-item"><label>Your requested term<input bind:value={tag.requested_term} maxlength="80" disabled={busy} /></label>
-                      <label>Deployed label<input list={category === 'emotion' ? 'discovery-emotions' : 'discovery-themes'} bind:value={tag.label} maxlength="80" disabled={busy} /></label>
-                      <label>Mapping<select bind:value={tag.match} disabled={busy}><option value="exact">Exact</option><option value="adjacent">Adjacent / related</option></select></label>
-                      <button class="text-button" type="button" onclick={() => { tags.splice(index, 1); }} disabled={busy}>Remove</button>
-                    </div>
-                  {/each}
-                  <button class="button" type="button" onclick={() => addLabel(category as 'emotion' | 'theme')} disabled={busy || tags.length >= (category === 'emotion' ? 12 : 16)}>Add label</button>
-                {/if}
-                {#if category === 'semantic_context' && editor.decisions.semantic_context === 'selected'}
-                  <label>What is this about? Use your own words<input bind:value={editor.semantic_query} maxlength="200" disabled={busy} /></label>
-                {/if}
-                {#if personRole !== null && (category === 'author' && typeof personRole === 'string' || category === 'mentioned_people' && typeof personRole === 'number')}
-                  <div class="review-item" role="region" aria-label="Accessible Person picker">
-                    <h3>Choose a Person you can access</h3>
-                    <label>Search by name<input bind:value={personSearch} maxlength="160" /></label>
-                    <button class="button" type="button" onclick={() => findPeople(personRole!)} disabled={peopleBusy}>{peopleBusy ? 'Loading…' : 'Find people'}</button>
-                    <button class="text-button" type="button" onclick={() => { personRole = null; people = []; }}>Close</button>
-                    {#if peopleError}<p role="alert">{peopleError}</p>{/if}
-                    <ul>{#each people as person}<li><button type="button" class="text-button" onclick={() => choosePerson(person)}>{person.first_name} {person.last_name}</button></li>{/each}</ul>
-                  </div>
-                {/if}
-                </div>
-              </details>
-            {/each}
-            <datalist id="discovery-emotions">{#each taxonomies?.emotions ?? [] as label}<option value={label}></option>{/each}</datalist>
-            <datalist id="discovery-themes">{#each taxonomies?.themes ?? [] as label}<option value={label}></option>{/each}</datalist>
-            <div class="review-actions">
-              <button class="button" type="button" onclick={() => validateOrSave(false)} disabled={busy}>Check my choices</button>
-              <button class="button primary" type="button" onclick={() => validateOrSave(true)} disabled={busy}>Save my private draft</button>
-              {#if personSearchAvailable}<button class="button" type="button" onclick={searchPerson} disabled={busy}>Search one reviewed Person</button>{/if}
-            </div>
-            {#if message}<p role="status" class="form-message">{message}</p>{/if}
-            {#if error}<p role="alert" class="form-message error">{error}</p>{/if}
-            {#if personResults && editor && JSON.stringify(buildAssembly(editor)) === personResultInput}
-              <PersonSearchCards page={personResults} />
+                  <div class="fields"><label>Author’s relationship to you<select bind:value={criteria.authors.relationship_to_user} onchange={invalidate}><option value="">Any</option>{#each options.relationships as relation}<option value={relation}>{relation.replaceAll('_', ' ')}</option>{/each}</select></label>
+                    <label>Mentioned person’s relationship to you<select value={criteria.mentions.relationships_to_user[0] ?? ''} onchange={(event) => { criteria.mentions.relationships_to_user = event.currentTarget.value ? [event.currentTarget.value] : []; criteria = criteria; invalidate(); }}><option value="">Any</option>{#each options.relationships as relation}<option value={relation}>{relation.replaceAll('_', ' ')}</option>{/each}</select></label>
+                    <label>Mentioned person’s relationship to author<select bind:value={criteria.mentions.relationship_to_author} onchange={invalidate}><option value="">Any</option>{#each options.relationships as relation}<option value={relation}>{relation.replaceAll('_', ' ')}</option>{/each}</select></label></div>
+                </details>
+                <details open><summary>Feelings &amp; themes</summary><div class="fields">
+                  {#each ['feelings', 'themes'] as kind}{#each ['exact', 'adjacent'] as tier}
+                    <fieldset><legend>{tier === 'adjacent' ? 'Adjacent ' : ''}{kind}</legend><div class="choices">
+                      {#each (kind === 'feelings' ? options.feelings : options.themes) as label}<label class="choice"><input type="checkbox" checked={selectedLabels(kind as 'feelings' | 'themes', tier as 'exact' | 'adjacent').includes(label)} disabled={!selectedLabels(kind as 'feelings' | 'themes', tier as 'exact' | 'adjacent').includes(label) && (selectedLabels(kind as 'feelings' | 'themes', tier === 'exact' ? 'adjacent' : 'exact').includes(label) || selectedLabels(kind as 'feelings' | 'themes', 'exact').length + selectedLabels(kind as 'feelings' | 'themes', 'adjacent').length >= (options?.limits?.max_taxonomy_labels_per_kind ?? 13))} onchange={() => toggleLabel(kind as 'feelings' | 'themes', tier as 'exact' | 'adjacent', label)} />{label.replaceAll('_', ' ')}</label>{/each}
+                    </div></fieldset>
+                  {/each}{/each}
+                </div></details>
+                <details open><summary>Context &amp; date</summary><div class="fields">
+                  <label>What is it about?<textarea bind:value={criteria.context} oninput={invalidate} maxlength="512" rows="2"></textarea></label>
+                  <label>Document type<select bind:value={criteria.document_type} onchange={invalidate}><option value="">Any</option>{#each options.document_types as type}<option value={type}>{type}</option>{/each}</select></label>
+                  <label>From (inclusive)<input bind:value={criteria.date.min} oninput={invalidate} maxlength="10" placeholder="YYYY or YYYY-MM-DD" /></label>
+                  <label>Through (inclusive)<input bind:value={criteria.date.max} oninput={invalidate} maxlength="10" placeholder="YYYY or YYYY-MM-DD" /></label>
+                </div></details>
+                {#if duplicateNames}<p class="error" role="alert">Each name must be unique within its role.</p>{/if}
+                <label class="confirm"><input type="checkbox" bind:checked={confirmed} disabled={!summary.length || duplicateNames || stage === 'searching'} /> I’ve reviewed these criteria and want to search my archive.</label>
+                <button class="primary" disabled={!confirmed || !summary.length || duplicateNames || stage === 'searching'}>{stage === 'searching' ? 'Searching…' : 'Search documents →'}</button>
+              </form>
             {/if}
-            {#if reviewed}<p role="status">Your choices were checked. {reviewed.needs_review ? 'Some sections still need your attention.' : 'Nothing is left marked “Not sure.”'} We can’t verify that every part of your request was captured, and this review is not a general search approval.{#if reviewed.reviewed_relative_date} Calendar period: {reviewed.reviewed_relative_date.calendar_period}.{/if}</p>{/if}
-          </section>
-        {/if}
-        <section class="review-panel" aria-label="Your private review drafts">
-          <h2>Private review drafts</h2><p>Drafts are not saved searches. Only you can list them; opening rechecks current Person access and taxonomy.</p>
-          {#if drafts.length}<ul>{#each drafts as draft}<li class="draft-row"><span>Created {new Date(draft.created_at).toLocaleString()}</span>
-            <button class="text-button" type="button" onclick={() => openDraft(draft.id)} disabled={busy}>Open</button>
-            <button class="text-button" type="button" onclick={() => removeDraft(draft.id)} disabled={busy}>Delete</button></li>{/each}</ul>{:else}<p>No drafts yet.</p>{/if}
-          {#if nextCursor}<button class="button" type="button" onclick={() => loadDrafts(true)} disabled={busy}>Load more drafts</button>{/if}
-        </section>
-      {/if}
-      {#if checking}<p role="status">Checking Discovery availability…</p>{/if}
+            {#if results && stage === 'done'}
+              <section class="results" aria-label="Search results"><div class="result-heading"><h2>Documents</h2><span>{results.cards.length} shown</span></div>
+                {#if results.context_coverage?.missing_embedding_count_available && results.context_coverage.missing_embedding_documents}<p class="caution">{results.context_coverage.missing_embedding_documents} documents in the checked scope have no usable current embedding; context matches may be missing.</p>{/if}
+                {#if results.taxonomy_cohort}<p class="caution">Feeling and theme results cover currently classified documents only. Unassessed labels are not verified nonmatches.</p>{/if}
+                {#if results.unserved_criteria.length}<p class="caution">Some selected criteria were not searched. Review your search before drawing conclusions.</p>{/if}
+                {#if !results.cards.length}<p>No checked matches for these criteria in the available scope. Try broadening your search.</p>{/if}
+                <ol class="cards">{#each results.cards as card (card.document_id)}<li><article class="card">
+                  <div class="card-top"><h3>{card.title}</h3><span class="score">{card.score} <small>/ {results.possible_points} points</small></span></div>
+                  <ul class="facets">{#each facets as facet}{#if hasFacet(facet)}{@const state = facetState(card, facet)}<li class:positive={state === 'matched'} class:negative={state === 'not_matched'} class:uncertain={state === 'unknown'}><span aria-hidden="true">{state === 'matched' ? '✓' : state === 'unknown' ? '?' : '✕'}</span> {facetNames[facet]}<span class="sr-only">: {state === 'matched' ? 'matched' : state === 'unknown' ? 'unknown' : 'verified nonmatch'}</span></li>{/if}{/each}</ul>
+                  {#if card.matching_sections.length}<div class="passages"><h4>Matching passages</h4>{#each card.matching_sections as section}<div class="passage">
+                    {#if section.classification_support.length}<p><strong>Checked labels:</strong> {section.classification_support.map((item) => `${facetNames[item.criterion === 'feeling' ? 'feeling' : 'theme']} “${item.label.replaceAll('_', ' ')}” (${item.tier})`).join('; ')}</p>{/if}
+                    {#if passageHref(card, section.first_span_id, section.source_url)}<p>{section.snippet}{section.truncated ? '…' : ''}</p>{#if section.pages.length}<p class="hint">Linked pages: {section.pages.join(', ')}{#if section.pages_truncated} (list truncated){/if}</p>{/if}<a href={passageHref(card, section.first_span_id, section.source_url)!}>Read this passage →</a>{/if}
+                  </div>{/each}</div>
+                    {#if card.matching_sections_truncated}<p class="hint">More checked matching passages were omitted by the display limit.</p>{/if}
+                    {#if card.classification_evidence.length || card.context_evidence}<details class="additional-citations"><summary>Other checked citations</summary>
+                      {#each card.classification_evidence as evidence}{#if passageHref(card, evidence.first_span_id, evidence.source_url)}<div class="passage"><p><strong>{evidence.criterion === 'feeling' ? 'Feeling' : 'Theme'}: {evidence.label.replaceAll('_', ' ')} ({evidence.tier})</strong></p><p>{evidence.snippet}{evidence.truncated ? '…' : ''}</p>{#if evidence.pages.length}<p class="hint">Cited pages: {evidence.pages.join(', ')}{#if evidence.pages_truncated} (list truncated){/if}</p>{/if}<a href={passageHref(card, evidence.first_span_id, evidence.source_url)!}>Read checked citation →</a></div>{/if}{/each}
+                      {#if card.context_evidence && passageHref(card, card.context_evidence.first_span_id, card.context_evidence.source_url)}<div class="passage"><p>{card.context_evidence.snippet}{card.context_evidence.truncated ? '…' : ''}</p>{#if card.context_evidence.pages.length}<p class="hint">Cited pages: {card.context_evidence.pages.join(', ')}{#if card.context_evidence.pages_truncated} (list truncated){/if}</p>{/if}<a href={passageHref(card, card.context_evidence.first_span_id, card.context_evidence.source_url)!}>Read checked context citation →</a></div>{/if}
+                    </details>{/if}
+                  {:else if card.context_evidence}{#if passageHref(card, card.context_evidence.first_span_id, card.context_evidence.source_url)}<div class="passage"><p>{card.context_evidence.snippet}{card.context_evidence.truncated ? '…' : ''}</p>{#if card.context_evidence.pages.length}<p class="hint">Cited pages: {card.context_evidence.pages.join(', ')}{#if card.context_evidence.pages_truncated} (list truncated){/if}</p>{/if}<a href={passageHref(card, card.context_evidence.first_span_id, card.context_evidence.source_url)!}>Read checked context passage →</a></div>{/if}
+                  {:else if card.classification_evidence.length}{#each card.classification_evidence as evidence}{#if passageHref(card, evidence.first_span_id, evidence.source_url)}<div class="passage"><p><strong>{evidence.criterion === 'feeling' ? 'Feeling' : 'Theme'}: {evidence.label.replaceAll('_', ' ')} ({evidence.tier})</strong></p><p>{evidence.snippet}{evidence.truncated ? '…' : ''}</p>{#if evidence.pages.length}<p class="hint">Cited pages: {evidence.pages.join(', ')}{#if evidence.pages_truncated} (list truncated){/if}</p>{/if}<a href={passageHref(card, evidence.first_span_id, evidence.source_url)!}>Read checked citation →</a></div>{/if}{/each}{/if}
+                  {#if documentHref(card)}<a class="open-document" href={documentHref(card)!}>Open document →</a>{/if}
+                </article></li>{/each}</ol>
+                <p class="footnote">Scores are points, not percentages or probabilities. A red X appears only when the API reports a complete verified nonmatch; ? means evidence is missing, unknown, unavailable, or unrecognized—not a nonmatch.</p>
+              </section>
+            {/if}
+          </div>
+          <aside class="sidebar" aria-label="Search criteria"><div class="sticky"><p class="eyebrow">YOUR SEARCH</p><h2>What we’re looking for</h2>
+            {#if !summary.length}<p class="muted">Your selected authors, mentions, feelings, themes, dates and context will appear here.</p>
+            {:else}<ul>{#each summary as item}<li>{item}</li>{/each}</ul>{/if}
+            {#if proposal}<p class="caution">Suggested by a model. Check the original request and any unresolved suggestions before confirming.</p>{/if}
+          </div></aside>
+        </div>
+      {:else if !loading && !error}<p role="status">Search isn’t available here yet.</p>{/if}
     </main>
   </AppShell>
-{:else if checking}<main class="center-screen"><p>Opening your archive…</p></main>{/if}
+{:else if loading}<main class="center-screen"><p role="status">Opening your archive…</p></main>{/if}
 
 <style>
-  .discovery-page { max-width: 760px; padding: 2rem clamp(1rem, 3vw, 3rem) 5rem; margin: auto; }
-  .discovery-page header { margin-bottom: 1.5rem; }
-  .review-panel { border: 1px solid var(--border, #ccd2d9); border-radius: 1rem; padding: 1.25rem; margin: 1.1rem 0; background: var(--surface, #fff); }
-  .review-category { border: 1px solid var(--border, #ccd2d9); border-radius: .65rem; margin: .55rem 0; }
-  .review-category summary { display: flex; justify-content: space-between; align-items: center; gap: .5rem; cursor: pointer; padding: .8rem 1rem; list-style-position: inside; }
-  .review-category summary::before { content: '▸'; color: var(--muted); }
-  .review-category[open] summary::before { content: '▾'; }
-  .review-category summary strong { flex: 1; display: grid; gap: .25rem; min-width: 0; }
-  .review-category summary small { font-size: .72rem; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
-  .review-category summary span { font-size: .78rem; color: var(--muted); }
-  .review-category-body { padding: .1rem 1rem 1rem; border-top: 1px solid var(--border, #ccd2d9); }
-  .review-note { margin: .7rem 0; font-size: .85rem; }
-  .review-note summary, .review-panel > summary { cursor: pointer; }
-  .review-panel label { display: grid; gap: .35rem; margin: .7rem 0; }
-  .review-panel input:not([type="checkbox"]), .review-panel select, .review-panel textarea { width: 100%; max-width: 42rem; font: inherit; padding: .55rem; border: 1px solid #83909a; border-radius: .35rem; background: var(--surface, #fff); color: inherit; }
-  .review-panel .check-row { display: flex; align-items: center; gap: .5rem; }
-  .review-item { border-left: 3px solid #8294a2; padding: .4rem 1rem; margin: .8rem 0; }
-  .review-actions { display: flex; gap: .6rem; flex-wrap: wrap; }
-  .draft-row { display: flex; align-items: center; gap: .8rem; margin: .5rem 0; }
-  .muted { max-width: 65ch; }
+  .discovery { max-width: 1440px; margin: 0 auto; padding: clamp(1.25rem, 4vw, 4rem); color: #233332; }
+  .hero { padding: 1rem 0 2rem; } .eyebrow { color: #496d5a; font-size: .75rem; font-weight: 800; letter-spacing: .18em; } h1 { font-size: clamp(2.2rem, 4vw, 3.8rem); letter-spacing: -.04em; margin: .3rem 0; } .hero p:last-child { color: #52645e; max-width: 58ch; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 310px); gap: clamp(1.5rem, 4vw, 4rem); align-items: start; }
+  .workspace { min-width: 0; } .sidebar { border-left: 1px solid #d8e2dc; padding-left: 1.5rem; } .sticky { position: sticky; top: 2rem; } .sidebar h2 { font-size: 1.15rem; margin: .5rem 0 1.25rem; } .sidebar ul { padding: 0; list-style: none; display: grid; gap: .65rem; } .sidebar li { padding: .75rem; background: #f1f6f2; border-radius: .5rem; overflow-wrap: anywhere; }
+  .modes { display: flex; gap: .5rem; margin-bottom: 1rem; } button { cursor: pointer; font: inherit; border: 1px solid #a5b8ab; background: white; color: #234837; border-radius: .6rem; padding: .55rem .9rem; } button[aria-pressed="true"] { background: #e5efe8; border-color: #426b50; font-weight: 700; } button:disabled { opacity: .55; cursor: not-allowed; } .primary { color: white; background: #235b3c; border-color: #235b3c; padding: .8rem 1.25rem; font-weight: 700; } button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid #d48832; outline-offset: 2px; }
+  .searchbox, .editor, .card { background: white; border: 1px solid #d8e2dc; border-radius: 1rem; padding: clamp(1rem, 2.5vw, 2rem); box-shadow: 0 8px 30px #1c3b2910; } .searchbox label { font-size: 1.2rem; font-weight: 700; } textarea, input:not([type="checkbox"]), select { box-sizing: border-box; width: 100%; font: inherit; color: inherit; border: 1px solid #a4b8ac; border-radius: .5rem; padding: .65rem; background: white; } .searchbox textarea { display: block; margin: .8rem 0; font-size: 1.1rem; } .search-actions { display: flex; justify-content: space-between; align-items: center; gap: .75rem; } .search-actions span, .privacy, .muted, .footnote { color: #53675e; font-size: .9rem; } .privacy { margin-bottom: 0; }
+  .editor { margin-top: 1.5rem; } .editor-heading h2 { margin: 0; } .editor-heading p { color: #53675e; } .editor details { border-top: 1px solid #d8e2dc; padding: 1rem 0; } summary { cursor: pointer; font-weight: 700; } .proposal-details { background: #f1f6f2; border-radius: .5rem; padding: 1rem !important; } .proposal-status { color: #234837; background: #e7f1ea; padding: .7rem; border-radius: .5rem; font-weight: 700; } .proposal-field { border-top: 1px solid #d8e2dc; padding: .45rem 0; overflow-wrap: anywhere; } .proposal-field small { display: block; color: #52645e; } .name-group { margin: 1rem 0; } .name-group h3 { font-size: 1rem; } .name-row { display: flex; gap: .5rem; margin: .5rem 0; } .name-row input { flex: 1; min-width: 0; } .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin-top: 1rem; } .fields label { display: grid; gap: .35rem; } fieldset { border: 1px solid #d8e2dc; border-radius: .5rem; min-width: 0; } .choices { max-height: 11rem; overflow: auto; display: grid; gap: .35rem; } .choice { display: flex !important; gap: .5rem !important; align-items: center; } .confirm { display: flex; align-items: start; gap: .65rem; margin: 1.5rem 0; font-weight: 650; }
+  .caution { color: #634a17; background: #fff6df; padding: .7rem; border-radius: .5rem; } .error { background: #fff0ec; color: #852b20; padding: .9rem; border-radius: .5rem; } .loading { margin: 2rem 0; } .skeleton { border: 1px solid #d8e2dc; border-radius: 1rem; padding: 1.5rem; margin: .85rem 0; } .shimmer { height: 1rem; background: linear-gradient(100deg, #e7eee9 20%, #f7faf7 45%, #e7eee9 70%); background-size: 220% 100%; border-radius: .4rem; animation: pulse 1.8s ease-in-out infinite; margin: .7rem 0; } .title-line { width: 45%; height: 1.4rem; } .text-line { width: 95%; } .short-line { width: 60%; } @keyframes pulse { to { background-position: -220% 0; } } @media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }
+  .results { margin-top: 2rem; } .result-heading, .card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; } .cards { padding: 0; list-style: none; display: grid; gap: 1rem; } .card h3 { margin-top: 0; } .score { white-space: nowrap; font-weight: 800; color: #285a3d; } .score small { font-weight: 400; color: #52645e; } .facets { padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: .5rem; } .facets li { border-radius: 2rem; padding: .3rem .7rem; font-size: .9rem; } .positive { color: #165c38; background: #e3f4e9; } .negative { color: #a53232; background: #fceae8; } .uncertain { color: #614c21; background: #fff4d8; } .passage { border-left: 3px solid #9bbca6; padding: .15rem 1rem; margin: 1rem 0; } .passage p { white-space: pre-wrap; overflow-wrap: anywhere; } .open-document { display: inline-block; margin-top: .6rem; font-weight: 700; } a { color: #205a3c; } .footnote { margin-top: 1.5rem; } .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  @media (max-width: 800px) { .layout { display: flex; flex-direction: column-reverse; } .sidebar { border: 0; border-bottom: 1px solid #d8e2dc; padding: 0; width: 100%; } .sticky { position: static; } .workspace { width: 100%; } } @media (max-width: 480px) { .card-top { display: block; } }
 </style>
