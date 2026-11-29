@@ -5,8 +5,9 @@
   import LibraryPageHeading from '#lib/LibraryPageHeading.svelte';
   import PersonModal from '#lib/PersonModal.svelte';
   import UploadModal from '#lib/UploadModal.svelte';
+  import DocumentListItem from '#lib/DocumentListItem.svelte';
   import { currentUser, formatApiError, searchDocuments, taxonomySearchOptions, type Document, type ExactSearchResult, type User } from '#lib/api.ts';
-  import { documentAuthorSummary, documentStatusLabel, loadDocumentList } from '#lib/document-list-presenter.ts';
+  import { loadDocumentList } from '#lib/document-list-presenter.ts';
 
   let user: User | null = null;
   let taxonomyAvailable = false;
@@ -108,7 +109,6 @@
     await refreshDocuments();
   }
   function showToast(message: string) { toast = message; if (toastTimer) clearTimeout(toastTimer); toastTimer = setTimeout(() => toast = '', 5000); }
-  function formatDate(value: string) { return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value)); }
 </script>
 
 <svelte:head><title>Documents · Archive Lens</title></svelte:head>
@@ -145,10 +145,8 @@
       {:else}
         <div class="document-meta"><span>{totalDocuments} {totalDocuments === 1 ? 'document' : 'documents'}</span><div class="list-controls"><label class="page-size">Per page <select bind:value={pageSize} onchange={setPageSize}><option value={10}>10</option><option value={20}>20</option><option value={30}>30</option><option value={50}>50</option><option value={75}>75</option><option value={100}>100</option></select></label><button class:active={viewMode === 'cards'} class="view-toggle" type="button" aria-label="Grid view" title="Grid view" onclick={() => setView('cards')}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="2" width="6" height="6" rx="1"/><rect x="12" y="2" width="6" height="6" rx="1"/><rect x="2" y="12" width="6" height="6" rx="1"/><rect x="12" y="12" width="6" height="6" rx="1"/></svg></button><button class:active={viewMode === 'list'} class="view-toggle" type="button" aria-label="List view" title="List view" onclick={() => setView('list')}><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="3" height="3" rx=".5"/><rect x="7" y="3" width="11" height="3" rx=".8"/><rect x="2" y="8.5" width="3" height="3" rx=".5"/><rect x="7" y="8.5" width="11" height="3" rx=".8"/><rect x="2" y="14" width="3" height="3" rx=".5"/><rect x="7" y="14" width="11" height="3" rx=".8"/></svg></button><button class="text-button" onclick={refreshDocuments}>Refresh</button></div></div>
         <section class:document-list={viewMode === 'list'} class="document-grid" aria-label="Documents">
-          {#each documents as document}<button class="document-card document-card-button" type="button" onclick={() => goto(`/documents/${document.id}`)} aria-label={`Open ${document.title}`}>
-            <div class="document-visual">{#if thumbnailUrls[document.id]}<img class="document-thumbnail" src={thumbnailUrls[document.id]} alt="" />{:else}<span class="paper-lines" aria-hidden="true"></span>{/if}<span class:ready={['Ready', 'Transcribed'].includes(documentStatusLabel(document))} class:failed={documentStatusLabel(document) === 'Needs attention'} class="status">{documentStatusLabel(document)}</span></div>
-            <div class="document-copy"><p class="document-type">{document.document_type}</p><h2>{document.title}</h2><div class="document-authors"><strong>{(document.authors?.length ?? 0) === 1 ? 'Author' : 'Authors'}</strong><div class="author-summary"><span class="author-avatars">{#each (document.authors ?? []).slice(0, 3) as author}<span class="mini-person-avatar">{#if authorPortraitUrls[author.id]}<img src={authorPortraitUrls[author.id]} alt="" />{:else}{author.first_name[0]}{author.last_name[0] ?? ''}{/if}</span>{/each}</span><span>{documentAuthorSummary(document)}</span></div></div><small>Added {formatDate(document.created_at)}</small></div>
-          </button>{/each}
+          {#each documents as document (document.id)}<DocumentListItem {document} title={document.title} href={`/documents/${document.id}`}
+            thumbnailUrl={thumbnailUrls[document.id]} {authorPortraitUrls} />{/each}
         </section>
         {#if totalPages > 1}<nav class="pagination" aria-label="Document pages"><button class="button quiet" type="button" disabled={currentPage <= 1} onclick={() => setPage(currentPage - 1)}>Previous</button><span>Page {currentPage} of {totalPages}</span><button class="button quiet" type="button" disabled={currentPage >= totalPages} onclick={() => setPage(currentPage + 1)}>Next</button></nav>{/if}
       {/if}

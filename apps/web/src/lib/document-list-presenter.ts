@@ -1,11 +1,14 @@
-import { getArtifact, getPersonPortrait, listDocuments, type Document } from './api.ts';
+import { getArtifact, getDocument, getPersonPortrait, listDocuments, type Document } from './api.ts';
 
-type Dependencies = {
-  list: typeof listDocuments;
+type PresentationDependencies = {
   artifact: typeof getArtifact;
   portrait: typeof getPersonPortrait;
 };
-const defaults: Dependencies = { list: listDocuments, artifact: getArtifact, portrait: getPersonPortrait };
+type ListDependencies = PresentationDependencies & { list: typeof listDocuments };
+type DetailDependencies = PresentationDependencies & { document: typeof getDocument };
+const presentationDefaults: PresentationDependencies = { artifact: getArtifact, portrait: getPersonPortrait };
+const listDefaults: ListDependencies = { ...presentationDefaults, list: listDocuments };
+const detailDefaults: DetailDependencies = { ...presentationDefaults, document: getDocument };
 
 export function documentStatusLabel(document: Document): string {
   if (document.artifact_processing_state === 'failed' || document.transcription_processing_state === 'failed') return 'Needs attention';
@@ -24,14 +27,13 @@ export function documentAuthorSummary(document: Document): string {
   return authors.length === 1 ? first : `${first} and ${authors.length - 1} more`;
 }
 
-export async function loadDocumentList(page: number, pageSize: number, dependencies: Dependencies = defaults) {
-  const result = await dependencies.list(page, pageSize);
-  const thumbnailResults = await Promise.allSettled(result.items.map(async (document) =>
+async function loadPresentation(documents: Document[], dependencies: PresentationDependencies) {
+  const thumbnailResults = await Promise.allSettled(documents.map(async (document) =>
     [document.id, (await dependencies.artifact(document.id, 'thumbnail')).url] as const));
   const thumbnailUrls = Object.fromEntries(thumbnailResults
     .filter((item): item is PromiseFulfilledResult<readonly [string, string]> => item.status === 'fulfilled')
     .map((item) => item.value));
-  const authors = result.items.flatMap((document) => document.authors ?? [])
+  const authors = documents.flatMap((document) => document.authors ?? [])
     .filter((author) => author.portrait_state === 'available');
   const uniqueAuthors = [...new Map(authors.map((author) => [author.id, author])).values()];
   const portraitResults = await Promise.allSettled(uniqueAuthors.map(async (author) =>
@@ -39,5 +41,22 @@ export async function loadDocumentList(page: number, pageSize: number, dependenc
   const authorPortraitUrls = Object.fromEntries(portraitResults
     .filter((item): item is PromiseFulfilledResult<readonly [string, string]> => item.status === 'fulfilled')
     .map((item) => item.value));
-  return { page: result, thumbnailUrls, authorPortraitUrls };
+  return { thumbnailUrls, authorPortraitUrls };
+}
+
+export async function loadDocumentList(page: number, pageSize: number, dependencies: ListDependencies = listDefaults) {
+  const result = await dependencies.list(page, pageSize);
+  return { page: result, ...await loadPresentation(result.items, dependencies) };
+}
+
+export async function loadDocumentDetails(documentIDs: string[], dependencies: DetailDependencies = detailDefaults) {
+  const uniqueIDs = [...new Set(documentIDs)];
+  const settled = await Promise.allSettled(uniqueIDs.map(async (id) => {
+    const document = await dependencies.document(id);
+    if (document.id !== id) throw new Error('document identity mismatch');
+    return document;
+  }));
+  const documents = Object.fromEntries(settled.flatMap((item) => item.status === 'fulfilled' ? [[item.value.id, item.value]] : []));
+  const missingDocumentIDs = uniqueIDs.filter((id) => documents[id] === undefined);
+  return { documents, missingDocumentIDs, ...await loadPresentation(Object.values(documents), dependencies) };
 }

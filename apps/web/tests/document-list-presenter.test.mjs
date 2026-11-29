@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { documentAuthorSummary, documentStatusLabel, loadDocumentList } from '../src/lib/document-list-presenter.ts';
+import { documentAuthorSummary, documentStatusLabel, loadDocumentDetails, loadDocumentList } from '../src/lib/document-list-presenter.ts';
 
 const base = { id: 'document-1', upload_state: 'created', artifact_processing_state: 'queued', transcription_processing_state: 'queued', authors: [] };
 
@@ -50,6 +50,28 @@ test('missing preview assets do not discard the document list', async () => {
   });
   assert.equal(result.page, page);
   assert.deepEqual(result.thumbnailUrls, {});
+});
+
+test('search-result details fetch authorized documents and optional thumbnails and portraits', async () => {
+  const calls = [];
+  const author = { id: 'person-1', first_name: 'Ada', last_name: 'Lovelace', portrait_state: 'available' };
+  const document = { ...base, title: 'A letter', authors: [author] };
+  const result = await loadDocumentDetails(['document-1', 'document-1', 'missing'], {
+    document: async (id) => {
+      calls.push(['document', id]);
+      if (id === 'missing') throw new Error('not available');
+      return document;
+    },
+    artifact: async (...args) => { calls.push(['artifact', ...args]); return { url: '/thumbnail' }; },
+    portrait: async (...args) => { calls.push(['portrait', ...args]); return { url: '/portrait' }; }
+  });
+  assert.deepEqual(Object.keys(result.documents), ['document-1']);
+  assert.deepEqual(result.missingDocumentIDs, ['missing']);
+  assert.deepEqual(result.thumbnailUrls, { 'document-1': '/thumbnail' });
+  assert.deepEqual(result.authorPortraitUrls, { 'person-1': '/portrait' });
+  assert.deepEqual(calls, [
+    ['document', 'document-1'], ['document', 'missing'], ['artifact', 'document-1', 'thumbnail'], ['portrait', 'person-1', 'thumbnail']
+  ]);
 });
 
 test('a list request failure propagates rather than returning an empty list', async () => {
