@@ -8,3 +8,8 @@
 **/*.pyc
 **/.venv
 old-code
+# Never send operator credentials/provider routing to a build daemon.
+**/.env*
+workers/python/model-providers.yaml
+**/*secret*.yaml
+**/*secret*.json

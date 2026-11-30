@@ -1,0 +1,33 @@
+# Production GPU variant: no CUDA base image. Runtime compatibility with the
+# NVIDIA host driver and Paddle's cu126 wheel must be smoke-tested on a GPU.
+FROM python:3.11-slim
+LABEL org.opencontainers.image.source="https://git.gladden.dev/ryan.gladden/archivelens"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PADDLE_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLEX_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLEX_CACHE_DIR=/tmp/paddlex/temp \
+    PADDLE_PDX_CACHE_HOME=/var/lib/archivelens/paddle-cache \
+    PADDLE_HUB_HOME=/var/lib/archivelens/paddle-cache/official_models \
+    HUB_HOME=/var/lib/archivelens/paddle-cache/official_models \
+    TMPDIR=/tmp TMP=/tmp TEMP=/tmp XDG_CACHE_HOME=/tmp/cache FLAGS_use_mkldnn=0
+
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 libgomp1 \
+        libreoffice-writer-nogui fonts-dejavu-core fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+COPY workers/python/requirements.txt /tmp/requirements.txt
+# Install the pinned GPU wheel rather than the CPU package. The wheel's
+# transitive runtime dependencies are resolved at build time, not on the host.
+RUN pip install --no-cache-dir --index-url https://www.paddlepaddle.org.cn/packages/stable/cu126/ paddlepaddle-gpu==3.3.1 \
+    && sed '/^paddlepaddle==/d' /tmp/requirements.txt > /tmp/requirements.gpu.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.gpu.txt
+RUN mkdir -p /var/lib/archivelens/paddle-cache/official_models /tmp/paddlex/temp /tmp/cache \
+    && chown -R 65532:65532 /var/lib/archivelens/paddle-cache /tmp/paddlex /tmp/cache
+COPY workers/python/archive_worker ./archive_worker
+COPY config/classification-taxonomy.example.yaml /etc/archivelens/classification-taxonomy.yaml
+EXPOSE 8000
+USER 65532:65532
+CMD ["python", "-m", "uvicorn", "archive_worker.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
