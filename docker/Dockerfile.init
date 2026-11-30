@@ -1,6 +1,0 @@
-FROM postgres:17-alpine
-LABEL org.opencontainers.image.source="https://git.gladden.dev/ryan.gladden/archivelens"
-COPY deploy/postgres-init/000-extensions.sql /migrations/extensions.sql
-COPY apps/server/migrations/*.up.sql /migrations/up/
-COPY docker/init-db.sh /usr/local/bin/init-db
-ENTRYPOINT ["/bin/sh", "/usr/local/bin/init-db"]
