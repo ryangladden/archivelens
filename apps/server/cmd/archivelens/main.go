@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -26,6 +27,18 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--healthcheck" {
+		client := &http.Client{Timeout: 3 * time.Second}
+		response, err := client.Get("http://127.0.0.1:8080/health/ready")
+		if err != nil {
+			os.Exit(1)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		return
+	}
 	zerolog.TimeFieldFormat = time.RFC3339Nano
 	log.Logger = zerolog.New(os.Stdout).With().Timestamp().Logger()
 
@@ -38,6 +51,12 @@ func main() {
 		safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("invalid classification taxonomy configuration")
 	}
 	jobs.SetActiveClassificationTaxonomy(taxonomy)
+	webDir := os.Getenv("WEB_STATIC_DIR")
+	if webDir != "" {
+		if info, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil || !info.Mode().IsRegular() {
+			log.Fatal().Msg("static web entrypoint unavailable")
+		}
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -143,6 +162,7 @@ func main() {
 		discoveryPreview,
 		httpapi.WithTaxonomySearch(taxonomySearch),
 		httpapi.WithDiscoveryQueryV1(discoveryQueryV1),
+		httpapi.WithStaticWeb(webDir),
 	)
 	server := &http.Server{
 		Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 10 * time.Second,

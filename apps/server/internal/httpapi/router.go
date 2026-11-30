@@ -14,6 +14,7 @@ type RouterOption func(*routerOptions)
 type routerOptions struct {
 	taxonomySearch   *TaxonomySearchHandler
 	discoveryQueryV1 *DiscoveryQueryV1Handler
+	staticWebDir     string
 }
 
 func WithTaxonomySearch(handler *TaxonomySearchHandler) RouterOption {
@@ -22,6 +23,10 @@ func WithTaxonomySearch(handler *TaxonomySearchHandler) RouterOption {
 
 func WithDiscoveryQueryV1(handler *DiscoveryQueryV1Handler) RouterOption {
 	return func(options *routerOptions) { options.discoveryQueryV1 = handler }
+}
+
+func WithStaticWeb(dir string) RouterOption {
+	return func(options *routerOptions) { options.staticWebDir = dir }
 }
 
 func NewRouter(
@@ -47,6 +52,9 @@ func NewRouter(
 	router := gin.New()
 	router.Use(RequestID())
 	router.Use(safeRecovery())
+	if options.staticWebDir != "" {
+		router.NoRoute(staticWebHandler(options.staticWebDir))
+	}
 	router.GET("/health/live", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	router.GET("/health/ready", func(c *gin.Context) {
 		if err := db.Ping(c.Request.Context()); err != nil {
