@@ -1,7 +1,10 @@
 # Containerized deployment
 
-Archive Lens development runs as a group of containers. The repository builds separate API,
-frontend, and Python-worker images; infrastructure services use existing images.
+The image-only alpha deployment is documented in [`docker/README.md`](../docker/README.md); repository-root `compose.prod.yaml` builds `0.0.1` server, ML CPU and ML GPU release images. Production deployment and migration remain separately authorized. The server image embeds a static SvelteKit SPA; the image-only Compose stack owns VectorChord and Valkey, but uses external RustFS plus a one-shot bucket/CORS initializer. The GPU build uses approximately **4.53 GB of compressed image blobs and 8.01 GB of uncompressed layers**; Docker reports 12.54 GB of local image storage accounting for both. It exceeds the provisional ~3 GB transfer target and has not been validated on an NVIDIA runtime; do not claim a GPU release-ready image from a successful build. The target host must supply driver and Container Toolkit support for real GPU inference. Operators supply private provider routing and secrets by mounts/env files; model and taxonomy choice must satisfy existing validators and stored-profile compatibility. No database backup procedure has been selected, so existing production data cannot be assumed recoverable after migration.
+
+Archive Lens development runs as a group of containers. Development builds separate API,
+frontend, and Python-worker images; the alpha production release combines the static frontend
+and API in the server image and has CPU/GPU worker variants. Infrastructure services use existing images.
 
 ## Containers
 
@@ -31,8 +34,7 @@ development bucket, reapply the CORS configuration with
 
 #### `api`
 
-The API image contains the Go API and job dispatcher. It is the control plane and the only
-application container with direct access to PostgreSQL/VectorChord, Valkey, and RustFS.
+The production server image contains the Go API, job dispatcher and static frontend; the development API image also contains the frontend assets, but development normally runs a separate Vite server. The API is the control plane and the only application container with direct access to PostgreSQL/VectorChord, Valkey, and RustFS.
 
 It:
 
@@ -43,8 +45,7 @@ It:
 
 #### `web`
 
-The web image runs the SvelteKit frontend and proxies `/api` requests to the API container in
-development. It has no database, queue, object-storage, or worker service credentials.
+The separate web image runs the SvelteKit Vite development server and proxies `/api` requests to the API in development. Production serves its static web build from the Go server image, with same-origin `/api`; it does not run Vite or a separate Node web service.
 
 #### `python-worker`
 
@@ -124,7 +125,7 @@ The active canonical SHA-256 hash and per-label definition hashes are recorded w
 
 Development Compose uses the non-secret `config/classification-taxonomy.dev.yaml`: default catalogs included, emotion threshold `0.5`, theme threshold `0.5`, and direct scoring for both categories (`gated: false`). These values preserve the prior worker-local classification settings while keeping them separate from provider routing. The Compose-rendered API and worker mounts point to the same absolute source file, read-only, at `/etc/archivelens/classification-taxonomy.yaml`; Go and Python loaders have been verified against that file and report the same effective taxonomy hash.
 
-The development Compose stack currently sets `DISCOVERY_QUERY_V1_ENABLED=true`; this is a development-only rollout. The Go default and other deployment defaults remain false unless explicitly enabled. The separate assisted-criteria alpha gate remains independently controlled.
+The development Compose stack explicitly enables `DISCOVERY_QUERY_V1_ENABLED`; the assisted-criteria gate is separate and requires it. Application defaults remain false. A deployment that intentionally ships the alpha search enabled must set `DISCOVERY_QUERY_V1_ENABLED=true` and, if assisted entry is included, `DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED=true` in its **private deployment configuration**. Do not infer production settings from development Compose. Disabling assisted entry preserves manual search; disabling query v1 removes the confirmed query routes. The older preview, Person and taxonomy pilot gates are independent.
 
 `DISCOVERY_INTERPRET_PREVIEW` is **false by default** in Compose and Go. Turning
 it on adds only the authenticated, password-reset-protected interpretation
@@ -181,34 +182,7 @@ The development Compose file mounts all current migrations into PostgreSQL initi
 a fresh volume. This does not migrate an existing volume. Existing installations must apply
 ordered migrations explicitly before starting an incompatible API version. A production
 deployment should use a dedicated migration step rather than relying on initialization mounts.
-The ordered migration set currently includes `000041_secondary_classification_scores.up.sql`. Existing databases must apply only unapplied migrations in order after checking their actual current version. Development is verified at 000041; migrations 000039–000041 were tested on disposable PostgreSQL before being applied there. Migration 000039 adds embedding-space identity. Migration 000040 adds the assessed-label manifest to classification runs and backfills known keys on historical runs. Migration 000041 persists new secondary-candidate scores and removes historical secondary-label completeness claims that cannot be proven from stored scores; it does not reconstruct missing candidate scores or change historical selected labels. These migrations are mounted for fresh Compose volumes but do not migrate an existing volume. Apply only after separate approval, reviewing each migration, and verifying the target database is exactly at the preceding migration. The later migrations add continuous text, reviewable
-suggestions, recovered lines/drafts, segment classification, durable embeddings, and profile-specific
-HNSW indexes; migration 000031 adds private, preview-gated Discovery review drafts,
-and 000032 adds a private per-user self Person designation. Migration 000032 was applied
-only to the existing development database before the Person-context API/web deployment;
-other existing installations still need it. The existing development database has
-received 000033 for explicit date precision and then explicitly received 000034
-for internal short-lived Discovery result references. These tables are not a search
-release; other existing databases must apply unapplied migrations in order. The
-development API alone was rebuilt through `7f962f8` after checking zero active
-jobs and migration 000034. Its opt-in expired-window cleanup remains off;
-web, worker and backing services were not recreated, and the public Discovery
-search route remains absent. Migrations 000035 and 000036 introduce non-text classified source revision IDs
-and a keyed full-content/bounded-citation witness on temporary window items;
-each retires older classified windows without the required proof. Both were
-explicitly applied to the existing development database, after checking zero
-nonterminal jobs and zero window rows. The development API alone was subsequently rebuilt through `ce05303` after checking zero
-nonterminal jobs, migrations 000035–000036, and zero window rows. Web, worker and backing
-services were not rebuilt; cleanup remains off and the search POST remains 404.
-Two later complete-current-run private checks were pushed and the development API
-alone was rebuilt through `7460845` after the same zero-job/migration preflight.
-Readiness and `/discovery` returned 200; anonymous diagnostics returned 401 and
-Discovery search POST 404. Other services were not rebuilt. The later tested
-`d13146f` in-process label checker has not been rebuilt into the API; pushing
-it or documentation is not deployment. See the [Discovery agent handoff](discovery-agent-handoff.md)
-for the current internal/release boundary.
-Compose initialization mounts do not migrate an existing volume. Rebuild the Python
-worker when its dependencies or image configuration change.
+The ordered set currently ends at `000041_secondary_classification_scores.up.sql`. Development was verified at 000041; **production migration state has not been established here**. Inventory each target database, review the missing migrations and apply only those in order after separately approved backup and migration steps. Migration 000039 adds embedding-space identity; 000040 adds assessed-label manifests and historical backfill; 000041 persists new secondary-candidate scores and repairs historical completeness claims without reconstructing missing scores. Migrations 000034–000038 add optional internal window and witness storage; schema alone does not grant a public cursor. Consult the SQL files and the [Discovery handoff](discovery-agent-handoff.md) rather than old image/rebuild anecdotes. Rebuild the worker for dependency or image-configuration changes.
 
 Infrastructure image upgrades should be tested against the supported application version. Model upgrades create new provider or derived-data versions and must not overwrite prior transcription, embedding, or classification results. Summarization is not implemented yet.
 

@@ -1,6 +1,6 @@
-# Discovery search: planned contract and implementation checklist
+# Historical Discovery search plan (deferred general path)
 
-**Status: the broad natural-language Discovery design remains unreleased; Phase 1 interpreter is gated. A separate, explicitly selected taxonomy-label pilot is usable only in development.**
+**Status: design history, not the current confirmed-query specification.** The gated `/api/v1/discovery/query` and assisted proposals are implemented separately; see [query v1](discovery-query-v1-spec.md), [assisted entry](discovery-assisted-criteria-alpha-spec.md) and [current status](current-status-roadmap.md). This older automatic/cursor plan describes deferred `/api/v1/discovery/search` behavior. Its dated deployment and model-status paragraphs below are historical snapshots, not current rollout instructions.
 
 **Current cost-control direction:** the default-off-in-code, authenticated exact-label taxonomy OR search and ticket-only checked continuation are committed locally. Migration 000038, separate keys, cleanup and the taxonomy gate are in place **only in the development pilot**; the reported API-only rebuild included `eaab0dd`. The owner reports a useful lead opening its cited source in a real browser. The larger contract and chronological checklist below remain a future product target, **not** authorization for general `/api/v1/discovery/search`, interpretation completeness, another environment or production release. Stop cursor infrastructure work; no natural-language story discovery, semantic percentages, Person/ANN cursors, saved searches, narratives, Collections, new weights or further relationship/date breadth is implied.
 

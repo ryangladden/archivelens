@@ -1,6 +1,6 @@
-# Discovery execution plan: finish one safe search path
+# Historical Discovery execution plan (deferred automatic/cursor path)
 
-**Status:** Working implementation sequence, not a release approval. The [Discovery search plan](discovery-search-plan.md) defines the product and phase gates; the [draft result contract](discovery-result-contract.md) defines response invariants. This document is a focused execution checklist for finishing Phases 1–3, then proceeding through Phases 4–6. Where a draft example or older status paragraph conflicts with a newer validated decision, reconcile the contract **before** exposing a route. Do not interpret a checked box here as permission to release.
+**Status:** Earlier implementation sequence, not the active `/api/v1/discovery/query` release checklist or a release approval. For the implemented confirmed path see [query v1](discovery-query-v1-spec.md), [assisted entry](discovery-assisted-criteria-alpha-spec.md) and [the handoff](discovery-agent-handoff.md). Dated deployment claims below are historical checkpoints. The [Discovery search plan](discovery-search-plan.md) defines the product and phase gates; the [draft result contract](discovery-result-contract.md) defines response invariants. This document is a focused execution checklist for finishing Phases 1–3, then proceeding through Phases 4–6. Where a draft example or older status paragraph conflicts with a newer validated decision, reconcile the contract **before** exposing a route. Do not interpret a checked box here as permission to release.
 
 ## Cost-control scope decision
 

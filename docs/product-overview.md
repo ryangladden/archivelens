@@ -17,8 +17,9 @@ Users upload documents, associate them with Persons, inspect transcriptions and 
 - Browse and upload supported images, PDFs, and typed documents; view source pages or continuous text beside transcription where applicable.
 - Manage Persons, author/mention associations, portraits, and gender-aware relationships.
 - Review OCR corrections, update text where authorized, accept or reject Person/relationship suggestions, recover omitted OCR lines, and re-transcribe while retaining history.
-- Inspect classification and processing stages, retry/administer jobs, and search using exact, optional fuzzy, or separate semantic modes.
+- Inspect classification and processing stages, retry/administer jobs, and search using exact, optional fuzzy, or separate indexed semantic modes.
+- In deployments with Discovery enabled, describe a search for editable LLM-assisted criteria or use Manual Search, confirm the final criteria explicitly, and inspect checked document evidence, scores in points and source-linked passages. Assistance alone never searches documents.
 
 ## Planned experiences
 
-Natural-language query parsing, hybrid ranking and structured search filters, document date/location suggestions, collaboration and collections, audio processing, and summarization remain future work. Search and classification are already implemented independently; classification results are not yet used as search filters. See [current status and roadmap](current-status-roadmap.md).
+Saved Discovery searches, generic page-two cursors, calibrated relevance, document date/location suggestions, collaboration, collections, audio processing, and summarization remain future work. Confirmed Discovery queries can use current classification as checked evidence within the currently classified cohort; unassessed documents are not verified nonmatches. See [current status and roadmap](current-status-roadmap.md).

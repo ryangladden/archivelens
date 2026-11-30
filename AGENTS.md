@@ -41,7 +41,7 @@ segmentation, and reviewable Person suggestions. If PDFium returns no meaningful
 page, it renders per-page previews and transcription sources and PaddleOCR runs on CPU. Images use the per-page preview and PaddleOCR
 path. Transcription versions, spans, pages, and page-span links are stored in PostgreSQL.
 
-Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and semantic search are implemented separately; Discovery interpretation and diagnostics remain gated, review-only experiences, **not** document search. A separate, default-off explicit-label taxonomy search is enabled only in the development pilot; it returns checked, source-linked leads, not natural-language Discovery results. Audio remains future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
+Normalization uses deployment-configured providers (Ollama by default); Compose does not manage Ollama. It produces versioned normalized spans and reviewable suggestions. Segmentation creates overlapping whole-span windows, after which classification and embeddings run as independent versioned stages. Exact/fuzzy and indexed semantic search are separate from the gated, confirmed `/api/v1/discovery/query` search, which ranks permission-checked document evidence and can use exact, profile-matched context similarity. Assisted interpretation proposes editable criteria only; users must explicitly confirm before document search. Older interpretation/diagnostic previews and the separately gated taxonomy and Person pilots do not grant general `/api/v1/discovery/search` or Person/ANN cursor delivery. Audio remains future work. For verified feature status and remaining operational/test work, see [`docs/current-status-roadmap.md`](docs/current-status-roadmap.md).
 
 ## Database migrations
 
@@ -57,14 +57,7 @@ Compose mounts every current migration for a fresh PostgreSQL volume. Any existi
 
 ## Discovery handoff
 
-Read [`docs/discovery-agent-handoff.md`](docs/discovery-agent-handoff.md) first for the
-current pushed/deployed/migration boundaries, narrow internal cursor implementation,
-confirmed remaining blockers and safe next steps. Follow the canonical
-[`docs/discovery-search-plan.md`](docs/discovery-search-plan.md),
-[`docs/discovery-execution-plan.md`](docs/discovery-execution-plan.md),
-[`docs/discovery-result-contract.md`](docs/discovery-result-contract.md), and
-[`docs/discovery-classified-window-witness-proposal.md`](docs/discovery-classified-window-witness-proposal.md)
-before changing Discovery retrieval or delivery. Development diagnostics are not a search release; there is no general `/api/v1/discovery/search` route. Only the separately gated taxonomy-only checked result path was piloted in development. Generic classified pages and Person- or ANN-dependent cursors remain blocked.
+Read [`docs/discovery-agent-handoff.md`](docs/discovery-agent-handoff.md) for the current boundaries. For confirmed-query retrieval and assisted proposals follow [`docs/discovery-query-v1-spec.md`](docs/discovery-query-v1-spec.md) and [`docs/discovery-assisted-criteria-alpha-spec.md`](docs/discovery-assisted-criteria-alpha-spec.md). The older [`Discovery search plan`](docs/discovery-search-plan.md), [`execution plan`](docs/discovery-execution-plan.md), [`general result contract`](docs/discovery-result-contract.md) and [`classified-window witness proposal`](docs/discovery-classified-window-witness-proposal.md) are historical/deferred guidance for their respective internal paths, not instructions to wire those paths into confirmed query. There is no general `/api/v1/discovery/search` route; generic classified pages and Person- or ANN-dependent cursors remain blocked.
 
 ## Worker and PaddleOCR rules
 

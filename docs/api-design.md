@@ -264,10 +264,13 @@ The following resource groups and operations remain planned: session refresh, pa
 profile editing, collaborators, collections, segment retrieval, enrichment retrieval, Person
 metadata suggestions, and date/location suggestions. Planned routes must be added to this
 document only when their server authorization and behavior are implemented.
-The [draft Discovery search-result contract](discovery-result-contract.md)
-proposes a future document-level response, not a public route.
+The [older general Discovery result contract](discovery-result-contract.md) remains a deferred design; it does not describe the implemented confirmed query route.
 
 ## Implemented search
+
+Authenticated, separately gated `GET /api/v1/discovery/query/options`, `POST /api/v1/discovery/query`, and (when assisted entry is enabled) `POST /api/v1/discovery/query/suggestions` implement the confirmed form and proposal-only LLM entry. Query suggestions cannot retrieve or authorize documents; only an explicitly confirmed criteria request runs permission-checked, bounded scoring and source-linked result delivery. Manual Search makes no interpretation-model calls. See [confirmed query v1](discovery-query-v1-spec.md) and [assisted entry](discovery-assisted-criteria-alpha-spec.md) for the precise request, response, work limits and coverage semantics. These are separate from `/api/v1/search` and the older preview and taxonomy/Person pilots. There is no general `/api/v1/discovery/search` route.
+
+### Older interpretation-only preview and pilots
 
 The opt-in `POST /api/v1/discovery/interpret` preview is disabled by default
 (`DISCOVERY_INTERPRET_PREVIEW=false`). When enabled, it requires a session and

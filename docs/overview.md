@@ -14,12 +14,15 @@ Archive Lens is an open-source, self-hostable archive for narrative documents. I
 - [Public API design](api-design.md) — browser-facing resources and API conventions.
 - [Worker protocol](worker-protocol.md) — durable job lifecycle and service-to-service communication.
 - [Error handling and logging](error-handling-and-logging.md) — safe public errors and diagnostic conventions.
-- [Search design](search-design.md) — implemented exact/fuzzy/semantic search and Discovery status.
-- [Discovery search plan](discovery-search-plan.md) — planned natural-language search contract, UX, saving, ranking, and delivery gates.
-- [Discovery agent handoff](discovery-agent-handoff.md) — concise current development/migration boundary, internal witness status, and safe next steps for a fresh contributor.
+- [Search design](search-design.md) — exact/fuzzy/indexed-semantic search versus confirmed Discovery query.
+- [Discovery query v1](discovery-query-v1-spec.md) — active confirmed-query retrieval, scoring, bounds, coverage and citations.
+- [Assisted criteria alpha](discovery-assisted-criteria-alpha-spec.md) — proposal-only interpretation, validation and review boundary.
+- [Discovery agent handoff](discovery-agent-handoff.md) — concise active-path and deployment/migration boundary.
 - [Frontend design](frontend-design.md) — application areas and viewer behavior.
 - [Current status and roadmap](current-status-roadmap.md) — current capabilities, operational caveats, and remaining work.
 - [Architecture decisions](decisions/README.md) — open cross-cutting decisions.
-- [Query prompt](query-prompt.md) — historical draft, superseded by the Discovery search plan; not active in search.
+### Historical and deferred Discovery design
+
+The [older Discovery search plan](discovery-search-plan.md), [execution plan](discovery-execution-plan.md), [general result contract](discovery-result-contract.md), [classified-window witness proposal](discovery-classified-window-witness-proposal.md), and [query prompt](query-prompt.md) preserve earlier design decisions and unsupported paths. They are **not** the current confirmed-query runbook. Keep them as reference when modifying old private readers or planning cursors; avoid copying their outdated feature-status claims into current documentation.
 
 The implementation and migrations are authoritative. These documents distinguish implemented behavior from proposals; planned material must not be read as an available API, file type, processing stage, or user experience.
