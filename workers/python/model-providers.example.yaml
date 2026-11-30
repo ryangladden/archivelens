@@ -1,6 +1,8 @@
-# Example worker-only provider routing. Copy this file to an operator-managed
-# path, set WORKER_MODEL_CONFIG_FILE and WORKER_MODEL_CONFIG_PATH, and provide
-# referenced credentials through the worker container environment.
+# Example worker-only provider routing. Copy to a private operator-managed
+# path. For image-only Compose, set MODEL_PROVIDER_CONFIG_FILE to that host path;
+# Compose sets WORKER_MODEL_CONFIG_PATH inside the worker. Development Compose
+# instead uses WORKER_MODEL_CONFIG_FILE. Supply referenced credentials only in
+# the worker secrets environment file, not in this YAML or the server container.
 version: 1
 providers:
   local_ollama:

@@ -45,10 +45,15 @@ def _load_file(path: str | os.PathLike[str] | None) -> dict[str, Any]:
     if selected:
         file = Path(selected)
     else:
-        candidates = [Path("/etc/archivelens/classification-taxonomy.yaml"), Path(__file__).resolve().parents[3] / "config/classification-taxonomy.example.yaml"]
-        file = next((candidate for candidate in candidates if candidate.is_file()), None)
-        if file is None:
-            return {"version": 1, "classification": {}}
+        packaged = Path("/etc/archivelens/classification-taxonomy.yaml")
+        if packaged.is_file():
+            file = packaged
+        else:
+            parents = Path(__file__).resolve().parents
+            repository_example = parents[3] / "config/classification-taxonomy.example.yaml" if len(parents) > 3 else None
+            file = repository_example if repository_example is not None and repository_example.is_file() else None
+            if file is None:
+                return {"version": 1, "classification": {}}
     try:
         raw = file.read_bytes()
         if not 1 <= len(raw) <= MAX_CONFIG_BYTES:

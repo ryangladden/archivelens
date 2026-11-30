@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+import archive_worker.classification_taxonomy as taxonomy_config
 from archive_worker.classification_taxonomy import (
     TaxonomyConfigurationError,
     load_effective_taxonomy,
@@ -17,6 +18,24 @@ def test_default_effective_taxonomy_has_shared_go_identity_and_authored_query_cr
     assert value["themes"]["gated"] is False
     assert "author's expressed emotional tone" in value["emotions"]["base_tags"]["joy"]["query"]
     assert "central" in value["themes"]["theme_tags"]["family_life"]["query"]
+
+
+def test_packaged_taxonomy_loads_from_shallow_container_path(monkeypatch):
+    """The image puts the module under /app, which has no parents[3]."""
+    example = (Path(__file__).resolve().parents[3] / "config/classification-taxonomy.example.yaml").read_bytes()
+    packaged = Path("/etc/archivelens/classification-taxonomy.yaml")
+    monkeypatch.delenv("CLASSIFICATION_TAXONOMY_CONFIG_PATH", raising=False)
+    monkeypatch.setattr(taxonomy_config, "__file__", "/app/archive_worker/classification_taxonomy.py")
+    monkeypatch.setattr(Path, "is_file", lambda path: path == packaged)
+    monkeypatch.setattr(Path, "read_bytes", lambda path: example if path == packaged else b"")
+    assert taxonomy_config._load_file(None)["classification"]["emotions"]["gated"] is True
+
+
+def test_shallow_container_path_without_packaged_taxonomy_does_not_raise(monkeypatch):
+    monkeypatch.delenv("CLASSIFICATION_TAXONOMY_CONFIG_PATH", raising=False)
+    monkeypatch.setattr(taxonomy_config, "__file__", "/app/archive_worker/classification_taxonomy.py")
+    monkeypatch.setattr(Path, "is_file", lambda path: False)
+    assert taxonomy_config._load_file(None) == {"version": 1, "classification": {}}
 
 
 def test_defaults_can_be_overridden_field_by_field_when_excluded(tmp_path: Path):
