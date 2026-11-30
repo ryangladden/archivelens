@@ -41,6 +41,38 @@ func main() {
 	}
 	zerolog.TimeFieldFormat = time.RFC3339Nano
 	log.Logger = zerolog.New(os.Stdout).With().Timestamp().Logger()
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--init-db":
+			url := os.Getenv("DATABASE_URL")
+			if url == "" {
+				log.Fatal().Msg("DATABASE_URL is required for database initialization")
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			if err := database.Migrate(ctx, url); err != nil {
+				safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("database initialization failed; inspect schema before retry")
+			}
+			log.Info().Msg("database migration state verified")
+			return
+		case "--init-storage":
+			endpoint, bucket, key, secret, origin := os.Getenv("S3_ENDPOINT"), os.Getenv("S3_BUCKET"), os.Getenv("S3_ADMIN_ACCESS_KEY_ID"), os.Getenv("S3_ADMIN_SECRET_ACCESS_KEY"), os.Getenv("APP_ORIGIN")
+			if endpoint == "" || bucket == "" || key == "" || secret == "" || origin == "" {
+				log.Fatal().Msg("storage initialization configuration is incomplete")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			region := os.Getenv("S3_REGION")
+			if region == "" {
+				region = "us-east-1"
+			}
+			if err := storage.InitializeBucket(ctx, storage.NewBucketInitializer(endpoint, region, key, secret), bucket, origin); err != nil {
+				safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("storage initialization failed")
+			}
+			log.Info().Msg("bucket and CORS initialization verified")
+			return
+		}
+	}
 
 	cfg, err := config.Load()
 	if err != nil {
