@@ -41,16 +41,15 @@ def main() -> None:
         for name in shared:
             assert cpu[name] == gpu[name], f"{name} differs across variants"
         for services in (cpu, gpu):
-            assert services["db-init"]["command"] == ["--init-db"]
-            assert services["storage-init"]["command"] == ["--init-storage"]
-            assert services["db-init"]["image"] == services["server"]["image"] == services["storage-init"]["image"]
-            assert services["server"]["depends_on"]["db-init"]["condition"] == "service_completed_successfully"
-            assert services["server"]["depends_on"]["storage-init"]["condition"] == "service_completed_successfully"
-            assert "S3_ADMIN_SECRET_ACCESS_KEY" not in services["server"]["environment"]
+            assert "db-init" not in services and "storage-init" not in services
+            assert services["server"]["environment"]["ARCHIVELENS_AUTO_INIT"] == "true"
+            assert services["server"]["environment"]["S3_ADMIN_SECRET_ACCESS_KEY"] == "test"
             worker = services["ml-cpu"] if "ml-cpu" in services else services["ml-gpu"]
-            assert "DATABASE_URL" not in worker["environment"] and "S3_ADMIN_SECRET_ACCESS_KEY" not in worker["environment"]
+            assert "DATABASE_URL" not in worker["environment"]
+            assert "S3_ADMIN_SECRET_ACCESS_KEY" not in worker["environment"]
+            assert "S3_SECRET_ACCESS_KEY" not in worker["environment"]
         assert gpu["ml-gpu"]["gpus"] and "gpus" not in cpu["ml-cpu"]
-        print("CPU and GPU Compose variants match; init roles and dependencies verified")
+        print("CPU and GPU Compose variants match; server auto-init and worker isolation verified")
 
 
 if __name__ == "__main__":

@@ -4,21 +4,21 @@ name: archivelens-release-build
 # Publishing images to Forgejo is a separate operator-authorized action.
 services:
   server:
-    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.3}
+    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.4}
     build:
       context: .
       dockerfile: apps/server/Dockerfile
       platforms: [linux/amd64]
   ml-cpu:
     profiles: [cpu]
-    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.3}-cpu
+    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.4}-cpu
     build:
       context: .
       dockerfile: workers/python/Dockerfile
       platforms: [linux/amd64]
   ml-gpu:
     profiles: [gpu]
-    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.3}-gpu
+    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.4}-gpu
     build:
       context: .
       dockerfile: workers/python/Dockerfile.gpu

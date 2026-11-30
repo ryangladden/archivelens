@@ -1,25 +1,23 @@
-# Archive Lens image-based alpha deployment (0.0.3)
+# Archive Lens image-only Compose (0.0.4 alpha)
 
-These Compose files and the matching `0.0.3` image tags belong to the same source release. Do not mix them with `v0.0.2` files or images. Publishing the alpha does not deploy or upgrade an installation.
+Use these files with the matching `0.0.4` server and ML images. The earlier `v0.0.3` release has a different init-container topology; do not mix its files or images with this release. Publishing an image does not deploy or migrate an installation.
 
-Choose **one** standalone file: `compose.yaml` (CPU) or `compose.gpu.yaml` (NVIDIA GPU). Both will pull `linux/amd64` images and run one-shot Go initialization modes of the **server image** before the serving API starts. No source checkout, SQL directory or CORS XML is needed for a new database. These files do not operate an existing RustFS installation; supply its endpoint and credentials. No production backup/restore procedure has been selected.
+Choose one standalone file: `compose.yaml` (CPU) or `compose.gpu.yaml` (NVIDIA GPU). There are no init containers, Compose profiles, YAML anchors or host SQL/CORS mounts. The Go server initializes PostgreSQL and the dedicated external RustFS bucket/CORS **before** serving HTTP on each startup. It checks the migration ledger under a PostgreSQL advisory lock, installs a fresh schema, or adopts a verified `v0.0.2` bootstrap marker. The current latest migration is 000041; a tracked, supported later migration will apply in order. Untracked/partial/newer/mismatched schemas stop startup. Development Compose does not enable server auto-init.
 
-## Prepare
+## Prepare private files
 
-Copy `production.env.example` to a **private** `.env` alongside the selected Compose file and replace every placeholder. Use different application and bucket-admin S3 credentials. Set `APP_ORIGIN` to the exact HTTPS browser origin (including a nonstandard port if used); the one-shot initializer generates the RustFS CORS policy from it. The initializer **replaces** the bucket's CORS policy every time it runs: use a dedicated bucket, not a shared bucket with unrelated CORS rules. The Go initializer's create/repeat/CORS readback and denied-credentials paths passed against disposable RustFS 1.0.0; still verify your actual endpoint, browser uploads and PDF range reads.
+1. Copy `production.env.example` to `.env` beside the selected Compose file and replace placeholders. `DATABASE_URL` must URL-encode special characters in its password. Protect `.env` (for example `chmod 600 .env`). Compose reads it for variable interpolation and passes selected values to the server.
+2. Copy `worker.env.example` to `.env.worker` beside Compose (or set `WORKER_SECRETS_FILE` to an existing private env file). Put **only provider credentials** referenced by your model-provider YAML there; protect it as well. Do not use `env_file: .env` for ML: `.env` also has the database URL and RustFS bucket-admin and application keys, which workers must not receive. Worker internal tokens are explicitly configured in Compose.
+3. Copy and edit `workers/python/model-providers.example.yaml` to a private host file, and set `MODEL_PROVIDER_CONFIG_FILE` to its **existing absolute path**. The short read-only bind mount requires that file to exist; Docker may create a directory instead when the host path is missing. Both images contain the same example classification taxonomy; custom taxonomy requires matching changes in the server and worker.
+4. Supply an external RustFS endpoint and a dedicated bucket. `APP_ORIGIN` must be the exact HTTPS browser origin; server startup **replaces** that bucket's CORS policy. The server now retains bucket-admin credentials throughout its lifetime so it can initialize on every restart; keep app and admin S3 credentials separate, restrict host/container access, and accept that this increases the server's credential exposure. The worker never receives those credentials.
+5. Configure an HTTPS reverse proxy to the loopback-bound app port. For Traefik on an external Docker network, add the proxy network and label to the server; the supplied files are proxy-neutral. `S3_PUBLIC_ENDPOINT` must be reachable by browsers for presigned URLs.
 
-Supply a private `MODEL_PROVIDER_CONFIG_FILE` (worker-only read-only YAML) and `WORKER_SECRETS_FILE` (only the provider credentials it references). Do not put PostgreSQL, RustFS, bucket-admin or Go API credentials into the worker secrets file. The worker gets its internal service tokens through Compose. The API and worker both contain the **same built-in example taxonomy**; leave it alone for the default. A custom taxonomy requires an identical read-only file in both containers and compatible reclassification of documents; model-provider routing cannot replace the taxonomy.
-
-Expose the app's loopback-bound port through a properly configured HTTPS reverse proxy. For Traefik on an external Docker network, attach the server to that network and configure Traefik's network label; the supplied Compose is proxy-neutral. Secure cookies need HTTPS. `S3_PUBLIC_ENDPOINT` must be reachable from browsers and resolve presigned URLs correctly.
-
-## Fresh start
+## Start
 
 ```sh
-docker compose --env-file .env -f compose.yaml up -d
-# OR, on a supported NVIDIA driver + Container Toolkit host:
-docker compose --env-file .env -f compose.gpu.yaml up -d
+docker compose -f compose.yaml up -d
+# OR on a host with a compatible NVIDIA driver and Container Toolkit:
+docker compose -f compose.gpu.yaml up -d
 ```
 
-The `db-init` job runs embedded SQL through `000041` using Go and records each migration and its checksum transactionally under a database advisory lock. Repeated starts verify the recorded history; new supported migrations will run in order. It accepts an empty public schema or the complete `v0.0.2` bootstrap marker at `000041`. **Untracked, partially initialized, modified, or newer schemas fail closed:** existing `v0.0.1` deployments require a separately verified baseline and are not automatically upgraded. The API waits for successful database and bucket/CORS initialization. If initialization fails, stop and investigate; do not delete volumes or assume an interrupted operation is recoverable. No production backup/restore procedure has been selected or tested; the owner accepted this alpha release risk, not a guarantee of recoverability. Operators with valuable data should arrange and verify consistent database and bucket backups before upgrading. See the [upgrade contract](../docs/upgrade-contract.md) for supported states, live-process compatibility and accepted limitations. Verify that the target actually has no valuable data before starting.
-
-The GPU image needs real NVIDIA runtime and PaddleOCR inference validation; an image build and healthy worker do not establish GPU operation. Model or taxonomy changes do not automatically reprocess existing documents. Keep previous image digests and configuration for rollback; image rollback is not database rollback. Validate same-origin API routing, deep links, authenticated search, citations, uploads and PDF range responses before inviting other users.
+There is no selected or tested backup/restore procedure. Automatic upgrades to valuable databases have no established recovery path; image rollback does not reverse schema changes. The current alpha owner has accepted that risk for packaging, but operators should arrange consistent database and bucket backups. See the [upgrade contract](../docs/upgrade-contract.md) for supported states. Real GPU PaddleOCR inference, target-environment browser uploads and PDF range reads remain unverified; a healthy container is not proof of those paths. Older `v0.0.1` untracked databases are unsupported for automatic upgrades.

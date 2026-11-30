@@ -1,72 +1,65 @@
-# One-command startup and database upgrade contract (v0.0.3 alpha)
+# One-command startup and database upgrade contract (v0.0.4 alpha)
 
-This contract describes the `v0.0.3` alpha images and Compose files, not the
-published `v0.0.2` behavior. Publishing an image is not permission to deploy or
-upgrade an existing installation. The owner has deferred backup/restore and
-browser checks to a later operational step; neither is verified by this release.
+This contract applies to `v0.0.4`; the tagged `v0.0.3` release uses separate
+one-shot init containers. Publication does not authorize deployment. The owner
+has deferred backup/restore and browser checks, and accepted shared database
+privileges and bucket-admin credentials in the long-running Go server for this
+simpler startup shape. This trades away credential isolation; do not describe it
+as equivalent to the `v0.0.3` trust boundary.
 
 ## Supported starting states
 
-- An empty public schema on a compatible VectorChord PostgreSQL 17 database:
-  install the required extensions and run all embedded migrations through 000041.
+- An empty public schema on compatible VectorChord PostgreSQL 17: install
+  extensions and embedded migrations through 000041.
 - A completed `v0.0.2` bootstrap with its single 000041 marker and expected
-  schema: atomically adopt the exact migration names/checksums pinned from the
-  published `v0.0.2` source in `apps/server/migrations/v0.0.2.sha256`,
-  then apply only newer migrations shipped with the image. Startup refuses a
-  build that silently edits any of those 41 historical SQL files.
-- A tracked schema at a supported version: verify contiguous versions, names and
-  checksums; apply missing versions one at a time, recording each in the same
-  PostgreSQL transaction as its SQL. A session advisory lock serializes runners.
+  schema: atomically adopt the migration names/checksums pinned from published
+  `v0.0.2` SQL in `apps/server/migrations/v0.0.2.sha256`.
+- Tracked schemas at supported versions: verify contiguous names and checksums
+  under a PostgreSQL advisory lock; apply missing migrations, writing each
+  history row in the same transaction as the migration SQL.
 
-An untracked nonempty schema (including `v0.0.1`), partial/bootstrap-marker
-mismatch, altered migration, gap or future version is **not** automatically
-adopted. Startup fails without starting the API. No down-migration is automatic.
-The first release of the runner does not introduce migration 000042; simulated
-000042 tests verify success, transaction rollback and refusal by an older image.
-Future releases must add immutable, reviewed migrations, never edit applied SQL.
+An untracked nonempty schema (including `v0.0.1`), partial marker/history,
+changed migration, gap, or schema newer than the image **fails closed**. There
+is no automatic down migration. The current set ends at 000041; a synthetic
+000042 tested transaction rollback and older-image refusal. Before adding a
+real future migration, verify it is compatible with still-running previous
+release processes or coordinate their shutdown.
 
-## Startup roles and concurrency
+## Startup and credentials
 
-The same Go server image provides `--init-db`, `--init-storage` and the serving
-API. Compose starts the first two as separate one-shot containers, then the
-server and worker. Only storage init receives bucket-admin credentials; it
-creates a missing bucket and replaces CORS for a dedicated bucket with the
-exact HTTPS `APP_ORIGIN`. The server and worker do not receive those credentials.
-Database migration and serving currently use the **same PostgreSQL role**;
-least-privilege role separation is not yet implemented. The lock serializes
-migration runners; it does not stop an older API or worker from writing during
-an upgrade. Before enabling any new schema migration for unattended upgrades,
-prove compatibility with live previous-release processes (expand/contract and
-integration tests) or provide a tested coordinated stop/migrate/start procedure.
+`docker/compose.yaml` and `docker/compose.gpu.yaml` each have PostgreSQL,
+Valkey, one server, and one worker; no separate init containers, profiles,
+anchors, or host SQL/CORS mounts. They set `ARCHIVELENS_AUTO_INIT=true`. On
+every server start, Go validates configuration, verifies/applies database
+migrations, creates the external RustFS bucket if missing, and replaces its
+CORS policy with the exact HTTPS `APP_ORIGIN` **before** opening the API.
+Initialization failure prevents serving and a container restart repeats the
+checks. Development Compose does not set this flag and keeps its existing
+explicit initialization. The standalone `--init-db` and `--init-storage`
+commands remain available but are not used by image-only Compose.
 
-## Alpha release acceptance and recovery risks
+The server retains both database migration privileges and bucket-admin
+credentials during normal serving. The worker must **not** receive the
+application `.env`: it contains database, S3 application and bucket-admin
+secrets. Only provider credentials go into `.env.worker` (`env_file` on ML),
+with explicit internal service tokens supplied by Compose. Provider routing
+remains a separate private YAML mounted read-only. Restrict server and host
+access; use a dedicated bucket because CORS replacement is not a merge.
 
-- **No PostgreSQL/object-storage backup or restore procedure has been selected or
-  tested.** The owner accepted this limitation for the alpha packaging release;
-  an operator with valuable data should arrange and verify consistent database
-  and bucket backups before upgrading. Image rollback does not reverse schema
-  or object changes. This release introduces no migration after 000041.
-- Run disposable fresh, repeat, v0.0.2 adoption, concurrent, failure/rollback,
-  and newer-than-image tests against the target VectorChord version. Run storage
-  creation, repeat, CORS readback and denied-credential tests against RustFS.
-- Validate startup ordering, old/new process compatibility, source-linked
-  browser routes, signed uploads and PDF range reads on a target-like stack.
-  Disposable Compose tests started PostgreSQL, Valkey, RustFS, both init
-  modes and the Go server; repeated startup and HTTP SPA deep links passed.
-  A separate disposable `v0.0.2` → local next-image Compose transition
-  adopted its bootstrap marker and retained a test table row. The reproducible
-  `sh docker/smoke-stack.sh` check starts the CPU ML worker with placeholder
-  credentials and verifies readiness; it also caught a worker taxonomy path
-  fallback bug in the container image, now fixed and covered by focused tests
-  on Python 3.11. No provider call or OCR inference runs.
-  These runs had no active jobs and did not exercise a real new schema migration.
-  Actual browser behavior, signed uploads and PDF range reads have **not** yet
-  been exercised in that stack.
-- An unrecognized or failed upgrade preflight must stop without starting the
-  API; do not overwrite old release tags or run a destructive reset. Browser
-  verification is deferred until the owner authorizes a separate deployment.
-  GPU OCR inference is not verified on an NVIDIA host.
+## Alpha risks and verification
 
-The `v0.0.1` release has no tracked migration history and is not a supported
-automatic upgrade source. Production deployment and migration remain separately
-authorized actions, not consequences of building or publishing images.
+- No database/object-storage backup or restore procedure has been selected or
+  tested. The owner accepted this alpha packaging risk; operators with valuable
+  data should arrange consistent backups. Image rollback does not undo SQL or
+  object changes.
+- Disposable tests covered fresh/repeat/concurrent migration, v0.0.2 adoption,
+  failure rollback, and RustFS create/repeat/CORS/denied credentials. The
+  **single-server** `sh docker/smoke-stack.sh` test passed with a disposable
+  CPU worker, PostgreSQL, Valkey and RustFS, including an API restart that
+  reran initialization, server/worker readiness and HTTP SPA deep links.
+- GPU OCR inference on NVIDIA, provider calls, actual browser behavior, signed
+  uploads and PDF range reads in the target environment remain unverified.
+  Browser verification is deferred until a separately authorized deployment.
+- `v0.0.1` has no tracked history and is not a supported automatic upgrade
+  source. Do not assume a `docker compose up` has made an unrecognized database
+  safe, and never use `down -v` as an upgrade remedy.

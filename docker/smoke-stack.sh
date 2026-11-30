@@ -1,5 +1,5 @@
 #!/bin/sh
-# Disposable CPU release-stack smoke test. Requires locally built 0.0.3-local
+# Disposable CPU release-stack smoke test. Requires locally built 0.0.4-local
 # server and CPU ML images; never points at an existing database or RustFS.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -14,7 +14,7 @@ compose() { docker compose --env-file "$tmp/.env" -f "$root/docker/compose.yaml"
 cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || :; rm -rf "$tmp"; }
 trap cleanup EXIT
 printf 'HOSTED_OPENAI_API_KEY=dummy-test-key\nJEV_API_KEY=dummy-test-key\n' > "$tmp/worker.env"
-printf 'ARCHIVELENS_VERSION=0.0.3-local\nAPP_PORT=%s\nPOSTGRES_PASSWORD=release_test\nDATABASE_URL=postgres://archivelens:release_test@postgres:5432/archivelens?sslmode=disable\nINTERNAL_SERVICE_TOKEN=test-internal\nWORKER_SERVICE_TOKEN=test-worker\nS3_ENDPOINT=http://rustfs:9000\nS3_PUBLIC_ENDPOINT=http://rustfs:9000\nS3_BUCKET=al-smoke-bucket\nS3_ACCESS_KEY_ID=localtestadmin\nS3_SECRET_ACCESS_KEY=localtestsecret123\nS3_ADMIN_ACCESS_KEY_ID=localtestadmin\nS3_ADMIN_SECRET_ACCESS_KEY=localtestsecret123\nAPP_ORIGIN=https://archive.example.org\nMODEL_PROVIDER_CONFIG_FILE=%s/workers/python/model-providers.example.yaml\nWORKER_SECRETS_FILE=%s/worker.env\n' "$port" "$root" "$tmp" > "$tmp/.env"
+printf 'ARCHIVELENS_VERSION=0.0.4-local\nAPP_PORT=%s\nPOSTGRES_PASSWORD=release_test\nDATABASE_URL=postgres://archivelens:release_test@postgres:5432/archivelens?sslmode=disable\nINTERNAL_SERVICE_TOKEN=test-internal\nWORKER_SERVICE_TOKEN=test-worker\nS3_ENDPOINT=http://rustfs:9000\nS3_PUBLIC_ENDPOINT=http://rustfs:9000\nS3_BUCKET=al-smoke-bucket\nS3_ACCESS_KEY_ID=localtestadmin\nS3_SECRET_ACCESS_KEY=localtestsecret123\nS3_ADMIN_ACCESS_KEY_ID=localtestadmin\nS3_ADMIN_SECRET_ACCESS_KEY=localtestsecret123\nAPP_ORIGIN=https://archive.example.org\nMODEL_PROVIDER_CONFIG_FILE=%s/workers/python/model-providers.example.yaml\nWORKER_SECRETS_FILE=%s/worker.env\n' "$port" "$root" "$tmp" > "$tmp/.env"
 cat > "$tmp/rustfs.yaml" <<'YAML'
 services:
   rustfs:
@@ -32,7 +32,7 @@ services:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health/ready"]
       interval: 3s
       retries: 25
-  storage-init:
+  server:
     depends_on:
       rustfs:
         condition: service_healthy
@@ -59,4 +59,12 @@ for route in / /discovery /document/00000000-0000-0000-0000-000000000000; do
     test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Accept: text/html' "http://127.0.0.1:$port$route")" = 200
 done
 test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Accept: text/html' "http://127.0.0.1:$port/api/not-a-route")" = 404
-printf 'Disposable CPU stack: API, worker, init jobs, migrations and SPA paths healthy\n'
+compose restart server >/dev/null
+ready=0
+for i in $(seq 1 30); do
+    if curl -fsS --max-time 2 "http://127.0.0.1:$port/health/ready" >/dev/null 2>&1; then ready=1; break; fi
+    sleep 2
+done
+if [ "$ready" -ne 1 ]; then echo 'server restart did not become ready' >&2; compose logs --tail=15 server || :; exit 1; fi
+compose exec -T postgres psql -U archivelens -d archivelens -Atqc 'SELECT count(*) FROM public.archivelens_schema_migrations' | grep -qx 41
+printf 'Disposable CPU stack: API, worker, repeat initialization, migrations and SPA paths healthy\n'
