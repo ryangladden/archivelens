@@ -92,6 +92,26 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+	// Image-only Compose opts into self-initialization. Development Compose
+	// retains its existing explicit migration and RustFS setup contract.
+	autoInit := os.Getenv("ARCHIVELENS_AUTO_INIT")
+	if autoInit != "" && autoInit != "false" && autoInit != "true" {
+		log.Fatal().Msg("ARCHIVELENS_AUTO_INIT must be true or false")
+	}
+	if autoInit == "true" {
+		if err := database.Migrate(ctx, cfg.DatabaseURL); err != nil {
+			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("database initialization failed; inspect schema before retry")
+		}
+		adminKey, adminSecret, origin := os.Getenv("S3_ADMIN_ACCESS_KEY_ID"), os.Getenv("S3_ADMIN_SECRET_ACCESS_KEY"), os.Getenv("APP_ORIGIN")
+		if adminKey == "" || adminSecret == "" || origin == "" {
+			log.Fatal().Msg("S3_ADMIN_ACCESS_KEY_ID, S3_ADMIN_SECRET_ACCESS_KEY and APP_ORIGIN are required")
+		}
+		storageCtx, storageCancel := context.WithTimeout(ctx, 90*time.Second)
+		defer storageCancel()
+		if err := storage.InitializeBucket(storageCtx, storage.NewBucketInitializer(cfg.S3Endpoint, cfg.S3Region, adminKey, adminSecret), cfg.S3Bucket, origin); err != nil {
+			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("storage initialization failed")
+		}
+	}
 	db, err := database.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		safeFailureEvent(log.Fatal(), err).Msg("database startup failed")
