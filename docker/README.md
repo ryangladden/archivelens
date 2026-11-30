@@ -1,33 +1,23 @@
-# Archive Lens image-based alpha deployment (0.0.1)
+# Archive Lens image-based alpha deployment (0.0.2)
 
-This Compose file **pulls images** from `git.gladden.dev/ryan.gladden/`; it has no build instructions and does not operate RustFS. Build definitions are in repository-root `compose.prod.yaml`. Images must be published separately before this file can deploy them. No production registry publication or deployment is implied by these files.
+Choose **one** standalone file: `compose.yaml` (CPU) or `compose.gpu.yaml` (NVIDIA GPU). Both pull published `linux/amd64` images and run the same one-shot fresh-database and bucket-initialization jobs before the server starts. No source checkout, SQL directory or CORS XML is needed for a new database. These files do not operate an existing RustFS installation; supply its endpoint and credentials. No production backup/restore procedure has been selected.
 
-## Operator inputs
+## Prepare
 
-Copy `production.env.example` to a **private** `.env` beside `compose.yaml`, replace every placeholder, and protect it from other users. Use absolute host paths for mounted model-provider YAML, shared taxonomy YAML, worker-only provider secrets env file and RustFS CORS XML. The worker secrets file must contain the environment variables referenced by its provider routing; do not copy it into an image or Git. Keep API and worker taxonomy contents identical. The `docker/compose.yaml` file supplies only non-secret defaults. With a remote/container-network S3 endpoint and a distinct publicly reachable `S3_PUBLIC_ENDPOINT`, presigned browser URLs must actually resolve from the operator's app domain. Expose app port 8080 through an HTTPS reverse proxy; the container port is bound only to loopback by default. Secure cookies require HTTPS.
+Copy `production.env.example` to a **private** `.env` alongside the selected Compose file and replace every placeholder. Use different application and bucket-admin S3 credentials. Set `APP_ORIGIN` to the exact HTTPS browser origin (including a nonstandard port if used); the one-shot initializer generates the RustFS CORS policy from it. The initializer **replaces** the bucket's CORS policy every time it runs: use a dedicated bucket, not a shared bucket with unrelated CORS rules. Verify RustFS API compatibility, browser uploads and PDF range reads.
 
-`rustfs-init` creates the bucket if missing and sets CORS on the **external** RustFS service. Give it separate bucket-admin credentials; ordinary S3 application credentials go only to the server. Start with `cors.example.xml`, replace its allowed origin with the exact HTTPS `APP_ORIGIN`, and point `S3_CORS_POLICY_FILE` at the resulting file. Verify RustFS's CORS API, real browser uploads and PDF range reads; `APP_ORIGIN` alone does not set CORS. Do not log secrets or publish `docker compose config` output from a real operator environment.
+Supply a private `MODEL_PROVIDER_CONFIG_FILE` (worker-only read-only YAML) and `WORKER_SECRETS_FILE` (only the provider credentials it references). Do not put PostgreSQL, RustFS, bucket-admin or Go API credentials into the worker secrets file. The worker gets its internal service tokens through Compose. The API and worker both contain the **same built-in example taxonomy**; leave it alone for the default. A custom taxonomy requires an identical read-only file in both containers and compatible reclassification of documents; model-provider routing cannot replace the taxonomy.
 
-## Fresh database only
+Expose the app's loopback-bound port through a properly configured HTTPS reverse proxy. For Traefik on an external Docker network, attach the server to that network and configure Traefik's network label; the supplied Compose is proxy-neutral. Secure cookies need HTTPS. `S3_PUBLIC_ENDPOINT` must be reachable from browsers and resolve presigned URLs correctly.
 
-The Compose stack contains VectorChord PostgreSQL and Valkey volumes, but **does not automatically migrate an existing database**. On a fresh empty database only, set `MIGRATIONS_DIR` to an absolute path containing the release's `apps/server/migrations/*.up.sql` and `EXTENSIONS_SQL_FILE` to the release's `deploy/postgres-init/000-extensions.sql`. Check that they are the ordered SQL matching the pinned image release. The opt-in one-shot `migrate-fresh` refuses an existing nonempty `public` schema. Do not retry a partially applied migration set as if it were fresh. Example after approving this step:
-
-```sh
-docker compose --env-file .env -f compose.yaml --profile migrate run --rm migrate-fresh
-```
-
-For an **existing** database, inventory and apply only missing migrations in order with a separately reviewed procedure; do not use `migrate-fresh` or `down -v`. No backup procedure has been selected, so there is no database restore guarantee. Revisit that risk before migrating a database with valuable data. Schema alone does not enable a feature.
-
-## Select one worker
-
-After migrations and external RustFS configuration are ready, select exactly one profile:
+## Fresh start
 
 ```sh
-docker compose --env-file .env -f compose.yaml --profile cpu up -d
+docker compose --env-file .env -f compose.yaml up -d
 # OR, on a supported NVIDIA driver + Container Toolkit host:
-docker compose --env-file .env -f compose.yaml --profile gpu up -d
+docker compose --env-file .env -f compose.gpu.yaml up -d
 ```
 
-Do not activate both profiles at once. The `ml` DNS alias resolves to the selected worker. The GPU image needs runtime GPU support and verified PaddleOCR inference; an image build and worker health check alone do not establish GPU execution. The ML image does not contain provider keys or a private model-provider YAML. The worker's model routing supports operator choices only within the current task/schema/profile validators; changing a model or taxonomy does not automatically reprocess historical documents. The query and assisted-entry flags are deliberately enabled for this alpha deployment; disabling either requires an explicit configuration change and server restart. The older preview, taxonomy and Person pilots are not implicitly enabled.
+The `db-init` job bundles the ordered migrations through `000041` and runs only against an empty public schema. It writes a version marker after all migrations succeed; later starts with that exact marker do not replay SQL. **It does not upgrade existing or partially initialized databases.** If bootstrap fails, stop and investigate; do not repeatedly retry it, delete volumes or assume a partial run is recoverable. The API waits for a successful database bootstrap and bucket/CORS initializer. A new release with more migrations needs a reviewed upgrade/backup procedure, not a `down -v` or automatic replay. Verify that the target actually has no valuable data before starting.
 
-Production images have a `/health/ready` endpoint; the server uses its own healthcheck mode. Keep previous image digests and configuration for rollback. Image/flag rollback is not database rollback. Validate same-origin API routing, document deep links, authenticated search, citations, S3 uploads and PDF range responses before inviting other users.
+The GPU image needs real NVIDIA runtime and PaddleOCR inference validation; an image build and healthy worker do not establish GPU operation. Model or taxonomy changes do not automatically reprocess existing documents. Keep previous image digests and configuration for rollback; image rollback is not database rollback. Validate same-origin API routing, deep links, authenticated search, citations, uploads and PDF range responses before inviting other users.

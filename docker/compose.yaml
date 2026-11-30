@@ -1,7 +1,7 @@
 name: archivelens
 
-# Operator-provided .env and private files; this file contains no build context.
-# Start only one ML profile: --profile cpu OR --profile gpu.
+# Standalone CPU deployment. Use compose.gpu.yaml instead on a supported NVIDIA host.
+# Bring up the stack only after supplying private env and provider files.
 x-ml-common: &ml-common
   env_file:
     - path: ${WORKER_SECRETS_FILE:?set WORKER_SECRETS_FILE to a private env file}
@@ -11,19 +11,12 @@ x-ml-common: &ml-common
     INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set INTERNAL_SERVICE_TOKEN}
     WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:?set WORKER_SERVICE_TOKEN}
     WORKER_MODEL_CONFIG_PATH: /etc/archivelens/model-providers.yaml
-    CLASSIFICATION_TAXONOMY_CONFIG_PATH: /etc/archivelens/classification-taxonomy.yaml
     OCR_DEVICE: cpu
   volumes: &ml-volumes
     - paddle-cache:/var/lib/archivelens/paddle-cache
     - type: bind
       source: ${MODEL_PROVIDER_CONFIG_FILE:?set MODEL_PROVIDER_CONFIG_FILE}
       target: /etc/archivelens/model-providers.yaml
-      read_only: true
-      bind:
-        create_host_path: false
-    - type: bind
-      source: ${CLASSIFICATION_TAXONOMY_FILE:?set CLASSIFICATION_TAXONOMY_FILE}
-      target: /etc/archivelens/classification-taxonomy.yaml
       read_only: true
       bind:
         create_host_path: false
@@ -58,31 +51,17 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # Opt-in, empty-database-only step. Never run against an existing database.
-  migrate-fresh:
-    profiles: ["migrate"]
-    image: postgres:17-alpine
+  # One-shot fresh bootstrap. Refuses existing or partially initialized databases.
+  db-init:
+    image: git.gladden.dev/ryan.gladden/archivelens-init:${ARCHIVELENS_VERSION:-0.0.2}
     depends_on:
       postgres:
         condition: service_healthy
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        count=$$(psql -Atqc "SELECT count(*) FROM pg_tables WHERE schemaname='public'")
-        [ "$${count}" = 0 ] || { echo 'refusing migrations on nonempty public schema' >&2; exit 1; }
-        psql -v ON_ERROR_STOP=1 -f /migrations/extensions.sql
-        for file in /migrations/up/*.up.sql; do
-          [ -f "$${file}" ] || { echo 'missing migration files' >&2; exit 1; }
-          psql -v ON_ERROR_STOP=1 -f "$${file}"
-        done
     environment:
       PGHOST: postgres
       PGUSER: archivelens
       PGDATABASE: archivelens
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-    volumes:
-      - ${MIGRATIONS_DIR:-/dev/null}:/migrations/up:ro
-      - ${EXTENSIONS_SQL_FILE:-/dev/null}:/migrations/extensions.sql:ro
     restart: "no"
 
   valkey:
@@ -103,30 +82,36 @@ services:
     command:
       - |
         case "$${APP_ORIGIN}" in https://*) ;; *) echo 'APP_ORIGIN must be an HTTPS origin' >&2; exit 1;; esac
-        grep -Fq "<AllowedOrigin>$${APP_ORIGIN}</AllowedOrigin>" /config/cors.xml || { echo 'CORS policy must allow APP_ORIGIN' >&2; exit 1; }
+        case "$${APP_ORIGIN#https://}" in ''|*[!a-zA-Z0-9.:-]*) echo 'APP_ORIGIN must be an exact HTTPS origin' >&2; exit 1;; esac
+        cat > /tmp/cors.xml <<EOF
+        <?xml version="1.0" encoding="UTF-8"?>
+        <CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+          <CORSRule>
+            <AllowedOrigin>$${APP_ORIGIN}</AllowedOrigin>
+            <AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedMethod>PUT</AllowedMethod>
+            <AllowedHeader>*</AllowedHeader>
+            <ExposeHeader>ETag</ExposeHeader><ExposeHeader>Accept-Ranges</ExposeHeader>
+            <ExposeHeader>Content-Range</ExposeHeader><ExposeHeader>Content-Length</ExposeHeader>
+            <ExposeHeader>Content-Encoding</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds>
+          </CORSRule>
+        </CORSConfiguration>
+        EOF
         rc alias set external "$${S3_ENDPOINT}" "$${S3_ADMIN_ACCESS_KEY_ID}" "$${S3_ADMIN_SECRET_ACCESS_KEY}" --region us-east-1 --bucket-lookup path
         rc bucket create --ignore-existing external/"$${S3_BUCKET}"
-        rc bucket cors set external/"$${S3_BUCKET}" /config/cors.xml
+        rc bucket cors set external/"$${S3_BUCKET}" /tmp/cors.xml
     environment:
       S3_ENDPOINT: ${S3_ENDPOINT:?set reachable RustFS endpoint}
       S3_ADMIN_ACCESS_KEY_ID: ${S3_ADMIN_ACCESS_KEY_ID:?set S3_ADMIN_ACCESS_KEY_ID}
       S3_ADMIN_SECRET_ACCESS_KEY: ${S3_ADMIN_SECRET_ACCESS_KEY:?set S3_ADMIN_SECRET_ACCESS_KEY}
       S3_BUCKET: ${S3_BUCKET:-archivelens}
       APP_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN}
-    volumes:
-      - type: bind
-        source: ${S3_CORS_POLICY_FILE:?set S3_CORS_POLICY_FILE}
-        target: /config/cors.xml
-        read_only: true
-        bind:
-          create_host_path: false
     restart: "no"
 
   server:
-    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.1}
+    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.2}
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       valkey:
         condition: service_healthy
       rustfs-init:
@@ -143,16 +128,8 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set INTERNAL_SERVICE_TOKEN}
       WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:?set WORKER_SERVICE_TOKEN}
       WORKER_URL: http://ml:8000
-      CLASSIFICATION_TAXONOMY_CONFIG_PATH: /etc/archivelens/classification-taxonomy.yaml
       DISCOVERY_QUERY_V1_ENABLED: "true"
       DISCOVERY_ASSISTED_CRITERIA_ALPHA_ENABLED: "true"
-    volumes:
-      - type: bind
-        source: ${CLASSIFICATION_TAXONOMY_FILE:?set CLASSIFICATION_TAXONOMY_FILE}
-        target: /etc/archivelens/classification-taxonomy.yaml
-        read_only: true
-        bind:
-          create_host_path: false
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     healthcheck:
@@ -164,17 +141,8 @@ services:
 
   ml-cpu:
     <<: *ml-common
-    profiles: ["cpu"]
-    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.1}-cpu
+    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.2}-cpu
 
-  ml-gpu:
-    <<: *ml-common
-    profiles: ["gpu"]
-    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.1}-gpu
-    environment:
-      <<: *ml-environment
-      OCR_DEVICE: gpu
-    gpus: all
 
 volumes:
   postgres-data:
