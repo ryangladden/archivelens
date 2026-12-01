@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
 
   server:
-    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.5}
+    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.7}
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,7 +48,6 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
       S3_ADMIN_ACCESS_KEY_ID: ${S3_ADMIN_ACCESS_KEY_ID:?set S3_ADMIN_ACCESS_KEY_ID}
       S3_ADMIN_SECRET_ACCESS_KEY: ${S3_ADMIN_SECRET_ACCESS_KEY:?set S3_ADMIN_SECRET_ACCESS_KEY}
-      APP_ORIGIN: ${APP_ORIGIN:?set exact HTTPS APP_ORIGIN}
       COOKIE_SECURE: "true"
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set INTERNAL_SERVICE_TOKEN}
       WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:?set WORKER_SERVICE_TOKEN}
@@ -65,7 +64,7 @@ services:
     restart: unless-stopped
 
   ml-cpu:
-    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.5}-cpu
+    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.7}-cpu
     env_file: ${WORKER_SECRETS_FILE:-./.env.worker}
     environment:
       BACKEND_URL: http://server:8080

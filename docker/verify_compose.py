@@ -32,7 +32,7 @@ def main() -> None:
             "POSTGRES_PASSWORD=test\nDATABASE_URL=postgres://archivelens:test@postgres:5432/archivelens\n"
             "INTERNAL_SERVICE_TOKEN=test\nWORKER_SERVICE_TOKEN=test\nS3_ENDPOINT=https://storage.example.org\n"
             "S3_PUBLIC_ENDPOINT=https://storage.example.org\nS3_ACCESS_KEY_ID=test\nS3_SECRET_ACCESS_KEY=test\n"
-            "S3_ADMIN_ACCESS_KEY_ID=test\nS3_ADMIN_SECRET_ACCESS_KEY=test\nAPP_ORIGIN=https://archive.example.org\n"
+            "S3_ADMIN_ACCESS_KEY_ID=test\nS3_ADMIN_SECRET_ACCESS_KEY=test\n"
             f"MODEL_PROVIDER_CONFIG_FILE={temp / 'model.yaml'}\nWORKER_SECRETS_FILE={temp / 'worker.env'}\n"
         )
         cpu, gpu = render("compose.yaml", env), render("compose.gpu.yaml", env)
@@ -44,6 +44,7 @@ def main() -> None:
             assert "db-init" not in services and "storage-init" not in services
             assert services["server"]["environment"]["ARCHIVELENS_AUTO_INIT"] == "true"
             assert services["server"]["environment"]["S3_ADMIN_SECRET_ACCESS_KEY"] == "test"
+            assert "APP_ORIGIN" not in services["server"]["environment"]
             worker = services["ml-cpu"] if "ml-cpu" in services else services["ml-gpu"]
             assert "DATABASE_URL" not in worker["environment"]
             assert "S3_ADMIN_SECRET_ACCESS_KEY" not in worker["environment"]
