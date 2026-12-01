@@ -1,6 +1,6 @@
-# Archive Lens image-only Compose (0.0.7 diagnostic alpha candidate)
+# Archive Lens image-only Compose (v0.0.8 logging diagnostic alpha)
 
-Use these files only with matching `0.0.7` server and ML images **after publication**. Published `v0.0.5` and `v0.0.4` images replace bucket CORS; this candidate does not. The earlier `v0.0.3` release has separate init containers; do not mix its files or images with this release. Publishing an image does not deploy or migrate an installation.
+Use these files only with matching `0.0.8` server and ML images **after publication**. Published `v0.0.5` and `v0.0.4` images replace bucket CORS; `v0.0.7` and this release do not. The earlier `v0.0.3` release has separate init containers; do not mix its files or images with this release. Publishing an image does not deploy or migrate an installation.
 
 Choose one standalone file: `compose.yaml` (CPU) or `compose.gpu.yaml` (NVIDIA GPU). There are no init containers, Compose profiles, YAML anchors or host SQL/CORS mounts. The Go server initializes PostgreSQL and checks or creates the external RustFS bucket **before** serving HTTP on each startup. It leaves the existing bucket CORS policy untouched. It checks the migration ledger under a PostgreSQL advisory lock, installs a fresh schema, or adopts a verified `v0.0.2` bootstrap marker. The current latest migration is 000041; a tracked, supported later migration will apply in order. Untracked/partial/newer/mismatched schemas stop startup. Development Compose does not enable server auto-init.
 

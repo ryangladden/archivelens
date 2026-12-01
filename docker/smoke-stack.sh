@@ -1,5 +1,5 @@
 #!/bin/sh
-# Disposable CPU release-stack smoke test. Requires locally built 0.0.7-local
+# Disposable CPU release-stack smoke test. Requires locally built 0.0.8-local
 # server and CPU ML images; never points at an existing database or RustFS.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -14,7 +14,7 @@ compose() { docker compose --env-file "$tmp/.env" -f "$root/docker/compose.yaml"
 cleanup() { compose down -v --remove-orphans >/dev/null 2>&1 || :; rm -rf "$tmp"; }
 trap cleanup EXIT
 printf 'HOSTED_OPENAI_API_KEY=dummy-test-key\nJEV_API_KEY=dummy-test-key\n' > "$tmp/worker.env"
-printf 'ARCHIVELENS_VERSION=0.0.7-local\nAPP_PORT=%s\nPOSTGRES_PASSWORD=release_test\nDATABASE_URL=postgres://archivelens:release_test@postgres:5432/archivelens?sslmode=disable\nINTERNAL_SERVICE_TOKEN=test-internal\nWORKER_SERVICE_TOKEN=test-worker\nS3_ENDPOINT=http://rustfs:9000\nS3_PUBLIC_ENDPOINT=http://rustfs:9000\nS3_BUCKET=al-smoke-bucket\nS3_ACCESS_KEY_ID=localtestadmin\nS3_SECRET_ACCESS_KEY=localtestsecret123\nS3_ADMIN_ACCESS_KEY_ID=localtestadmin\nS3_ADMIN_SECRET_ACCESS_KEY=localtestsecret123\nMODEL_PROVIDER_CONFIG_FILE=%s/workers/python/model-providers.example.yaml\nWORKER_SECRETS_FILE=%s/worker.env\n' "$port" "$root" "$tmp" > "$tmp/.env"
+printf 'ARCHIVELENS_VERSION=0.0.8-local\nAPP_PORT=%s\nPOSTGRES_PASSWORD=release_test\nDATABASE_URL=postgres://archivelens:release_test@postgres:5432/archivelens?sslmode=disable\nINTERNAL_SERVICE_TOKEN=test-internal\nWORKER_SERVICE_TOKEN=test-worker\nS3_ENDPOINT=http://rustfs:9000\nS3_PUBLIC_ENDPOINT=http://rustfs:9000\nS3_BUCKET=al-smoke-bucket\nS3_ACCESS_KEY_ID=localtestadmin\nS3_SECRET_ACCESS_KEY=localtestsecret123\nS3_ADMIN_ACCESS_KEY_ID=localtestadmin\nS3_ADMIN_SECRET_ACCESS_KEY=localtestsecret123\nMODEL_PROVIDER_CONFIG_FILE=%s/workers/python/model-providers.example.yaml\nWORKER_SECRETS_FILE=%s/worker.env\n' "$port" "$root" "$tmp" > "$tmp/.env"
 cat > "$tmp/rustfs.yaml" <<'YAML'
 services:
   rustfs:

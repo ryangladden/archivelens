@@ -1,6 +1,6 @@
-# One-command startup and database upgrade contract (v0.0.7 diagnostic alpha candidate)
+# One-command startup and database upgrade contract (v0.0.8 logging diagnostic alpha)
 
-This contract applies to the proposed `v0.0.7` release. Published `v0.0.5` and `v0.0.4` images still update bucket CORS. The tagged `v0.0.3` release uses separate
+This contract applies to the `v0.0.8` release and retains the `v0.0.7` startup/upgrade policy. Published `v0.0.5` and `v0.0.4` images still update bucket CORS. The tagged `v0.0.3` release uses separate
 one-shot init containers. Publication does not authorize deployment. The owner
 has deferred backup/restore and browser checks, and accepted shared database
 privileges and bucket-admin credentials in the long-running Go server for this

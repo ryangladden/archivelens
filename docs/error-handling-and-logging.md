@@ -8,8 +8,11 @@ content, credentials, or implementation details to users. See
 The Go API request-outcome, document browser-report and scoped
 storage/upload-confirmation and queue-dispatch/reconciliation diagnostic
 increments of the [Go API observability plan](go-api-observability-plan.md) are
-implemented locally; the scoped portrait browser-observation slice is also
-implemented locally. Wider adapter/background phases remain future work.
+implemented in the Go API; the scoped portrait browser-observation slice is also
+implemented. The v0.0.8 logging alpha adds Discovery outbound worker HTTP,
+fixed auth/account operation labels, line-OCR draft source failures,
+required-artifact existence checks, post-HTTP Discovery validation labels,
+and isolated auth and Discovery-query SQL failure tests. Wider adapter/background phases remain future work.
 
 ## Public API and support references
 
@@ -172,8 +175,21 @@ WARN event (including at ERROR diagnostic level) with request ID, validated
 available document/job/attempt IDs, and safe cause type/location. The Python
 worker's `BackendClient._require_success` uses HTTP status and the validated
 request-ID header, not the response message or error code; changing the
-message therefore does not change its retry classification. Stale-attempt,
-queue-503 and other response codes remain unchanged.
+message therefore does not change its retry classification. Stale-attempt and queue-503 behavior is unchanged. For artifact completion,
+only an explicit S3 `NoSuchKey` without a contradictory status proves a
+missing required object and retains 422. An SDK-synthesized `NotFound` from a
+`HeadObject` 404 triggers a one-byte ranged `GetObject` confirmation; a
+successful GET proves presence, an explicit `NoSuchKey` proves absence, and
+any other GET error remains uncertain. A generic 404 alone is **not** proof. Unknown or
+contradictory 404, 403, timeout,
+and other storage failures return safe `storage_unavailable` 503 without
+marking the attempt complete or queuing transcription. A single owning
+callback event has fixed `check_required_artifact`, known artifact kind,
+allowlisted S3 code/status/transport category, request and claimed
+job/attempt/document IDs. The service retains the SDK cause and earliest
+storage-adapter origin, but logs no object key, URL or raw error. The worker
+can retry the uncertain check; an actual missing result remains a rejected
+worker result. No durable attempt is failed by this check alone.
 
 ### Scoped queue dispatch and reconciliation diagnostics
 
@@ -223,9 +239,9 @@ IDs in its single dispatch failure event. Worker 409/422 still signal
 existing retry behavior. No worker response body, URL, payload, token, provider
 output or document text is logged. The separate query-embedding and
 missing-line OCR client slice below covers those two boundaries; portrait
-validation is covered by its own slice. Discovery's outbound client, broader
-database adapter cause-origin parity and other background diagnostics remain
-future work.
+validation is covered by its own slice. Discovery outbound clients are covered in the subsequent scoped increment;
+broader database adapter cause-origin parity and other background diagnostics
+remain future work.
 
 ### Query embedding and missing-line OCR worker HTTP (local increment)
 
@@ -250,8 +266,63 @@ origin; rejected text retains non-retryable behavior, and unavailable workers
 retain retryable behavior. An actual propagated request ID is logged only if it
 is a valid UUID. Neither client logs search query, transcribed line, object
 key, presigned source URL, worker payload/response body, service token or raw
-dependency error, including at DEBUG. The Discovery outbound worker clients
-and other background failure paths remain unmodified.
+dependency error, including at DEBUG. The separate Discovery outbound worker clients now preserve fixed operation,
+HTTP status/category, first application call-site, and transport/read/decode
+causes while keeping interpretation/proposal response contracts unchanged.
+The suggestion HTTP owner emits one request-correlated operational event;
+the legacy preview uses its existing error owner. Rejected worker HTTP
+responses do not become caller validation or authorization failures. Auth,
+session and admin-account request failures have fixed operation names with
+existing adapter origins, without adding email, credentials or user IDs to
+pre-authorization logs. Managed-user creation treats only the known
+normalized-email unique index as `email_exists`; other unique violations
+retain their PostgreSQL cause and return a safe infrastructure error. After a failed line-OCR source presign, the saved
+draft's retryable outcome has one background event with draft/attempt IDs;
+there is no fabricated request ID. Wider request-facing database adapters,
+other background attempts remain deferred.
+
+### Post-HTTP Discovery validation (scoped v0.0.8 increment)
+
+After the authenticated worker returns HTTP 200 and its JSON has been decoded,
+Go's assisted translation emits one `operational_failure` plus the usual
+`request_outcome` for a safe `discovery_suggestions_invalid` 502. Fixed
+`validation_stage`/`validation_reason` values are:
+- `assisted_intent`: `invalid_shape` (form-intent envelope).
+- `assisted_provenance`: `invalid_reference_date`, `invalid_worker_header`.
+- `assisted_interpretation`: `invalid_shape` (decision-only legacy fields).
+- `assisted_inspection`: `invalid_inspection` (call sequence, provenance,
+  input, output or byte limit).
+- `assisted_mapping`: `invalid_relationship_field`,
+  `invalid_relationship_value`, `invalid_document_type`, `invalid_date_range`.
+
+Supported but uncertain names, relationships, labels and context remain
+editable proposal fields, not errors or document evidence. Invalid worker
+transport/decode responses retain their separate worker-HTTP diagnostics.
+
+The legacy preview's successful-parser Go checks likewise retain safe
+`invalid_discovery_interpretation` 502 with one owning event:
+`legacy_provenance/invalid_worker_header`,
+`legacy_criteria/invalid_criteria` (deployed vocabulary, direction, text and
+date checks), or `legacy_anchor/unquoted_phrase` (unsupported/time/self
+warnings without a matching query phrase). Errors from Person permission or
+candidate lookup occur later and do **not** become model-validation labels.
+Unauthenticated and password-reset-blocked requests never call the worker;
+no proposal authorizes a Person or automatically confirms a search. The event
+uses the actual API request UUID and first Go validation call site, never
+model/query values or the inspection payload. The pair is allowlisted again
+at the HTTP logger (unknown pairs become `unknown/unknown`); only one
+operational event is emitted for a 502. `errors.Is/As` retain the validation
+sentinel and typed stage. Checks that fail inside either worker HTTP client's
+response-body reading, duplicate-key checking or JSON decoding are **not**
+post-HTTP Go validation; they remain worker-response failures. The legacy
+preview's optional Person/relationship resolution and review actions, and
+assisted proposals' semantic correctness or completeness, are not certified
+by these labels. Inspection subchecks (including omitted batches, mismatched
+model input/output and byte ceilings) share one `invalid_inspection` reason;
+legacy criteria subchecks share `invalid_criteria`. Some mapping branches for
+malformed relationship/type values are already rejected by the earlier
+`assisted_intent/invalid_shape` guard; their later defensive reasons are
+allowlisted but not independently reachable from a valid intent envelope.
 
 ### Startup migration and reconciliation database failures (local increment)
 
