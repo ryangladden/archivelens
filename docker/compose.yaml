@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
 
   server:
-    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.4}
+    image: git.gladden.dev/ryan.gladden/archivelens-server:${ARCHIVELENS_VERSION:-0.0.5}
     depends_on:
       postgres:
         condition: service_healthy
@@ -65,7 +65,7 @@ services:
     restart: unless-stopped
 
   ml-cpu:
-    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.4}-cpu
+    image: git.gladden.dev/ryan.gladden/archivelens-ml:${ARCHIVELENS_VERSION:-0.0.5}-cpu
     env_file: ${WORKER_SECRETS_FILE:-./.env.worker}
     environment:
       BACKEND_URL: http://server:8080

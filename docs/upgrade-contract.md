@@ -1,6 +1,7 @@
-# One-command startup and database upgrade contract (v0.0.4 alpha)
+# One-command startup and database upgrade contract (v0.0.5 alpha)
 
-This contract applies to `v0.0.4`; the tagged `v0.0.3` release uses separate
+This contract applies to `v0.0.5`; the `v0.0.4` release has the same startup
+and database-upgrade topology. The tagged `v0.0.3` release uses separate
 one-shot init containers. Publication does not authorize deployment. The owner
 has deferred backup/restore and browser checks, and accepted shared database
 privileges and bucket-admin credentials in the long-running Go server for this

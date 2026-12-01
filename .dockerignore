@@ -1,6 +1,7 @@
 .git
-.env
+**/.env*
 **/node_modules
+workers/python/model-providers.yaml
 **/.svelte-kit
 **/build
 **/dist

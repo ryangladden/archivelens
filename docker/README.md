@@ -1,6 +1,6 @@
-# Archive Lens image-only Compose (0.0.4 alpha)
+# Archive Lens image-only Compose (0.0.5 alpha)
 
-Use these files with the matching `0.0.4` server and ML images. The earlier `v0.0.3` release has a different init-container topology; do not mix its files or images with this release. Publishing an image does not deploy or migrate an installation.
+Use these files with the matching `0.0.5` server and ML images. This patch release rebuilds the ML worker with the packaged-taxonomy startup fix from `6ab5920`; the `v0.0.4` release has the same initialization topology. The earlier `v0.0.3` release has separate init containers; do not mix its files or images with this release. Publishing an image does not deploy or migrate an installation.
 
 Choose one standalone file: `compose.yaml` (CPU) or `compose.gpu.yaml` (NVIDIA GPU). There are no init containers, Compose profiles, YAML anchors or host SQL/CORS mounts. The Go server initializes PostgreSQL and the dedicated external RustFS bucket/CORS **before** serving HTTP on each startup. It checks the migration ledger under a PostgreSQL advisory lock, installs a fresh schema, or adopts a verified `v0.0.2` bootstrap marker. The current latest migration is 000041; a tracked, supported later migration will apply in order. Untracked/partial/newer/mismatched schemas stop startup. Development Compose does not enable server auto-init.
 
