@@ -56,8 +56,8 @@ func main() {
 			log.Info().Msg("database migration state verified")
 			return
 		case "--init-storage":
-			endpoint, bucket, key, secret, origin := os.Getenv("S3_ENDPOINT"), os.Getenv("S3_BUCKET"), os.Getenv("S3_ADMIN_ACCESS_KEY_ID"), os.Getenv("S3_ADMIN_SECRET_ACCESS_KEY"), os.Getenv("APP_ORIGIN")
-			if endpoint == "" || bucket == "" || key == "" || secret == "" || origin == "" {
+			endpoint, bucket, key, secret := os.Getenv("S3_ENDPOINT"), os.Getenv("S3_BUCKET"), os.Getenv("S3_ADMIN_ACCESS_KEY_ID"), os.Getenv("S3_ADMIN_SECRET_ACCESS_KEY")
+			if endpoint == "" || bucket == "" || key == "" || secret == "" {
 				log.Fatal().Msg("storage initialization configuration is incomplete")
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -66,10 +66,10 @@ func main() {
 			if region == "" {
 				region = "us-east-1"
 			}
-			if err := storage.InitializeBucket(ctx, storage.NewBucketInitializer(endpoint, region, key, secret), bucket, origin); err != nil {
-				safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("storage initialization failed")
+			if err := storage.InitializeBucket(ctx, storage.NewBucketInitializer(endpoint, region, key, secret), bucket); err != nil {
+				logBucketInitFailure(err)
 			}
-			log.Info().Msg("bucket and CORS initialization verified")
+			log.Info().Msg("bucket initialization verified; CORS unchanged")
 			return
 		}
 	}
@@ -102,14 +102,14 @@ func main() {
 		if err := database.Migrate(ctx, cfg.DatabaseURL); err != nil {
 			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("database initialization failed; inspect schema before retry")
 		}
-		adminKey, adminSecret, origin := os.Getenv("S3_ADMIN_ACCESS_KEY_ID"), os.Getenv("S3_ADMIN_SECRET_ACCESS_KEY"), os.Getenv("APP_ORIGIN")
-		if adminKey == "" || adminSecret == "" || origin == "" {
-			log.Fatal().Msg("S3_ADMIN_ACCESS_KEY_ID, S3_ADMIN_SECRET_ACCESS_KEY and APP_ORIGIN are required")
+		adminKey, adminSecret := os.Getenv("S3_ADMIN_ACCESS_KEY_ID"), os.Getenv("S3_ADMIN_SECRET_ACCESS_KEY")
+		if adminKey == "" || adminSecret == "" {
+			log.Fatal().Msg("S3_ADMIN_ACCESS_KEY_ID and S3_ADMIN_SECRET_ACCESS_KEY are required")
 		}
 		storageCtx, storageCancel := context.WithTimeout(ctx, 90*time.Second)
 		defer storageCancel()
-		if err := storage.InitializeBucket(storageCtx, storage.NewBucketInitializer(cfg.S3Endpoint, cfg.S3Region, adminKey, adminSecret), cfg.S3Bucket, origin); err != nil {
-			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("storage initialization failed")
+		if err := storage.InitializeBucket(storageCtx, storage.NewBucketInitializer(cfg.S3Endpoint, cfg.S3Region, adminKey, adminSecret), cfg.S3Bucket); err != nil {
+			logBucketInitFailure(err)
 		}
 	}
 	db, err := database.Open(ctx, cfg.DatabaseURL)
@@ -234,6 +234,21 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		safeFailureEvent(log.Error(), diagnostics.At(err)).Msg("graceful shutdown failed")
 	}
+}
+
+func logBucketInitFailure(err error) {
+	operation, status, code := storage.BucketInitDetails(err)
+	event := safeFailureEvent(log.Fatal(), diagnostics.At(err))
+	if operation != "" {
+		event.Str("storage_operation", operation)
+	}
+	if status != 0 {
+		event.Int("s3_http_status", status)
+	}
+	if code != "" {
+		event.Str("s3_error_code", code)
+	}
+	event.Msg("storage initialization failed; check bucket-admin credentials, endpoint and bucket permissions")
 }
 
 func safeFailureEvent(event *zerolog.Event, err error) *zerolog.Event {

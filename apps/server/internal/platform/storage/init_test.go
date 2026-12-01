@@ -4,18 +4,19 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type fakeBucket struct {
-	headErr, createErr, corsErr error
-	raceOwned                   bool
-	heads, creates, corsCalls   int
-	cors                        *s3.PutBucketCorsInput
+	headErr, createErr        error
+	raceOwned                 bool
+	heads, creates, corsCalls int
 }
 
 func (f *fakeBucket) HeadBucket(context.Context, *s3.HeadBucketInput, ...func(*s3.Options)) (*s3.HeadBucketOutput, error) {
@@ -32,20 +33,19 @@ func (f *fakeBucket) CreateBucket(context.Context, *s3.CreateBucketInput, ...fun
 	}
 	return &s3.CreateBucketOutput{}, nil
 }
-func (f *fakeBucket) PutBucketCors(_ context.Context, input *s3.PutBucketCorsInput, _ ...func(*s3.Options)) (*s3.PutBucketCorsOutput, error) {
+
+// This is deliberately outside BucketInitializer: any future accidental CORS
+// call will need an explicit interface change and an updated regression test.
+func (f *fakeBucket) PutBucketCors(context.Context, *s3.PutBucketCorsInput, ...func(*s3.Options)) (*s3.PutBucketCorsOutput, error) {
 	f.corsCalls++
-	f.cors = input
-	if f.corsErr != nil {
-		return nil, f.corsErr
-	}
 	return &s3.PutBucketCorsOutput{}, nil
 }
 func apiError(code string) error {
-	return &smithy.GenericAPIError{Code: code, Message: "private upstream body"}
+	return &smithy.GenericAPIError{Code: code, Message: "private upstream body with secret"}
 }
 
-func TestInitializeBucketExistingAndAbsent(t *testing.T) {
-	for _, test := range []struct {
+func TestInitializeBucketLeavesCORSUntouched(t *testing.T) {
+	for _, tc := range []struct {
 		name    string
 		headErr error
 		creates int
@@ -54,46 +54,68 @@ func TestInitializeBucketExistingAndAbsent(t *testing.T) {
 		{"absent", apiError("NotFound"), 1},
 		{"http404", &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 404}}}, 1},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := &fakeBucket{headErr: test.headErr}
-			if err := InitializeBucket(context.Background(), f, "dedicated", "https://archive.example.org:443"); err != nil {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeBucket{headErr: tc.headErr}
+			if err := InitializeBucket(context.Background(), f, "dedicated"); err != nil {
 				t.Fatal(err)
 			}
-			if f.creates != test.creates || f.corsCalls != 1 {
-				t.Fatalf("unexpected operations: %+v", f)
-			}
-			rules := f.cors.CORSConfiguration.CORSRules
-			if len(rules) != 1 || len(rules[0].AllowedOrigins) != 1 || rules[0].AllowedOrigins[0] != "https://archive.example.org:443" || len(rules[0].ExposeHeaders) != 5 {
-				t.Fatalf("unexpected CORS rules: %+v", rules)
+			if f.creates != tc.creates || f.corsCalls != 0 {
+				t.Fatalf("unexpected bucket/CORS calls: %+v", f)
 			}
 		})
 	}
 }
 
-func TestInitializeBucketFailsClosed(t *testing.T) {
-	for _, err := range []error{apiError("AccessDenied"), errors.New("network unavailable"),
-		&smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 403}}},
-		&smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 404}}, Err: apiError("AccessDenied")}} {
-		f := &fakeBucket{headErr: err}
-		if got := InitializeBucket(context.Background(), f, "dedicated", "https://archive.example.org"); !errors.Is(got, err) || f.creates != 0 || f.corsCalls != 0 {
-			t.Fatalf("denial/transport was treated as missing: %v", got)
-		}
+func TestBucketInitFailuresHaveSafeOperationAndCode(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		client      fakeBucket
+		stage, code string
+		status      int
+	}{
+		{"head denied", fakeBucket{headErr: apiError("AccessDenied")}, "head_bucket", "AccessDenied", 0},
+		{"create bad key", fakeBucket{headErr: apiError("NotFound"), createErr: apiError("InvalidAccessKeyId")}, "create_bucket", "InvalidAccessKeyId", 0},
+		{"head HTTP403", fakeBucket{headErr: &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 403}}, Err: apiError("SignatureDoesNotMatch")}}, "head_bucket", "SignatureDoesNotMatch", 403},
+		{"head masked 404", fakeBucket{headErr: &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 404}}, Err: apiError("AccessDenied")}}, "head_bucket", "AccessDenied", 404},
+		{"unknown error", fakeBucket{headErr: apiError("SensitiveUserProvidedCode")}, "head_bucket", "unrecognized", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &tc.client
+			err := InitializeBucket(context.Background(), f, "dedicated")
+			if err == nil || f.corsCalls != 0 {
+				t.Fatalf("accepted dependency failure: %v", err)
+			}
+			operation, status, code := BucketInitDetails(err)
+			if operation != tc.stage || status != tc.status || code != tc.code {
+				t.Fatalf("unexpected safe details: %q %d %q", operation, status, code)
+			}
+			if !strings.Contains(diagnostics.Location(err), "storage/init.go") || strings.Contains(err.Error(), "private upstream body") {
+				t.Fatalf("missing origin or leaked error body: %v", err)
+			}
+			if !errors.Is(err, f.headErr) && !errors.Is(err, f.createErr) {
+				t.Fatal("underlying cause lost")
+			}
+		})
 	}
-	for _, origin := range []string{"http://archive.example.org", "https://archive.example.org/path", "https://archive.example.org/?x=1", "https://user@archive.example.org", "https://archive.example.org<bad>", "https://archive.example.org:bad", "https://archive.example.org#fragment"} {
-		f := &fakeBucket{}
-		if err := InitializeBucket(context.Background(), f, "dedicated", origin); err == nil || f.heads != 0 {
-			t.Errorf("accepted invalid origin %q", origin)
-		}
-	}
-	f := &fakeBucket{corsErr: apiError("AccessDenied")}
-	if err := InitializeBucket(context.Background(), f, "dedicated", "https://archive.example.org"); !errors.Is(err, f.corsErr) {
-		t.Fatalf("CORS denial not propagated: %v", err)
+	f := &fakeBucket{}
+	if err := InitializeBucket(context.Background(), f, ""); err == nil || f.heads != 0 {
+		t.Fatalf("accepted missing bucket: %v", err)
 	}
 }
 
 func TestInitializeBucketRaceOwnedByUs(t *testing.T) {
 	f := &fakeBucket{headErr: apiError("NotFound"), createErr: apiError("BucketAlreadyOwnedByYou"), raceOwned: true}
-	if err := InitializeBucket(context.Background(), f, "dedicated", "https://archive.example.org"); err != nil || f.heads != 2 || f.corsCalls != 1 {
-		t.Fatalf("failed to recheck ownership: %v", err)
+	if err := InitializeBucket(context.Background(), f, "dedicated"); err != nil || f.heads != 2 || f.corsCalls != 0 {
+		t.Fatalf("failed ownership recheck: %v", err)
+	}
+	f.raceOwned = false
+	f.heads = 0
+	if err := InitializeBucket(context.Background(), f, "dedicated"); err == nil {
+		t.Fatal("accepted failed ownership recheck")
+	} else {
+		operation, _, _ := BucketInitDetails(err)
+		if operation != "verify_bucket" {
+			t.Fatalf("wrong stage %q", operation)
+		}
 	}
 }
