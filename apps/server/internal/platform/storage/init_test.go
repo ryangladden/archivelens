@@ -89,7 +89,7 @@ func TestBucketInitFailuresHaveSafeOperationAndCode(t *testing.T) {
 			if operation != tc.stage || status != tc.status || code != tc.code {
 				t.Fatalf("unexpected safe details: %q %d %q", operation, status, code)
 			}
-			if !strings.Contains(diagnostics.Location(err), "storage/init.go") || strings.Contains(err.Error(), "private upstream body") {
+			if !strings.Contains(diagnostics.Location(err), "storage/init.go") || !strings.Contains(diagnostics.Location(err), "storage.InitializeBucket") || strings.Contains(diagnostics.Location(err), "bucketFailure") || strings.Contains(err.Error(), "private upstream body") {
 				t.Fatalf("missing origin or leaked error body: %v", err)
 			}
 			if !errors.Is(err, f.headErr) && !errors.Is(err, f.createErr) {

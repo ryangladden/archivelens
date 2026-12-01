@@ -272,16 +272,19 @@ func validTextUpdate(input TextUpdateInput) bool {
 // QueueDispatchError identifies a durable retry that could not be dispatched.
 // The wrapped error remains available to errors.Is and errors.As.
 type DispatchFailure struct {
-	JobID     uuid.UUID
-	AttemptID uuid.UUID
+	DocumentID uuid.UUID
+	JobID      uuid.UUID
+	AttemptID  uuid.UUID
+	Cause      error `json:"-"` // never serialized or logged as text; preserves each failed enqueue origin
 }
 
 type QueueDispatchError struct {
+	DocumentID     uuid.UUID
 	JobID          uuid.UUID
 	AttemptID      uuid.UUID
 	Retried        int
 	FailedAttempts []DispatchFailure
-	Err            error
+	Err            error `json:"-"`
 }
 
 func (e *QueueDispatchError) Error() string { return "queue dispatch unavailable" }
@@ -384,7 +387,7 @@ func (s *Service) StartRetranscription(ctx context.Context, userID, documentID u
 		return QueuedJob{}, err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return queued, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: re-transcribe: %w", ErrQueueUnavailable, err)}
+		return queued, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, DocumentID: queued.DocumentID, Err: fmt.Errorf("%w: re-transcribe: %w", ErrQueueUnavailable, diagnostics.At(err))}
 	}
 	return queued, nil
 }
@@ -402,7 +405,7 @@ func (s *Service) RetryJob(ctx context.Context, jobID uuid.UUID) error {
 		return err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)}
+		return &QueueDispatchError{DocumentID: queued.DocumentID, JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, diagnostics.At(err))}
 	}
 	return nil
 }
@@ -429,7 +432,7 @@ func (s *Service) RetryJobs(ctx context.Context, jobType string) (int, error) {
 		}
 		retried++
 		if queueErr := s.queue.EnqueueJob(ctx, queued); queueErr != nil {
-			return retried, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Retried: retried, Err: fmt.Errorf("%w: retry jobs: %w", ErrQueueUnavailable, queueErr)}
+			return retried, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Retried: retried, DocumentID: queued.DocumentID, Err: fmt.Errorf("%w: retry jobs: %w", ErrQueueUnavailable, diagnostics.At(queueErr))}
 		}
 	}
 	return retried, nil
@@ -595,7 +598,7 @@ func (s *Service) RecordTranscription(ctx context.Context, documentID, jobID, at
 			return ErrInvalidArtifact
 		}
 	}
-	return s.store.RecordTranscription(ctx, documentID, jobID, attemptID, input)
+	return callbackStoreCause(s.store.RecordTranscription(ctx, documentID, jobID, attemptID, input))
 }
 
 func (s *Service) CompleteTranscription(ctx context.Context, documentID, jobID, attemptID uuid.UUID) (QueuedJob, error) {
@@ -604,7 +607,7 @@ func (s *Service) CompleteTranscription(ctx context.Context, documentID, jobID, 
 		return QueuedJob{}, err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return queued, fmt.Errorf("%w: queue normalization: %w", ErrQueueUnavailable, err)
+		return queued, fmt.Errorf("%w: queue normalization: %w", ErrQueueUnavailable, diagnostics.At(err))
 	}
 	return queued, nil
 }
@@ -673,13 +676,7 @@ func (s *Service) ReviewSuggestion(ctx context.Context, userID, documentID, sugg
 	if result.SegmentationJob != nil {
 		if err := s.queue.EnqueueJob(ctx, *result.SegmentationJob); err != nil {
 			result.SegmentationDispatchDeferred = true
-			log.Error().
-				Str("request_id", diagnostics.RequestID(ctx)).
-				Str("document_id", documentID.String()).
-				Str("job_id", result.SegmentationJob.JobID.String()).
-				Str("attempt_id", result.SegmentationJob.AttemptID.String()).
-				Str("cause_origin", diagnostics.Location(err)).
-				Msg("reviewed text saved; segmentation dispatch deferred to reconciliation")
+			logDeferredQueueDispatch(ctx, documentID, *result.SegmentationJob, diagnostics.At(err))
 		}
 	}
 	return result, nil
@@ -703,13 +700,7 @@ func (s *Service) UpdateSpanText(ctx context.Context, userID, documentID uuid.UU
 	if result.SegmentationJob != nil {
 		if err := s.queue.EnqueueJob(ctx, *result.SegmentationJob); err != nil {
 			result.SegmentationDispatchDeferred = true
-			log.Error().
-				Str("request_id", diagnostics.RequestID(ctx)).
-				Str("document_id", documentID.String()).
-				Str("job_id", result.SegmentationJob.JobID.String()).
-				Str("attempt_id", result.SegmentationJob.AttemptID.String()).
-				Str("cause_origin", diagnostics.Location(err)).
-				Msg("updated text saved; segmentation dispatch deferred to reconciliation")
+			logDeferredQueueDispatch(ctx, documentID, *result.SegmentationJob, diagnostics.At(err))
 		}
 	}
 	return result, nil
@@ -724,7 +715,7 @@ func (s *Service) CompleteNormalization(ctx context.Context, documentID, jobID, 
 		return queued, nil
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return queued, fmt.Errorf("%w: queue segmentation: %w", ErrQueueUnavailable, err)
+		return queued, fmt.Errorf("%w: queue segmentation: %w", ErrQueueUnavailable, diagnostics.At(err))
 	}
 	return queued, nil
 }
@@ -752,7 +743,7 @@ func (s *Service) CompleteSegmentation(ctx context.Context, documentID, jobID, a
 			continue
 		}
 		if err := s.queue.EnqueueJob(ctx, followup); err != nil {
-			return queued, &QueueDispatchError{JobID: followup.JobID, AttemptID: followup.AttemptID, Err: fmt.Errorf("%w: enqueue %s: %w", ErrQueueUnavailable, followup.JobType, err)}
+			return queued, &QueueDispatchError{JobID: followup.JobID, AttemptID: followup.AttemptID, DocumentID: followup.DocumentID, Err: fmt.Errorf("%w: enqueue %s: %w", ErrQueueUnavailable, followup.JobType, diagnostics.At(err))}
 		}
 	}
 	return queued, nil
@@ -765,7 +756,7 @@ func (s *Service) UpdateState(ctx context.Context, jobID uuid.UUID, update State
 		return ErrInvalidState
 	}
 	if err := s.store.UpdateState(ctx, jobID, update); err != nil {
-		return err
+		return callbackStoreCause(err)
 	}
 	if update.State != "failed" || update.Retryable == nil || !*update.Retryable {
 		return nil
@@ -778,33 +769,43 @@ func (s *Service) UpdateState(ctx context.Context, jobID uuid.UUID, update State
 		return err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, err)}
+		return &QueueDispatchError{DocumentID: queued.DocumentID, JobID: queued.JobID, AttemptID: queued.AttemptID, Err: fmt.Errorf("%w: retry job: %w", ErrQueueUnavailable, diagnostics.At(err))}
 	}
 	return nil
 }
 
 func (s *Service) Heartbeat(ctx context.Context, jobID, attemptID uuid.UUID) error {
-	return s.store.Heartbeat(ctx, jobID, attemptID)
+	return callbackStoreCause(s.store.Heartbeat(ctx, jobID, attemptID))
+}
+
+// Keep expected stale/invalid results as sentinels; capture the first useful
+// service call site only when an adapter did not already annotate a failure.
+func callbackStoreCause(err error) error {
+	if err == nil || errors.Is(err, ErrStaleAttempt) || errors.Is(err, ErrInvalidArtifact) || errors.Is(err, ErrInvalidState) || errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return diagnostics.At(err)
 }
 
 func (s *Service) Reconcile(ctx context.Context) error {
 	if _, err := s.store.ExpireTimedOut(ctx); err != nil {
-		return fmt.Errorf("expire timed-out jobs: %w", err)
+		return &ReconciliationDatabaseError{Operation: "expire_timed_out_jobs", Err: diagnostics.At(err)}
 	}
 	pending, err := s.store.PendingJobs(ctx)
 	if err != nil {
-		return fmt.Errorf("load pending jobs: %w", err)
+		return &ReconciliationDatabaseError{Operation: "load_pending_jobs", Err: diagnostics.At(err)}
 	}
 	var enqueueErrors []error
 	var failedAttempts []DispatchFailure
 	for _, job := range pending {
 		if err := s.queue.EnqueueJob(ctx, job); err != nil {
-			failedAttempts = append(failedAttempts, DispatchFailure{JobID: job.JobID, AttemptID: job.AttemptID})
-			enqueueErrors = append(enqueueErrors, fmt.Errorf("enqueue %s: %w", job.JobID, err))
+			cause := diagnostics.At(err)
+			failedAttempts = append(failedAttempts, DispatchFailure{DocumentID: job.DocumentID, JobID: job.JobID, AttemptID: job.AttemptID, Cause: cause})
+			enqueueErrors = append(enqueueErrors, cause)
 		}
 	}
 	if len(failedAttempts) > 0 {
-		return &QueueDispatchError{JobID: failedAttempts[0].JobID, AttemptID: failedAttempts[0].AttemptID, FailedAttempts: failedAttempts, Err: errors.Join(enqueueErrors...)}
+		return &QueueDispatchError{DocumentID: failedAttempts[0].DocumentID, JobID: failedAttempts[0].JobID, AttemptID: failedAttempts[0].AttemptID, FailedAttempts: failedAttempts, Err: errors.Join(enqueueErrors...)}
 	}
 	return nil
 }
@@ -963,7 +964,7 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		return QueuedJob{}, err
 	}
 	if err := s.queue.EnqueueTranscription(ctx, queued); err != nil {
-		return queued, fmt.Errorf("%w: %w", ErrQueueUnavailable, err)
+		return queued, fmt.Errorf("%w: %w", ErrQueueUnavailable, diagnostics.At(err))
 	}
 	return queued, nil
 }

@@ -438,7 +438,7 @@ func TestReconcileQueueFailureIdentifiesAttemptAndContinues(t *testing.T) {
 		t.Fatalf("reconciliation retained %d failed attempts, want %d", len(dispatchErr.FailedAttempts), len(pending))
 	}
 	for i, job := range pending {
-		if dispatchErr.FailedAttempts[i] != (DispatchFailure{JobID: job.JobID, AttemptID: job.AttemptID}) {
+		if failed := dispatchErr.FailedAttempts[i]; failed.JobID != job.JobID || failed.AttemptID != job.AttemptID || failed.DocumentID != job.DocumentID || !errors.Is(failed.Cause, queueErr) || diagnostics.Location(failed.Cause) == "" {
 			t.Fatalf("failed attempt %d = %+v, want job=%s attempt=%s", i, dispatchErr.FailedAttempts[i], job.JobID, job.AttemptID)
 		}
 	}

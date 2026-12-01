@@ -172,26 +172,33 @@ func (h *DiscoveryQueryV1Handler) Search(c *gin.Context) {
 	case err == nil:
 		c.JSON(http.StatusOK, result)
 	case errors.Is(err, discoveryquery.ErrNoServiceableCriteria):
+		setOutcomeCode(c, "discovery_query_unserviceable")
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": apiError{Code: "discovery_query_unserviceable", Message: "None of the selected criteria are supported by this version.", RequestID: requestID(c)}, "effective_criteria": request.Criteria, "unserved_criteria": unserved})
 	case errors.Is(err, discoveryquery.ErrCandidateLimit):
+		setOutcomeCode(c, "discovery_query_limit")
 		payload := withQueryCoverage(request, result, gin.H{"error": apiError{Code: "discovery_query_limit", Message: "The eligible result set exceeds the configured work limit; no top-20 results are available.", RequestID: requestID(c)}, "effective_criteria": request.Criteria, "unserved_criteria": unserved, "candidate_limited": true})
 		c.JSON(http.StatusUnprocessableEntity, payload)
 	case errors.Is(err, discoveryquery.ErrPersonEvidenceLimit):
+		setOutcomeCode(c, "discovery_query_limit")
 		payload := withQueryCoverage(request, result, gin.H{"error": apiError{Code: "discovery_query_limit", Message: "Person evidence exceeds the configured work limit; no results are available.", RequestID: requestID(c)}, "effective_criteria": request.Criteria, "unserved_criteria": unserved, "person_evidence_limited": true, "person_evidence_status": "unknown"})
 		c.JSON(http.StatusUnprocessableEntity, payload)
 	case errors.Is(err, discoveryquery.ErrContextDocumentLimit), errors.Is(err, discoveryquery.ErrContextSegmentLimit):
+		setOutcomeCode(c, "discovery_query_limit")
 		payload := withQueryCoverage(request, result, gin.H{"error": apiError{Code: "discovery_query_limit", Message: "Context evidence exceeds its configured work limit; no top-20 results are available.", RequestID: requestID(c)}, "effective_criteria": request.Criteria, "unserved_criteria": unserved, "context_limited": true})
 		c.JSON(http.StatusUnprocessableEntity, payload)
 	case errors.Is(err, discoveryquery.ErrContextProfileUnavailable), errors.Is(err, discoveryquery.ErrContextUnavailable):
 		writeErrorWithCause(c, http.StatusServiceUnavailable, "discovery_query_context_unavailable", "Context evidence could not be checked against a compatible current profile.", err)
 	case errors.Is(err, discoveryquery.ErrClassificationDocumentLimit), errors.Is(err, discoveryquery.ErrClassificationEvidenceLimit):
+		setOutcomeCode(c, "discovery_query_limit")
 		payload := withQueryCoverage(request, result, gin.H{"error": apiError{Code: "discovery_query_limit", Message: "Classification evidence exceeds the configured work limit; no top-20 results are available.", RequestID: requestID(c)}, "effective_criteria": request.Criteria, "unserved_criteria": unserved, "classification_limited": true, "classification_status": "unknown"})
 		c.JSON(http.StatusUnprocessableEntity, payload)
 	case errors.Is(err, discoveryquery.ErrQueryTimeout):
+		setOutcomeCode(c, "discovery_query_timeout")
 		serverErrorEvent(c, http.StatusGatewayTimeout, "discovery_query_timeout", err).Msg("request exceeded the Discovery SQL deadline")
 		payload := withQueryCoverage(request, result, gin.H{"error": apiError{Code: "discovery_query_timeout", Message: "The query exceeded its time limit; no results were returned. Narrow the criteria and try again.", RequestID: requestID(c)}, "effective_criteria": request.Criteria, "unserved_criteria": unserved})
 		c.JSON(http.StatusGatewayTimeout, payload)
 	default:
+		setOutcomeCode(c, "discovery_query_unavailable")
 		serverErrorEvent(c, http.StatusServiceUnavailable, "discovery_query_unavailable", err).Msg("request failed")
 		payload := withQueryCoverage(request, result, gin.H{"error": apiError{Code: "discovery_query_unavailable", Message: "Discovery results could not be checked.", RequestID: requestID(c)}})
 		c.JSON(http.StatusServiceUnavailable, payload)

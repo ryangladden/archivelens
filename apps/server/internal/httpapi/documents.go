@@ -13,12 +13,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/documents"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
+	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
 
 type DocumentHandler struct {
-	service  *documents.Service
-	jobs     *jobs.Service
-	recovery *jobs.LineRecoveryService
+	service       *documents.Service
+	jobs          *jobs.Service
+	recovery      *jobs.LineRecoveryService
+	uploadReports uploadReports
 }
 
 func NewDocumentHandler(service *documents.Service, jobService *jobs.Service, recovery *jobs.LineRecoveryService) *DocumentHandler {
@@ -97,7 +100,12 @@ func (h *DocumentHandler) Search(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, documents.ErrSemanticSearchUnavailable) {
-		writeError(c, http.StatusServiceUnavailable, "semantic_search_unavailable", "Semantic search is temporarily unavailable. Try exact text search instead.")
+		var worker *diagnostics.WorkerHTTPFailure
+		if errors.As(err, &worker) {
+			writeErrorWithCause(c, http.StatusServiceUnavailable, "semantic_search_unavailable", "Semantic search is temporarily unavailable. Try exact text search instead.", err)
+		} else {
+			writeError(c, http.StatusServiceUnavailable, "semantic_search_unavailable", "Semantic search is temporarily unavailable. Try exact text search instead.")
+		}
 		return
 	}
 	if err != nil {
@@ -301,10 +309,11 @@ func (h *DocumentHandler) PrepareUpload(c *gin.Context) {
 	}
 	prepared, err := h.service.PrepareUpload(c.Request.Context(), authenticatedUser(c).ID, documentID)
 	if err != nil {
-		h.writeDocumentError(c, err)
+		h.writeUploadStorageError(c, documentID, err)
 		return
 	}
-	c.JSON(http.StatusOK, prepared)
+	attemptID := h.uploadReports.prepare(authenticatedUser(c).ID, documentID, prepared)
+	c.JSON(http.StatusOK, gin.H{"items": prepared.Items, "expires_at": prepared.ExpiresAt, "upload_attempt_id": attemptID.String()})
 }
 
 func (h *DocumentHandler) CompleteUpload(c *gin.Context) {
@@ -316,14 +325,29 @@ func (h *DocumentHandler) CompleteUpload(c *gin.Context) {
 	if err != nil {
 		if job.ID != uuid.Nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"job": job, "error": queueUnavailableError(c, err, "The job is durable and will be dispatched when the queue is available.", job.ID, job.CurrentAttemptID),
+				"job": job, "error": queueUnavailableError(c, err, "The job is durable and will be dispatched when the queue is available.", job.ID, job.CurrentAttemptID, job.DocumentID),
 			})
 			return
 		}
-		h.writeDocumentError(c, err)
+		h.writeUploadStorageError(c, documentID, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, job)
+}
+
+// Only storage failures occurring after upload authorization get a document ID
+// in the operational event. Other error paths keep their existing contracts.
+func (h *DocumentHandler) writeUploadStorageError(c *gin.Context, documentID uuid.UUID, err error) {
+	if errors.Is(err, documents.ErrInvalidUpload) {
+		h.writeDocumentError(c, err)
+		return
+	}
+	var storageFailure *platformstorage.OperationError
+	if errors.As(err, &storageFailure) {
+		writeErrorWithCause(c, http.StatusServiceUnavailable, "storage_unavailable", "Object storage is temporarily unavailable. Retry the upload.", err, errorLogIDs{DocumentID: documentID})
+		return
+	}
+	h.writeDocumentError(c, err)
 }
 
 func (h *DocumentHandler) Processing(c *gin.Context) {

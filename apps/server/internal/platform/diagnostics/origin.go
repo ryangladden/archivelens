@@ -51,7 +51,11 @@ func CauseType(err error) string {
 	return fmt.Sprintf("%T", err)
 }
 
-func At(err error) error {
+func At(err error) error { return AtWithSkip(err, 1) }
+
+// AtWithSkip records a caller above a known stack of diagnostic wrappers.
+// Only trusted application code should choose skip; it never reads error text.
+func AtWithSkip(err error, skip int) error {
 	if err == nil {
 		return nil
 	}
@@ -59,7 +63,7 @@ func At(err error) error {
 	if errors.As(err, &existing) {
 		return err // Keep the earliest recorded application boundary.
 	}
-	pc, file, line, ok := runtime.Caller(1)
+	pc, file, line, ok := runtime.Caller(skip + 1)
 	if !ok {
 		return err
 	}

@@ -51,6 +51,7 @@ func NewRouter(
 	discoveryQueryV1 := options.discoveryQueryV1
 	router := gin.New()
 	router.Use(RequestID())
+	router.Use(RequestOutcome())
 	router.Use(safeRecovery())
 	if options.staticWebDir != "" {
 		router.NoRoute(staticWebHandler(options.staticWebDir))
@@ -59,6 +60,7 @@ func NewRouter(
 	router.GET("/health/ready", func(c *gin.Context) {
 		if err := db.Ping(c.Request.Context()); err != nil {
 			serverErrorEvent(c, http.StatusServiceUnavailable, "database_unavailable", diagnostics.At(err)).Msg("readiness check failed")
+			setOutcomeCode(c, "database_unavailable")
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
 			return
 		}
@@ -124,6 +126,7 @@ func NewRouter(
 	protected.GET("/documents/:document_id", documentHandler.Get)
 	protected.PATCH("/documents/:document_id", documentHandler.UpdateMetadata)
 	protected.POST("/documents/:document_id/upload", documentHandler.PrepareUpload)
+	protected.POST("/documents/:document_id/upload-failure-report", documentHandler.ReportUploadFailure)
 	protected.POST("/documents/:document_id/upload-complete", documentHandler.CompleteUpload)
 	protected.GET("/documents/:document_id/processing", documentHandler.Processing)
 	protected.GET("/documents/:document_id/classifications", documentHandler.Classifications)
@@ -149,6 +152,7 @@ func NewRouter(
 	protected.PUT("/persons/:person_id/relationship-to-you", personHandler.SetRelationshipToYou)
 	protected.DELETE("/persons/:person_id", personHandler.Delete)
 	protected.POST("/persons/:person_id/portrait-upload", personHandler.PreparePortrait)
+	protected.POST("/persons/:person_id/portrait-upload-failure-report", personHandler.ReportPortraitFailure)
 	protected.DELETE("/persons/:person_id/portrait-upload", personHandler.CancelPortrait)
 	protected.POST("/persons/:person_id/portrait-upload-complete", personHandler.CompletePortrait)
 	protected.GET("/persons/:person_id/portrait", personHandler.Portrait)

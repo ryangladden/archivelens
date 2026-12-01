@@ -24,7 +24,7 @@ func TestDispatchFailureLogsSourceWithoutTaskPayloadOrErrorText(t *testing.T) {
 	t.Cleanup(func() { log.Logger = originalLogger })
 
 	logDispatchError(context.Background(), asynq.NewTask(ArtifactJobType, []byte("private task payload")), diagnostics.At(errors.New("private worker detail")))
-	for _, wanted := range []string{ArtifactJobType, "cause_origin", "dispatcher_test.go"} {
+	for _, wanted := range []string{ArtifactJobType, "cause_origin", "dispatcher_test.go", `"event":"operational_failure"`, `"operation":"dispatch_worker"`, `"retryable":true`} {
 		if !strings.Contains(logs.String(), wanted) {
 			t.Fatalf("missing %q from dispatch failure log: %s", wanted, logs.String())
 		}
@@ -55,6 +55,22 @@ func TestDispatchFailureLogsDurableIdentifiers(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "private worker detail") {
 		t.Fatalf("dispatch failure log exposed worker detail: %s", logs.String())
+	}
+}
+
+func TestWorkerDispatchFailureDoesNotLogUntrustedTaskType(t *testing.T) {
+	var logs bytes.Buffer
+	prior := log.Logger
+	log.Logger = zerolog.New(&logs).Level(zerolog.ErrorLevel)
+	t.Cleanup(func() { log.Logger = prior })
+	logDispatchError(context.Background(), asynq.NewTask("private-token-in-type", []byte("private payload")), errors.Join(asynq.SkipRetry, errors.New("secret worker response")))
+	if strings.Count(logs.String(), `"event":"operational_failure"`) != 1 || !strings.Contains(logs.String(), `"task_type":"unknown"`) || !strings.Contains(logs.String(), `"retryable":false`) {
+		t.Fatalf("unsafe dispatch classification: %s", logs.String())
+	}
+	for _, secret := range []string{"private-token-in-type", "private payload", "secret worker response"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Fatalf("leaked %q", secret)
+		}
 	}
 }
 

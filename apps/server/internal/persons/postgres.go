@@ -174,6 +174,14 @@ func (s *PostgresStore) Delete(ctx context.Context, userID, personID uuid.UUID) 
 	return nil
 }
 
+// CanEdit reads current permissions without mutating portrait state. Visibility
+// is checked separately before this query at the report boundary.
+func (s *PostgresStore) CanEdit(ctx context.Context, userID, personID uuid.UUID) (bool, error) {
+	var allowed bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM person_permissions WHERE person_id=$1 AND user_id=$2 AND permission IN ('edit','share','own'))`, personID, userID).Scan(&allowed)
+	return allowed, diagnostics.At(err)
+}
+
 func (s *PostgresStore) PreparePortrait(ctx context.Context, userID, personID uuid.UUID, key string) error {
 	result, err := s.db.Exec(ctx, `
 		UPDATE persons p SET portrait_object_key=$3, portrait_state='pending', updated_at=now()

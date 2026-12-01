@@ -14,7 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/database"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
+	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
 
 type errorBody struct {
@@ -33,6 +36,7 @@ type errorLogIDs struct {
 	DocumentID uuid.UUID
 	JobID      uuid.UUID
 	AttemptID  uuid.UUID
+	Operation  string // internal callback operation, assigned from a fixed route allowlist
 }
 
 func writeError(c *gin.Context, status int, code, message string) {
@@ -43,18 +47,38 @@ func writeInternalError(c *gin.Context, err error, message string, ids ...errorL
 	writeErrorWithCause(c, http.StatusInternalServerError, "internal_error", message, err, ids...)
 }
 
-func queueUnavailableError(c *gin.Context, cause error, message string, jobID, attemptID uuid.UUID) apiError {
-	serverErrorEvent(c, http.StatusServiceUnavailable, "queue_unavailable", cause).
-		Str("job_id", jobID.String()).
-		Str("attempt_id", attemptID.String()).
-		Msg("request failed")
+func queueUnavailableError(c *gin.Context, cause error, message string, jobID, attemptID uuid.UUID, documentIDs ...uuid.UUID) apiError {
+	setOutcomeCode(c, "queue_unavailable")
+	event := serverErrorEvent(c, http.StatusServiceUnavailable, "queue_unavailable", cause).
+		Str("operation", "enqueue_job").Str("dispatch_state", "durable_pending").Bool("retryable", true).
+		Str("queue_category", diagnostics.QueueCategory(cause)).
+		Str("job_id", jobID.String()).Str("attempt_id", attemptID.String())
+	var dispatch *jobs.QueueDispatchError
+	if errors.As(cause, &dispatch) && dispatch.DocumentID != uuid.Nil {
+		event = event.Str("document_id", dispatch.DocumentID.String())
+	} else if len(documentIDs) > 0 && documentIDs[0] != uuid.Nil {
+		event = event.Str("document_id", documentIDs[0].String())
+	}
+	event.Msg("durable job saved; enqueue deferred")
 	return apiError{Code: "queue_unavailable", Message: message, RequestID: requestID(c)}
 }
 
 func writeErrorWithCause(c *gin.Context, status int, code, message string, cause error, ids ...errorLogIDs) {
 	requestID := requestID(c)
+	setOutcomeCode(c, code)
 	if status >= 500 {
 		event := serverErrorEvent(c, status, code, cause)
+		var workerFailure *diagnostics.WorkerHTTPFailure
+		hasWorkerOperation := errors.As(cause, &workerFailure)
+		if len(ids) > 0 {
+			if ids[0].Operation != "" && !hasWorkerOperation {
+				event = event.Str("operation", ids[0].Operation)
+			} else if storageOperation := storageOperation(cause); storageOperation != "" && !hasWorkerOperation {
+				event = event.Str("operation", storageOperation)
+			}
+		} else if storageOperation := storageOperation(cause); storageOperation != "" && !hasWorkerOperation {
+			event = event.Str("operation", storageOperation)
+		}
 		if len(ids) > 0 {
 			if ids[0].DocumentID != uuid.Nil {
 				event = event.Str("document_id", ids[0].DocumentID.String())
@@ -73,9 +97,10 @@ func writeErrorWithCause(c *gin.Context, status int, code, message string, cause
 
 func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zerolog.Event {
 	event := log.Error().
+		Str("event", "operational_failure").
 		Str("request_id", requestID(c)).
-		Str("method", c.Request.Method).
-		Str("path", c.FullPath()).
+		Str("method", safeMethod(c.Request.Method)).
+		Str("route", routeTemplate(c)).
 		Int("status", status).
 		Str("code", code)
 	if trace := codeTrace(); len(trace) > 0 {
@@ -92,14 +117,39 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 		}
 		var pgError *pgconn.PgError
 		if errors.As(cause, &pgError) {
-			event = event.Str("sql_state", pgError.Code)
-			if pgError.Position > 0 {
+			state := database.SafeSQLState(cause)
+			event = event.Str("sql_state", state)
+			if state != "unknown" && pgError.Position > 0 && pgError.Position <= 100000 {
 				event = event.Int("sql_position", int(pgError.Position))
+			}
+		}
+		var worker *diagnostics.WorkerHTTPFailure
+		if errors.As(cause, &worker) {
+			operation := "worker_http"
+			if worker.Operation == "embed_query" || worker.Operation == "transcribe_line" {
+				operation = worker.Operation
+			}
+			event = event.Str("operation", operation).Str("worker_category", worker.Category)
+			if worker.Status >= 100 && worker.Status <= 599 {
+				event = event.Int("worker_http_status", worker.Status)
+			}
+		}
+		var storageFailure *platformstorage.OperationError
+		if errors.As(cause, &storageFailure) {
+			details := platformstorage.ObjectFailureDetails(cause)
+			event = event.Str("storage_operation", safeStorageOperation(details.Operation)).Str("s3_error_code", details.Code).Str("transport_category", details.Transport)
+			if details.Status != 0 {
+				event = event.Int("s3_http_status", details.Status)
 			}
 		}
 		var netError *net.OpError
 		if errors.As(cause, &netError) {
-			event = event.Str("network_operation", netError.Op)
+			switch netError.Op {
+			case "dial", "read", "write":
+				event = event.Str("network_operation", netError.Op)
+			default:
+				event = event.Str("network_operation", "unknown")
+			}
 		}
 		if errors.Is(cause, context.DeadlineExceeded) {
 			event = event.Str("cause_category", "deadline_exceeded")
@@ -108,6 +158,23 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 		}
 	}
 	return event
+}
+
+func safeStorageOperation(operation string) string {
+	switch operation {
+	case "presign_put", "head_object", "get_object", "read_object_prefix":
+		return operation
+	default:
+		return "unknown"
+	}
+}
+
+func storageOperation(cause error) string {
+	var failure *platformstorage.OperationError
+	if errors.As(cause, &failure) {
+		return safeStorageOperation(platformstorage.ObjectFailureDetails(cause).Operation)
+	}
+	return ""
 }
 
 // codeTrace records only code locations, never stack arguments, URL queries, or error text.
@@ -130,6 +197,7 @@ func codeTrace() []string {
 
 func safeRecovery() gin.HandlerFunc {
 	return gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, recovered any) {
+		setOutcomeCode(c, "internal_error")
 		serverErrorEvent(c, http.StatusInternalServerError, "internal_error", nil).
 			Str("panic_type", fmt.Sprintf("%T", recovered)).
 			Msg("request panicked")
@@ -140,6 +208,7 @@ func safeRecovery() gin.HandlerFunc {
 }
 
 func writeValidationError(c *gin.Context, fields map[string]string) {
+	setOutcomeCode(c, "validation_failed")
 	c.JSON(400, errorBody{Error: apiError{
 		Code: "validation_failed", Message: "One or more fields are invalid.", Fields: fields, RequestID: requestID(c),
 	}})

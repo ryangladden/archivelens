@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -31,30 +30,30 @@ func (w *WorkerLineOCR) TranscribeLine(ctx context.Context, sourceURL string, po
 		Polygon RelativePolygon `json:"polygon"`
 	}{URL: sourceURL, Polygon: polygon})
 	if err != nil {
-		return "", diagnostics.At(err)
+		return "", diagnostics.WorkerHTTP("transcribe_line", 0, diagnostics.At(err), ErrLineOCRUnavailable)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, w.endpoint+"/v1/transcribe/line", bytes.NewReader(body))
 	if err != nil {
-		return "", diagnostics.At(err)
+		return "", diagnostics.WorkerHTTP("transcribe_line", 0, diagnostics.At(err), ErrLineOCRUnavailable)
 	}
 	request.Header.Set("Authorization", "Bearer "+w.token)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := w.client.Do(request)
 	if err != nil {
-		return "", diagnostics.At(fmt.Errorf("%w: call line OCR worker: %w", ErrLineOCRUnavailable, err))
+		return "", diagnostics.WorkerHTTP("transcribe_line", 0, diagnostics.At(err), ErrLineOCRUnavailable)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnprocessableEntity {
-		return "", ErrInvalidArtifact
+		return "", diagnostics.WorkerHTTP("transcribe_line", response.StatusCode, diagnostics.At(errors.New("worker rejected line OCR selection")), ErrInvalidArtifact)
 	}
 	if response.StatusCode != http.StatusOK {
-		return "", diagnostics.At(fmt.Errorf("%w: worker returned status %d", ErrLineOCRUnavailable, response.StatusCode))
+		return "", diagnostics.WorkerHTTP("transcribe_line", response.StatusCode, diagnostics.At(errors.New("worker line OCR unavailable")), ErrLineOCRUnavailable)
 	}
 	var result struct {
 		Text string `json:"text"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {
-		return "", diagnostics.At(fmt.Errorf("%w: decode line OCR response: %w", ErrLineOCRUnavailable, err))
+		return "", diagnostics.WorkerHTTP("transcribe_line", http.StatusOK, diagnostics.At(err), ErrLineOCRUnavailable)
 	}
 	if strings.TrimSpace(result.Text) == "" {
 		return "", errors.Join(ErrInvalidArtifact, errors.New("line OCR worker returned empty text"))

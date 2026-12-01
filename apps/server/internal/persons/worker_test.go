@@ -32,6 +32,36 @@ func TestWorkerValidatorAuthenticatesAndAcceptsCanonicalPortrait(t *testing.T) {
 	}
 }
 
+func TestWorkerValidatorRetainsStatusAndTransportWithoutResponseText(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		cause  error
+	}{
+		{"unavailable", 503, nil}, {"timeout", 0, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			validator := NewWorkerValidator("http://private-worker", "private-token")
+			validator.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+				if tc.cause != nil {
+					return nil, tc.cause
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader("private worker body"))}, nil
+			})
+			err := validator.Validate(context.Background(), "https://private-signed-url", 48)
+			var failure *ValidatorCallError
+			if !errors.As(err, &failure) || failure.Status != tc.status || tc.cause != nil && !errors.Is(err, tc.cause) {
+				t.Fatalf("lost worker status or cause: %v", err)
+			}
+			for _, secret := range []string{"private-worker", "private-token", "private-signed-url", "private worker body"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("unsafe error: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestWorkerValidatorMapsRejectedPortrait(t *testing.T) {
 	validator := NewWorkerValidator("http://worker", "secret")
 	validator.client.Transport = roundTripFunc(func(_ *http.Request) (*http.Response, error) {

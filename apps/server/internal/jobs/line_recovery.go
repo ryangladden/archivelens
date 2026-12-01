@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
@@ -222,13 +223,29 @@ func (s *LineRecoveryService) ProcessNextDraft(ctx context.Context) (bool, error
 	} else if errors.Is(err, ErrLineOCRUnavailable) {
 		failureCode = "worker_unavailable"
 	}
-	log.Warn().
-		Str("draft_id", draft.ID.String()).
-		Str("attempt_id", draft.AttemptID.String()).
-		Str("failure_code", failureCode).
-		Str("cause_origin", diagnostics.Location(err)).
-		Str("cause_type", diagnostics.CauseType(err)).
-		Msg("line OCR draft attempt failed")
+	var workerFailure *diagnostics.WorkerHTTPFailure
+	if errors.As(err, &workerFailure) {
+		audit := log.Logger.Level(zerolog.TraceLevel)
+		var event *zerolog.Event
+		if errors.Is(err, ErrInvalidArtifact) {
+			event = audit.Warn()
+		} else {
+			event = audit.Error()
+		}
+		event = event.Str("event", "operational_failure").Str("operation", "transcribe_line").Str("draft_id", draft.ID.String()).Str("attempt_id", draft.AttemptID.String()).
+			Str("failure_code", failureCode).Str("worker_category", workerFailure.Category).Bool("retryable", !errors.Is(err, ErrInvalidArtifact)).
+			Str("cause_origin", diagnostics.Location(err)).Str("cause_type", diagnostics.CauseType(err))
+		if workerFailure.Status != 0 {
+			event = event.Int("worker_http_status", workerFailure.Status)
+		}
+		if id := diagnostics.ValidRequestID(ctx); id != "" {
+			event = event.Str("request_id", id)
+		}
+		event.Msg("line OCR draft attempt failed")
+	} else {
+		log.Warn().Str("draft_id", draft.ID.String()).Str("attempt_id", draft.AttemptID.String()).Str("failure_code", failureCode).
+			Str("cause_origin", diagnostics.Location(err)).Str("cause_type", diagnostics.CauseType(err)).Msg("line OCR draft attempt failed")
+	}
 	return true, nil
 }
 
@@ -245,14 +262,7 @@ func (s *LineRecoveryService) Confirm(ctx context.Context, userID, documentID uu
 	if result.SegmentationJob != nil {
 		if err := s.queue.EnqueueJob(ctx, *result.SegmentationJob); err != nil {
 			result.SegmentationDispatchDeferred = true
-			log.Error().
-				Str("request_id", diagnostics.RequestID(ctx)).
-				Str("document_id", documentID.String()).
-				Str("job_id", result.SegmentationJob.JobID.String()).
-				Str("attempt_id", result.SegmentationJob.AttemptID.String()).
-				Str("cause_origin", diagnostics.Location(err)).
-				Str("cause_type", diagnostics.CauseType(err)).
-				Msg("recovered line saved; segmentation dispatch deferred to reconciliation")
+			logDeferredQueueDispatch(ctx, documentID, *result.SegmentationJob, diagnostics.At(err))
 		}
 	}
 	return result, nil

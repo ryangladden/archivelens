@@ -73,15 +73,15 @@ func InitializeBucket(ctx context.Context, client BucketInitializer, bucket stri
 	_, err := client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)})
 	if err != nil {
 		if !bucketAbsent(err) {
-			return bucketFailure("head_bucket", err)
+			return bucketFailure("head_bucket", diagnostics.At(err))
 		}
 		if _, err = client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)}); err != nil {
 			var api smithy.APIError
 			if !errors.As(err, &api) || api.ErrorCode() != "BucketAlreadyOwnedByYou" {
-				return bucketFailure("create_bucket", err)
+				return bucketFailure("create_bucket", diagnostics.At(err))
 			}
 			if _, err = client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)}); err != nil {
-				return bucketFailure("verify_bucket", err)
+				return bucketFailure("verify_bucket", diagnostics.At(err))
 			}
 		}
 	}

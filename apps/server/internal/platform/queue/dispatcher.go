@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -37,12 +38,22 @@ func NewDispatcher(address, workerURL, token string) *Dispatcher {
 }
 
 func logDispatchError(ctx context.Context, task *asynq.Task, cause error) {
-	taskID, _ := asynq.GetTaskID(ctx)
-	event := log.Error().
-		Str("task_id", taskID).
-		Str("task_type", task.Type()).
+	event := log.Error().Str("event", "operational_failure").Str("operation", "dispatch_worker").
+		Str("code", "worker_dispatch_failed").Str("dispatch_state", "worker_delivery_failed").
+		Bool("retryable", !errors.Is(cause, asynq.SkipRetry)).
 		Str("cause_origin", diagnostics.Location(cause)).
-		Str("error_type", fmt.Sprintf("%T", cause))
+		Str("cause_type", diagnostics.CauseType(cause))
+	if taskID, ok := asynq.GetTaskID(ctx); ok {
+		if parsed, err := uuid.Parse(taskID); err == nil {
+			event = event.Str("task_id", parsed.String())
+		}
+	}
+	switch task.Type() {
+	case ArtifactJobType, TranscriptionJobType, NormalizationJobType, SegmentationJobType, ClassificationJobType, EmbeddingJobType:
+		event = event.Str("task_type", task.Type())
+	default:
+		event = event.Str("task_type", "unknown")
+	}
 	var identifiers struct {
 		JobID      uuid.UUID `json:"job_id"`
 		AttemptID  uuid.UUID `json:"attempt_id"`
@@ -58,6 +69,11 @@ func logDispatchError(ctx context.Context, task *asynq.Task, cause error) {
 		if identifiers.DocumentID != uuid.Nil {
 			event = event.Str("document_id", identifiers.DocumentID.String())
 		}
+	}
+	if status, category := workerHTTPDetails(cause); status != 0 {
+		event = event.Int("worker_http_status", status).Str("transport_category", category)
+	} else if category != "unknown" {
+		event = event.Str("transport_category", category)
 	}
 	if retryCount, ok := asynq.GetRetryCount(ctx); ok {
 		event = event.Int("retry_count", retryCount)
@@ -125,20 +141,20 @@ func (d *Dispatcher) dispatch(ctx context.Context, endpoint string, payload any,
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.workerURL+endpoint, bytes.NewReader(body))
 	if err != nil {
-		return diagnostics.At(err)
+		return &WorkerHTTPError{Err: diagnostics.At(err)}
 	}
 	req.Header.Set("Authorization", "Bearer "+d.token)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := d.client.Do(req)
 	if err != nil {
-		return diagnostics.At(fmt.Errorf("dispatch %s job: %w", name, err))
+		return &WorkerHTTPError{Err: diagnostics.At(err)}
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusAccepted {
 		return nil
 	}
 	if response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusUnprocessableEntity {
-		return diagnostics.At(fmt.Errorf("worker rejected %s job (%d): %w", name, response.StatusCode, asynq.SkipRetry))
+		return &WorkerHTTPError{Status: response.StatusCode, Err: diagnostics.At(asynq.SkipRetry)}
 	}
-	return diagnostics.At(fmt.Errorf("worker %s dispatch failed (%d)", name, response.StatusCode))
+	return &WorkerHTTPError{Status: response.StatusCode, Err: diagnostics.At(errors.New("worker dispatch rejected"))}
 }

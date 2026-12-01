@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
@@ -95,6 +94,7 @@ type Store interface {
 	Create(context.Context, uuid.UUID, Input) (Person, error)
 	List(context.Context, uuid.UUID, string, int, int) ([]Person, int, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (Person, error)
+	CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	Update(context.Context, uuid.UUID, uuid.UUID, Input) (Person, error)
 	Delete(context.Context, uuid.UUID, uuid.UUID) error
 	PreparePortrait(context.Context, uuid.UUID, uuid.UUID, string) error
@@ -176,6 +176,9 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, query string, page
 func (s *Service) Get(ctx context.Context, userID, personID uuid.UUID) (Person, error) {
 	return s.store.Get(ctx, userID, personID)
 }
+func (s *Service) CanReportPortrait(ctx context.Context, userID, personID uuid.UUID) (bool, error) {
+	return s.store.CanEdit(ctx, userID, personID)
+}
 func (s *Service) Delete(ctx context.Context, userID, personID uuid.UUID) error {
 	return s.store.Delete(ctx, userID, personID)
 }
@@ -190,14 +193,20 @@ func (s *Service) PreparePortrait(ctx context.Context, userID, personID uuid.UUI
 	}
 	key := fmt.Sprintf("persons/%s/portrait/%s", personID, person.PortraitFilename)
 	if err := s.store.PreparePortrait(ctx, userID, personID, key); err != nil {
-		return "", "", time.Time{}, err
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
+			return "", "", time.Time{}, err
+		}
+		return "", "", time.Time{}, portraitFailure("prepare_portrait_state", "", "database_unavailable", 0, diagnostics.At(err))
 	}
 	portraitURL, expiresAt, err := s.storage.PresignPut(ctx, key, person.PortraitMIMEType)
 	if err != nil {
-		return "", "", time.Time{}, diagnostics.At(err)
+		return "", "", time.Time{}, portraitFailure("presign_portrait_put", "portrait", "storage_unavailable", 0, diagnostics.At(err))
 	}
 	thumbnailURL, _, err := s.storage.PresignPut(ctx, thumbnailKey(personID), person.PortraitMIMEType)
-	return portraitURL, thumbnailURL, expiresAt, diagnostics.At(err)
+	if err != nil {
+		return "", "", time.Time{}, portraitFailure("presign_portrait_put", "thumbnail", "storage_unavailable", 0, diagnostics.At(err))
+	}
+	return portraitURL, thumbnailURL, expiresAt, nil
 }
 
 func (s *Service) CancelPortrait(ctx context.Context, userID, personID uuid.UUID) (Person, error) {
@@ -209,14 +218,26 @@ func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UU
 	if err != nil {
 		return err
 	}
+	allowed, err := s.store.CanEdit(ctx, userID, personID)
+	if err != nil {
+		return portraitFailure("check_portrait_permission", "", "database_unavailable", 0, diagnostics.At(err))
+	}
+	if !allowed {
+		return ErrForbidden
+	}
 	key, err := s.store.PortraitObjectKey(ctx, userID, personID, false)
 	if err != nil {
-		return err
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
+			return err
+		}
+		return portraitFailure("load_portrait_object", "", "database_unavailable", 0, diagnostics.At(err))
 	}
 	info, err := s.storage.Inspect(ctx, key, 512)
 	if err != nil {
-		log.Error().Str("request_id", diagnostics.RequestID(ctx)).Str("person_id", personID.String()).Str("cause_origin", diagnostics.Location(err)).Str("variant", "portrait").Msg("portrait storage inspection failed")
-		return ErrInvalidPortrait
+		if platformstorage.ObjectFailureDetails(err).Missing {
+			return portraitFailure("inspect_portrait", "portrait", "missing_object", 0, errors.Join(ErrInvalidPortrait, diagnostics.At(err)))
+		}
+		return portraitFailure("inspect_portrait", "portrait", "storage_unavailable", 0, diagnostics.At(err))
 	}
 	if info.Size <= 0 {
 		return ErrInvalidPortrait
@@ -230,22 +251,29 @@ func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UU
 	}
 	validationURL, _, err := s.storage.PresignInternalGet(ctx, key)
 	if err != nil {
-		return err
+		return portraitFailure("presign_portrait_validation", "portrait", "storage_unavailable", 0, diagnostics.At(err))
 	}
 	if s.validator == nil {
-		return diagnostics.At(errors.New("portrait validator is unavailable"))
+		return portraitFailure("validate_portrait", "portrait", "validator_unavailable", 0, diagnostics.At(errors.New("portrait validator is unavailable")))
 	}
 	if err := s.validator.Validate(ctx, validationURL, 512); err != nil {
 		if errors.Is(err, ErrInvalidPortrait) {
 			return err
 		}
-		return diagnostics.At(fmt.Errorf("validate portrait: %w", err))
+		var failure *ValidatorCallError
+		status := 0
+		if errors.As(err, &failure) {
+			status = failure.Status
+		}
+		return portraitFailure("validate_portrait", "portrait", "validator_unavailable", status, diagnostics.At(err))
 	}
 	thumbnail := thumbnailKey(personID)
 	thumbnailInfo, err := s.storage.Inspect(ctx, thumbnail, 512)
 	if err != nil {
-		log.Error().Str("request_id", diagnostics.RequestID(ctx)).Str("person_id", personID.String()).Str("cause_origin", diagnostics.Location(err)).Str("variant", "thumbnail").Msg("portrait storage inspection failed")
-		return ErrInvalidPortrait
+		if platformstorage.ObjectFailureDetails(err).Missing {
+			return portraitFailure("inspect_portrait", "thumbnail", "missing_object", 0, errors.Join(ErrInvalidPortrait, diagnostics.At(err)))
+		}
+		return portraitFailure("inspect_portrait", "thumbnail", "storage_unavailable", 0, diagnostics.At(err))
 	}
 	if thumbnailInfo.Size <= 0 || thumbnailInfo.Size > s.maximumUpload {
 		return ErrInvalidPortrait
@@ -256,15 +284,26 @@ func (s *Service) CompletePortrait(ctx context.Context, userID, personID uuid.UU
 	}
 	thumbnailValidationURL, _, err := s.storage.PresignInternalGet(ctx, thumbnail)
 	if err != nil {
-		return err
+		return portraitFailure("presign_portrait_validation", "thumbnail", "storage_unavailable", 0, diagnostics.At(err))
 	}
 	if err := s.validator.Validate(ctx, thumbnailValidationURL, 48); err != nil {
 		if errors.Is(err, ErrInvalidPortrait) {
 			return err
 		}
-		return diagnostics.At(fmt.Errorf("validate portrait thumbnail: %w", err))
+		var failure *ValidatorCallError
+		status := 0
+		if errors.As(err, &failure) {
+			status = failure.Status
+		}
+		return portraitFailure("validate_portrait", "thumbnail", "validator_unavailable", status, diagnostics.At(err))
 	}
-	return s.store.CompletePortrait(ctx, userID, personID)
+	if err := s.store.CompletePortrait(ctx, userID, personID); err != nil {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
+			return err
+		}
+		return portraitFailure("complete_portrait_state", "", "database_unavailable", 0, diagnostics.At(err))
+	}
+	return nil
 }
 
 func (s *Service) PortraitURL(ctx context.Context, userID, personID uuid.UUID, thumbnail bool) (string, time.Time, error) {

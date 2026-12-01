@@ -6,7 +6,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 type InternalJobHandler struct {
@@ -131,7 +134,7 @@ func (h *InternalJobHandler) CompleteArtifacts(c *gin.Context) {
 	if errors.Is(err, jobs.ErrQueueUnavailable) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"job":   queued,
-			"error": queueUnavailableError(c, err, "Artifacts are complete and the durable transcription job will be dispatched when the queue is available.", queued.JobID, queued.AttemptID),
+			"error": queueUnavailableError(c, err, "Artifacts are complete and the durable transcription job will be dispatched when the queue is available.", queued.JobID, queued.AttemptID, queued.DocumentID),
 		})
 		return
 	}
@@ -191,7 +194,7 @@ func (h *InternalJobHandler) CompleteProcessing(c *gin.Context) {
 				}
 			}
 		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, err, "Processing is complete and the next durable jobs will be dispatched when the queue is available.", queued.JobID, queued.AttemptID)})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"job": queued, "error": queueUnavailableError(c, err, "Processing is complete and the next durable jobs will be dispatched when the queue is available.", queued.JobID, queued.AttemptID, queued.DocumentID)})
 		return
 	}
 	if err != nil {
@@ -366,17 +369,86 @@ func (h *InternalJobHandler) writeJobError(c *gin.Context, err error, ids ...err
 		message := "The failed attempt was recorded and its durable retry will dispatch when the queue is available."
 		var dispatchErr *jobs.QueueDispatchError
 		if errors.As(err, &dispatchErr) {
-			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, err, message, dispatchErr.JobID, dispatchErr.AttemptID)})
+			var documentID uuid.UUID
+			if len(ids) > 0 {
+				documentID = ids[0].DocumentID
+			}
+			c.JSON(http.StatusServiceUnavailable, errorBody{Error: queueUnavailableError(c, err, message, dispatchErr.JobID, dispatchErr.AttemptID, documentID)})
 			return
 		}
 		writeErrorWithCause(c, http.StatusServiceUnavailable, "queue_unavailable", message, err, ids...)
 	case errors.Is(err, jobs.ErrStaleAttempt):
 		writeError(c, http.StatusConflict, "stale_attempt", "This attempt is no longer current.")
 	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrInvalidArtifact):
-		writeError(c, http.StatusUnprocessableEntity, "invalid_worker_result", err.Error())
+		// A store may wrap these sentinels with document-derived detail. Never
+		// return its Error() text to a worker or the caller. Keep validated IDs
+		// and a code-only cause for diagnostics at every configured level.
+		audit := log.Logger.Level(zerolog.TraceLevel)
+		event := audit.Warn().
+			Str("event", "worker_result_rejected").Str("request_id", requestID(c)).
+			Str("code", "invalid_worker_result").Str("route", routeTemplate(c)).
+			Str("cause_type", diagnostics.CauseType(err))
+		if origin := diagnostics.Location(err); origin != "" {
+			event = event.Str("cause_origin", origin)
+		}
+		if len(ids) > 0 {
+			if ids[0].DocumentID != uuid.Nil {
+				event = event.Str("document_id", ids[0].DocumentID.String())
+			}
+			if ids[0].JobID != uuid.Nil {
+				event = event.Str("job_id", ids[0].JobID.String())
+			}
+			if ids[0].AttemptID != uuid.Nil {
+				event = event.Str("attempt_id", ids[0].AttemptID.String())
+			}
+		}
+		event.Msg("worker result rejected")
+		writeError(c, http.StatusUnprocessableEntity, "invalid_worker_result", "The worker result is invalid for the current job or attempt.")
 	case errors.Is(err, jobs.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "Job not found.")
 	default:
-		writeInternalError(c, err, "The worker result could not be recorded.", ids...)
+		if len(ids) == 0 {
+			ids = []errorLogIDs{{}}
+		}
+		ids[0].Operation = workerCallbackOperation(c.FullPath(), c.Request.Method)
+		writeInternalError(c, diagnostics.At(err), "The worker result could not be recorded.", ids...)
+	}
+}
+
+// Only registered route templates reach this mapper; never log a worker path,
+// request body, job type, or arbitrary upstream operation as an event label.
+func workerCallbackOperation(route, method string) string {
+	switch route {
+	case "/internal/v1/jobs/:job_id":
+		if method == http.MethodPatch {
+			return "update_job_state"
+		}
+		return "load_job_dispatch"
+	case "/internal/v1/jobs/:job_id/heartbeat":
+		return "heartbeat_job"
+	case "/internal/v1/jobs/:job_id/artifact-outputs":
+		return "prepare_artifact_outputs"
+	case "/internal/v1/jobs/:job_id/input":
+		return "load_processing_input"
+	case "/internal/v1/jobs/:job_id/classification-input":
+		return "load_classification_input"
+	case "/internal/v1/jobs/:job_id/embedding-input":
+		return "load_embedding_input"
+	case "/internal/v1/documents/:document_id/artifacts":
+		return "record_artifacts"
+	case "/internal/v1/documents/:document_id/processing-complete":
+		return "complete_processing"
+	case "/internal/v1/documents/:document_id/transcription":
+		return "record_transcription"
+	case "/internal/v1/documents/:document_id/normalization":
+		return "record_normalization"
+	case "/internal/v1/documents/:document_id/segmentation":
+		return "record_segmentation"
+	case "/internal/v1/documents/:document_id/classification":
+		return "record_classification"
+	case "/internal/v1/documents/:document_id/embeddings":
+		return "record_embeddings"
+	default:
+		return "internal_job_callback"
 	}
 }

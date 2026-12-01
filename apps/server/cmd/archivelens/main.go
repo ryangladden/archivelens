@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/auth"
@@ -40,7 +41,13 @@ func main() {
 		return
 	}
 	zerolog.TimeFieldFormat = time.RFC3339Nano
+	level, levelErr := diagnostics.ParseLogLevel(os.Getenv("ARCHIVELENS_LOG_LEVEL"))
 	log.Logger = zerolog.New(os.Stdout).With().Timestamp().Logger()
+	if levelErr != nil {
+		log.Fatal().Msg("invalid ARCHIVELENS_LOG_LEVEL (expected ERROR, WARNING, INFO, or DEBUG)")
+	}
+	log.Logger = log.Logger.Level(level)
+	log.Info().Str("event", "log_level_configured").Str("log_level", level.String()).Msg("logging configured")
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "--init-db":
@@ -51,7 +58,7 @@ func main() {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			if err := database.Migrate(ctx, url); err != nil {
-				safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("database initialization failed; inspect schema before retry")
+				migrationFailureEvent(log.Fatal(), err).Msg("database initialization failed; inspect schema before retry")
 			}
 			log.Info().Msg("database migration state verified")
 			return
@@ -100,7 +107,7 @@ func main() {
 	}
 	if autoInit == "true" {
 		if err := database.Migrate(ctx, cfg.DatabaseURL); err != nil {
-			safeFailureEvent(log.Fatal(), diagnostics.At(err)).Msg("database initialization failed; inspect schema before retry")
+			migrationFailureEvent(log.Fatal(), err).Msg("database initialization failed; inspect schema before retry")
 		}
 		adminKey, adminSecret := os.Getenv("S3_ADMIN_ACCESS_KEY_ID"), os.Getenv("S3_ADMIN_SECRET_ACCESS_KEY")
 		if adminKey == "" || adminSecret == "" {
@@ -303,21 +310,53 @@ func reconcileJobs(ctx context.Context, service *jobs.Service, interval time.Dur
 	}
 }
 
+func migrationFailureEvent(event *zerolog.Event, err error) *zerolog.Event {
+	event = safeFailureEvent(event, err).Str("event", "operational_failure")
+	var failure *database.MigrationFailure
+	if errors.As(err, &failure) {
+		event = event.Str("operation", failure.Operation).Str("db_category", failure.Category).Str("sql_state", database.SafeSQLState(err))
+		if failure.Version > 0 {
+			event = event.Int("migration_version", failure.Version)
+		}
+	} else {
+		event = event.Str("operation", "check_migrations").Str("db_category", "unknown")
+	}
+	return event
+}
+
 func logReconciliationFailure(logger zerolog.Logger, err error) {
 	var dispatchErr *jobs.QueueDispatchError
 	if errors.As(err, &dispatchErr) && len(dispatchErr.FailedAttempts) > 0 {
 		for _, failed := range dispatchErr.FailedAttempts {
-			safeFailureEvent(logger.Error(), err).
-				Str("job_id", failed.JobID.String()).
-				Str("attempt_id", failed.AttemptID.String()).
-				Int("failed_attempt_count", len(dispatchErr.FailedAttempts)).
-				Msg("job reconciliation dispatch failed")
+			cause := failed.Cause
+			if cause == nil {
+				cause = err
+			} // compatibility for older aggregate errors
+			event := safeFailureEvent(logger.Error(), cause).
+				Str("event", "operational_failure").Str("code", "queue_unavailable").
+				Str("operation", "reconcile_enqueue").Str("dispatch_state", "durable_pending").
+				Bool("retryable", true).Str("queue_category", diagnostics.QueueCategory(cause)).
+				Str("job_id", failed.JobID.String()).Str("attempt_id", failed.AttemptID.String()).
+				Int("failed_attempt_count", len(dispatchErr.FailedAttempts))
+			if failed.DocumentID != uuid.Nil {
+				event = event.Str("document_id", failed.DocumentID.String())
+			}
+			event.Msg("job reconciliation dispatch failed")
 		}
 		return
 	}
-	event := safeFailureEvent(logger.Error(), err)
+	event := safeFailureEvent(logger.Error(), err).Str("event", "operational_failure")
+	var dbErr *jobs.ReconciliationDatabaseError
+	if errors.As(err, &dbErr) {
+		event.Str("operation", dbErr.Operation).Str("db_category", "database_unavailable").Str("sql_state", database.SafeSQLState(err)).Msg("job reconciliation database failed")
+		return
+	}
+	event = event.Str("operation", "reconcile_jobs")
 	if errors.As(err, &dispatchErr) {
-		event = event.Str("job_id", dispatchErr.JobID.String()).Str("attempt_id", dispatchErr.AttemptID.String())
+		event = event.Str("job_id", dispatchErr.JobID.String()).Str("attempt_id", dispatchErr.AttemptID.String()).Str("dispatch_state", "durable_pending").Bool("retryable", true).Str("queue_category", diagnostics.QueueCategory(err))
+		if dispatchErr.DocumentID != uuid.Nil {
+			event = event.Str("document_id", dispatchErr.DocumentID.String())
+		}
 	}
 	event.Msg("job reconciliation failed")
 }

@@ -33,7 +33,7 @@ func (s *Service) Reclassify(ctx context.Context, userID, documentID uuid.UUID) 
 		return QueuedJob{}, err
 	}
 	if err := s.queue.EnqueueJob(ctx, queued); err != nil {
-		return queued, &QueueDispatchError{JobID: queued.JobID, AttemptID: queued.AttemptID, Err: errors.Join(ErrQueueUnavailable, err)}
+		return queued, &QueueDispatchError{DocumentID: queued.DocumentID, JobID: queued.JobID, AttemptID: queued.AttemptID, Err: errors.Join(ErrQueueUnavailable, diagnostics.At(err))}
 	}
 	return queued, nil
 }

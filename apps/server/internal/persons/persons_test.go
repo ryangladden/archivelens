@@ -7,6 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
+func (s *testStore) CanEdit(context.Context, uuid.UUID, uuid.UUID) (bool, error) { return true, nil }
+
 type testStore struct {
 	allowedUser  uuid.UUID
 	limit        int

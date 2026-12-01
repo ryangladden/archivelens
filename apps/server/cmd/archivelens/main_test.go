@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -11,6 +14,20 @@ import (
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
+
+func TestInvalidLogLevelStopsBeforeOneShotInitialization(t *testing.T) {
+	if os.Getenv("ARCHIVELENS_TEST_INVALID_LEVEL") == "1" {
+		os.Args = []string{os.Args[0], "--init-db"}
+		main() // must fail before it attempts database initialization
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInvalidLogLevelStopsBeforeOneShotInitialization$")
+	cmd.Env = append(os.Environ(), "ARCHIVELENS_TEST_INVALID_LEVEL=1", "ARCHIVELENS_LOG_LEVEL=secret-invalid-value", "DATABASE_URL=")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "invalid ARCHIVELENS_LOG_LEVEL") || strings.Contains(string(output), "DATABASE_URL is required") || strings.Contains(string(output), "secret-invalid-value") {
+		t.Fatalf("one-shot log level validation did not fail closed: exit=%v output=%s", err, output)
+	}
+}
 
 func TestSafeFailureEventKeepsCauseLocationWithoutErrorText(t *testing.T) {
 	var logs bytes.Buffer
@@ -69,6 +86,38 @@ func TestReconciliationFailureLogsEveryFailedAttemptWithoutQueueDetail(t *testin
 	}
 	if strings.Contains(entry, "private queue detail") {
 		t.Fatalf("queue detail leaked in log: %s", entry)
+	}
+}
+
+func TestReconciliationUsesEachFailedEnqueueCauseAndDoesNotDuplicate(t *testing.T) {
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs).Level(zerolog.ErrorLevel)
+	firstDoc, firstJob, firstAttempt := uuid.New(), uuid.New(), uuid.New()
+	secondDoc, secondJob, secondAttempt := uuid.New(), uuid.New(), uuid.New()
+	firstCause := diagnostics.At(errors.New("private redis password"))
+	secondCause := diagnostics.At(context.DeadlineExceeded)
+	dispatch := &jobs.QueueDispatchError{DocumentID: firstDoc, JobID: firstJob, AttemptID: firstAttempt, FailedAttempts: []jobs.DispatchFailure{
+		{DocumentID: firstDoc, JobID: firstJob, AttemptID: firstAttempt, Cause: firstCause},
+		{DocumentID: secondDoc, JobID: secondJob, AttemptID: secondAttempt, Cause: secondCause},
+	}, Err: errors.Join(firstCause, secondCause)}
+	logReconciliationFailure(logger, dispatch)
+	lines := bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n"))
+	if len(lines) != 2 {
+		t.Fatalf("one event per failed attempt: %s", logs.String())
+	}
+	for i, tc := range []struct {
+		doc, job, attempt uuid.UUID
+		category          string
+	}{{firstDoc, firstJob, firstAttempt, "unknown"}, {secondDoc, secondJob, secondAttempt, "timeout"}} {
+		line := string(lines[i])
+		for _, part := range []string{tc.doc.String(), tc.job.String(), tc.attempt.String(), `"operation":"reconcile_enqueue"`, `"dispatch_state":"durable_pending"`, `"retryable":true`, `"queue_category":"` + tc.category + `"`, `"cause_origin":"apps/server/cmd/archivelens/main_test.go:`} {
+			if !strings.Contains(line, part) {
+				t.Fatalf("missing %s: %s", part, line)
+			}
+		}
+		if strings.Contains(line, "private redis password") || strings.Contains(line, "request_id") {
+			t.Fatalf("unsafe background log: %s", line)
+		}
 	}
 }
 

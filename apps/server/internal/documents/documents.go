@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"mime"
 	"net/http"
@@ -14,7 +15,6 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformqueue "github.com/ryangladden/archivelens/apps/server/internal/platform/queue"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
@@ -393,7 +393,7 @@ func (s *Service) SemanticSearch(ctx context.Context, userID uuid.UUID, query st
 	}
 	embedding, err := s.queryEmbedder.EmbedQuery(ctx, query)
 	if err != nil {
-		return SearchPage{}, ErrSemanticSearchUnavailable
+		return SearchPage{}, fmt.Errorf("%w: %w", ErrSemanticSearchUnavailable, err)
 	}
 	if (embedding.ProviderType != "ollama" && embedding.ProviderType != "openai") || !ValidEmbeddingSpaceID(embedding.EmbeddingSpaceID) || embedding.Model == "" ||
 		embedding.ModelVersion == "" || embedding.ConfigurationVersion != "segment-content-v1" || embedding.Metric != "cosine" ||
@@ -458,6 +458,11 @@ func (s *Service) SetLocation(ctx context.Context, userID, documentID uuid.UUID,
 		return ErrInvalidLocation
 	}
 	return s.store.SetLocation(ctx, userID, documentID, location)
+}
+
+// CanReportUpload checks current edit permission without changing upload or job state.
+func (s *Service) CanReportUpload(ctx context.Context, userID, documentID uuid.UUID) (bool, error) {
+	return s.store.CanEdit(ctx, userID, documentID)
 }
 
 func (s *Service) PrepareUpload(ctx context.Context, userID, documentID uuid.UUID) (PreparedUpload, error) {
@@ -534,8 +539,14 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, documentID uuid.UU
 	for _, artifact := range artifacts {
 		info, inspectErr := s.storage.Inspect(ctx, artifact.ObjectKey, 512)
 		if inspectErr != nil {
-			log.Error().Str("request_id", diagnostics.RequestID(ctx)).Str("document_id", documentID.String()).Str("cause_origin", diagnostics.Location(inspectErr)).Msg("original storage inspection failed")
-			return Job{}, ErrInvalidUpload
+			// Only a classified missing object is invalid user input. A denied
+			// HEAD, failing GET, timeout or storage outage leaves the upload pending.
+			if platformstorage.ObjectFailureDetails(inspectErr).Missing {
+				// Keep the SDK cause available for classification while the HTTP
+				// boundary treats this recognized absence as invalid input.
+				return Job{}, fmt.Errorf("%w: %w", ErrInvalidUpload, inspectErr)
+			}
+			return Job{}, inspectErr
 		}
 		total += info.Size
 		if info.Size <= 0 || total > s.maximumUpload || (isContinuousSourceName(artifact.Filename) && info.Size > 16<<20) {
@@ -557,9 +568,9 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, documentID uuid.UU
 }
 
 func (s *Service) enqueueArtifact(ctx context.Context, job Job) error {
-	return s.queue.EnqueueArtifact(ctx, platformqueue.ArtifactJob{
+	return diagnostics.At(s.queue.EnqueueArtifact(ctx, platformqueue.ArtifactJob{
 		JobID: job.ID, AttemptID: job.CurrentAttemptID, DocumentID: job.DocumentID,
-	})
+	}))
 }
 
 func (s *Service) Processing(ctx context.Context, userID, documentID uuid.UUID) ([]Job, error) {

@@ -29,6 +29,8 @@ func (h *InternalJobHandler) OllamaAdmission(c *gin.Context) {
 		return
 	}
 	if h.admission == nil {
+		setOutcomeCode(c, "ollama_admission_unavailable")
+		serverErrorEvent(c, http.StatusServiceUnavailable, "ollama_admission_unavailable", nil).Msg("Ollama admission unavailable")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Ollama admission is unavailable"})
 		return
 	}
@@ -46,6 +48,7 @@ func (h *InternalJobHandler) OllamaAdmission(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		setOutcomeCode(c, "ollama_admission_unavailable")
 		serverErrorEvent(c, http.StatusServiceUnavailable, "ollama_admission_unavailable", diagnostics.At(err)).Msg("Ollama admission unavailable")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Ollama admission is unavailable"})
 		return

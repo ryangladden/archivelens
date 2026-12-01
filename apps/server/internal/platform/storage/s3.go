@@ -56,7 +56,7 @@ func (c *Client) presignPut(ctx context.Context, presigner *s3.PresignClient, ke
 		Bucket: aws.String(c.bucket), Key: aws.String(key), ContentType: aws.String(contentType),
 	}, s3.WithPresignExpires(c.lifetime))
 	if err != nil {
-		return "", time.Time{}, diagnostics.At(fmt.Errorf("presign put object: %w", err))
+		return "", time.Time{}, &OperationError{Operation: "presign_put", Err: diagnostics.At(err)}
 	}
 	return request.URL, expiresAt, nil
 }
@@ -83,18 +83,18 @@ func (c *Client) presignGet(ctx context.Context, presigner *s3.PresignClient, ke
 func (c *Client) Inspect(ctx context.Context, key string, prefixBytes int64) (ObjectInfo, error) {
 	head, err := c.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
 	if err != nil {
-		return ObjectInfo{}, diagnostics.At(fmt.Errorf("head object: %w", err))
+		return ObjectInfo{}, &OperationError{Operation: "head_object", Err: diagnostics.At(err)}
 	}
 	object, err := c.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(c.bucket), Key: aws.String(key), Range: aws.String(fmt.Sprintf("bytes=0-%d", prefixBytes-1)),
 	})
 	if err != nil {
-		return ObjectInfo{}, diagnostics.At(fmt.Errorf("read object prefix: %w", err))
+		return ObjectInfo{}, &OperationError{Operation: "get_object", Err: diagnostics.At(err)}
 	}
 	defer object.Body.Close()
 	prefix, err := io.ReadAll(io.LimitReader(object.Body, prefixBytes))
 	if err != nil {
-		return ObjectInfo{}, diagnostics.At(fmt.Errorf("read object prefix: %w", err))
+		return ObjectInfo{}, &OperationError{Operation: "read_object_prefix", Err: diagnostics.At(err)}
 	}
 	return ObjectInfo{
 		Size: aws.ToInt64(head.ContentLength), ContentType: aws.ToString(head.ContentType),

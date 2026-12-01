@@ -8,9 +8,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/persons"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
-type PersonHandler struct{ service *persons.Service }
+type PersonHandler struct {
+	service         *persons.Service
+	portraitReports portraitReports
+}
 
 func NewPersonHandler(service *persons.Service) *PersonHandler {
 	return &PersonHandler{service: service}
@@ -154,15 +158,20 @@ func (h *PersonHandler) PreparePortrait(c *gin.Context) {
 	}
 	url, thumbnailURL, expiresAt, err := h.service.PreparePortrait(c.Request.Context(), authenticatedUser(c).ID, personID)
 	if err != nil {
-		h.writeError(c, err)
+		h.writePortraitError(c, personID, err)
 		return
 	}
 	person, err := h.service.Get(c.Request.Context(), authenticatedUser(c).ID, personID)
 	if err != nil {
-		h.writeError(c, err)
+		if errors.Is(err, persons.ErrNotFound) || errors.Is(err, persons.ErrForbidden) {
+			h.writeError(c, err)
+		} else {
+			h.writePortraitError(c, personID, &persons.PortraitFailure{Operation: "load_prepared_portrait", Category: "database_unavailable", Err: diagnostics.At(err)})
+		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"method": "PUT", "url": url, "thumbnail_url": thumbnailURL, "expires_at": expiresAt, "headers": gin.H{"Content-Type": person.PortraitMIMEType}})
+	attemptID := h.portraitReports.prepare(authenticatedUser(c).ID, personID, expiresAt)
+	c.JSON(http.StatusOK, gin.H{"method": "PUT", "url": url, "thumbnail_url": thumbnailURL, "expires_at": expiresAt, "headers": gin.H{"Content-Type": person.PortraitMIMEType}, "upload_attempt_id": attemptID})
 }
 
 func (h *PersonHandler) CancelPortrait(c *gin.Context) {
@@ -184,7 +193,7 @@ func (h *PersonHandler) CompletePortrait(c *gin.Context) {
 		return
 	}
 	if err := h.service.CompletePortrait(c.Request.Context(), authenticatedUser(c).ID, personID); err != nil {
-		h.writeError(c, err)
+		h.writePortraitError(c, personID, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
