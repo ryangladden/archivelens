@@ -5,6 +5,11 @@ frontend. Keep error details useful to operators without exposing document
 content, credentials, or implementation details to users. See
 [API design](api-design.md) for the public routes and
 [worker protocol](worker-protocol.md) for durable attempts and retries.
+The Go API request-outcome, document browser-report and scoped
+storage/upload-confirmation and queue-dispatch/reconciliation diagnostic
+increments of the [Go API observability plan](go-api-observability-plan.md) are
+implemented locally; the scoped portrait browser-observation slice is also
+implemented locally. Wider adapter/background phases remain future work.
 
 ## Public API and support references
 
@@ -34,8 +39,11 @@ content, credentials, or implementation details to users. See
 - Translate errors once at the HTTP boundary. For 5xx responses, emit a
   structured event with `request_id`, method, route template, status, and error
   code. When available, include `cause_origin`, `code_trace` (application file,
-  line, and function only), error types, SQLSTATE, SQL statement position,
-  network operation, or timeout/cancellation category. Internal job failures
+  line, and function only), error types, SQLSTATE, bounded SQL statement position,
+  network operation, or timeout/cancellation category. General HTTP operational
+  events use the same SQLSTATE allowlist as migration and reconciliation events;
+  unknown or secret-like database codes become `unknown`; dependency messages
+  never become log fields. Internal job failures
   also include validated document, job, and attempt IDs when available. Panic
   recovery logs the panic type and code trace and returns a generic 500.
   Startup, queue-dispatch, and readiness failures have equivalent safe
@@ -45,6 +53,300 @@ content, credentials, or implementation details to users. See
   stored upload or portrait, still needs a safe diagnostic event with its
   request/resource ID and cause origin. Avoid duplicate routine logs for
   expected 4xx errors.
+
+### Implemented Go API request outcomes (first increment)
+
+Response-path inventory: `httpapi.writeErrorWithCause` and
+`writeValidationError` cover most public, internal, auth and authorization
+errors; `queueUnavailableError` supplies the code for mixed job/503 responses.
+The Discovery query handler also writes direct 422/504/503 JSON payloads; its
+codes are explicitly annotated. Readiness and Ollama admission write direct
+503 payloads (without the standard error envelope), and some endpoints
+return status-only 404s; these now receive safe outcome codes without changing
+those response shapes. `safeRecovery` writes a generic 500 after a panic.
+The auth, documents, jobs, storage, discovery, startup and reconciliation
+adapters already emit selected safe operational diagnostics, but broad
+cause-origin repair and background-event parity are not part of this increment.
+
+`ARCHIVELENS_LOG_LEVEL` is case-insensitive: `ERROR`, `WARNING`/`WARN`,
+`INFO` (default), or `DEBUG`. An invalid value stops startup and one-shot
+initialization before work begins. The effective level is logged at INFO.
+The level filters **diagnostic** zerolog events. At every level, including
+ERROR, exactly one `event=request_outcome` JSON event is emitted for each HTTP
+error status after the handler, auth middleware, or panic recovery finishes.
+This always-on event uses standard JSON `level=warn` for 4xx and `level=error`
+for 5xx (a 4xx is still only a request outcome, not an operational failure),
+`request_id`, allowlisted method, Gin route template or `unmatched`, final
+status, bounded stable `code`, and duration in milliseconds. The code is set
+at the response helper or direct handler; direct status-only and other
+unannotated errors use a status-derived safe fallback (e.g. `not_found`,
+`service_unavailable`). It is never read from the response body. At INFO or
+DEBUG, successful API requests also emit one outcome; successful health polls
+and static web responses are suppressed. Failed health checks remain visible.
+Operational 5xx diagnostics remain separate and retain safe cause metadata;
+the audit record alone does not establish why an infrastructure failure occurred.
+
+To investigate an API failure, search the **Go API** JSON logs for the
+`X-Request-ID`/body `request_id` and `event=request_outcome`; for a 5xx, look
+for the matching safe operational event. Neither DEBUG nor an error outcome
+contains raw paths, query strings, credentials, request/response bodies,
+filename, document text, presigned URL, or dependency error text. Some direct
+legacy response paths still carry only a status-derived reason rather than the
+specific public error code, and some infrastructure paths need more precise
+cause origins; these are pending later reviewed increments.
+
+A browser PUT directly to RustFS is **not** a Go API request. A failed PUT
+cannot itself produce a Go request-outcome or request ID. On successful document
+upload preparation the API now returns an ephemeral `upload_attempt_id` UUID
+alongside the existing signed items. It is not a durable job attempt. For a
+browser-observed failure, the frontend makes one best-effort, time-bounded
+`POST /api/v1/documents/:document_id/upload-failure-report` with only that ID,
+phase (`preflight_or_network`, `put`, or `confirmation`), safe category
+(`fetch_rejected`, `http_rejected`, or `confirmation_unknown`), and a prepared
+page number for a PUT. `http_status` is sent **only** if a storage response was
+received. The web client now requires a non-nil UUID `upload_attempt_id` in the
+preparation response and fails with `invalid_response` (retaining a valid API
+request ID) before any PUT if it is missing or malformed. This intentionally
+rejects older API preparation responses rather than uploading without
+correlation. The endpoint authenticates the session, checks current document
+edit permission **before** parsing the report body or checking phase or ticket
+state (including after edit access is revoked), validates a 512-byte body and
+the issued attempt/page,
+and enforces bounded, in-memory per-attempt deduplication and a global rate
+limit. Tickets expire after at most 15 minutes; a restart or capacity eviction
+can lose an observation without changing upload state. Accepted observations
+emit `event=client_observed_upload_failure`, `source=browser`, report request ID,
+document ID, upload attempt ID, phase, category, and optional page/status even
+at ERROR diagnostic level. This is **browser testimony**, not proof that RustFS
+lacks an object or that upload confirmation did not commit. The report POST's
+own API request outcome is emitted at INFO or more verbose for success, and at
+all levels for errors; failed reports do not retry or block the upload
+retry. A direct PUT or unreported failure still requires browser Network,
+object-storage and proxy inspection; the UI retains the document ID as support
+fallback, never fabricates a Go request ID for a rejected fetch. For investigation, locate the API error response's
+`X-Request-ID` in structured `request_outcome` logs first, then inspect the
+same ID's safe operational event where available. For storage errors, search
+an authorized document ID and the returned `upload_attempt_id` for a
+`source=browser` event; inspect browser Network, storage and reverse-proxy logs
+for the direct PUT. An absent report or an expired in-memory ticket says
+nothing about whether the PUT reached storage. Neither the API nor the browser
+report can prove target-host TLS/CORS behavior without a live browser test.
+
+### Scoped storage/upload-confirmation diagnostics
+
+For authorized document upload preparation, a failing S3 `PresignPutObject`
+returns safe `storage_unavailable` (503). During upload confirmation,
+`Inspect` performs `HeadObject` followed by a ranged `GetObject` and prefix
+read. Only a recognized S3 `NotFound`/`NoSuchKey` on object inspection is
+classified as a missing original and retains the existing `invalid_upload`
+(422) response while retaining the underlying error for `errors.Is/As`;
+content-type/size/source validation still uses its existing 4xx codes. A 403, contradictory or unrecognized 404, storage 5xx, transport or
+timeout failure does **not** prove absence. It returns `storage_unavailable`
+(503), leaving upload pending and creating no job. Neither a failed presign nor
+a failed inspection changes permissions, the durable-job/queue-503 behavior,
+or automatic job retries. A client may retry confirmation after storage is
+available; an already-uploaded document still follows the existing idempotent
+job lookup path.
+
+For these storage 503s, the API emits one `operational_failure` with the
+request and authorized document IDs, `operation` (`presign_put`, `head_object`,
+`get_object`, or `read_object_prefix`), the first application source location
+in the storage adapter, recognized `s3_error_code` (otherwise `unknown`),
+optional `s3_http_status`, and bounded `transport_category` (`timeout`,
+`canceled`, `tls`, `network`, or `unknown`). The separate `request_outcome` retains
+the response code and ID at all diagnostic levels. No SDK message, raw URL,
+object key, filename, response body, header or credentials enter either event.
+Storage startup now records the actual `InitializeBucket` HeadBucket,
+CreateBucket or verification branch as its cause origin rather than the shared
+`bucketFailure` wrapper. Startup still fails closed; CORS remains
+operator-managed, without automatic mutation. Other database, queue,
+worker-HTTP and background-event cause locations and classifications
+are outside this scoped storage increment; the separate portrait browser-report
+slice below covers only observed direct PUTs.
+
+The internal worker-result boundary also returns a fixed, safe
+`invalid_worker_result` 422 message for `ErrInvalidState` and
+`ErrInvalidArtifact` rather than forwarding wrapped `err.Error()` text.
+These authenticated worker routes emit a bounded `worker_result_rejected`
+WARN event (including at ERROR diagnostic level) with request ID, validated
+available document/job/attempt IDs, and safe cause type/location. The Python
+worker's `BackendClient._require_success` uses HTTP status and the validated
+request-ID header, not the response message or error code; changing the
+message therefore does not change its retry classification. Stale-attempt,
+queue-503 and other response codes remain unchanged.
+
+### Scoped queue dispatch and reconciliation diagnostics
+
+After an authorized mutation or internal completion has saved a durable job,
+a failed enqueue retains the existing `queue_unavailable` 503 response and its
+job/attempt identity. The one owning HTTP `operational_failure` includes the
+request ID, `operation=enqueue_job`, authorized document ID where known,
+`dispatch_state=durable_pending`, `retryable=true`, bounded queue category,
+and earliest recorded application enqueue location. This does **not** mark the
+job failed or undo a durable attempt. Partial follow-up and bulk-retry paths
+identify the attempt whose enqueue failed; successful earlier enqueues are not
+rolled back. Enqueue conflicts already treated as idempotent success remain so.
+Where reviewed text or a recovered line is saved and the HTTP response remains
+successful, the service emits one matching deferred-dispatch event instead of
+also emitting an HTTP failure event. Reconciliation continues attempting other
+pending jobs and emits one event per failed job/attempt with that attempt's
+own cause location and document ID; background events do not invent request IDs.
+The Asynq worker-delivery error handler emits one safe `dispatch_worker`
+operational event with validated task identifiers and whether the worker
+response is retryable. It does not log queue payloads, worker responses,
+credentials, object keys, document content or raw dependency errors.
+Queue status category is an allowlist (`timeout`, `canceled`, `transport`,
+`unknown`); `retryable=true` on `durable_pending` describes dispatch recovery,
+not the processing attempt's failure/retryability. Database failures inside reconciliation now have a separate bounded diagnostic
+slice; queue startup/close, other worker-HTTP clients and background
+attempt-failure parity remain future increments.
+
+### Scoped worker callback and dispatch diagnostics
+
+`/internal/v1` is protected by the internal-service token. Its job lookup and
+input routes, state/heartbeat callbacks, artifact-output preparation, result
+batches, completion, and Ollama admission use the existing authentication and
+request-outcome boundary. For unexpected failures in the job callbacks,
+`writeJobError` emits one `operational_failure` with a fixed operation derived
+from the registered route template, request ID, and validated available
+job/attempt/document IDs. The earliest available adapter or service call-site
+cause is retained for `errors.Is/As`. Expected stale attempts remain 409 without
+an operational event; invalid worker results retain their fixed safe 422
+response and bounded rejection event. No change is made to durable attempts,
+queue-503 follow-ups or the worker's retryability contract.
+
+The Asynq worker-delivery HTTP boundary (`/v1/jobs/*`) now retains transport
+causes and records a safe `worker_http_status` (when a response exists), bounded
+`transport_category`, call-site origin and validated task/job/attempt/document
+IDs in its single dispatch failure event. Worker 409/422 still signal
+`asynq.SkipRetry`; other non-202 statuses and transport timeouts retain their
+existing retry behavior. No worker response body, URL, payload, token, provider
+output or document text is logged. The separate query-embedding and
+missing-line OCR client slice below covers those two boundaries; portrait
+validation is covered by its own slice. Discovery's outbound client, broader
+database adapter cause-origin parity and other background diagnostics remain
+future work.
+
+### Query embedding and missing-line OCR worker HTTP (local increment)
+
+The Go query-embedding client (`/v1/embeddings/query`) and draft line-OCR client
+(`/v1/transcribe/line`) retain transport/request-construction/decode causes and
+first application call sites. HTTP 422 is a rejected worker result, 401/403 is
+worker authorization failure (not caller authorization), and 5xx, connection
+failures and timeouts are worker unavailability. The HTTP owning boundary emits
+one `operational_failure` with a fixed `operation`, bounded `worker_category`,
+actual `worker_http_status` if received, genuine request ID, and available
+authorized IDs. Semantic search still returns its existing safe
+`semantic_search_unavailable` 503; worker rejection does not become a 422 for
+the user or bypass search permissions. The Discovery confirmed-query use of
+the same embedder retains its existing 503/504 response and explicit search
+authorization and evidence checks.
+
+For background line OCR, only a claimed draft's validated draft/attempt IDs
+are available, not a fabricated document or request ID. After recording the
+attempt outcome with the existing retryability, one bounded event at the draft
+owner includes those IDs, retryability, worker category/status and cause
+origin; rejected text retains non-retryable behavior, and unavailable workers
+retain retryable behavior. An actual propagated request ID is logged only if it
+is a valid UUID. Neither client logs search query, transcribed line, object
+key, presigned source URL, worker payload/response body, service token or raw
+dependency error, including at DEBUG. The Discovery outbound worker clients
+and other background failure paths remain unmodified.
+
+### Startup migration and reconciliation database failures (local increment)
+
+The one-shot `--init-db` and opt-in auto-init paths remain fail-closed. The
+migration connector, advisory lock, schema and history inspections, baseline
+and versioned transactions now retain the original database cause with the
+first useful call-site. The owning startup failure emits **one**
+`operational_failure` with a fixed migration operation, bounded `db_category`
+(`database_unavailable`, `schema_refusal`, `migration_execution_failed`, or
+`commit_uncertain`), allowlisted
+`sql_state` or `unknown`, and a verified bundle version where available.
+Unexpected schema/history shape is a refusal requiring manual review, not a
+connection outage; an unsuccessful `Commit` is **uncertain**, not proof that an
+upgrade applied or rolled back. Do not retry an uncertain upgrade without
+inspecting database history. No advisory lock, migration SQL, history contents,
+transactional boundary, or upgrade policy has been relaxed.
+
+The reconciliation service distinguishes database failure in timeout expiry
+from loading pending jobs. Each failure emits one bounded background event at
+the reconciliation owner with its fixed operation, safe SQLSTATE and earliest
+available store or service call-site. No request ID or job/attempt ID is
+fabricated when a failed store query has not yielded a validated job; existing
+per-attempt enqueue-failure events retain their identities. No raw PostgreSQL
+error, connection string, SQL text/parameters or table content is logged.
+Worker callback and storage failures retain distinct `operation` and
+`storage_operation` fields; operational `method` uses the same allowlist as
+`request_outcome` (unknown methods become `OTHER`). Migration and reconciliation
+error strings are fixed and safe even if a caller accidentally formats the
+error; `Unwrap` still retains the original cause for `errors.Is/As`.
+
+### Scoped portrait browser observations (local increment)
+
+Authorized portrait preparation returns an ephemeral `upload_attempt_id` UUID
+alongside the existing portrait and thumbnail signed PUTs. It is not a job
+attempt or proof that either PUT reached storage. The browser **requires** a
+non-nil UUID before starting either PUT; older APIs without this field now
+produce `invalid_response` (preserving a valid API request ID) rather than
+uploading without correlation. Deploy compatible API and web versions together.
+
+After authentication, `POST /api/v1/persons/:person_id/portrait-upload-failure-report`
+checks current Person visibility and edit/share/own permission **before**
+parsing the bounded 512-byte observation, examining portrait state, or looking
+up the issued ticket. Only the issuing user may report against the Person.
+Tickets expire within 15 minutes, are memory/capacity bounded, and accept at
+most one observation per `portrait` or `thumbnail` PUT plus one uncertain
+confirmation, with a global rate limit. A restart can lose observations.
+The browser bounds each concurrent PUT to 90 seconds (for stored objects of
+at most 2 MiB), then waits for both bounded outcomes. Timed-out or aborted
+PUTs are **unverified**, not HTTP rejections or proved network failure.
+It separately reports only an observed rejected fetch (`preflight_or_network`,
+`fetch_rejected`) or an actual non-2xx storage response (`put`,
+`http_rejected`, with its status) for each variant. A successful sibling is
+never reported as failed. If both PUTs
+succeeded but confirmation has an unknown transport/server/response outcome,
+it reports `confirmation`, `confirmation_unknown` without a variant or status.
+Known confirmation 4xx rejections do not masquerade as uncertainty. Portrait
+report attempts settle or time out within 2.5 seconds before the original
+upload error returns. A delayed, failed, aborted, or stalled report cannot
+replace that error or loop. The upload helper supports an optional abort
+signal and treats an observed `AbortError` as unverified, but the production
+Person-creation presenter does **not** pass a route-lifecycle signal. Navigating
+away therefore does not explicitly cancel its upload; the per-PUT 90-second
+uncertain-outcome timeout remains the backstop. Do not interpret any browser
+abort as proof a PUT failed to reach storage or that confirmation failed.
+
+Accepted reports emit `client_observed_portrait_upload_failure` at every log
+level with report request ID, Person and upload attempt IDs, fixed phase,
+category, optional variant and browser-observed HTTP status. They do **not**
+assert object absence or failed confirmation, change portrait state or CORS,
+or contain signed URLs, image bytes, filenames, PUT headers, cookies, or raw
+exception text. Inspect browser Network, RustFS and proxy logs to diagnose
+unreported or direct-PUT failures; absent reports do not imply success.
+
+### Portrait preparation and confirmation diagnostics (local increment)
+
+After an authorized Person lookup, portrait preparation and confirmation retain
+safe causes at the failing store, S3 adapter, or validator call site. One
+`operational_failure` plus one `request_outcome` is emitted for a recognized
+missing object (422) or infrastructure failure (503/500), with request and
+Person IDs, fixed operation and variant, bounded category, recognized S3
+code/status or validator HTTP status, and first useful application location.
+Expected invalid image content, oversize images, authentication failures,
+read-only users and missing/inaccessible Persons do **not** produce an
+operational-failure event. Recognized S3 `NoSuchKey`/`NotFound` on inspection
+retains `invalid_portrait` 422, `errors.Is(ErrInvalidPortrait)`, and its
+underlying storage cause. S3 403, unknown or
+contradictory 404, 5xx, presign failure and network/timeout errors instead
+return `storage_unavailable` 503; worker 422 remains invalid image data, while
+worker transport errors and all other validator statuses return
+`portrait_validator_unavailable` 503. The portrait stays pending after these
+failures; no failure falsely promotes it to available, and the editor can
+retry. Errors are classified at the HTTP owner without a duplicate store log.
+Signed validator URLs, object keys, worker bodies, raw dependency error text
+and credentials are excluded at ERROR and DEBUG. CORS remains operator-managed.
+
 - Never log raw `err.Error()` from an untrusted dependency, request bodies,
   document text, presigned URLs, bearer tokens, cookies, passwords, or worker
   response bodies. Static code locations and bounded identifiers are the

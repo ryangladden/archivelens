@@ -482,11 +482,101 @@ test('invalid successful JSON retains a validated header request ID', async (t) 
   });
 });
 
+test('browser fetch rejection reports only a bounded observation and keeps document fallback if reporting fails', async (t) => {
+  const reports = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === `/api/v1/documents/${documentId}/upload`) return Response.json({ upload_attempt_id: attemptId, items: [{ page_number: 1, url: 'https://storage.invalid/secret-presigned-url', method: 'PUT', headers: { 'Content-Type': 'image/png' } }] });
+    if (url === 'https://storage.invalid/secret-presigned-url') throw Error('private network failure');
+    if (url === `/api/v1/documents/${documentId}/upload-failure-report`) {
+      reports.push({ url, options });
+      throw Error('private report failure');
+    }
+    throw Error('unexpected request');
+  });
+  await assert.rejects(uploadDocument({ id: documentId }, [new File(['private-content'], 'private-filename.png')]), (reason) => {
+    assert.equal(reason.code, 'storage_upload_failed');
+    assert.equal(reason.status, 0);
+    assert.match(reason.message, new RegExp(documentId));
+    assert.doesNotMatch(reason.message, /private|presigned/);
+    return true;
+  });
+  assert.equal(reports.length, 1);
+  assert.deepEqual(JSON.parse(reports[0].options.body), { upload_attempt_id: attemptId, phase: 'preflight_or_network', category: 'fetch_rejected', page_number: 1 });
+  assert.equal(reports[0].options.credentials, 'include');
+});
+
+test('storage HTTP rejection reports only browser-observed status and page', async (t) => {
+  const reports = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === `/api/v1/documents/${documentId}/upload`) return Response.json({ upload_attempt_id: attemptId, items: [{ page_number: 1, url: 'https://storage.invalid/private-url', method: 'PUT', headers: {} }] });
+    if (url === 'https://storage.invalid/private-url') return new Response('private-storage-body', { status: 403 });
+    if (url === `/api/v1/documents/${documentId}/upload-failure-report`) { reports.push(JSON.parse(options.body)); return new Response(null, { status: 204 }); }
+    throw Error('unexpected request');
+  });
+  await assert.rejects(uploadDocument({ id: documentId }, [new File(['private-content'], 'private-file.png')]), (reason) => reason.code === 'storage_upload_failed' && reason.status === 403);
+  assert.deepEqual(reports, [{ upload_attempt_id: attemptId, phase: 'put', category: 'http_rejected', page_number: 1, http_status: 403 }]);
+});
+
+test('successful PUT with uncertain confirmation reports uncertainty without claiming storage failure', async (t) => {
+  const reports = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === `/api/v1/documents/${documentId}/upload`) return Response.json({ upload_attempt_id: attemptId, items: [{ page_number: 1, url: 'https://storage.invalid/private-url', method: 'PUT', headers: {} }] });
+    if (url === 'https://storage.invalid/private-url') return new Response(null, { status: 200 });
+    if (url === `/api/v1/documents/${documentId}/upload-complete`) throw Error('private completion failure');
+    if (url === `/api/v1/documents/${documentId}/upload-failure-report`) { reports.push(JSON.parse(options.body)); return new Response(null, { status: 204 }); }
+    throw Error('unexpected request');
+  });
+  await assert.rejects(uploadDocument({ id: documentId }, [new File(['private-content'], 'private-file.png')]), (reason) => reason.code === 'upload_confirmation_unknown' && reason.status === 0);
+  assert.deepEqual(reports, [{ upload_attempt_id: attemptId, phase: 'confirmation', category: 'confirmation_unknown' }]);
+});
+
+test('missing or malformed upload attempt ID blocks PUT and retains the API request ID', async (t) => {
+  for (const prepared of [{ items: [{ page_number: 1, url: 'https://storage/private', method: 'PUT', headers: {} }] },
+    { upload_attempt_id: 'private-malformed-id', items: [{ page_number: 1, url: 'https://storage/private', method: 'PUT', headers: {} }] },
+    { upload_attempt_id: '00000000-0000-0000-0000-000000000000', items: [{ page_number: 1, url: 'https://storage/private', method: 'PUT', headers: {} }] }]) {
+    let calls = 0;
+    const mock = t.mock.method(globalThis, 'fetch', async () => {
+      calls++;
+      return Response.json(prepared, { headers: { 'X-Request-ID': jobId } });
+    });
+    await assert.rejects(uploadDocument({ id: documentId }, [new File(['private-content'], 'private-file.png')]), (reason) => {
+      assert.equal(reason.code, 'invalid_response');
+      assert.equal(reason.requestId, jobId);
+      assert.doesNotMatch(reason.message, /private|https:\/\//);
+      return true;
+    });
+    assert.equal(calls, 1, 'invalid preparation contacted storage or confirmation');
+    mock.mock.restore();
+  }
+});
+
+test('a valid new preparation ID permits a retry after a rejected PUT', async (t) => {
+  const calls = [];
+  let preparations = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(url);
+    if (url === `/api/v1/documents/${documentId}/upload`) return Response.json({ upload_attempt_id: ++preparations === 1 ? attemptId : jobId, items: [{ page_number: 1, url: 'https://storage/private', method: 'PUT', headers: {} }] });
+    if (url === 'https://storage/private') return new Response(null, { status: preparations === 1 ? 503 : 200 });
+    if (url === `/api/v1/documents/${documentId}/upload-failure-report`) {
+      assert.deepEqual(JSON.parse(options.body), { upload_attempt_id: attemptId, phase: 'put', category: 'http_rejected', page_number: 1, http_status: 503 });
+      return new Response(null, { status: 204 });
+    }
+    if (url === `/api/v1/documents/${documentId}/upload-complete`) return new Response(null, { status: 202 });
+    throw new Error('unexpected request');
+  });
+  const file = new File(['content'], 'page.png');
+  await assert.rejects(uploadDocument({ id: documentId }, [file]), (reason) => reason.code === 'storage_upload_failed');
+  await uploadDocument({ id: documentId }, [file]);
+  assert.equal(preparations, 2);
+  assert.equal(calls.filter((url) => url.endsWith('/upload-failure-report')).length, 1);
+  assert.equal(calls.filter((url) => url.endsWith('/upload-complete')).length, 1);
+});
+
 test('storage rejection includes the document support reference', async (t) => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
     calls += 1;
-    return calls === 1 ? Response.json({ items: [{ page_number: 1, url: 'http://storage/item', method: 'PUT', headers: {} }] }) : new Response('', { status: 503 });
+    return calls === 1 ? Response.json({ upload_attempt_id: attemptId, items: [{ page_number: 1, url: 'http://storage/item', method: 'PUT', headers: {} }] }) : new Response('', { status: 503 });
   });
   await assert.rejects(uploadDocument({ id: documentId }, [new File(['item'], 'page.png')]), (error) => {
     assert.equal(error.code, 'storage_upload_failed');
@@ -505,7 +595,7 @@ test('upload completion retains a 503 error envelope after checking for a durabl
   t.mock.method(globalThis, 'fetch', async () => {
     calls += 1;
     return calls === 1
-      ? Response.json({ items: [] })
+      ? Response.json({ upload_attempt_id: attemptId, items: [] })
       : Response.json({ error: { code: 'queue_unavailable', message: 'Try again later.', request_id: 'request-456' } }, { status: 503 });
   });
 
@@ -521,7 +611,7 @@ test('upload completion retains a 503 error envelope after checking for a durabl
 
 test('lost document upload confirmation keeps a support reference without transport details', async (t) => {
   t.mock.method(globalThis, 'fetch', async (path) => {
-    if (path === `/api/v1/documents/${documentId}/upload`) return Response.json({ items: [] });
+    if (path === `/api/v1/documents/${documentId}/upload`) return Response.json({ upload_attempt_id: attemptId, items: [] });
     if (path === `/api/v1/documents/${documentId}/upload-complete`) throw new Error('private transport detail');
     throw new Error('unexpected request');
   });
@@ -561,7 +651,7 @@ test('upload completion still accepts a 503 with a durable job', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => {
     calls += 1;
     return calls === 1
-      ? Response.json({ items: [] })
+      ? Response.json({ upload_attempt_id: attemptId, items: [] })
       : Response.json({
           error: { code: 'queue_unavailable' },
           job: { id: jobId, current_attempt_id: attemptId, document_id: documentId, job_type: 'artifacts' }
@@ -577,7 +667,7 @@ test('upload completion rejects a malformed durable-job marker', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => {
     calls += 1;
     return calls === 1
-      ? Response.json({ items: [] })
+      ? Response.json({ upload_attempt_id: attemptId, items: [] })
       : Response.json({ error: { code: 'queue_unavailable', request_id: 'request-789' }, job: true }, { status: 503 });
   });
 
@@ -596,7 +686,7 @@ test('upload completion rejects a durable job for another document', async (t) =
   t.mock.method(globalThis, 'fetch', async () => {
     calls += 1;
     return calls === 1
-      ? Response.json({ items: [] })
+      ? Response.json({ upload_attempt_id: attemptId, items: [] })
       : Response.json({
           error: { code: 'queue_unavailable' },
           job: { id: jobId, current_attempt_id: attemptId, document_id: jobId, job_type: 'artifacts' }
@@ -618,7 +708,7 @@ test('portrait upload can be retried for the same Person after storage failure',
   t.mock.method(globalThis, 'fetch', async (url) => {
     calls.push(url);
     if (url === `/api/v1/persons/${personId}/portrait-upload`) {
-      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {} });
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
     }
     if (url === '/portrait') return new Response(null, { status: ++fullUploads === 1 ? 503 : 200 });
     if (url === '/thumbnail') return new Response(null, { status: 200 });
@@ -643,7 +733,7 @@ test('portrait confirmation failures keep the person ID or server request ID', a
   let serverResponded = false;
   t.mock.method(globalThis, 'fetch', async (path) => {
     if (path === `/api/v1/persons/${documentId}/portrait-upload`) {
-      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {} });
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
     }
     if (path === '/portrait' || path === '/thumbnail') return new Response(null, { status: 200 });
     if (path === `/api/v1/persons/${documentId}/portrait-upload-complete`) {
@@ -700,7 +790,7 @@ test('malformed document upload preparation fails before contacting object stora
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
     calls++;
-    return Response.json({ items: [{ page_number: 1, url: 'https://storage/private', method: 'PUT', headers: { 'Content-Type': 42 } }] },
+    return Response.json({ upload_attempt_id: attemptId, items: [{ page_number: 1, url: 'https://storage/private', method: 'PUT', headers: { 'Content-Type': 42 } }] },
       { headers: { 'X-Request-ID': jobId } });
   });
   await assert.rejects(uploadDocument({ id: documentId }, [new File(['image'], 'page.png')]), (reason) => {
@@ -719,7 +809,7 @@ test('document upload rejects reordered, duplicate, missing, and extra prepared 
     let calls = 0;
     const mock = t.mock.method(globalThis, 'fetch', async () => {
       calls++;
-      return Response.json({ items: pages.map((page_number) => ({ page_number, url: 'https://storage/private', method: 'PUT', headers: {} })) });
+      return Response.json({ upload_attempt_id: attemptId, items: pages.map((page_number) => ({ page_number, url: 'https://storage/private', method: 'PUT', headers: {} })) });
     });
     await assert.rejects(uploadDocument({ id: documentId }, [new File(['one'], 'one.png'), new File(['two'], 'two.png')]),
       (reason) => reason instanceof ApiError && reason.code === 'upload_mismatch');
@@ -737,6 +827,156 @@ test('malformed portrait upload preparation fails before uploading either image'
   await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])),
     (reason) => reason instanceof ApiError && reason.code === 'invalid_response');
   assert.equal(calls, 1);
+});
+
+test('portrait preparation requires a non-nil attempt ID before either PUT and preserves a valid request ID', async (t) => {
+  for (const badId of [undefined, 'not-a-uuid', '00000000-0000-0000-0000-000000000000']) {
+    let calls = 0;
+    const mock = t.mock.method(globalThis, 'fetch', async () => {
+      calls++;
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: badId },
+        { headers: { 'X-Request-ID': jobId } });
+    });
+    await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) => {
+      assert.equal(reason.code, 'invalid_response');
+      assert.equal(reason.requestId, jobId);
+      return true;
+    });
+    assert.equal(calls, 1);
+    mock.mock.restore();
+  }
+});
+
+test('concurrent portrait PUT observations reflect only the failing variant and never leak signed URLs', async (t) => {
+  const reports = [];
+  const signed = 'https://storage.invalid/private?token=secret';
+  let siblingSettled = false;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`)
+      return Response.json({ url: signed, thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
+    if (path === signed) throw new Error('secret storage transport detail');
+    if (path === '/thumbnail') { await new Promise((resolve) => setTimeout(resolve, 5)); siblingSettled = true; return new Response(null, { status: 200 }); }
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-failure-report`) { reports.push(JSON.parse(init.body)); throw new Error('report failed'); }
+    throw new Error('unexpected request');
+  });
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) => {
+    assert.equal(reason.code, 'storage_upload_failed'); assert.ok(!reason.message.includes(signed)); return true;
+  });
+  assert.ok(siblingSettled, 'the sibling PUT result must be known before reporting');
+  assert.deepEqual(reports, [{ upload_attempt_id: attemptId, phase: 'preflight_or_network', category: 'fetch_rejected', variant: 'portrait' }]);
+  assert.ok(!JSON.stringify(reports).includes(signed));
+});
+
+test('portrait reports separate rejected HTTP variants and uncertain confirmation without looping', async (t) => {
+  const reports = [];
+  let failPUT = true;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`)
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
+    if (path === '/portrait') return new Response(null, { status: 200 });
+    if (path === '/thumbnail') return new Response(null, { status: failPUT ? 403 : 200 });
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-complete`) throw new Error('secret network error');
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-failure-report`) { reports.push(JSON.parse(init.body)); throw new Error('secret report failure'); }
+    throw new Error('unexpected request');
+  });
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) => reason.code === 'storage_upload_failed' && reason.status === 403);
+  failPUT = false;
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) => reason.code === 'upload_confirmation_unknown');
+  assert.deepEqual(reports, [
+    { upload_attempt_id: attemptId, phase: 'put', category: 'http_rejected', variant: 'thumbnail', http_status: 403 },
+    { upload_attempt_id: attemptId, phase: 'confirmation', category: 'confirmation_unknown' }
+  ]);
+});
+
+test('a stalled portrait sibling times out without inventing an HTTP rejection', async (t) => {
+  const actualTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => actualTimeout(callback, delay === 90_000 ? 8 : delay, ...args));
+  const reports = [];
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`)
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
+    if (path === '/portrait') return new Response(null, { status: 200 });
+    if (path === '/thumbnail') return new Promise(() => { /* fetch ignores abort */ });
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-failure-report`) { reports.push(JSON.parse(init.body)); return new Response(null, { status: 204 }); }
+    throw new Error('unexpected request');
+  });
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) => reason.code === 'storage_upload_unknown' && reason.status === 0);
+  assert.deepEqual(reports, []);
+});
+
+test('portrait reporting settles before the original error; failed and stalled reports cannot replace it', async (t) => {
+  const actualTimeout = globalThis.setTimeout;
+  let reports = 0, settled = false;
+  let reportMode = 'delayed';
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => actualTimeout(callback, delay === 2500 ? 12 : delay, ...args));
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`)
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
+    if (path === '/portrait') return new Response(null, { status: 403 });
+    if (path === '/thumbnail') return new Response(null, { status: 200 });
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-failure-report`) {
+      reports++;
+      if (reportMode === 'stalled') return new Promise(() => {});
+      await new Promise((resolve) => actualTimeout(resolve, 5)); settled = true;
+      throw new Error('private reporting failure');
+    }
+    throw new Error('unexpected request');
+  });
+  for (const mode of ['delayed', 'stalled']) {
+    reportMode = mode; settled = false;
+    await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) => reason.code === 'storage_upload_failed' && reason.status === 403);
+    assert.equal(settled, mode === 'delayed');
+  }
+  assert.equal(reports, 2, 'no reporter retry or error loop');
+});
+
+test('navigation cancellation stops waiting for a stalled PUT or report without inventing a storage failure', async (t) => {
+  const actualTimeout = globalThis.setTimeout;
+  let reports = 0;
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`)
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
+    if (path === '/portrait') return new Response(null, { status: 200 });
+    if (path === '/thumbnail') return new Promise(() => {});
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-failure-report`) { reports++; throw new Error('report must not run'); }
+    throw new Error('unexpected request');
+  });
+  const pending = uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail']), controller.signal);
+  actualTimeout(() => controller.abort(), 5);
+  await assert.rejects(pending, (reason) => reason.code === 'storage_upload_unknown' && reason.status === 0);
+  assert.equal(reports, 0);
+});
+
+test('confirmation canceled by navigation does not claim uncertain server state', async (t) => {
+  const controller = new AbortController();
+  let reports = 0;
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`)
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
+    if (path === '/portrait' || path === '/thumbnail') return new Response(null, { status: 200 });
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-complete`) { controller.abort(); throw new DOMException('private cancellation', 'AbortError'); }
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-failure-report`) { reports++; return new Response(null, { status: 204 }); }
+    throw new Error('unexpected request');
+  });
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail']), controller.signal),
+    (reason) => reason.code === 'upload_confirmation_unknown' && !reason.message.includes('private cancellation'));
+  assert.equal(reports, 0);
+});
+
+test('a browser AbortError is not testimony that portrait storage rejected a PUT', async (t) => {
+  const reports = [];
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (path === `/api/v1/persons/${documentId}/portrait-upload`)
+      return Response.json({ url: '/portrait', thumbnail_url: '/thumbnail', method: 'PUT', headers: {}, upload_attempt_id: attemptId });
+    if (path === '/portrait') return new Response(null, { status: 200 });
+    if (path === '/thumbnail') throw new DOMException('private cancellation detail', 'AbortError');
+    if (path === `/api/v1/persons/${documentId}/portrait-upload-failure-report`) { reports.push(init.body); return new Response(null, { status: 204 }); }
+    throw new Error('unexpected request');
+  });
+  await assert.rejects(uploadPersonPortrait({ id: documentId }, new Blob(['portrait']), new Blob(['thumbnail'])), (reason) =>
+    reason.code === 'storage_upload_unknown' && !reason.message.includes('private cancellation detail'));
+  assert.deepEqual(reports, []);
 });
 
 test('preview and portrait responses require their signed URL shape', async (t) => {

@@ -177,6 +177,7 @@ services:
           create_host_path: false
     environment:
       ARCHIVELENS_ADDRESS: :8080
+      ARCHIVELENS_LOG_LEVEL: ${ARCHIVELENS_LOG_LEVEL:-INFO}
       DATABASE_URL: postgres://${POSTGRES_USER:-archivelens}:${POSTGRES_PASSWORD:-archivelens-dev-password}@postgres:5432/${POSTGRES_DB:-archivelens}
       VALKEY_ADDRESS: valkey:6379
       S3_ENDPOINT: http://rustfs:9000

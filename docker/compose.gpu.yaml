@@ -39,6 +39,7 @@ services:
         condition: service_healthy
     environment:
       ARCHIVELENS_AUTO_INIT: "true"
+      ARCHIVELENS_LOG_LEVEL: ${ARCHIVELENS_LOG_LEVEL:-INFO}
       DATABASE_URL: ${DATABASE_URL:?set URL-encoded DATABASE_URL for postgres service}
       VALKEY_ADDRESS: valkey:6379
       S3_ENDPOINT: ${S3_ENDPOINT:?set reachable RustFS endpoint}

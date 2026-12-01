@@ -232,8 +232,59 @@ function isPositiveInteger(value: unknown): value is number {
 
 type SignedResource = { url: string; expires_at: string };
 type PreviewPage = { page_number: number; url: string; expires_at: string };
-type PreparedDocumentUpload = { items: { page_number: number; url: string; method: string; headers: Record<string, string> }[] };
-type PreparedPortraitUpload = { url: string; thumbnail_url: string; method: string; headers: Record<string, string> };
+type PreparedDocumentUpload = { items: { page_number: number; url: string; method: string; headers: Record<string, string> }[]; upload_attempt_id: string };
+
+type UploadObservation = { phase: 'preflight_or_network' | 'put' | 'confirmation'; category: 'fetch_rejected' | 'http_rejected' | 'confirmation_unknown'; page_number?: number; http_status?: number };
+async function reportDocumentUploadFailure(documentId: string, attemptId: string, observation: UploadObservation): Promise<void> {
+  try {
+    await fetch(`/api/v1/documents/${documentId}/upload-failure-report`, {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ upload_attempt_id: attemptId, ...observation }),
+      signal: AbortSignal.timeout(2500)
+    });
+  } catch { /* best effort only: never change upload retry or replace its support reference */ }
+}
+type PreparedPortraitUpload = { url: string; thumbnail_url: string; method: string; headers: Record<string, string>; upload_attempt_id: string };
+type PortraitUploadObservation = { phase: UploadObservation['phase']; category: UploadObservation['category']; variant?: 'portrait' | 'thumbnail'; http_status?: number };
+// A fetch implementation can ignore abort (including in tests). Race a hard
+// deadline as well as aborting the request; neither timer nor listener lingers.
+type PortraitFetchResult = { kind: 'response'; response: Response } | { kind: 'rejected' } | { kind: 'stopped' };
+async function boundedPortraitFetch(path: string, init: RequestInit, timeoutMs: number, navigation?: AbortSignal): Promise<PortraitFetchResult> {
+  if (navigation?.aborted) return { kind: 'stopped' };
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  let onAbort: (() => void) | undefined;
+  const stopped = new Promise<PortraitFetchResult>((resolve) => {
+    timer = setTimeout(() => { controller.abort(); resolve({ kind: 'stopped' }); }, timeoutMs);
+    if (navigation) {
+      onAbort = () => { controller.abort(); resolve({ kind: 'stopped' }); };
+      navigation.addEventListener('abort', onAbort, { once: true });
+      if (navigation.aborted) onAbort();
+    }
+  });
+  try {
+    const request = Promise.resolve().then(() => {
+      if (controller.signal.aborted) return null;
+      return fetch(path, { ...init, signal: controller.signal });
+    }).then(
+      (response): PortraitFetchResult => controller.signal.aborted ? { kind: 'stopped' } : response ? { kind: 'response', response } : { kind: 'stopped' },
+      (reason): PortraitFetchResult => controller.signal.aborted || (reason instanceof Error && (reason.name === 'AbortError' || reason.name === 'TimeoutError'))
+        ? { kind: 'stopped' } : { kind: 'rejected' }
+    );
+    return await Promise.race([request, stopped]);
+  } finally {
+    clearTimeout(timer!);
+    if (navigation && onAbort) navigation.removeEventListener('abort', onAbort);
+  }
+}
+async function reportPortraitUploadFailure(personId: string, attemptId: string, observation: PortraitUploadObservation, navigation?: AbortSignal): Promise<void> {
+  try {
+    await boundedPortraitFetch(`/api/v1/persons/${personId}/portrait-upload-failure-report`, {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ upload_attempt_id: attemptId, ...observation })
+    }, 2500, navigation);
+  } catch { /* never retry the report or replace the original failure */ }
+}
 
 function isSignedResource(value: unknown): value is SignedResource {
   return isRecord(value) && typeof value.url === 'string' && value.url.length > 0
@@ -246,14 +297,17 @@ function isPreviewPages(value: unknown): value is { items: PreviewPage[] } {
 }
 
 function isPreparedDocumentUpload(value: unknown): value is PreparedDocumentUpload {
-  return isRecord(value) && Array.isArray(value.items) && value.items.every((item) =>
+  return isRecord(value) && typeof value.upload_attempt_id === 'string' && uuidPattern.test(value.upload_attempt_id)
+    && value.upload_attempt_id !== '00000000-0000-0000-0000-000000000000' && Array.isArray(value.items) && value.items.every((item) =>
     isRecord(item) && isPositiveInteger(item.page_number)
     && typeof item.url === 'string' && item.url.length > 0
     && typeof item.method === 'string' && item.method.length > 0 && isStringRecord(item.headers));
 }
 
 function isPreparedPortraitUpload(value: unknown): value is PreparedPortraitUpload {
-  return isRecord(value) && typeof value.url === 'string' && value.url.length > 0
+  return isRecord(value) && typeof value.upload_attempt_id === 'string' && uuidPattern.test(value.upload_attempt_id)
+    && value.upload_attempt_id !== '00000000-0000-0000-0000-000000000000'
+    && typeof value.url === 'string' && value.url.length > 0
     && typeof value.thumbnail_url === 'string' && value.thumbnail_url.length > 0
     && typeof value.method === 'string' && value.method.length > 0 && isStringRecord(value.headers);
 }
@@ -536,8 +590,14 @@ export async function uploadDocument(document: Document, files: File[]): Promise
     await Promise.all(prepared.items.slice(start, start + 4).map(async (item, offset) => {
       let upload: Response;
       try { upload = await fetch(item.url, { method: item.method, headers: item.headers, body: files[start + offset] }); }
-      catch { throw new ApiError(`The file upload could not reach storage. Give the administrator document ID ${document.id}.`, 0, 'storage_upload_failed'); }
-      if (!upload.ok) throw new ApiError(`Object storage rejected a file upload. Give the administrator document ID ${document.id}.`, upload.status, 'storage_upload_failed');
+      catch {
+        await reportDocumentUploadFailure(document.id, prepared.upload_attempt_id, { phase: 'preflight_or_network', category: 'fetch_rejected', page_number: item.page_number });
+        throw new ApiError(`The file upload could not reach storage. Give the administrator document ID ${document.id}.`, 0, 'storage_upload_failed');
+      }
+      if (!upload.ok) {
+        await reportDocumentUploadFailure(document.id, prepared.upload_attempt_id, { phase: 'put', category: 'http_rejected', page_number: item.page_number, http_status: upload.status });
+        throw new ApiError(`Object storage rejected a file upload. Give the administrator document ID ${document.id}.`, upload.status, 'storage_upload_failed');
+      }
     }));
   }
 
@@ -548,6 +608,7 @@ export async function uploadDocument(document: Document, files: File[]): Promise
       credentials: 'include'
     });
   } catch {
+    await reportDocumentUploadFailure(document.id, prepared.upload_attempt_id, { phase: 'confirmation', category: 'confirmation_unknown' });
     throw new ApiError(`Upload confirmation could not be verified. Give the administrator document ID ${document.id}.`, 0, 'upload_confirmation_unknown');
   }
   const body = completion.ok ? undefined : await readResponseBody(completion);
@@ -603,7 +664,7 @@ export function cancelPersonPortrait(personId: string) {
   return request<Person>(`/api/v1/persons/${personId}/portrait-upload`, { method: 'DELETE' });
 }
 
-export async function uploadPersonPortrait(person: Person, file: File, thumbnail: File): Promise<void> {
+export async function uploadPersonPortrait(person: Person, file: File, thumbnail: File, navigation?: AbortSignal): Promise<void> {
   let prepared: PreparedPortraitUpload;
   try {
     prepared = await request(`/api/v1/persons/${person.id}/portrait-upload`, { method: 'POST' }, isPreparedPortraitUpload);
@@ -611,18 +672,40 @@ export async function uploadPersonPortrait(person: Person, file: File, thumbnail
     if (reason instanceof ApiError) throw reason;
     throw new ApiError(`Portrait preparation could not be verified. Give the administrator person ID ${person.id}.`, 0, 'upload_preparation_unknown');
   }
-  let upload: Response;
-  let thumbnailUpload: Response;
+  // Cropped stored objects are at most 2 MiB each. Give each concurrent PUT
+  // 90 seconds, then abort and stop waiting even if fetch ignores cancellation.
+  const outcomes = await Promise.all([
+    boundedPortraitFetch(prepared.url, { method: prepared.method, headers: prepared.headers, body: file }, 90_000, navigation),
+    boundedPortraitFetch(prepared.thumbnail_url, { method: prepared.method, headers: prepared.headers, body: thumbnail }, 90_000, navigation)
+  ]);
+  const variants = ['portrait', 'thumbnail'] as const;
+  const reports: Promise<void>[] = [];
+  outcomes.forEach((outcome, index) => {
+    const variant = variants[index];
+    if (navigation?.aborted) return;
+    if (outcome.kind === 'rejected') {
+      reports.push(reportPortraitUploadFailure(person.id, prepared.upload_attempt_id, { phase: 'preflight_or_network', category: 'fetch_rejected', variant }, navigation));
+    } else if (outcome.kind === 'response' && !outcome.response.ok && outcome.response.status >= 300 && outcome.response.status <= 599) {
+      reports.push(reportPortraitUploadFailure(person.id, prepared.upload_attempt_id, { phase: 'put', category: 'http_rejected', variant, http_status: outcome.response.status }, navigation));
+    }
+  });
+  if (outcomes.some((result) => result.kind !== 'response' || !result.response.ok)) {
+    // Report attempts finish (or time out) before the original error returns.
+    await Promise.all(reports);
+    if (outcomes.some((result) => result.kind === 'stopped'))
+      throw new ApiError(`The portrait upload could not be verified. Give the administrator person ID ${person.id}.`, 0, 'storage_upload_unknown');
+    if (outcomes.some((result) => result.kind === 'rejected'))
+      throw new ApiError(`The portrait upload could not reach storage. Give the administrator person ID ${person.id}.`, 0, 'storage_upload_failed');
+    const rejected = outcomes.find((result) => result.kind === 'response' && !result.response.ok);
+    if (rejected?.kind === 'response') throw new ApiError(`Object storage rejected the portrait upload. Give the administrator person ID ${person.id}.`, rejected.response.status, 'storage_upload_failed');
+  }
   try {
-    [upload, thumbnailUpload] = await Promise.all([
-      fetch(prepared.url, { method: prepared.method, headers: prepared.headers, body: file }),
-      fetch(prepared.thumbnail_url, { method: prepared.method, headers: prepared.headers, body: thumbnail })
-    ]);
-  } catch { throw new ApiError(`The portrait upload could not reach storage. Give the administrator person ID ${person.id}.`, 0, 'storage_upload_failed'); }
-  if (!upload.ok || !thumbnailUpload.ok) throw new ApiError(`Object storage rejected the portrait upload. Give the administrator person ID ${person.id}.`, upload.ok ? thumbnailUpload.status : upload.status, 'storage_upload_failed');
-  try {
-    await request<void>(`/api/v1/persons/${person.id}/portrait-upload-complete`, { method: 'POST' });
+    await request<void>(`/api/v1/persons/${person.id}/portrait-upload-complete`, { method: 'POST', signal: navigation });
   } catch (reason) {
+    const canceled = navigation?.aborted || (reason instanceof Error && reason.name === 'AbortError');
+    if (!canceled && (!(reason instanceof ApiError) || reason.status === 0 || reason.status >= 500 || reason.code === 'invalid_response')) {
+      await reportPortraitUploadFailure(person.id, prepared.upload_attempt_id, { phase: 'confirmation', category: 'confirmation_unknown' }, navigation);
+    }
     if (reason instanceof ApiError) throw reason;
     throw new ApiError(`Portrait confirmation could not be verified. Give the administrator person ID ${person.id}.`, 0, 'upload_confirmation_unknown');
   }
