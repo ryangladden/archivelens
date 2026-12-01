@@ -22,7 +22,7 @@ func TestPhase1TypedClarificationsRequireQuotedSourcesAndWithholdUnsafeFilters(t
 	}
 	parsed.Interpretation.UnresolvedTimePhrases = []string{"last summer"}
 	if _, err := (Service{Parser: &parserStub{result: parsed}, Persons: people}).
-		Interpret(context.Background(), uuid.New(), "audio interview by Ada from last year"); err != ErrInvalidInterpretation {
+		Interpret(context.Background(), uuid.New(), "audio interview by Ada from last year"); !errors.Is(err, ErrInvalidInterpretation) {
 		t.Fatal("unquoted model clarification escaped validation", err)
 	}
 	parsed.Interpretation.UnresolvedTimePhrases = nil

@@ -128,7 +128,7 @@ func TestLineOCRPersistenceFailureLogsDraftWithoutDatabaseDetail(t *testing.T) {
 	err := &jobs.LineDraftPersistenceError{DraftID: draftID, AttemptID: attemptID, Err: diagnostics.At(errors.New("private database detail"))}
 	logLineOCRFailure(logger.Error(), err)
 	entry := logs.String()
-	if !strings.Contains(entry, draftID.String()) || !strings.Contains(entry, attemptID.String()) || !strings.Contains(entry, "cause_origin") {
+	if !strings.Contains(entry, draftID.String()) || !strings.Contains(entry, attemptID.String()) || !strings.Contains(entry, "cause_origin") || !strings.Contains(entry, `"operation":"process_line_ocr_draft"`) || !strings.Contains(entry, `"event":"operational_failure"`) {
 		t.Fatalf("line OCR log lacks safe failure context: %s", entry)
 	}
 	if strings.Contains(entry, "private database detail") {

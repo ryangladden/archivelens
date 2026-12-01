@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
+	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
 
 type InternalJobHandler struct {
@@ -377,6 +378,12 @@ func (h *InternalJobHandler) writeJobError(c *gin.Context, err error, ids ...err
 			return
 		}
 		writeErrorWithCause(c, http.StatusServiceUnavailable, "queue_unavailable", message, err, ids...)
+	case isRequiredArtifactStorageUnavailable(err):
+		if len(ids) == 0 {
+			ids = []errorLogIDs{{}}
+		}
+		ids[0].Operation = "check_required_artifact"
+		writeErrorWithCause(c, http.StatusServiceUnavailable, "storage_unavailable", "Required artifact storage could not be checked.", err, ids...)
 	case errors.Is(err, jobs.ErrStaleAttempt):
 		writeError(c, http.StatusConflict, "stale_attempt", "This attempt is no longer current.")
 	case errors.Is(err, jobs.ErrInvalidState), errors.Is(err, jobs.ErrInvalidArtifact):
@@ -402,6 +409,16 @@ func (h *InternalJobHandler) writeJobError(c *gin.Context, err error, ids ...err
 				event = event.Str("attempt_id", ids[0].AttemptID.String())
 			}
 		}
+		var artifact *jobs.RequiredArtifactCheckFailure
+		if errors.As(err, &artifact) {
+			details := platformstorage.ObjectFailureDetails(err)
+			event = event.Str("operation", "check_required_artifact").Str("artifact_kind", safeRequiredArtifactKind(artifact.Kind)).
+				Str("storage_category", "missing").Str("storage_operation", safeStorageOperation(details.Operation)).Str("s3_error_code", details.Code).
+				Str("transport_category", details.Transport)
+			if details.Status != 0 {
+				event = event.Int("s3_http_status", details.Status)
+			}
+		}
 		event.Msg("worker result rejected")
 		writeError(c, http.StatusUnprocessableEntity, "invalid_worker_result", "The worker result is invalid for the current job or attempt.")
 	case errors.Is(err, jobs.ErrNotFound):
@@ -413,6 +430,20 @@ func (h *InternalJobHandler) writeJobError(c *gin.Context, err error, ids ...err
 		ids[0].Operation = workerCallbackOperation(c.FullPath(), c.Request.Method)
 		writeInternalError(c, diagnostics.At(err), "The worker result could not be recorded.", ids...)
 	}
+}
+
+func safeRequiredArtifactKind(kind string) string {
+	switch kind {
+	case "thumbnail", "preview", "transcription_source", "normalized_pdf", "continuous_html", "extracted_text":
+		return kind
+	default:
+		return "unknown"
+	}
+}
+
+func isRequiredArtifactStorageUnavailable(err error) bool {
+	var failure *jobs.RequiredArtifactCheckFailure
+	return errors.As(err, &failure) && !failure.Missing
 }
 
 // Only registered route templates reach this mapper; never log a worker path,

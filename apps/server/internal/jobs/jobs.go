@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 	platformstorage "github.com/ryangladden/archivelens/apps/server/internal/platform/storage"
 )
@@ -883,9 +882,8 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		if !present {
 			return QueuedJob{}, fmt.Errorf("%w: missing normalized PDF", ErrInvalidArtifact)
 		}
-		if err := s.storage.Exists(ctx, normalized); err != nil {
-			logMissingArtifact(ctx, jobID, attemptID, "normalized_pdf", err)
-			return QueuedJob{}, fmt.Errorf("%w: normalized PDF unavailable", ErrInvalidArtifact)
+		if err := s.checkRequiredArtifact(ctx, normalized, "normalized_pdf"); err != nil {
+			return QueuedJob{}, err
 		}
 	}
 	usesExtractedText := artifacts["extracted_text:1"] != ""
@@ -894,9 +892,8 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		if artifacts["continuous_html:1"] == "" || artifacts["normalized_pdf:1"] != "" {
 			return QueuedJob{}, fmt.Errorf("%w: incomplete continuous document", ErrInvalidArtifact)
 		}
-		if err := s.storage.Exists(ctx, artifacts["continuous_html:1"]); err != nil {
-			logMissingArtifact(ctx, jobID, attemptID, "continuous_html", err)
-			return QueuedJob{}, fmt.Errorf("%w: continuous HTML unavailable", ErrInvalidArtifact)
+		if err := s.checkRequiredArtifact(ctx, artifacts["continuous_html:1"], "continuous_html"); err != nil {
+			return QueuedJob{}, err
 		}
 	} else if artifacts["continuous_html:1"] != "" {
 		return QueuedJob{}, fmt.Errorf("%w: unexpected continuous HTML", ErrInvalidArtifact)
@@ -916,9 +913,8 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 		if len(artifacts) != expectedArtifacts {
 			return QueuedJob{}, fmt.Errorf("%w: invalid extracted text artifact set", ErrInvalidArtifact)
 		}
-		if err := s.storage.Exists(ctx, artifacts["extracted_text:1"]); err != nil {
-			logMissingArtifact(ctx, jobID, attemptID, "extracted_text", err)
-			return QueuedJob{}, fmt.Errorf("%w: extracted text unavailable", ErrInvalidArtifact)
+		if err := s.checkRequiredArtifact(ctx, artifacts["extracted_text:1"], "extracted_text"); err != nil {
+			return QueuedJob{}, err
 		}
 	}
 	pages := 0
@@ -933,9 +929,12 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 			return QueuedJob{}, fmt.Errorf("%w: incomplete page %d", ErrInvalidArtifact, n)
 		}
 		for _, key := range []string{p, t} {
-			if err := s.storage.Exists(ctx, key); err != nil {
-				logMissingArtifact(ctx, jobID, attemptID, "page", err)
-				return QueuedJob{}, fmt.Errorf("%w: page object unavailable", ErrInvalidArtifact)
+			kind := "preview"
+			if key == t {
+				kind = "transcription_source"
+			}
+			if err := s.checkRequiredArtifact(ctx, key, kind); err != nil {
+				return QueuedJob{}, err
 			}
 		}
 		pages++
@@ -955,9 +954,8 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 			}
 		}
 	}
-	if err := s.storage.Exists(ctx, artifacts["thumbnail:1"]); err != nil {
-		logMissingArtifact(ctx, jobID, attemptID, "thumbnail", err)
-		return QueuedJob{}, fmt.Errorf("%w: thumbnail unavailable", ErrInvalidArtifact)
+	if err := s.checkRequiredArtifact(ctx, artifacts["thumbnail:1"], "thumbnail"); err != nil {
+		return QueuedJob{}, err
 	}
 	queued, err := s.store.CompleteArtifactJob(ctx, jobID, attemptID)
 	if err != nil {
@@ -969,14 +967,33 @@ func (s *Service) CompleteArtifactJob(ctx context.Context, documentID, jobID, at
 	return queued, nil
 }
 
-func logMissingArtifact(ctx context.Context, jobID, attemptID uuid.UUID, kind string, cause error) {
-	log.Error().
-		Str("request_id", diagnostics.RequestID(ctx)).
-		Str("job_id", jobID.String()).
-		Str("attempt_id", attemptID.String()).
-		Str("artifact_kind", kind).
-		Str("cause_origin", diagnostics.Location(cause)).
-		Msg("required artifact storage check failed")
+// RequiredArtifactCheckFailure never includes the object key or SDK message in Error.
+// Only a positively identified missing object is an invalid worker result.
+type RequiredArtifactCheckFailure struct {
+	Kind    string // assigned from fixed service call sites, never from worker input
+	Missing bool
+	Cause   error
+}
+
+func (e *RequiredArtifactCheckFailure) Error() string {
+	return "required artifact storage check failed"
+}
+func (e *RequiredArtifactCheckFailure) Unwrap() []error {
+	if e.Missing {
+		return []error{ErrInvalidArtifact, e.Cause}
+	}
+	return []error{e.Cause}
+}
+
+func (s *Service) checkRequiredArtifact(ctx context.Context, key, kind string) error {
+	if err := s.storage.Exists(ctx, key); err != nil {
+		cause := diagnostics.At(err) // retain the adapter's earlier origin if available
+		details := platformstorage.ObjectFailureDetails(cause)
+		// SDKs can synthesize NotFound from an arbitrary 404 HeadObject.
+		// Only an explicit NoSuchKey code with no contradictory status proves absence.
+		return &RequiredArtifactCheckFailure{Kind: kind, Missing: details.Missing && details.Code == "NoSuchKey", Cause: cause}
+	}
+	return nil
 }
 
 func isTypedDocumentKey(key string) bool {

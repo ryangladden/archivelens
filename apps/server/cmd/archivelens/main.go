@@ -153,15 +153,15 @@ func main() {
 	go reconcileJobs(ctx, jobService, cfg.JobReconcileInterval)
 	if cfg.DiscoveryWindowCleanup {
 		if err := discovery.VerifyWindowCleanupSchema(ctx, db); err != nil {
-			safeFailureEvent(log.Fatal(), err).Msg("Discovery window cleanup startup failed")
+			safeFailureEvent(log.Fatal(), err).Str("event", "operational_failure").Str("operation", "verify_discovery_window_cleanup").Str("sql_state", database.SafeSQLState(err)).Msg("Discovery window cleanup startup failed")
 		}
 		go func() {
 			purger := discovery.PostgresAutomaticWindows{DB: db} // cleanup never needs the cursor HMAC key
 			err := discovery.RunWindowCleanup(ctx, purger, cfg.DiscoveryWindowCleanupInterval, func(err error) {
-				safeFailureEvent(log.Error(), err).Msg("Discovery window cleanup failed")
+				safeFailureEvent(log.Error(), err).Str("event", "operational_failure").Str("operation", "purge_discovery_windows").Str("sql_state", database.SafeSQLState(err)).Msg("Discovery window cleanup failed")
 			})
 			if err != nil && ctx.Err() == nil {
-				safeFailureEvent(log.Error(), err).Msg("Discovery window cleanup stopped")
+				safeFailureEvent(log.Error(), err).Str("event", "operational_failure").Str("operation", "run_discovery_window_cleanup").Str("sql_state", database.SafeSQLState(err)).Msg("Discovery window cleanup stopped")
 			}
 		}()
 	}
@@ -287,7 +287,7 @@ func processLineOCRDrafts(ctx context.Context, service *jobs.LineRecoveryService
 }
 
 func logLineOCRFailure(event *zerolog.Event, err error) {
-	event = safeFailureEvent(event, err)
+	event = safeFailureEvent(event, err).Str("event", "operational_failure").Str("operation", "process_line_ocr_draft").Str("sql_state", database.SafeSQLState(err))
 	var persistenceErr *jobs.LineDraftPersistenceError
 	if errors.As(err, &persistenceErr) {
 		event = event.Str("draft_id", persistenceErr.DraftID.String()).Str("attempt_id", persistenceErr.AttemptID.String())

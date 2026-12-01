@@ -129,7 +129,7 @@ func (s *PostgresStore) CreateManagedPasswordUser(ctx context.Context, user User
 	defer tx.Rollback(ctx)
 	_, err = tx.Exec(ctx, `INSERT INTO users (id,email,first_name,last_name,role,password_reset_required) VALUES ($1,$2,$3,$4,'user',true)`, user.ID, user.Email, user.FirstName, user.LastName)
 	if err != nil {
-		if pgError, ok := err.(*pgconn.PgError); ok && pgError.Code == "23505" {
+		if isDuplicateEmail(err) {
 			return User{}, ErrEmailExists
 		}
 		return User{}, diagnostics.At(err)
@@ -141,6 +141,13 @@ func (s *PostgresStore) CreateManagedPasswordUser(ctx context.Context, user User
 		return User{}, diagnostics.At(err)
 	}
 	return user, nil
+}
+
+// Only the known normalized-email index proves an account-name conflict.
+// Other unique violations (or an unknown constraint) are infrastructure faults.
+func isDuplicateEmail(err error) bool {
+	var pgError *pgconn.PgError
+	return errors.As(err, &pgError) && pgError.Code == "23505" && pgError.ConstraintName == "users_email_normalized_idx"
 }
 
 func (s *PostgresStore) DeleteManagedUser(ctx context.Context, userID uuid.UUID) error {

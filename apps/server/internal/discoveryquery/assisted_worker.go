@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ryangladden/archivelens/apps/server/internal/persons"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 var ErrAssistedWorkerUnavailable = errors.New("Discovery criteria suggestion worker unavailable")
@@ -50,28 +51,40 @@ func (w *AssistedWorkerParser) Propose(ctx context.Context, query, referenceDate
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		w.url+"/v1/discovery/criteria-suggestions", bytes.NewReader(body))
 	if err != nil {
-		return AssistedWorkerResult{}, ErrAssistedWorkerUnavailable
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", 0, diagnostics.At(err), ErrAssistedWorkerUnavailable)
 	}
 	request.Header.Set("Authorization", "Bearer "+w.token)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := w.client.Do(request)
 	if err != nil {
-		return AssistedWorkerResult{}, ErrAssistedWorkerUnavailable
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", 0, diagnostics.At(err), ErrAssistedWorkerUnavailable)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return AssistedWorkerResult{}, ErrAssistedWorkerUnavailable
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", response.StatusCode, diagnostics.At(errors.New("worker rejected criteria suggestion request")), ErrAssistedWorkerUnavailable)
 	}
 	const maximumResponse = (384 << 10)
 	data, err := io.ReadAll(io.LimitReader(response.Body, maximumResponse+1))
-	if err != nil || len(data) > maximumResponse || duplicateJSONKeys(data) != nil {
-		return AssistedWorkerResult{}, ErrInvalidAssistedProposal
+	if err != nil {
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", http.StatusOK, diagnostics.At(err), ErrInvalidAssistedProposal)
+	}
+	if len(data) > maximumResponse {
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", http.StatusOK, diagnostics.At(errors.New("worker criteria response too large")), ErrInvalidAssistedProposal)
+	}
+	if err := duplicateJSONKeys(data); err != nil {
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", http.StatusOK, diagnostics.At(err), ErrInvalidAssistedProposal)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var result AssistedWorkerResult
-	if err := decoder.Decode(&result); err != nil || decoder.Decode(new(any)) != io.EOF {
-		return AssistedWorkerResult{}, ErrInvalidAssistedProposal
+	if err := decoder.Decode(&result); err != nil {
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", http.StatusOK, diagnostics.At(err), ErrInvalidAssistedProposal)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		if err == nil {
+			err = errors.New("worker criteria response contains trailing data")
+		}
+		return AssistedWorkerResult{}, diagnostics.WorkerHTTP("discovery_suggestions", http.StatusOK, diagnostics.At(err), ErrInvalidAssistedProposal)
 	}
 	return result, nil
 }

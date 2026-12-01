@@ -5,20 +5,35 @@ import (
 	"time"
 
 	"github.com/ryangladden/archivelens/apps/server/internal/discovery"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
+
+// invalidAssistedTranslation records the failing Go branch, not worker content.
+// Skip the helper frame to retain the first useful validation call site.
+func invalidAssistedTranslation(stage, reason string) error {
+	return &diagnostics.ValidationFailure{Stage: stage, Reason: reason,
+		Cause: diagnostics.AtWithSkip(ErrInvalidAssistedProposal, 1)}
+}
 
 // TranslateAssistedProposal mechanically validates and maps the worker's
 // model-owned form interpretation. It does not infer requested concepts from
 // query wording; all semantic decisions arrive as editable worker proposals.
 func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorkerResult, options AssistedTranslationOptions) (AssistedCriteriaProposal, error) {
 	if !validAssistedQuery(query) || !validAssistedCriteriaIntent(worker.AssistedCriteria) {
-		return AssistedCriteriaProposal{}, ErrInvalidAssistedProposal
+		return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_intent", "invalid_shape")
 	}
 	parsedDate, err := time.Parse("2006-01-02", referenceDate)
-	if err != nil || parsedDate.Format("2006-01-02") != referenceDate ||
-		!validAssistedWorkerHeader(worker.WorkerResult) || !validAssistedInterpretation(worker.Interpretation) ||
-		!validAssistedInspection(worker.Inspection, query, referenceDate, worker, options) {
-		return AssistedCriteriaProposal{}, ErrInvalidAssistedProposal
+	if err != nil || parsedDate.Format("2006-01-02") != referenceDate {
+		return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_provenance", "invalid_reference_date")
+	}
+	if !validAssistedWorkerHeader(worker.WorkerResult) {
+		return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_provenance", "invalid_worker_header")
+	}
+	if !validAssistedInterpretation(worker.Interpretation) {
+		return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_interpretation", "invalid_shape")
+	}
+	if !validAssistedInspection(worker.Inspection, query, referenceDate, worker, options) {
+		return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_inspection", "invalid_inspection")
 	}
 
 	criteria := Criteria{
@@ -59,7 +74,7 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 		switch item.Field {
 		case "authors.relationship_to_user", "mentions.relationship_to_user", "mentions.relationship_to_author":
 		default:
-			return AssistedCriteriaProposal{}, ErrInvalidAssistedProposal
+			return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_mapping", "invalid_relationship_field")
 		}
 		relationshipGroups[item.Field] = append(relationshipGroups[item.Field], item)
 	}
@@ -72,7 +87,7 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 		valid := make([]AssistedRelationshipProposal, 0, len(items))
 		for _, item := range items {
 			if !validText(item.Value, 80) || item.Value == "" || !validText(item.SourcePhrase, 100) {
-				return AssistedCriteriaProposal{}, ErrInvalidAssistedProposal
+				return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_mapping", "invalid_relationship_value")
 			}
 			if seen[item.Value] {
 				add(field, item.Value, item.SourcePhrase, "rejected", "duplicate_relationship", "")
@@ -110,7 +125,7 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 	seenTypes := map[string]bool{}
 	for _, item := range worker.AssistedCriteria.DocumentTypes {
 		if !validText(item.Value, 80) || item.Value == "" || !validText(item.SourcePhrase, 100) {
-			return AssistedCriteriaProposal{}, ErrInvalidAssistedProposal
+			return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_mapping", "invalid_document_type")
 		}
 		if seenTypes[item.Value] {
 			add("document_type", item.Value, item.SourcePhrase, "rejected", "invalid_or_duplicate_document_type", "")
@@ -141,7 +156,7 @@ func TranslateAssistedProposal(query, referenceDate string, worker AssistedWorke
 			max = *dateIntent.Max
 		}
 		if _, selected, dateErr := parseDateRange(min, max); dateErr != nil || !selected || !validText(dateIntent.SourcePhrase, 100) {
-			return AssistedCriteriaProposal{}, ErrInvalidAssistedProposal
+			return AssistedCriteriaProposal{}, invalidAssistedTranslation("assisted_mapping", "invalid_date_range")
 		}
 		criteria.Date = DateCriteria{Min: min, Max: max}
 		add("date", min+"|"+max, dateIntent.SourcePhrase, "proposed", "inclusive_date_range", "")

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/ryangladden/archivelens/apps/server/internal/jobs"
 	"github.com/ryangladden/archivelens/apps/server/internal/persons"
+	"github.com/ryangladden/archivelens/apps/server/internal/platform/diagnostics"
 )
 
 const InterpretationVersion = "discovery-interpretation-v8"
@@ -239,19 +240,23 @@ func validDateIntent(d DateIntent) bool {
 // Validate rechecks all untrusted worker fields against the Go deployment's
 // classification catalog. It never treats names or raw relationship phrases as IDs.
 func Validate(result WorkerResult) error {
-	if result.InterpretationVersion != InterpretationVersion ||
-		result.EmotionTaxonomyVersion != "emotions-v2" || result.ThemeTaxonomyVersion != jobs.CurrentThemeTaxonomyVersion ||
-		result.TaxonomyHash != jobs.ActiveClassificationTaxonomy().Hash ||
-		!validText(result.Model, 120) || result.Model == "" ||
-		!validText(result.DecisionModel, 120) || result.DecisionModel == "" ||
-		!(result.GateYesThreshold > 0 && result.GateYesThreshold <= 1) ||
-		!(result.ModelProvider == "openai" && result.DecisionModelProvider == "jev" &&
-			result.ModelVersion == "unavailable" && jevServingVersion.MatchString(result.DecisionModelVersion) ||
-			result.ModelProvider == "ollama" && result.DecisionModelProvider == "ollama" &&
-				validDigest(result.ModelVersion) && validDigest(result.DecisionModelVersion)) {
+	if !validWorkerProvenance(result) {
 		return ErrInvalidInterpretation
 	}
 	return ValidateEditedInterpretation(result.Interpretation)
+}
+
+func validWorkerProvenance(result WorkerResult) bool {
+	return result.InterpretationVersion == InterpretationVersion &&
+		result.EmotionTaxonomyVersion == "emotions-v2" && result.ThemeTaxonomyVersion == jobs.CurrentThemeTaxonomyVersion &&
+		result.TaxonomyHash == jobs.ActiveClassificationTaxonomy().Hash &&
+		validText(result.Model, 120) && result.Model != "" &&
+		validText(result.DecisionModel, 120) && result.DecisionModel != "" &&
+		result.GateYesThreshold > 0 && result.GateYesThreshold <= 1 &&
+		(result.ModelProvider == "openai" && result.DecisionModelProvider == "jev" &&
+			result.ModelVersion == "unavailable" && jevServingVersion.MatchString(result.DecisionModelVersion) ||
+			result.ModelProvider == "ollama" && result.DecisionModelProvider == "ollama" &&
+				validDigest(result.ModelVersion) && validDigest(result.DecisionModelVersion))
 }
 
 // ValidateEditedInterpretation applies the same deployed vocabulary and
@@ -341,17 +346,23 @@ func (s Service) Interpret(ctx context.Context, userID uuid.UUID, query string) 
 	if err != nil {
 		return Result{}, err
 	}
-	if err := Validate(parsed); err != nil {
+	if !validWorkerProvenance(parsed) {
+		return Result{}, &diagnostics.ValidationFailure{Stage: "legacy_provenance", Reason: "invalid_worker_header", Cause: diagnostics.At(ErrInvalidInterpretation)}
+	}
+	if err := ValidateEditedInterpretation(parsed.Interpretation); err != nil {
+		if errors.Is(err, ErrInvalidInterpretation) {
+			return Result{}, &diagnostics.ValidationFailure{Stage: "legacy_criteria", Reason: "invalid_criteria", Cause: diagnostics.At(err)}
+		}
 		return Result{}, err
 	}
 	for _, phrase := range append(append([]string{}, parsed.Interpretation.UnsupportedMediumPhrases...), parsed.Interpretation.UnresolvedTimePhrases...) {
 		if !quotedNameInQuery(query, phrase) {
-			return Result{}, ErrInvalidInterpretation // a worker warning must quote this query
+			return Result{}, &diagnostics.ValidationFailure{Stage: "legacy_anchor", Reason: "unquoted_phrase", Cause: diagnostics.At(ErrInvalidInterpretation)} // warning must quote this query
 		}
 	}
 	if parsed.Interpretation.SelfAuthorshipPhrase != nil &&
 		!quotedNameInQuery(query, *parsed.Interpretation.SelfAuthorshipPhrase) {
-		return Result{}, ErrInvalidInterpretation
+		return Result{}, &diagnostics.ValidationFailure{Stage: "legacy_anchor", Reason: "unquoted_phrase", Cause: diagnostics.At(ErrInvalidInterpretation)}
 	}
 	if parsed.Interpretation.Date != nil {
 		// Do not mutate a parser-owned result when downgrading an unconfirmed

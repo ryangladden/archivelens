@@ -50,7 +50,7 @@ func Authentication(service *auth.Service) gin.HandlerFunc {
 			if errors.Is(err, auth.ErrInvalidCredentials) {
 				writeError(c, http.StatusUnauthorized, "unauthorized", "The session is invalid or expired.")
 			} else {
-				writeInternalError(c, err, "The session could not be verified.")
+				writeInternalError(c, err, "The session could not be verified.", errorLogIDs{Operation: "authenticate_session"})
 			}
 			c.Abort()
 			return

@@ -22,7 +22,7 @@ func NewAuthHandler(service *auth.Service, cookieSecure bool) *AuthHandler {
 func (h *AuthHandler) Setup(c *gin.Context) {
 	available, err := h.service.RegistrationAvailable(c.Request.Context())
 	if err != nil {
-		writeInternalError(c, err, "Registration status could not be loaded.")
+		writeInternalError(c, err, "Registration status could not be loaded.", errorLogIDs{Operation: "registration_status"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"registration_available": available})
@@ -50,7 +50,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		writeValidationError(c, map[string]string{"body": "The registration details are invalid."})
 		return
 	case err != nil:
-		writeInternalError(c, err, "The account could not be created.")
+		writeInternalError(c, err, "The account could not be created.", errorLogIDs{Operation: "register_account"})
 		return
 	}
 	h.setCookie(c, token, expiresAt)
@@ -72,7 +72,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		writeInternalError(c, err, "The session could not be created.")
+		writeInternalError(c, err, "The session could not be created.", errorLogIDs{Operation: "login_session"})
 		return
 	}
 	h.setCookie(c, token, expiresAt)
@@ -82,7 +82,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) Logout(c *gin.Context) {
 	token, _ := c.Cookie(sessionCookie)
 	if err := h.service.Logout(c.Request.Context(), token); err != nil {
-		writeInternalError(c, err, "The session could not be removed.")
+		writeInternalError(c, err, "The session could not be removed.", errorLogIDs{Operation: "logout_session"})
 		return
 	}
 	h.setCookie(c, "", time.Unix(0, 0))
@@ -108,7 +108,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		writeInternalError(c, err, "The password could not be changed.")
+		writeInternalError(c, err, "The password could not be changed.", errorLogIDs{Operation: "change_password"})
 		return
 	}
 	h.setCookie(c, token, expiresAt)
@@ -118,7 +118,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 func (h *AuthHandler) ListUsers(c *gin.Context) {
 	users, err := h.service.ListUsers(c.Request.Context(), authenticatedUser(c))
 	if err != nil {
-		h.writeAdminError(c, err)
+		h.writeAdminError(c, err, "list_users")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": users})
@@ -137,7 +137,7 @@ func (h *AuthHandler) CreateUser(c *gin.Context) {
 	}
 	user, err := h.service.CreateUser(c.Request.Context(), authenticatedUser(c), input.Email, input.FirstName, input.LastName, input.TemporaryPassword)
 	if err != nil {
-		h.writeAdminError(c, err)
+		h.writeAdminError(c, err, "create_user")
 		return
 	}
 	c.JSON(http.StatusCreated, user)
@@ -150,13 +150,13 @@ func (h *AuthHandler) DeleteUser(c *gin.Context) {
 		return
 	}
 	if err := h.service.DeleteUser(c.Request.Context(), authenticatedUser(c), userID); err != nil {
-		h.writeAdminError(c, err)
+		h.writeAdminError(c, err, "delete_user")
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
-func (h *AuthHandler) writeAdminError(c *gin.Context, err error) {
+func (h *AuthHandler) writeAdminError(c *gin.Context, err error, operation string) {
 	switch {
 	case errors.Is(err, auth.ErrForbidden):
 		writeError(c, http.StatusForbidden, "forbidden", "Administrator access is required.")
@@ -173,7 +173,7 @@ func (h *AuthHandler) writeAdminError(c *gin.Context, err error) {
 	case errors.Is(err, auth.ErrInvalidRegistration):
 		writeValidationError(c, map[string]string{"body": "The account details are invalid."})
 	default:
-		writeInternalError(c, err, "The account operation could not be completed.")
+		writeInternalError(c, err, "The account operation could not be completed.", errorLogIDs{Operation: operation})
 	}
 }
 

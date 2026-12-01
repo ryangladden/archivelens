@@ -198,6 +198,9 @@ func (s *LineRecoveryService) ProcessNextDraft(ctx context.Context) (bool, error
 		return false, err
 	}
 	url, _, err := s.storage.PresignInternalGet(ctx, draft.ObjectKey)
+	if err != nil {
+		err = diagnostics.At(err)
+	}
 	if err == nil {
 		var content string
 		content, err = s.worker.TranscribeLine(ctx, url, draft.Polygon)
@@ -243,8 +246,23 @@ func (s *LineRecoveryService) ProcessNextDraft(ctx context.Context) (bool, error
 		}
 		event.Msg("line OCR draft attempt failed")
 	} else {
-		log.Warn().Str("draft_id", draft.ID.String()).Str("attempt_id", draft.AttemptID.String()).Str("failure_code", failureCode).
-			Str("cause_origin", diagnostics.Location(err)).Str("cause_type", diagnostics.CauseType(err)).Msg("line OCR draft attempt failed")
+		// The attempt outcome has already been saved; no HTTP request owns this event.
+		// Missing readable text is terminal, while presign/storage failure remains retryable.
+		audit := log.Logger.Level(zerolog.TraceLevel)
+		var event *zerolog.Event
+		if errors.Is(err, ErrInvalidArtifact) {
+			event = audit.Warn()
+		} else {
+			event = audit.Error()
+		}
+		event = event.Str("event", "operational_failure").Str("operation", "prepare_line_source").
+			Str("draft_id", draft.ID.String()).Str("attempt_id", draft.AttemptID.String()).Str("failure_code", failureCode).
+			Bool("retryable", !errors.Is(err, ErrInvalidArtifact)).
+			Str("cause_origin", diagnostics.Location(err)).Str("cause_type", diagnostics.CauseType(err))
+		if id := diagnostics.ValidRequestID(ctx); id != "" {
+			event = event.Str("request_id", id)
+		}
+		event.Msg("line OCR draft attempt failed")
 	}
 	return true, nil
 }

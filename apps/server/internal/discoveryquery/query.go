@@ -245,11 +245,11 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 	defer cancel()
 	tx, err := s.DB.BeginTx(queryCtx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return withQueryDeadline(queryCtx, result, err)
+		return withQueryDeadline(queryCtx, result, diagnostics.At(err))
 	}
 	defer tx.Rollback(ctx)
 	if _, err = tx.Exec(queryCtx, "SELECT set_config('statement_timeout',$1,true)", fmt.Sprintf("%dms", s.Policy.Limits.SQLQueryTimeoutMS)); err != nil {
-		return withQueryDeadline(queryCtx, result, err)
+		return withQueryDeadline(queryCtx, result, diagnostics.At(err))
 	}
 	var min, max any
 	if date.MinStart != nil {
@@ -288,7 +288,7 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		contextModelVersion, contextConfiguration, contextDimensions, contextMetric, vectorLiteral, contextSpaceID,
 		emotionCriteria, themeCriteria, maxMatchingSections)
 	if err != nil {
-		return withQueryDeadline(queryCtx, result, err)
+		return withQueryDeadline(queryCtx, result, diagnostics.At(err))
 	}
 	for queryRows.Next() {
 		var personEvidenceLimited, classificationDocumentsLimited, classificationEvidenceLimited bool
@@ -308,6 +308,7 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 			&datePoints, &typePoints, &authorPoints, &mentionPoints, &feelingPoints, &feelingStatus, &themePoints, &themeStatus, &contextPoints, &contextSimilarity, &score,
 			&evidenceJSON, &classificationEvidenceJSON, &contextEvidenceJSON, &excludedUnclassifiedCount, &cardAssessmentsJSON, &labelAssessmentsJSON,
 			&matchingSectionsJSON, &matchingSectionsTruncated); err != nil {
+			err = diagnostics.At(err)
 			break
 		}
 		if classificationDocumentsLimited {
@@ -507,7 +508,7 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 			SourceURL: "/documents/" + documentID.String()})
 	}
 	if err == nil {
-		err = queryRows.Err()
+		err = diagnostics.At(queryRows.Err())
 	}
 	queryRows.Close()
 	if err != nil {
@@ -549,6 +550,7 @@ func (s Store) Search(ctx context.Context, user uuid.UUID, r Request, unserved [
 		return result, diagnostics.At(err)
 	}
 	if err = tx.Commit(queryCtx); err != nil {
+		err = diagnostics.At(err) // commit may be uncertain; do not assert rollback
 		result.Cards = []Card{}
 		if deadlineErr := queryDeadlineError(queryCtx, err); deadlineErr != nil {
 			clearExcludedCount(result.TaxonomyCohort)

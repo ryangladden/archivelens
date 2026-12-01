@@ -3,6 +3,7 @@ package discoveryquery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,7 +56,7 @@ func TestAssistedWorkerParserRejectsInvalidResponseAndDoesNotCallForInvalidInput
 	if calls != 0 {
 		t.Fatal("invalid query called worker")
 	}
-	if _, err := parser.Propose(context.Background(), "query", "2026-02-03"); err == nil || err != ErrInvalidAssistedProposal {
+	if _, err := parser.Propose(context.Background(), "query", "2026-02-03"); err == nil || !errors.Is(err, ErrInvalidAssistedProposal) {
 		t.Fatalf("worker's unknown output fields were accepted: %v", err)
 	}
 	if calls != 1 {

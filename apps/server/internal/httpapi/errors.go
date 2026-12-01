@@ -79,6 +79,10 @@ func writeErrorWithCause(c *gin.Context, status int, code, message string, cause
 		} else if storageOperation := storageOperation(cause); storageOperation != "" && !hasWorkerOperation {
 			event = event.Str("operation", storageOperation)
 		}
+		var artifact *jobs.RequiredArtifactCheckFailure
+		if errors.As(cause, &artifact) {
+			event = event.Str("artifact_kind", safeRequiredArtifactKind(artifact.Kind)).Str("storage_category", "uncertain")
+		}
 		if len(ids) > 0 {
 			if ids[0].DocumentID != uuid.Nil {
 				event = event.Str("document_id", ids[0].DocumentID.String())
@@ -123,10 +127,15 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 				event = event.Int("sql_position", int(pgError.Position))
 			}
 		}
+		var validation *diagnostics.ValidationFailure
+		if errors.As(cause, &validation) {
+			stage, reason := safeDiscoveryValidation(validation.Stage, validation.Reason)
+			event = event.Str("validation_stage", stage).Str("validation_reason", reason)
+		}
 		var worker *diagnostics.WorkerHTTPFailure
 		if errors.As(cause, &worker) {
 			operation := "worker_http"
-			if worker.Operation == "embed_query" || worker.Operation == "transcribe_line" {
+			if worker.Operation == "embed_query" || worker.Operation == "transcribe_line" || worker.Operation == "discovery_interpret" || worker.Operation == "discovery_suggestions" {
 				operation = worker.Operation
 			}
 			event = event.Str("operation", operation).Str("worker_category", worker.Category)
@@ -158,6 +167,43 @@ func serverErrorEvent(c *gin.Context, status int, code string, cause error) *zer
 		}
 	}
 	return event
+}
+
+// Only these fixed Go validation branches may become diagnostic labels.
+// Unrecognized values never enter logs, even when a wrapped error is forged.
+func safeDiscoveryValidation(stage, reason string) (string, string) {
+	switch stage {
+	case "assisted_intent", "assisted_interpretation":
+		if reason == "invalid_shape" {
+			return stage, reason
+		}
+	case "assisted_provenance":
+		if reason == "invalid_reference_date" || reason == "invalid_worker_header" {
+			return stage, reason
+		}
+	case "assisted_inspection":
+		if reason == "invalid_inspection" {
+			return stage, reason
+		}
+	case "assisted_mapping":
+		switch reason {
+		case "invalid_relationship_field", "invalid_relationship_value", "invalid_document_type", "invalid_date_range":
+			return stage, reason
+		}
+	case "legacy_provenance":
+		if reason == "invalid_worker_header" {
+			return stage, reason
+		}
+	case "legacy_criteria":
+		if reason == "invalid_criteria" {
+			return stage, reason
+		}
+	case "legacy_anchor":
+		if reason == "unquoted_phrase" {
+			return stage, reason
+		}
+	}
+	return "unknown", "unknown"
 }
 
 func safeStorageOperation(operation string) string {

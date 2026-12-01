@@ -104,5 +104,22 @@ func (c *Client) Inspect(ctx context.Context, key string, prefixBytes int64) (Ob
 
 func (c *Client) Exists(ctx context.Context, key string) error {
 	_, err := c.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
-	return diagnostics.At(err)
+	if err == nil {
+		return nil
+	}
+	headErr := &OperationError{Operation: "head_object", Err: diagnostics.At(err)}
+	details := ObjectFailureDetails(headErr)
+	if details.Code != "NotFound" || details.Status != 404 {
+		return headErr
+	}
+	// The SDK may synthesize NotFound from any HEAD 404. Confirm with a
+	// one-byte GET: only an explicit NoSuchKey can prove absence.
+	object, getErr := c.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(c.bucket), Key: aws.String(key), Range: aws.String("bytes=0-0"),
+	})
+	if getErr != nil {
+		return &OperationError{Operation: "get_object", Err: diagnostics.At(getErr)}
+	}
+	_ = object.Body.Close()
+	return nil
 }

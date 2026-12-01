@@ -109,24 +109,20 @@ func (h *DiscoveryQueryV1Handler) Suggestions(c *gin.Context) {
 	worker, err := h.assistedParser.Propose(ctx, query, referenceDate)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			serverErrorEvent(c, http.StatusGatewayTimeout, "discovery_suggestions_timeout", err).Msg("criteria suggestion request exceeded its deadline")
-			writeError(c, http.StatusGatewayTimeout, "discovery_suggestions_timeout", "Suggestions exceeded their time limit; your query and manual criteria are unchanged.")
+			writeErrorWithCause(c, http.StatusGatewayTimeout, "discovery_suggestions_timeout", "Suggestions exceeded their time limit; your query and manual criteria are unchanged.", err)
 			return
 		}
 		if errors.Is(err, discoveryquery.ErrInvalidAssistedProposal) {
-			serverErrorEvent(c, http.StatusBadGateway, "discovery_suggestions_invalid", err).Msg("worker returned an invalid criteria proposal")
-			writeError(c, http.StatusBadGateway, "discovery_suggestions_invalid", "Suggestions could not be validated; your query and manual criteria are unchanged.")
+			writeErrorWithCause(c, http.StatusBadGateway, "discovery_suggestions_invalid", "Suggestions could not be validated; your query and manual criteria are unchanged.", err)
 			return
 		}
-		serverErrorEvent(c, http.StatusServiceUnavailable, "discovery_suggestions_unavailable", err).Msg("criteria suggestion worker unavailable")
-		writeError(c, http.StatusServiceUnavailable, "discovery_suggestions_unavailable", "Suggestions are unavailable; Manual Search remains available.")
+		writeErrorWithCause(c, http.StatusServiceUnavailable, "discovery_suggestions_unavailable", "Suggestions are unavailable; Manual Search remains available.", err)
 		return
 	}
 	proposal, err := discoveryquery.TranslateAssistedProposal(query, referenceDate, worker,
 		discoveryquery.AssistedTranslationOptions{Policy: h.store.Policy, Emotions: h.emotions, Themes: h.themes, Relationships: h.relationships})
 	if err != nil {
-		serverErrorEvent(c, http.StatusBadGateway, "discovery_suggestions_invalid", err).Msg("worker proposal failed Go validation")
-		writeError(c, http.StatusBadGateway, "discovery_suggestions_invalid", "Suggestions could not be validated; your query and manual criteria are unchanged.")
+		writeErrorWithCause(c, http.StatusBadGateway, "discovery_suggestions_invalid", "Suggestions could not be validated; your query and manual criteria are unchanged.", err)
 		return
 	}
 	c.JSON(http.StatusOK, proposal)
